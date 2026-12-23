@@ -1548,3 +1548,46 @@ extension MuseTests {
         XCTAssertFalse(APIClient.isTransient(PlayerError.http(404)))
     }
 }
+
+extension MuseTests {
+    func testPointsCheckInFeedbackAndRedeem() {
+        let suite = "points-test-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = PointsStore(defaults: defaults)
+        let calendar = Calendar.current
+        let day1 = calendar.date(from: DateComponents(
+            year: 2026, month: 12, day: 24, hour: 9))!
+        let day2 = calendar.date(byAdding: .day, value: 1, to: day1)!
+        let day4 = calendar.date(byAdding: .day, value: 3, to: day1)!
+
+        // 签到：首日 10、连签第 2 天 12、同日重复不给、断签重置。
+        XCTAssertEqual(store.checkIn(now: day1), 10)
+        XCTAssertNil(store.checkIn(now: day1))
+        XCTAssertEqual(store.checkIn(now: day2), 12)
+        XCTAssertEqual(store.streak, 2)
+        XCTAssertEqual(store.checkIn(now: day4), 10)
+        XCTAssertEqual(store.streak, 1)
+
+        // 反馈每天最多奖励一次；任务只能领一次。
+        XCTAssertEqual(store.awardFeedback(now: day4), 20)
+        XCTAssertNil(store.awardFeedback(now: day4))
+        XCTAssertTrue(store.claimTask(
+            id: "first-subscription", title: "任务", points: 50, now: day4))
+        XCTAssertFalse(store.claimTask(
+            id: "first-subscription", title: "任务", points: 50, now: day4))
+        XCTAssertEqual(store.balance, 10 + 12 + 10 + 20 + 50)
+
+        // 余额不足不能兑换；够了兑换扣分并开通体验期，签到双倍。
+        XCTAssertFalse(store.redeemPro(days: 7, cost: 300, now: day4))
+        _ = store.claimTask(id: "bonus", title: "任务", points: 300,
+                            now: day4)
+        XCTAssertTrue(store.redeemPro(days: 7, cost: 300, now: day4))
+        XCTAssertTrue(store.isPro(now: day4))
+        XCTAssertEqual(store.balance, 102)
+        let day5 = calendar.date(byAdding: .day, value: 1, to: day4)!
+        XCTAssertEqual(store.checkIn(now: day5), 24) // 连签第2天 12×2
+        // 等级按累计获得算，兑换不降级。
+        XCTAssertEqual(store.levelName, "放映员")
+    }
+}

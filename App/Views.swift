@@ -3086,6 +3086,7 @@ struct SettingsView: View {
     @ObservedObject private var parentalLock = ParentalLock.shared
     @ObservedObject private var cloudSync = CloudSyncManager.shared
     @ObservedObject private var wake = WakeWordListener.shared
+    @ObservedObject private var points = PointsStore.shared
     @AppStorage(AssistantIdentity.nameKey) private var assistantName = "Muse One"
     @State private var nameDraft = ""
     @AppStorage(Onboarding.seenKey) private var hasSeenOnboarding = false
@@ -3146,7 +3147,7 @@ struct SettingsView: View {
                     }
                     settingsGroup {
                         settingRow("积分与 Pro", "crown",
-                                   "积分 0 · Pro 未开通，敬请期待") { proPage }
+                                   pointsSummary) { proPage }
                         settingRow("关于 Muse One", "info.circle",
                                    "版本 \(appVersionText) · 光影之间 · 发现好电影") { aboutPage }
                     }
@@ -3237,7 +3238,15 @@ struct SettingsView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .padding(.top, 2)
-                .padding(.bottom, 2)
+            if points.isPro() {
+                Label("Muse One Pro", systemImage: "crown.fill")
+                    .font(.caption.weight(.bold))
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(Color.primary.opacity(0.10),
+                                in: Capsule())
+                    .padding(.top, 6)
+            }
+            Color.clear.frame(height: 2)
         }
     }
 
@@ -3517,6 +3526,12 @@ struct SettingsView: View {
         return "\(ai) · 版本 \(appVersionText)"
     }
 
+    private var pointsSummary: String {
+        let pro = points.isPro() ? "Pro 体验中" : "Pro 未开通"
+        let checkIn = points.checkedInToday() ? "今日已签到" : "今日可签到"
+        return "积分 \(points.balance) · \(points.levelName) · \(pro) · \(checkIn)"
+    }
+
     private var appVersionText: String {
         let version = Bundle.main
             .object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
@@ -3593,12 +3608,11 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: 6 积分与 Pro（未开通，诚实标注）
+    // MARK: 6 积分与 Pro（本机真账本；付费未开通，诚实标注）
 
     private var proPage: some View {
         subpage("积分与 Pro") {
-            pointsCard
-            proCard
+            ProPointsView()
         }
     }
 
@@ -4831,31 +4845,6 @@ struct SettingsView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.droplet)
-        }
-    }
-
-    // MARK: 6 的卡片（未开通付费，不做假支付）
-
-    private var pointsCard: some View {
-        card("积分") {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text("0").font(.largeTitle.bold()).foregroundStyle(Theme.amber)
-                Text("积分余额")
-                Spacer()
-                Text("未开通").fontWeight(.bold)
-                    .foregroundStyle(Theme.amber)
-            }
-        }
-    }
-
-    private var proCard: some View {
-        card("Muse One Pro") {
-            Button {} label: {
-                Text("敬请期待").fontWeight(.semibold)
-                    .frame(maxWidth: .infinity).padding(.vertical, 12)
-            }
-            .buttonStyle(.droplet)
-            .disabled(true)
         }
     }
 
