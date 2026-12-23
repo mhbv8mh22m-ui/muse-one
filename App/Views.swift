@@ -2828,23 +2828,30 @@ struct SettingsView: View {
                 .navigationTitle("设置")
             } else {
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+                // 参考视频的设置结构：顶部头卡 + 一列清单式分组，
+                // 每行图标+主字+一行摘要，点行进副页；原创实现、
+                // 图标无色。头卡用鲸鱼深海底色（与图标/开场同色系）。
+                VStack(alignment: .leading, spacing: 14) {
                     brandHeader
-                    sectionCard("订阅源与网盘",
-                                "antenna.radiowaves.left.and.right",
-                                sourcesSummary) { sourcesPage }
-                    sectionCard("界面与交互", "paintbrush",
-                                interfaceSummary) { interfacePage }
-                    sectionCard("声音与视频", "play.rectangle",
-                                avSummary) { avPage }
-                    sectionCard("数据与缓存", "internaldrive",
-                                dataSummary) { dataPage }
-                    sectionCard("助手与更新", "sparkles",
-                                assistantSummary) { assistantPage }
-                    sectionCard("积分与 Pro", "crown",
-                                "积分 0 · Pro 未开通，敬请期待") { proPage }
-                    sectionCard("关于 Muse One", "info.circle",
-                                "版本 \(appVersionText) · 光影之间 · 发现好电影") { aboutPage }
+                    settingsGroup {
+                        settingRow("订阅源与网盘",
+                                   "antenna.radiowaves.left.and.right",
+                                   sourcesSummary) { sourcesPage }
+                        settingRow("界面与交互", "paintbrush",
+                                   interfaceSummary) { interfacePage }
+                        settingRow("声音与视频", "play.rectangle",
+                                   avSummary) { avPage }
+                        settingRow("数据与缓存", "internaldrive",
+                                   dataSummary) { dataPage }
+                        settingRow("助手与更新", "sparkles",
+                                   assistantSummary) { assistantPage }
+                    }
+                    settingsGroup {
+                        settingRow("积分与 Pro", "crown",
+                                   "积分 0 · Pro 未开通，敬请期待") { proPage }
+                        settingRow("关于 Muse One", "info.circle",
+                                   "版本 \(appVersionText) · 光影之间 · 发现好电影") { aboutPage }
+                    }
                     Text("Muse One 不提供内容；片源、网盘与媒体库都来自你自己的配置。")
                         .font(.subheadline).foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -2874,63 +2881,85 @@ struct SettingsView: View {
     // MARK: 首页大板块卡片 + 摘要
 
     private var brandHeader: some View {
-        // 设置首页：小 Muse 头像 + 一行口号，下面 7 大板块
-        // 大卡片进副页。不再放 ONE 大字（真机反馈去掉）。
-        HStack(alignment: .center, spacing: 10) {
-            AvatarVideoView(fixedMood: MuseMood.idle.rawValue)
-                .frame(width: 30, height: 30)
-                .clipShape(Circle())
-                .overlay(Circle().strokeBorder(
-                    Color.primary.opacity(0.25), lineWidth: 2))
-                .shadow(color: Color.primary.opacity(0.18), radius: 6)
-            // 只保留系统导航栏一个「设置」大标题，这里不再重复；
-            // 图标/标识不带颜色，口号用次级灰、单行不折。
-            Text("光影之间 · 发现好电影")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+        // 鲸鱼底色头卡：深海蓝渐变（与鲸鱼图标/开场同色系）+
+        // 鲸鱼 Logo + 口号，白字保证可读；不再重复「设置」标题。
+        HStack(alignment: .center, spacing: 14) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Muse One")
+                    .font(.title2.weight(.black))
+                    .foregroundStyle(.white)
+                Text("光影之间 · 发现好电影")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.82))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Label(network.statusText, systemImage: "wifi")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .lineLimit(1)
+                    .padding(.horizontal, 9).padding(.vertical, 4)
+                    .background(.white.opacity(0.16), in: Capsule())
+            }
             Spacer()
-            Label(network.statusText, systemImage: "wifi")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .padding(.horizontal, 10).padding(.vertical, 6)
-                .background(Color.black.opacity(0.04), in: Capsule())
+            Image("Logo")
+                .resizable().scaledToFit()
+                .frame(width: 86, height: 86)
+                .clipShape(RoundedRectangle(cornerRadius: 20))
+                .overlay(RoundedRectangle(cornerRadius: 20)
+                    .strokeBorder(.white.opacity(0.25), lineWidth: 1))
+                .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
         }
-        .padding(.horizontal, 4)
-        .padding(.top, 4)
+        .padding(18)
+        .background(
+            LinearGradient(
+                colors: [Color(red: 0.02, green: 0.10, blue: 0.22),
+                         Color(red: 0.03, green: 0.23, blue: 0.38),
+                         Color(red: 0.05, green: 0.36, blue: 0.44)],
+                startPoint: .topLeading, endPoint: .bottomTrailing),
+            in: RoundedRectangle(cornerRadius: 24))
+        .overlay(RoundedRectangle(cornerRadius: 24)
+            .strokeBorder(.white.opacity(0.14), lineWidth: 1))
+        .shadow(color: Color(red: 0.02, green: 0.16, blue: 0.30)
+            .opacity(0.35), radius: 14, y: 6)
     }
 
-    private func sectionCard<Dest: View>(_ title: String, _ icon: String,
-                                         _ summary: String,
-                                         @ViewBuilder dest: @escaping () -> Dest) -> some View {
-        // 只留主字：大图标块 + 大标题，不堆小字说明
+    /// 清单式分组：一张卡里多行，行间细分隔线（参考视频结构）。
+    private func settingsGroup<Content: View>(
+        @ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 0) { content() }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+            .glassCard()
+    }
+
+    private func settingRow<Dest: View>(_ title: String, _ icon: String,
+                                        _ summary: String,
+                                        @ViewBuilder dest: @escaping () -> Dest) -> some View {
         NavigationLink { LazyDestinationView { dest() } } label: {
-            HStack(spacing: 16) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 16)
-                        .fill(Color.primary.opacity(0.06))
-                        .overlay(RoundedRectangle(cornerRadius: 16)
-                            .strokeBorder(Color.primary.opacity(0.10),
-                                          lineWidth: 1))
-                        .frame(width: 58, height: 58)
-                    Image(systemName: icon)
-                        .font(.title2.weight(.semibold))
-                        .foregroundStyle(.primary)
-                }
-                Text(title).font(.title3.weight(.black))
+            HStack(spacing: 14) {
+                Image(systemName: icon)
+                    .font(.title3.weight(.semibold))
                     .foregroundStyle(.primary)
+                    .frame(width: 30)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.headline.weight(.bold))
+                        .foregroundStyle(.primary)
+                    Text(summary)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
                 Spacer()
                 Image(systemName: "chevron.right")
                     .font(.subheadline.weight(.black))
                     .foregroundStyle(.secondary)
-                    .frame(width: 30, height: 30)
-                    .background(Color.black.opacity(0.04), in: Circle())
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(18).glassCard()
+            .padding(.vertical, 13)
             .contentShape(Rectangle())
+            .overlay(alignment: .bottom) {
+                Divider().padding(.leading, 44)
+            }
         }
         .buttonStyle(.droplet)
         .accessibilityLabel("\(title)。\(summary)")
