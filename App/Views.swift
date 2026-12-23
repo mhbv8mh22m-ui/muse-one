@@ -3094,6 +3094,11 @@ struct SettingsView: View {
     @AppStorage("aiVoiceReply") private var aiVoiceReply = false
     @AppStorage("aiVoiceStyle") private var aiVoiceStyle = "natural"
     @AppStorage("aiNeuralVoice") private var aiNeuralVoice = true
+    @AppStorage("aiNaturalVoiceSource")
+    private var aiNaturalVoiceSource = "follow"
+    @AppStorage("aiNaturalVoiceName") private var aiNaturalVoiceName = "marin"
+    @State private var voiceKeyDraft = ""
+    @State private var voiceKeySaved = !AIKeyStore.loadVoiceKey().isEmpty
     @AppStorage("jarGatewayURL") private var jarGatewayURL = ""
     @AppStorage("jarGatewayToken") private var jarGatewayToken = ""
     @StateObject private var speechPreview = SpeechReply()
@@ -4697,8 +4702,60 @@ struct SettingsView: View {
                 Label("语音回复", systemImage: "speaker.wave.2")
             }.tint(Theme.amber)
             Toggle(isOn: $aiNeuralVoice) {
-                Label("真人感语音", systemImage: "person.wave.2")
+                Label("自然语音", systemImage: "person.wave.2")
             }.tint(Theme.amber)
+            if aiNeuralVoice {
+                Picker(selection: $aiNaturalVoiceSource) {
+                    ForEach(NaturalVoiceSource.allCases) { source in
+                        Text(source.label).tag(source.rawValue)
+                    }
+                } label: {
+                    Label("语音来源", systemImage: "waveform")
+                }
+                .onChange(of: aiNaturalVoiceSource) { _, source in
+                    // 换来源时音色切到该家默认，免得选择对不上。
+                    aiNaturalVoiceName = source == "qwen" ? "Serena" : "marin"
+                }
+                // 聊天模型没有语音（如 DeepSeek）时，单独填一把
+                // OpenAI/千问语音密钥，就能用自然对话声。
+                if aiNaturalVoiceSource == "openAI"
+                    || aiNaturalVoiceSource == "qwen" {
+                    SecureField(voiceKeySaved
+                                ? "语音密钥已保存，填新的可替换"
+                                : "填语音密钥", text: $voiceKeyDraft)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Button {
+                        AIKeyStore.saveVoiceKey(voiceKeyDraft)
+                        voiceKeySaved = !AIKeyStore.loadVoiceKey().isEmpty
+                        voiceKeyDraft = ""
+                    } label: {
+                        Label(voiceKeySaved ? "更新语音密钥" : "保存语音密钥",
+                              systemImage: "key")
+                    }
+                    .buttonStyle(.droplet)
+                    .disabled(voiceKeyDraft
+                        .trimmingCharacters(in: .whitespaces).isEmpty)
+                    Text(aiNaturalVoiceSource == "openAI"
+                         ? "聊天继续用现在的模型，声音单独走 OpenAI 自然语音，按量计费。"
+                         : "聊天继续用现在的模型，声音单独走千问自然语音，按量计费。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                Picker(selection: $aiNaturalVoiceName) {
+                    if aiNaturalVoiceSource == "qwen" {
+                        Text("温柔女声").tag("Serena")
+                        Text("阳光女声").tag("Cherry")
+                        Text("温暖男声").tag("Ethan")
+                    } else {
+                        Text("自然女声").tag("marin")
+                        Text("自然男声").tag("cedar")
+                        Text("温暖女声").tag("coral")
+                        Text("平静女声").tag("sage")
+                    }
+                } label: {
+                    Label("音色", systemImage: "person.crop.circle")
+                }
+            }
             Picker(selection: $aiVoiceStyle) {
                 ForEach(VoiceStyle.allCases) { style in
                     Text(style.label).tag(style.rawValue)
@@ -4709,7 +4766,7 @@ struct SettingsView: View {
             .pickerStyle(.segmented)
             Button {
                 speechPreview.speak(
-                    "刘杰，我在呢。今晚想看点轻松的，还是来部刺激的？",
+                    "嗯，我在呢。今晚想看点轻松的，还是来部刺激一点的？",
                     forceNeural: true)
             } label: {
                 HStack(spacing: 10) {

@@ -241,6 +241,14 @@ enum AIConnection {
 enum AIKeyStore {
     private static let service = "com.liujie.muse.player.ai"
     private static let account = "apiKey"
+    /// 独立自然语音密钥：聊天用 DeepSeek 时也能单独接 OpenAI/千问语音。
+    private static let voiceAccount = "voiceApiKey"
+
+    static func loadVoiceKey() -> String { read(account: voiceAccount) ?? "" }
+    static func saveVoiceKey(_ key: String) {
+        save(key, account: voiceAccount)
+    }
+    static func removeVoiceKey() { remove(account: voiceAccount) }
 
     static func load() -> String {
         if let saved = read() { return saved }
@@ -254,9 +262,11 @@ enum AIKeyStore {
         return ""
     }
 
-    static func save(_ key: String) {
+    static func save(_ key: String) { save(key, account: account) }
+
+    private static func save(_ key: String, account: String) {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { remove(); return }
+        if trimmed.isEmpty { remove(account: account); return }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -268,20 +278,28 @@ enum AIKeyStore {
         item[kSecAttrAccessible as String] =
             kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         SecItemAdd(item as CFDictionary, nil)
-        UserDefaults.standard.removeObject(forKey: "aiKey")
+        if account == self.account {
+            UserDefaults.standard.removeObject(forKey: "aiKey")
+        }
     }
 
-    static func remove() {
+    static func remove() { remove(account: account) }
+
+    private static func remove(account: String) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
         ]
         SecItemDelete(query as CFDictionary)
-        UserDefaults.standard.removeObject(forKey: "aiKey")
+        if account == self.account {
+            UserDefaults.standard.removeObject(forKey: "aiKey")
+        }
     }
 
-    private static func read() -> String? {
+    private static func read() -> String? { read(account: account) }
+
+    private static func read(account: String) -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

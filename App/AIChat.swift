@@ -185,7 +185,7 @@ struct AIChatView: View {
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                             if streamTask != nil {
-                                Button("停止") { streamTask?.cancel() }
+                                Button("停止") { streamTask?.cancel(); speech.stop() }
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(Theme.amber)
                             }
@@ -342,6 +342,8 @@ struct AIChatView: View {
                 .onSubmit { send(input) }
             #if !os(tvOS)
             Button {
+                // 打断：他一开口，助手立刻停下听他说。
+                speech.stop()
                 voice.toggle { text in send(text) }
             } label: {
                 Image(systemName: voice.listening ? "mic.fill" : "mic")
@@ -434,6 +436,7 @@ struct AIChatView: View {
     private func send(_ raw: String) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, busyLabel == nil else { return }
+        speech.stop()
         input = ""
         messages.append(ChatMessage(role: "user", text: text))
         persist()
@@ -1087,7 +1090,7 @@ struct AIChatView: View {
         他让你记住的偏好：\(aiMemory.isEmpty ? "暂无" : aiMemory)。\
         \(presence.isWatching ? "他正在看「\(presence.nowPlayingTitle ?? "")」。" : "")\
         推荐时要运用他的偏好记忆并说明理由（如「你说过喜欢科幻」）。\
-        \(voiceReply ? "这条回复会被朗读出来：用口语短句，像朋友聊天，少用列表和符号，带一点情绪起伏。" : "")\
+        \(voiceReply ? "这条回复会被直接说出来，像语音对话一样回答：先接话再给信息，通常一到三句、九十个字以内，他明确要详细讲才展开。用自然口语和短句，偶尔用『嗯』『好呀』『我看看』这类真人接话词，但不要每句都用。不要标题、列表、括号补充和符号，不要客服腔，不要把书面文章念出来。标点就是停顿，问句自然收尾。" : "")\
         \(SpoilerGuard.promptConstraint(context: progressContext().0))\
         \(extraSystem)
         """
@@ -1121,6 +1124,29 @@ struct AIChatView: View {
                 // 让整页每秒重排几十次，攒到 24 字/80ms 一刷。
                 var pending = ""
                 var lastFlush = Date()
+                // 边生成边说：攒出一句完整的就排队朗读，
+                // 不等整段写完才开口（语音对话的接话感）。
+                var spokenUpTo = 0
+                func speakCompletedSentences(final: Bool) {
+                    guard voiceReply else { return }
+                    let full = messages[index].text
+                    guard full.count > spokenUpTo else { return }
+                    let tail = String(full.dropFirst(spokenUpTo))
+                    let ready: [String]
+                    if final {
+                        ready = [tail]
+                        spokenUpTo = full.count
+                    } else {
+                        ready = SpeechProsodyPlanner
+                            .completedSentences(tail).ready
+                        spokenUpTo += ready.reduce(0) { $0 + $1.count }
+                    }
+                    guard !ready.isEmpty else { return }
+                    let speaker = speech
+                    Task { @MainActor in
+                        for sentence in ready { speaker.enqueue(sentence) }
+                    }
+                }
                 for try await line in bytes.lines {
                     try Task.checkCancellation()
                     guard line.hasPrefix("data:"),
@@ -1138,12 +1164,14 @@ struct AIChatView: View {
                         messages[index].text += pending
                         pending = ""
                         lastFlush = Date()
+                        speakCompletedSentences(final: false)
                     }
                 }
                 if !pending.isEmpty { messages[index].text += pending }
                 if messages[index].text.isEmpty {
                     messages[index].text = "我没想好怎么回答，换个问法试试？"
                 }
+                speakCompletedSentences(final: true)
             } catch is CancellationError {
                 if messages[index].text.isEmpty {
                     messages[index].text = "好，不说了，我们看片。"
@@ -1158,9 +1186,7 @@ struct AIChatView: View {
         streamTask = task
         await task.value
         persist()
-        if voiceReply, !messages[index].text.isEmpty {
-            speech.speak(messages[index].text)
-        }
+        // 语音已在流式过程中逐句排队朗读，这里不再整段重念。
     }
 }
 
@@ -1245,6 +1271,11 @@ private struct TypingDots: View {
 final class SpeechReply: ObservableObject {
     func speak(_ text: String, forceNeural: Bool = false) {
         EmotionalSpeech.shared.speak(text, forceNeural: forceNeural)
+    }
+
+    /// 排队接着说（流式回复逐句朗读，不打断上一句）。
+    func enqueue(_ text: String) {
+        EmotionalSpeech.shared.enqueue(text)
     }
 
     func stop() {

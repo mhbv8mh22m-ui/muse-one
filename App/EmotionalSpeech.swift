@@ -5,8 +5,9 @@ import Foundation
 ///
 /// 两条路，优先真人感：
 /// 1. 神经语音（真人感）：他已在设置里填了 AI 接口时，借同一把 Key
-///    调服务商的语音合成（千问 Qwen-TTS / OpenAI gpt-4o-mini-tts /
-///    兼容中转的 /audio/speech），带「像朋友聊天」的语气指令。
+///    调服务商的语音合成（千问 Qwen-TTS / OpenAI gpt-4o-mini-tts marin 声线 /
+///    兼容中转的 /audio/speech），带真人对话的语气指令；
+///    聊天模型没有语音时可单独填一把语音密钥。
 ///    这是和真人对话最接近的一档，系统音色再调也到不了。
 /// 2. 系统语音兜底：没填 Key、服务商不支持语音（DeepSeek/Gemini）、
 ///    或网络失败时自动落回。兜底也按聊天感调：音调贴回原声
@@ -26,17 +27,17 @@ enum VoiceStyle: String, CaseIterable, Identifiable {
     /// 基础语速：正常人聊天速度。太慢就成播音员念稿。
     var baseRate: Float {
         switch self {
-        case .gentle: return 0.47
-        case .natural: return 0.50
-        case .lively: return 0.53
+        case .gentle: return 0.43
+        case .natural: return 0.46
+        case .lively: return 0.50
         }
     }
     /// 音调贴着原声：系统音色一改音调就带电子味，只留一点点性格。
     var basePitch: Float {
         switch self {
-        case .gentle: return 0.99
+        case .gentle: return 1.0
         case .natural: return 1.0
-        case .lively: return 1.03
+        case .lively: return 1.01
         }
     }
     var emotionScale: Float {
@@ -49,9 +50,9 @@ enum VoiceStyle: String, CaseIterable, Identifiable {
     /// 神经语音的语速倍率。
     var neuralSpeed: Double {
         switch self {
-        case .gentle: return 0.95
-        case .natural: return 1.0
-        case .lively: return 1.06
+        case .gentle: return 0.92
+        case .natural: return 0.97
+        case .lively: return 1.03
         }
     }
     static var current: VoiceStyle {
@@ -77,7 +78,7 @@ struct SpeechSegment: Equatable {
 enum SpeechProsodyPlanner {
     /// 一口气能说完的长度：短句合并进同一段，语调连贯；
     /// 只有攒够这么长才换气断开。
-    static let breathLength = 90
+    static let breathLength = 280
 
     static func plan(_ raw: String,
                      style: VoiceStyle = .natural) -> [SpeechSegment] {
@@ -115,34 +116,30 @@ enum SpeechProsodyPlanner {
             let dominant = emotions.first { $0 != .warm } ?? .warm
             var rate = style.baseRate
             var pitch = style.basePitch
-            var volume: Float = 0.97
+            var volume: Float = 0.95
             let scale = style.emotionScale
+            // 只动语速和音量，音调永远贴原声：系统音色一改调
+            // 就有电子味，是「听着不舒服」的主要来源。
             switch dominant {
-            case .warm:
+            case .warm, .question:
                 break
-            case .question:
-                pitch += 0.03 * scale
             case .excited:
-                rate += 0.02 * scale; pitch += 0.04 * scale; volume = 1.0
+                rate += 0.015 * scale; volume = 0.98
             case .comfort:
-                rate -= 0.03 * scale; pitch -= 0.02 * scale; volume = 0.9
+                rate -= 0.025 * scale; volume = 0.92
             case .apologetic:
-                rate -= 0.02 * scale; pitch -= 0.01 * scale; volume = 0.93
+                rate -= 0.015 * scale; volume = 0.94
             case .suspense:
-                rate -= 0.02 * scale; volume = 0.94
+                rate -= 0.015 * scale; volume = 0.94
             }
-            // 每口气一点点不一样，免得像节拍器；幅度小到听不出电子味。
-            let wobble = Float((index * 37) % 5 - 2) / 2 // -1...1
-            rate += wobble * 0.006 * scale
-            pitch += wobble * 0.006 * scale
-            if index == 0 { volume = min(volume, 0.95) }
+            _ = pitch
             return SpeechSegment(
                 text: chunk.joined(),
                 emotion: dominant,
                 rate: min(max(rate, 0.4), 0.58),
                 pitch: min(max(pitch, 0.9), 1.15),
                 volume: volume,
-                delayBefore: index == 0 ? 0.03 : 0.14)
+                delayBefore: index == 0 ? 0 : 0.08)
         }
     }
 
@@ -168,6 +165,31 @@ enum SpeechProsodyPlanner {
             return .suspense
         }
         return .warm
+    }
+
+    /// 流式回复里已说完的句子：边生成边念，不等整段写完，
+    /// 这是 ChatGPT 语音那种「马上接话」感的关键。
+    /// 返回可朗读的完整句和还没说完的尾巴。
+    static func completedSentences(_ text: String)
+        -> (ready: [String], remainder: String) {
+        var ready: [String] = []
+        var current = ""
+        for ch in text {
+            current.append(ch)
+            if "。！？!?\n".contains(ch),
+               current.trimmingCharacters(in: .whitespacesAndNewlines)
+                   .count >= 6 {
+                ready.append(current)
+                current = ""
+            }
+        }
+        // 一直没有句号的长句：攒够长度就在逗号处先开口。
+        if current.count >= 42,
+           let cut = current.lastIndex(where: { "，、".contains($0) }) {
+            ready.append(String(current[...cut]))
+            current = String(current[current.index(after: cut)...])
+        }
+        return (ready, current)
     }
 
     /// 按句末标点切句；过长的句子在逗号处再切，留换气口。
@@ -216,7 +238,21 @@ enum SpeechProsodyPlanner {
         for (from, to) in colloquial {
             text = text.replacingOccurrences(of: from, with: to)
         }
-        return text
+        // 念出来别带书面符号：书名号/引号去掉，分号冒号换成停顿，
+        // 括号里的补充说明不念（念出来最像读稿）。
+        text = regexReplace(text, pattern: "（[^）]*）", template: "")
+        text = regexReplace(text, pattern: "\\([^)]*\\)", template: "")
+        for mark in ["《", "》", "「", "」", "『", "』", "\u{201C}", "\u{201D}"] {
+            text = text.replacingOccurrences(of: mark, with: "")
+        }
+        text = text
+            .replacingOccurrences(of: "；", with: "。")
+            .replacingOccurrences(of: ";", with: "。")
+            .replacingOccurrences(of: "：", with: "，")
+            .replacingOccurrences(of: ":", with: "，")
+        text = regexReplace(text, pattern: "，{2,}", template: "，")
+        text = regexReplace(text, pattern: "。{2,}", template: "。")
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// 把书面文本洗成适合朗读的口语。
@@ -286,31 +322,50 @@ enum NeuralVoiceProvider: Equatable {
 
     var label: String {
         switch self {
-        case .qwen: return "千问真人感"
-        case .openAIStyle: return "真人感语音"
+        case .qwen: return "千问自然语音"
+        case .openAIStyle: return "OpenAI 自然语音"
         }
     }
 
-    /// 语气指令：明确要求聊天感，压掉播音腔。
+    /// 语气指令：照真人语音对话的样子说，不是朗读。
     static func instructions(style: VoiceStyle,
                              emotion: SpeechEmotion) -> String {
-        var text = "用自然的普通话说话，像朋友面对面聊天一样，"
-            + "不要播音腔，不要逐字念稿。语速像正常聊天，"
-            + "句间自然停顿换气，语调有起伏，带一点笑意和亲近感。"
+        var text = "用母语普通话自然地说话，像和朋友面对面聊天，"
+            + "贴近麦克风、放松亲近。不要播音腔，不要客服腔，"
+            + "不要逐字念稿，也不要表演。语速比朗读稍慢，"
+            + "句子之间自然停顿、换气，重要词轻轻重读，"
+            + "句尾语调自然落下，问句只在结尾轻轻上扬。"
+            + "带一点真实的笑意和呼吸感，情绪克制，像真人随口说出来。"
+            + "片名和数字说清楚，但不要一字一顿。"
         switch style {
-        case .gentle: text += "声音放轻一点，温柔些。"
+        case .gentle: text += "声音再放轻、放慢一点，温柔些。"
         case .natural: break
-        case .lively: text += "活泼一点，有精神。"
+        case .lively: text += "稍微活泼一点，有精神，但别喊。"
         }
         switch emotion {
         case .comfort: text += "对方有点累，语气放软、慢一点，像安慰人。"
-        case .excited: text += "这句是好消息，开心一点，但别喊。"
-        case .question: text += "这句在问对方，尾音自然上扬。"
-        case .apologetic: text += "这句在道歉，诚恳一点，放慢。"
-        case .suspense: text += "这句留点悬念，稍稍压低声音。"
+        case .excited: text += "这是好消息，开心一点，但别喊。"
+        case .question: text += "这是在问对方，尾音自然上扬。"
+        case .apologetic: text += "这是在道歉，诚恳一点，放慢。"
+        case .suspense: text += "留一点悬念，稍稍压低声音。"
         case .warm: break
         }
         return text
+    }
+
+    /// OpenAI 语音地址：聊天地址不管是 /chat/completions、/responses
+    /// 还是服务器根地址，都拼到 /audio/speech。
+    /// （旧版只认 chat 地址，Responses 用户其实一直落回系统音色。）
+    static func speechEndpoint(from endpoint: String) -> String? {
+        var base = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        for suffix in ["/chat/completions", "/responses", "/audio/speech"]
+        where base.hasSuffix(suffix) {
+            base = String(base.dropLast(suffix.count))
+            break
+        }
+        while base.hasSuffix("/") { base = String(base.dropLast()) }
+        guard URL(string: base)?.host != nil else { return nil }
+        return base + "/audio/speech"
     }
 }
 
@@ -318,15 +373,53 @@ enum NeuralVoiceError: Error {
     case unsupported, http(Int), empty, badResponse
 }
 
-/// 真正发声：优先神经语音，失败自动落回系统语音，全应用共用一个。
+/// 自然语音来源：可以跟随助手接口，也可以单独接一家语音。
+/// 聊天用 DeepSeek（没有语音合成）时，单独填 OpenAI/千问语音密钥，
+/// 就能听到接近 ChatGPT 语音的自然对话声，不用换聊天模型。
+enum NaturalVoiceSource: String, CaseIterable, Identifiable {
+    case follow, openAI, qwen, system
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .follow: return "跟随助手"
+        case .openAI: return "OpenAI 自然语音"
+        case .qwen: return "千问自然语音"
+        case .system: return "系统音色"
+        }
+    }
+    static var current: NaturalVoiceSource {
+        NaturalVoiceSource(rawValue: UserDefaults.standard
+            .string(forKey: "aiNaturalVoiceSource") ?? "") ?? .follow
+    }
+}
+
+struct NaturalVoiceConfig {
+    var provider: NeuralVoiceProvider
+    var apiKey: String
+    var endpoint: String
+}
+
+/// 真正发声：优先自然语音，失败自动落回系统语音，全应用共用一个。
+/// 支持排队朗读：流式回复一句一句进来，依次说，不互相打断；
+/// speak() 是打断重说，enqueue() 是排队接着说。
 @MainActor
 final class EmotionalSpeech: NSObject, ObservableObject {
     static let shared = EmotionalSpeech()
     private let synthesizer = AVSpeechSynthesizer()
     private var cachedVoice: AVSpeechSynthesisVoice?
     private var player: AVAudioPlayer?
-    private var neuralTask: Task<Void, Never>?
     private var generation = 0
+    private var queue: [(text: String, style: VoiceStyle,
+                         forceNeural: Bool)] = []
+    private var processing = false
+    private var systemContinuation: CheckedContinuation<Void, Never>?
+    private var systemUtterance: AVSpeechUtterance?
+    private var playerContinuation: CheckedContinuation<Void, Never>?
+
+    override init() {
+        super.init()
+        synthesizer.delegate = self
+    }
 
     /// 设备上最好的中文音色。默认音色多半是紧凑版，最像机器人。
     var bestVoice: AVSpeechSynthesisVoice? {
@@ -354,7 +447,7 @@ final class EmotionalSpeech: NSObject, ObservableObject {
         return value
     }
 
-    // MARK: 神经语音可用性
+    // MARK: 自然语音配置
 
     private var aiEndpoint: String {
         UserDefaults.standard.string(forKey: "aiEndpoint")
@@ -364,17 +457,81 @@ final class EmotionalSpeech: NSObject, ObservableObject {
         AIConnection.usesAPIKey ? AIKeyStore.load() : ""
     }
     var neuralEnabled: Bool {
-        // 默认开；设置里可关（关掉就只用系统音色，不联网合成）。
         UserDefaults.standard.object(forKey: "aiNeuralVoice") as? Bool ?? true
     }
-    var neuralProvider: NeuralVoiceProvider? {
-        guard neuralEnabled, !aiKey.isEmpty else { return nil }
-        return NeuralVoiceProvider.detect(endpoint: aiEndpoint)
+
+    var voiceName: String {
+        UserDefaults.standard.string(forKey: "aiNaturalVoiceName") ?? "marin"
+    }
+    /// OpenAI 音色：marin/cedar 是官方推荐的最高质量档，
+    /// 也是 ChatGPT 语音同系的自然声线。
+    var openAIVoice: String {
+        ["marin", "cedar", "coral", "sage"].contains(voiceName)
+            ? voiceName : "marin"
+    }
+    var qwenVoice: String {
+        ["Serena", "Cherry", "Ethan"].contains(voiceName)
+            ? voiceName : "Serena"
+    }
+    static func voiceDisplayName(_ name: String) -> String {
+        switch name {
+        case "marin": return "自然女声"
+        case "cedar": return "自然男声"
+        case "coral": return "温暖女声"
+        case "sage": return "平静女声"
+        case "Serena": return "温柔女声"
+        case "Cherry": return "阳光女声"
+        case "Ethan": return "温暖男声"
+        default: return name
+        }
     }
 
-    /// 设置页显示当前发声方式。
+    var naturalConfig: NaturalVoiceConfig? {
+        guard neuralEnabled else { return nil }
+        switch NaturalVoiceSource.current {
+        case .system:
+            return nil
+        case .follow:
+            guard !aiKey.isEmpty,
+                  let provider = NeuralVoiceProvider.detect(
+                    endpoint: aiEndpoint) else { return nil }
+            return NaturalVoiceConfig(provider: provider, apiKey: aiKey,
+                                      endpoint: aiEndpoint)
+        case .openAI:
+            // 单独语音密钥优先；聊天本身就是 OpenAI 时共用一把。
+            let key = AIKeyStore.loadVoiceKey()
+            let fallback = aiEndpoint.contains("openai.com") ? aiKey : ""
+            let useKey = key.isEmpty ? fallback : key
+            guard !useKey.isEmpty else { return nil }
+            return NaturalVoiceConfig(
+                provider: .openAIStyle, apiKey: useKey,
+                endpoint: "https://api.openai.com/v1")
+        case .qwen:
+            let key = AIKeyStore.loadVoiceKey()
+            let fallback = aiEndpoint.contains("dashscope") ? aiKey : ""
+            let useKey = key.isEmpty ? fallback : key
+            guard !useKey.isEmpty else { return nil }
+            return NaturalVoiceConfig(
+                provider: .qwen, apiKey: useKey,
+                endpoint: "https://dashscope.aliyuncs.com/compatible-mode/v1")
+        }
+    }
+
+    /// 设置页显示当前发声方式，听不到自然语音时一眼知道差在哪。
     var voiceDescription: String {
-        if let provider = neuralProvider { return provider.label }
+        if let config = naturalConfig {
+            let voice = config.provider == .qwen ? qwenVoice : openAIVoice
+            return "\(config.provider.label) · "
+                + Self.voiceDisplayName(voice)
+        }
+        if neuralEnabled, NaturalVoiceSource.current != .system {
+            if NaturalVoiceSource.current == .follow,
+               NeuralVoiceProvider.detect(endpoint: aiEndpoint) == nil,
+               !aiKey.isEmpty {
+                return "当前模型无语音 · 系统音色"
+            }
+            return "未填语音密钥 · 系统音色"
+        }
         guard let voice = bestVoice else { return "系统音色" }
         let quality: String
         switch voice.quality {
@@ -385,102 +542,150 @@ final class EmotionalSpeech: NSObject, ObservableObject {
         return "\(voice.name) · \(quality)"
     }
 
-    // MARK: 发声
+    // MARK: 发声（排队 + 打断）
 
-    /// forceNeural：设置页试听时绕过失败冷却，立刻再试一次真人感。
+    /// 打断正在说的，立刻说这一句。
     func speak(_ text: String, style: VoiceStyle = .current,
                forceNeural: Bool = false) {
-        generation += 1
-        let gen = generation
-        neuralTask?.cancel()
-        player?.stop()
-        synthesizer.stopSpeaking(at: .immediate)
+        stop()
+        enqueue(text, style: style, forceNeural: forceNeural)
+    }
 
+    /// 排队接着说：流式回复逐句进来时用，不打断上一句。
+    func enqueue(_ text: String, style: VoiceStyle = .current,
+                 forceNeural: Bool = false) {
         let spoken = SpeechProsodyPlanner.spokenText(text)
         guard !spoken.isEmpty else { return }
-
-        guard let provider = neuralProvider,
-              forceNeural || !inCooldown(provider) else {
-            speakSystem(text, style: style)
-            return
-        }
-        neuralTask = Task { [weak self] in
+        queue.append((spoken, style, forceNeural))
+        guard !processing else { return }
+        processing = true
+        let gen = generation
+        Task { [weak self] in
             guard let self else { return }
-            do {
-                let data = try await self.synthesizeNeural(
-                    provider: provider, text: spoken, style: style)
-                guard gen == self.generation, !Task.isCancelled else {
-                    return
-                }
-                try self.play(data)
-            } catch {
-                guard gen == self.generation, !Task.isCancelled else {
-                    return
-                }
-                // 合成失败（没开通语音/额度/网络）：记冷却，落回系统音色，
-                // 不能让助手哑掉，也不能每句都先等一轮失败。
-                self.markCooldown(provider)
-                self.speakSystem(text, style: style)
+            while gen == self.generation, !self.queue.isEmpty {
+                let item = self.queue.removeFirst()
+                await self.speakOne(item.text, style: item.style,
+                                    forceNeural: item.forceNeural,
+                                    generation: gen)
+            }
+            if gen == self.generation {
+                self.processing = false
+                self.deactivateSession()
             }
         }
     }
 
     func stop() {
         generation += 1
-        neuralTask?.cancel()
+        queue = []
+        processing = false
         player?.stop()
+        player = nil
         synthesizer.stopSpeaking(at: .immediate)
+        resumeSystem()
+        resumePlayer()
     }
 
-    private func speakSystem(_ text: String, style: VoiceStyle) {
-        let segments = SpeechProsodyPlanner.plan(text, style: style)
-        for segment in segments {
+    private func speakOne(_ spoken: String, style: VoiceStyle,
+                          forceNeural: Bool, generation gen: Int) async {
+        guard let config = naturalConfig,
+              forceNeural || !inCooldown(config) else {
+            await speakSystem(spoken, style: style)
+            return
+        }
+        do {
+            let data = try await synthesizeNeural(
+                config: config, text: spoken, style: style)
+            guard gen == generation else { return }
+            try await play(data)
+        } catch {
+            guard gen == generation else { return }
+            // 合成失败（没开通语音/额度/网络）：记冷却，落回系统音色，
+            // 不能让助手哑掉，也不能每句都先等一轮失败。
+            markCooldown(config)
+            await speakSystem(spoken, style: style)
+        }
+    }
+
+    private func speakSystem(_ spoken: String,
+                             style: VoiceStyle) async {
+        activateSession()
+        for segment in SpeechProsodyPlanner.plan(spoken, style: style) {
             let utterance = AVSpeechUtterance(string: segment.text)
             utterance.voice = bestVoice
             utterance.rate = segment.rate
             utterance.pitchMultiplier = segment.pitch
             utterance.volume = segment.volume
             utterance.preUtteranceDelay = segment.delayBefore
-            synthesizer.speak(utterance)
+            await withCheckedContinuation { continuation in
+                systemContinuation = continuation
+                systemUtterance = utterance
+                synthesizer.speak(utterance)
+            }
         }
     }
 
-    private func play(_ data: Data) throws {
+    private func play(_ data: Data) async throws {
+        activateSession()
+        let audioPlayer = try AVAudioPlayer(data: data)
+        audioPlayer.delegate = self
+        audioPlayer.prepareToPlay()
+        player = audioPlayer
+        await withCheckedContinuation { continuation in
+            playerContinuation = continuation
+            if !audioPlayer.play() { resumePlayer() }
+        }
+        if player === audioPlayer { player = nil }
+    }
+
+    private func activateSession() {
         #if !os(tvOS)
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .spokenAudio,
                                  options: [.duckOthers])
         try? session.setActive(true)
         #endif
-        let audioPlayer = try AVAudioPlayer(data: data)
-        audioPlayer.delegate = self
-        audioPlayer.prepareToPlay()
-        audioPlayer.play()
-        player = audioPlayer
     }
 
-    // MARK: 失败冷却（同一服务商半小时内不重复白等）
-
-    private func cooldownKey(_ provider: NeuralVoiceProvider) -> String {
-        "aiNeuralVoiceCooldown.\(provider.label)"
+    private func deactivateSession() {
+        #if !os(tvOS)
+        try? AVAudioSession.sharedInstance()
+            .setActive(false, options: .notifyOthersOnDeactivation)
+        #endif
     }
-    private func inCooldown(_ provider: NeuralVoiceProvider) -> Bool {
-        let until = UserDefaults.standard
-            .double(forKey: cooldownKey(provider))
+
+    private func resumeSystem() {
+        systemContinuation?.resume()
+        systemContinuation = nil
+        systemUtterance = nil
+    }
+
+    private func resumePlayer() {
+        playerContinuation?.resume()
+        playerContinuation = nil
+    }
+
+    // MARK: 失败冷却（同一配置半小时内不重复白等）
+
+    private func cooldownKey(_ config: NaturalVoiceConfig) -> String {
+        let host = URL(string: config.endpoint)?.host ?? config.endpoint
+        return "aiNeuralVoiceCooldown.\(config.provider.label).\(host)"
+    }
+    private func inCooldown(_ config: NaturalVoiceConfig) -> Bool {
+        let until = UserDefaults.standard.double(forKey: cooldownKey(config))
         return Date().timeIntervalSince1970 < until
     }
-    private func markCooldown(_ provider: NeuralVoiceProvider) {
+    private func markCooldown(_ config: NaturalVoiceConfig) {
         UserDefaults.standard.set(
             Date().timeIntervalSince1970 + 1800,
-            forKey: cooldownKey(provider))
+            forKey: cooldownKey(config))
     }
 
     // MARK: 合成请求
 
-    private func synthesizeNeural(provider: NeuralVoiceProvider,
+    private func synthesizeNeural(config: NaturalVoiceConfig,
                                   text: String,
                                   style: VoiceStyle) async throws -> Data {
-        // 神经语音单次长度有限；长回复只念前段，剩下的在屏幕上。
         var input = text
         if input.count > 600 {
             let head = String(input.prefix(600))
@@ -493,20 +698,23 @@ final class EmotionalSpeech: NSObject, ObservableObject {
         let emotion = SpeechProsodyPlanner.splitSentences(input)
             .map { SpeechProsodyPlanner.emotion(of: $0) }
             .first { $0 != .warm } ?? .warm
-        switch provider {
+        switch config.provider {
         case .qwen:
-            return try await synthesizeQwen(text: input)
+            return try await synthesizeQwen(
+                text: input, style: style, emotion: emotion,
+                apiKey: config.apiKey)
         case .openAIStyle:
             return try await synthesizeOpenAIStyle(
-                text: input, style: style, emotion: emotion)
+                text: input, style: style, emotion: emotion,
+                endpoint: config.endpoint, apiKey: config.apiKey)
         }
     }
 
-    private func postJSON(url: URL, body: [String: Any],
+    private func postJSON(url: URL, body: [String: Any], apiKey: String,
                           timeout: TimeInterval = 20) async throws -> Data {
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = "POST"
-        request.setValue("Bearer \(aiKey)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await URLSession.shared.data(for: request)
@@ -519,20 +727,39 @@ final class EmotionalSpeech: NSObject, ObservableObject {
         return data
     }
 
-    /// 千问 Qwen-TTS（百炼原生接口）：返回音频文件地址，再下载播放。
-    private func synthesizeQwen(text: String) async throws -> Data {
+    /// 千问自然语音：优先带语气指令的 instruct 模型（能压播音腔），
+    /// 账号没开通时退回普通模型，至少还是真人感音色。
+    private func synthesizeQwen(text: String, style: VoiceStyle,
+                                emotion: SpeechEmotion,
+                                apiKey: String) async throws -> Data {
+        do {
+            return try await qwenRequest(
+                model: "qwen3-tts-instruct-flash", text: text,
+                voice: qwenVoice,
+                instructions: NeuralVoiceProvider.instructions(
+                    style: style, emotion: emotion),
+                apiKey: apiKey)
+        } catch NeuralVoiceError.http(let code) where code == 400 || code == 404 {
+            return try await qwenRequest(
+                model: "qwen3-tts-flash", text: text, voice: qwenVoice,
+                instructions: nil, apiKey: apiKey)
+        }
+    }
+
+    private func qwenRequest(model: String, text: String, voice: String,
+                             instructions: String?,
+                             apiKey: String) async throws -> Data {
         guard let url = URL(string:
             "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation")
         else { throw NeuralVoiceError.unsupported }
-        let body: [String: Any] = [
-            "model": "qwen3-tts-flash",
-            "input": [
-                "text": text,
-                "voice": "Cherry",
-                "language_type": "Chinese",
-            ],
+        var input: [String: Any] = [
+            "text": text,
+            "voice": voice,
+            "language_type": "Chinese",
         ]
-        let data = try await postJSON(url: url, body: body)
+        if let instructions { input["instructions"] = instructions }
+        let body: [String: Any] = ["model": model, "input": input]
+        let data = try await postJSON(url: url, body: body, apiKey: apiKey)
         guard let json = try JSONSerialization.jsonObject(with: data)
                 as? [String: Any],
               let output = json["output"] as? [String: Any],
@@ -558,35 +785,27 @@ final class EmotionalSpeech: NSObject, ObservableObject {
         throw NeuralVoiceError.empty
     }
 
-    /// OpenAI / 兼容中转：chat 地址换成 /audio/speech，
-    /// gpt-4o-mini-tts 带语气指令，coral 是偏温暖亲近的女声。
+    /// OpenAI / 兼容中转：gpt-4o-mini-tts + marin 自然声线 + 语气指令，
+    /// 这是目前最接近 ChatGPT 语音的一档。
     private func synthesizeOpenAIStyle(text: String, style: VoiceStyle,
-                                       emotion: SpeechEmotion)
-        async throws -> Data {
-        let endpoint = aiEndpoint
-        let speechEndpoint: String
-        if endpoint.contains("/chat/completions") {
-            speechEndpoint = endpoint.replacingOccurrences(
-                of: "/chat/completions", with: "/audio/speech")
-        } else if endpoint.hasSuffix("/v1") || endpoint.hasSuffix("/v1/") {
-            speechEndpoint = endpoint.trimmingCharacters(
-                in: CharacterSet(charactersIn: "/")) + "/audio/speech"
-        } else {
-            throw NeuralVoiceError.unsupported
-        }
-        guard let url = URL(string: speechEndpoint) else {
+                                       emotion: SpeechEmotion,
+                                       endpoint: String,
+                                       apiKey: String) async throws -> Data {
+        guard let speechEndpoint = NeuralVoiceProvider.speechEndpoint(
+                from: endpoint),
+              let url = URL(string: speechEndpoint) else {
             throw NeuralVoiceError.unsupported
         }
         let body: [String: Any] = [
             "model": "gpt-4o-mini-tts",
-            "voice": "coral",
+            "voice": openAIVoice,
             "input": text,
             "instructions": NeuralVoiceProvider.instructions(
                 style: style, emotion: emotion),
             "response_format": "mp3",
             "speed": style.neuralSpeed,
         ]
-        let data = try await postJSON(url: url, body: body)
+        let data = try await postJSON(url: url, body: body, apiKey: apiKey)
         guard data.count > 1024 else { throw NeuralVoiceError.empty }
         return data
     }
@@ -595,11 +814,24 @@ final class EmotionalSpeech: NSObject, ObservableObject {
 extension EmotionalSpeech: AVAudioPlayerDelegate {
     nonisolated func audioPlayerDidFinishPlaying(
         _ player: AVAudioPlayer, successfully flag: Bool) {
-        #if !os(tvOS)
+        Task { @MainActor in self.resumePlayer() }
+    }
+}
+
+extension EmotionalSpeech: AVSpeechSynthesizerDelegate {
+    nonisolated func speechSynthesizer(
+        _ synthesizer: AVSpeechSynthesizer,
+        didFinish utterance: AVSpeechUtterance) {
         Task { @MainActor in
-            try? AVAudioSession.sharedInstance()
-                .setActive(false, options: .notifyOthersOnDeactivation)
+            if self.systemUtterance === utterance { self.resumeSystem() }
         }
-        #endif
+    }
+
+    nonisolated func speechSynthesizer(
+        _ synthesizer: AVSpeechSynthesizer,
+        didCancel utterance: AVSpeechUtterance) {
+        Task { @MainActor in
+            if self.systemUtterance === utterance { self.resumeSystem() }
+        }
     }
 }

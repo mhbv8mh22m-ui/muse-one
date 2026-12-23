@@ -1156,6 +1156,35 @@ extension MuseTests {
         XCTAssertTrue(text.contains("百分之92"))
     }
 
+    func testNaturalVoiceEndpointAndStreamingSentences() {
+        // Responses 地址也要能拼出语音接口（旧版落回系统音色）。
+        XCTAssertEqual(NeuralVoiceProvider.speechEndpoint(
+            from: "https://api.openai.com/v1/responses"),
+            "https://api.openai.com/v1/audio/speech")
+        XCTAssertEqual(NeuralVoiceProvider.speechEndpoint(
+            from: "https://api.openai.com/v1/chat/completions"),
+            "https://api.openai.com/v1/audio/speech")
+        XCTAssertEqual(NeuralVoiceProvider.speechEndpoint(
+            from: "https://api.openai.com/v1"),
+            "https://api.openai.com/v1/audio/speech")
+        // 流式回复：说完一句就先念，尾巴等下一批。
+        let (ready, remainder) = SpeechProsodyPlanner.completedSentences(
+            "好呀，我找到了。今晚就看这部怎么样？还有")
+        XCTAssertEqual(ready.count, 2)
+        XCTAssertEqual(remainder, "还有")
+        // 书面符号不念：书名号、括号补充都去掉。
+        let spoken = SpeechProsodyPlanner.spokenText(
+            "推荐《庆余年》（评分很高）：很好看。")
+        XCTAssertFalse(spoken.contains("《"))
+        XCTAssertFalse(spoken.contains("评分很高"))
+        XCTAssertFalse(spoken.contains("："))
+        // 普通回复一口气说完，不逐句断开重起调。
+        let plan = SpeechProsodyPlanner.plan(
+            String(repeating: "今晚我们一起看一部轻松的电影吧。", count: 6))
+        XCTAssertEqual(plan.count, 1)
+        XCTAssertEqual(plan[0].pitch, 1.0, accuracy: 0.02)
+    }
+
     func testSpeechStylesDiffer() {
         let gentle = SpeechProsodyPlanner.plan("我在呢。", style: .gentle)
         let lively = SpeechProsodyPlanner.plan("我在呢。", style: .lively)
