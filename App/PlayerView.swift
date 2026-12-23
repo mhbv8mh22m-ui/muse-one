@@ -156,6 +156,10 @@ struct PlayerView: View {
     @State private var controlsLocked = false
     @State private var controlsHideTask: Task<Void, Never>?
     @State private var scrubValue: Double?
+    /// 拖进度条时的略图预览（画面 + 时间，松手才 seek）。
+    @StateObject private var scrubThumbnails =
+        ScrubThumbnailProvider()
+    @State private var isScrubbing = false
     @State private var lastTapAt = Date.distantPast
     @State private var controlsBeforeTap = true
     #if os(tvOS)
@@ -2504,19 +2508,47 @@ extension PlayerView {
             if !isLive && durationSeconds > 0 {
                 HStack(spacing: 10) {
                     Text(timeText(scrubValue ?? nowSeconds))
-                    Slider(
-                        value: Binding(
-                            get: { scrubValue ?? nowSeconds },
-                            set: { scrubValue = $0 }),
-                        in: 0...max(durationSeconds, 1)
-                    ) { editing in
-                        if !editing, let target = scrubValue {
-                            seekAbsolute(target)
-                            scrubValue = nil
-                            pokeControls()
+                    GeometryReader { geo in
+                        Slider(
+                            value: Binding(
+                                get: { scrubValue ?? nowSeconds },
+                                set: {
+                                    scrubValue = $0
+                                    scrubThumbnails.request(
+                                        urlString: urlString,
+                                        headers: headers,
+                                        seconds: $0,
+                                        duration: durationSeconds)
+                                }),
+                            in: 0...max(durationSeconds, 1)
+                        ) { editing in
+                            if editing {
+                                isScrubbing = true
+                                scrubThumbnails.request(
+                                    urlString: urlString,
+                                    headers: headers,
+                                    seconds: scrubValue
+                                        ?? nowSeconds,
+                                    duration: durationSeconds)
+                            } else {
+                                isScrubbing = false
+                                scrubThumbnails.cancelPending()
+                                if let target = scrubValue {
+                                    seekAbsolute(target)
+                                    scrubValue = nil
+                                    pokeControls()
+                                }
+                            }
+                        }
+                        .tint(.white)
+                        .overlay(alignment: .topLeading) {
+                            if isScrubbing {
+                                scrubPreview(trackWidth: geo.size.width)
+                                    .offset(y: -132)
+                            }
                         }
                     }
-                    .tint(.white)
+                    .frame(height: 28)
                     Text(timeText(durationSeconds))
                 }
                 .font(.subheadline.monospacedDigit().weight(.semibold))
@@ -2530,6 +2562,70 @@ extension PlayerView {
             LinearGradient(colors: [.clear, .black.opacity(0.72)],
                            startPoint: .top, endPoint: .bottom)
                 .allowsHitTesting(false))
+    }
+
+    /// 拖进度略图卡：目标位置画面 + 时间，跟随滑块移动。
+    /// 取不到帧（强核/VLC 独有格式等）退回海报，不空白。
+    private func scrubPreview(trackWidth: CGFloat) -> some View {
+        let previewWidth: CGFloat = 168
+        let target = scrubValue ?? nowSeconds
+        let fraction = durationSeconds > 0
+            ? target / durationSeconds : 0
+        return VStack(spacing: 0) {
+            ZStack {
+                Color.black
+                if let frame = scrubThumbnails.image {
+                    Image(decorative: frame, scale: 1)
+                        .resizable()
+                        .scaledToFill()
+                } else if let pic = vodItem?.pic,
+                          let posterURL = URL(string: pic) {
+                    CachedPosterImage(url: posterURL) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        scrubPreviewPlaceholder
+                    }
+                } else {
+                    scrubPreviewPlaceholder
+                }
+            }
+            .frame(width: previewWidth, height: 94)
+            .clipped()
+            HStack(spacing: 4) {
+                Text(timeText(target))
+                    .font(.subheadline.monospacedDigit()
+                        .weight(.bold))
+                Text("/ \(timeText(durationSeconds))")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.65))
+            }
+            .foregroundStyle(.white)
+            .frame(width: previewWidth, height: 28)
+            .background(Color.black.opacity(0.82))
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 12,
+                                    style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(.white.opacity(0.35), lineWidth: 1))
+        .shadow(color: .black.opacity(0.5), radius: 12, y: 4)
+        .offset(x: ScrubThumbnailLogic.previewX(
+            fraction: fraction, trackWidth: trackWidth,
+            previewWidth: previewWidth))
+        .allowsHitTesting(false)
+        .transition(.opacity)
+    }
+
+    private var scrubPreviewPlaceholder: some View {
+        VStack(spacing: 4) {
+            Image(systemName: "film")
+                .font(.title3)
+            if scrubThumbnails.isLoading {
+                Text("预览加载中")
+                    .font(.caption2)
+            }
+        }
+        .foregroundStyle(.white.opacity(0.7))
     }
 
     // 磨砂白圆钮：图标居中，标题只作无障碍标签。

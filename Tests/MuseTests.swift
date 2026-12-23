@@ -1888,4 +1888,33 @@ extension MuseTests {
                 deviceOrientationRawValue: raw), 90, "raw=\(raw)")
         }
     }
+
+    func testScrubThumbnailLogic() {
+        // 时间桶：短片 2 秒、常规 5 秒、长片 10 秒。
+        XCTAssertEqual(ScrubThumbnailLogic.bucketSeconds(
+            duration: 300), 2)
+        XCTAssertEqual(ScrubThumbnailLogic.bucketSeconds(
+            duration: 3600), 5)
+        XCTAssertEqual(ScrubThumbnailLogic.bucketSeconds(
+            duration: 7200), 10)
+        // 同一桶内位置取同一张略图，越界夹住。
+        XCTAssertEqual(ScrubThumbnailLogic.bucket(
+            for: 61, duration: 3600), 12)
+        XCTAssertEqual(ScrubThumbnailLogic.bucket(
+            for: 64, duration: 3600), 12)
+        XCTAssertEqual(ScrubThumbnailLogic.bucket(
+            for: -5, duration: 3600), 0)
+        XCTAssertEqual(ScrubThumbnailLogic.bucketTime(
+            bucket: 12, duration: 3600), 62.5)
+        // 略图卡跟随滑块，两端不超出进度条。
+        XCTAssertEqual(ScrubThumbnailLogic.previewX(
+            fraction: 0, trackWidth: 600, previewWidth: 168), 0)
+        XCTAssertEqual(ScrubThumbnailLogic.previewX(
+            fraction: 1, trackWidth: 600, previewWidth: 168), 432)
+        XCTAssertEqual(ScrubThumbnailLogic.previewX(
+            fraction: 0.5, trackWidth: 600, previewWidth: 168),
+            216, accuracy: 0.001)
+        XCTAssertEqual(ScrubThumbnailLogic.previewX(
+            fraction: 0.5, trackWidth: 100, previewWidth: 168), 0)
+    }
 }
