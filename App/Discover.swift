@@ -23,6 +23,7 @@ struct DiscoverRow: Identifiable {
 struct DiscoverView: View {
     @EnvironmentObject private var store: Store
     @AppStorage("tmdbKey") private var tmdbKey = ""
+    @AppStorage(AIConnection.enabledKey) private var assistantEnabled = true
     /// TMDB 分类（全部/电影/剧集/各题材），记住上次选的。
     @AppStorage("tmdbCategory") private var tmdbCategory = "all"
     @State private var source = "douban"
@@ -288,6 +289,7 @@ struct DiscoverView: View {
             // 不要标题栏：「发现」透明大字直接浮在海报墙里
             .toolbar(.hidden, for: .navigationBar)
             #endif
+            .assistantEdgeSwipe()
             .task {
                 if !rowsMigrated {
                     rowsMigrated = true
@@ -347,6 +349,7 @@ struct DiscoverView: View {
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
                 HStack(spacing: 4) {
+                    if assistantEnabled {
                     NavigationLink {
                         AIChatView().environmentObject(store)
                     } label: {
@@ -358,6 +361,7 @@ struct DiscoverView: View {
                     }
                     .buttonStyle(.droplet)
                     .accessibilityLabel("问 Muse")
+                    }
                     Menu {
                         Button("热度排序") { sort = "hot" }
                         Button("评分排序") { sort = "rating" }

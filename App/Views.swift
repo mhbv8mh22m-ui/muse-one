@@ -643,6 +643,7 @@ struct EmptyHint: View {
 struct NowView: View {
     @EnvironmentObject private var store: Store
     @AppStorage("aiMemory") private var aiMemory = ""
+    @AppStorage(AIConnection.enabledKey) private var assistantEnabled = true
     @State private var heroIndex = 0
     @State private var historyHeroIndex = 0
     @State private var lastHistoryHeroChange = Date()
@@ -750,10 +751,12 @@ struct NowView: View {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     topHero
                         .overlay(alignment: .topTrailing) { heroToolbar }
-                    museWhisperCard
-                        .padding(.horizontal, 10)
-                        .padding(.top, -36)
-                        .zIndex(1)
+                    if assistantEnabled {
+                        museWhisperCard
+                            .padding(.horizontal, 10)
+                            .padding(.top, -36)
+                            .zIndex(1)
+                    }
 
                     if !continueEntries.isEmpty {
                         HStack {
@@ -868,6 +871,7 @@ struct NowView: View {
             // 不要标题栏：最近播放海报直接占满上部
             .toolbar(.hidden, for: .navigationBar)
             #endif
+            .assistantEdgeSwipe()
             .navigationDestination(isPresented: Binding(
                 get: { resumeEntry != nil },
                 set: { if !$0 { resumeEntry = nil } })) {
@@ -2757,14 +2761,24 @@ struct SettingsView: View {
     @State private var testing = false
     @State private var showingAddDrive = false
     @AppStorage("aiEndpoint") private var aiEndpoint = AIModelPreset.recommended.endpoint
-    @AppStorage("aiKey") private var aiKey = ""
+    // 密钥只存钥匙串，不再明文存 UserDefaults。
+    @State private var aiKey = AIKeyStore.load()
     @AppStorage("aiModel") private var aiModel = AIModelPreset.recommended.model
-    // AI 接口先填草稿、点「确定保存」才写入：真机反馈填完地址和
+    @AppStorage(AIConnection.enabledKey) private var assistantEnabled = true
+    @AppStorage(AIConnection.methodKey) private var aiMethod = "apiKey"
+    @AppStorage(AIConnection.providerKey) private var aiProvider = "deepseek"
+    @AppStorage(AIConnection.interfaceKey) private var aiInterface = "chat"
+    // 连接先填草稿、点「确定保存」才写入：真机反馈填完地址和
     // 密钥看不到确定键、不知道有没有生效，所以不再边打边存。
-    @State private var aiEndpointDraft = ""
+    @State private var aiServerDraft = ""
     @State private var aiKeyDraft = ""
     @State private var aiModelDraft = ""
+    @State private var aiMethodDraft = "apiKey"
+    @State private var aiProviderDraft = "deepseek"
+    @State private var aiInterfaceDraft = "chat"
     @State private var aiDraftLoaded = false
+    @State private var testingConnection = false
+    @State private var confirmingRemoveKey = false
     @FocusState private var aiFieldFocused: Bool
     @AppStorage("playbackKernel") private var kernel = "auto"
     @AppStorage("mpvSuperResolution") private var superResolution = "standard"
@@ -2946,7 +2960,8 @@ struct SettingsView: View {
     }
 
     private var assistantSummary: String {
-        let ai = aiKey.isEmpty
+        if !assistantEnabled { return "助手已关闭 · 版本 \(appVersionText)" }
+        let ai = (aiMethod == "local" || aiKey.isEmpty)
             ? "\(assistantName) 本地陪看与推荐可用 · 大模型未配置"
             : "\(assistantName) 本地能力 + 大模型 \(aiModel)"
         return "\(ai) · 版本 \(appVersionText)"
@@ -3619,7 +3634,296 @@ struct SettingsView: View {
 
     // MARK: 5 的卡片
 
+    // 助手设置（照真机参考改版，原创实现、无色图标）：
+    // 顶部开关 → 连接卡（连接方式/服务商/服务器/接口/API 密钥/
+    // 测试连接/移除密钥）→ 模型卡 → 名字与偏好记忆。
     private var aiCard: some View {
+        VStack(spacing: 16) {
+            card("助手") {
+                Toggle(isOn: $assistantEnabled) {
+                    Label("助手", systemImage: "sparkles")
+                        .font(.title3.weight(.bold))
+                }
+                .tint(Theme.amber)
+                Text("在「现在播放」或「发现」从屏幕右边缘向左滑呼出助手，或轻点右上角助手头像。边看边翻译字幕：在播放器的「字幕」菜单里打开「用助手翻译」。")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            if assistantEnabled {
+                connectionCard
+                modelCard
+                saveAIButton
+            }
+            nameMemoryCard
+        }
+        .onAppear {
+            aiKey = AIKeyStore.load()
+            if !aiDraftLoaded {
+                aiServerDraft = AIConnection.serverBase(fromEndpoint: aiEndpoint)
+                aiKeyDraft = aiKey
+                aiModelDraft = aiModel
+                aiMethodDraft = aiMethod
+                aiProviderDraft = aiProvider
+                aiInterfaceDraft = aiInterface
+                aiDraftLoaded = true
+            }
+        }
+        .confirmationDialog("移除 API 密钥？",
+                            isPresented: $confirmingRemoveKey,
+                            titleVisibility: .visible) {
+            Button("移除 API 密钥", role: .destructive) {
+                AIKeyStore.remove()
+                aiKey = ""
+                aiKeyDraft = ""
+                message = "API 密钥已移除，助手先用本地能力。"
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("只删这台设备钥匙串里的密钥，服务商那边不受影响。")
+        }
+    }
+
+    private func connectionRow<Content: View>(
+        _ title: String, _ icon: String,
+        @ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .foregroundStyle(.primary)
+                .frame(width: 28)
+            Text(title).fontWeight(.semibold)
+            Spacer(minLength: 8)
+            content()
+        }
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+    }
+
+    private var connectionCard: some View {
+        card("连接") {
+            connectionRow("连接方式", "bolt.horizontal.circle") {
+                Menu {
+                    Button {
+                        aiMethodDraft = "apiKey"
+                    } label: {
+                        if aiMethodDraft == "apiKey" {
+                            Label("API 密钥", systemImage: "checkmark")
+                        } else { Text("API 密钥") }
+                    }
+                    Button {
+                        aiMethodDraft = "local"
+                    } label: {
+                        if aiMethodDraft == "local" {
+                            Label("本地能力", systemImage: "checkmark")
+                        } else { Text("本地能力") }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(aiMethodDraft == "local" ? "本地能力" : "API 密钥")
+                            .fontWeight(.semibold)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption.bold())
+                    }
+                    .foregroundStyle(.primary)
+                }
+            }
+            Divider().opacity(0.3)
+            connectionRow("服务商", "point.3.connected.trianglepath.dotted") {
+                Menu {
+                    ForEach(AIConnection.providers) { provider in
+                        Button {
+                            selectProvider(provider)
+                        } label: {
+                            if aiProviderDraft == provider.id {
+                                Label(provider.name, systemImage: "checkmark")
+                            } else { Text(provider.name) }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(AIConnection.provider(id: aiProviderDraft).name)
+                            .fontWeight(.semibold)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption.bold())
+                    }
+                    .foregroundStyle(.primary)
+                }
+            }
+            Divider().opacity(0.3)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 12) {
+                    Image(systemName: "server.rack")
+                        .foregroundStyle(.primary)
+                        .frame(width: 28)
+                    Text("服务器").fontWeight(.semibold)
+                }
+                field("https://api.deepseek.com", text: $aiServerDraft)
+                    .focused($aiFieldFocused)
+                    .submitLabel(.done)
+                    .onSubmit { saveAIConfig() }
+            }
+            Divider().opacity(0.3)
+            connectionRow("接口", "arrow.left.arrow.right") {
+                Menu {
+                    Button {
+                        aiInterfaceDraft = "chat"
+                    } label: {
+                        if aiInterfaceDraft == "chat" {
+                            Label("Chat Completions", systemImage: "checkmark")
+                        } else { Text("Chat Completions") }
+                    }
+                    Button {
+                        aiInterfaceDraft = "responses"
+                    } label: {
+                        if aiInterfaceDraft == "responses" {
+                            Label("Responses", systemImage: "checkmark")
+                        } else { Text("Responses") }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(aiInterfaceDraft == "responses"
+                             ? "Responses" : "Chat Completions")
+                            .fontWeight(.semibold)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption.bold())
+                    }
+                    .foregroundStyle(.primary)
+                }
+            }
+            Divider().opacity(0.3)
+            connectionRow("API 密钥", "key") {
+                SecureField(aiKey.isEmpty ? "填 API 密钥" : "已保存",
+                            text: $aiKeyDraft)
+                    .autocorrectionDisabled()
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    .multilineTextAlignment(.trailing)
+                    #endif
+                    .focused($aiFieldFocused)
+                    .submitLabel(.done)
+                    .onSubmit { saveAIConfig() }
+                    .frame(maxWidth: 190)
+            }
+            Divider().opacity(0.3)
+            Button {
+                testAIConnection()
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "checkmark.seal")
+                        .foregroundStyle(.primary)
+                        .frame(width: 28)
+                    Text(testingConnection ? "测试中…" : "测试连接")
+                        .fontWeight(.semibold)
+                    Spacer()
+                    if testingConnection {
+                        ProgressView()
+                    }
+                }
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.droplet)
+            .disabled(testingConnection)
+            if !aiKey.isEmpty || !aiKeyDraft.isEmpty {
+                Divider().opacity(0.3)
+                Button(role: .destructive) {
+                    confirmingRemoveKey = true
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "key.slash")
+                            .frame(width: 28)
+                        Text("移除 API 密钥").fontWeight(.semibold)
+                        Spacer()
+                    }
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.droplet)
+            }
+            Text("支持 OpenAI Responses 或 Chat Completions 接口的服务器均可。密钥只保存在这台设备的钥匙串里，不会同步。")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var modelCard: some View {
+        card("模型") {
+            connectionRow("模型", "cpu") {
+                HStack(spacing: 6) {
+                    TextField("模型名", text: $aiModelDraft)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .multilineTextAlignment(.trailing)
+                        #endif
+                        .focused($aiFieldFocused)
+                        .submitLabel(.done)
+                        .onSubmit { saveAIConfig() }
+                        .frame(maxWidth: 190)
+                    Menu {
+                        ForEach(modelSuggestions, id: \.self) { model in
+                            Button(model) { aiModelDraft = model }
+                        }
+                    } label: {
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption.bold())
+                            .foregroundStyle(.primary)
+                    }
+                }
+            }
+        }
+    }
+
+    private var modelSuggestions: [String] {
+        switch aiProviderDraft {
+        case "deepseek": return ["deepseek-chat", "deepseek-reasoner"]
+        case "qwen": return ["qwen-plus", "qwen-max", "qwen-turbo"]
+        case "openai": return ["gpt-4o-mini", "gpt-4o"]
+        case "gemini": return ["gemini-2.0-flash", "gemini-2.0-flash-lite"]
+        default: return ["deepseek-chat", "gpt-4o-mini", "qwen-plus"]
+        }
+    }
+
+    private func selectProvider(_ provider: AIConnection.Provider) {
+        aiProviderDraft = provider.id
+        guard provider.id != "custom" else { return }
+        aiServerDraft = provider.server
+        aiModelDraft = provider.model
+        aiInterfaceDraft = provider.interfaceKind
+    }
+
+    private var saveAIButton: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button { saveAIConfig() } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: aiConfigDirty
+                          ? "checkmark.circle.fill" : "checkmark.circle")
+                    Text("确定保存").fontWeight(.bold)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 13)
+                .background(aiConfigDirty
+                            ? Theme.amber
+                            : Color.primary.opacity(0.08),
+                            in: RoundedRectangle(cornerRadius: 12))
+                .foregroundStyle(aiConfigDirty
+                                 ? (Theme.isLight ? Color.white : Color.black)
+                                 : .primary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.droplet)
+            Text(aiConfigDirty
+                 ? "有修改还没保存，点「确定保存」后生效。"
+                 : (aiMethod == "local"
+                    ? "本地能力：搜片、推荐、陪看可用，不连大模型。"
+                    : (aiKey.isEmpty
+                       ? "还没填密钥，填好点「确定保存」。"
+                       : "已保存，助手会用上面的连接和模型。")))
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var nameMemoryCard: some View {
         card("\(assistantName) 本人 · Muse One 独有") {
             VStack(alignment: .leading, spacing: 8) {
                 Text("他的名字")
@@ -3651,109 +3955,10 @@ struct SettingsView: View {
             }
             .onAppear { nameDraft = assistantName }
             Divider().opacity(0.3)
-            HStack {
-                Label(aiKey.isEmpty ? "大模型未配置" : "大模型已配置",
-                      systemImage: aiKey.isEmpty
-                          ? "key.slash" : "key.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(aiKey.isEmpty ? .secondary : Theme.amber)
-                Spacer()
-                if !aiKey.isEmpty {
-                    Text(aiModel)
-                        .foregroundStyle(.secondary).lineLimit(1)
-                }
-            }
-            // 大模型一键预设：点选自动填地址+模型，只需填自己的 Key。
-            // 预设和输入都先落草稿，点下面「确定保存」才真正生效。
-            VStack(alignment: .leading, spacing: 8) {
-                Text("大模型").fontWeight(.bold)
-                ForEach(AIModelPreset.all) { preset in
-                    Button {
-                        aiEndpointDraft = preset.endpoint
-                        aiModelDraft = preset.model
-                    } label: {
-                        HStack {
-                            Text(preset.name).fontWeight(.semibold)
-                            if preset.id == AIModelPreset.recommended.id {
-                                Text("推荐").fontWeight(.bold)
-                                    .foregroundStyle(Theme.amber)
-                            }
-                            Spacer()
-                            if AIModelPreset.matching(
-                                endpoint: aiEndpointDraft,
-                                model: aiModelDraft)?.id
-                                == preset.id {
-                                Image(systemName: "checkmark")
-                                    .foregroundStyle(Theme.amber)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.droplet)
-                }
-                HStack {
-                    Text("自定义").fontWeight(.semibold)
-                    Spacer()
-                    if AIModelPreset.matching(
-                        endpoint: aiEndpointDraft, model: aiModelDraft) == nil {
-                        Image(systemName: "checkmark")
-                            .foregroundStyle(Theme.amber)
-                    }
-                }
-            }
-            field("接口地址", text: $aiEndpointDraft)
-                .focused($aiFieldFocused)
-                .submitLabel(.done)
-                .onSubmit { saveAIConfig() }
-            SecureField("API Key（你自己的）", text: $aiKeyDraft)
-                .autocorrectionDisabled()
-                #if os(iOS)
-                .textInputAutocapitalization(.never)
-                #endif
-                .focused($aiFieldFocused)
-                .submitLabel(.done)
-                .onSubmit { saveAIConfig() }
-                .padding(.horizontal, 14).padding(.vertical, 11)
-                .background(Color.black.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.black.opacity(0.05)))
-            field("模型", text: $aiModelDraft)
-                .focused($aiFieldFocused)
-                .submitLabel(.done)
-                .onSubmit { saveAIConfig() }
-            // 确定键：整行大按钮，填完一眼能看到；旁边标明保存状态，
-            // 有改动没保存时明确提示，避免以为填了就生效。
-            Button { saveAIConfig() } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: aiConfigDirty
-                          ? "checkmark.circle.fill" : "checkmark.circle")
-                    Text("确定保存").fontWeight(.bold)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 13)
-                .background(aiConfigDirty
-                            ? Theme.amber
-                            : Color.primary.opacity(0.08),
-                            in: RoundedRectangle(cornerRadius: 12))
-                .foregroundStyle(aiConfigDirty
-                                 ? (Theme.isLight ? Color.white : Color.black)
-                                 : .primary)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.droplet)
-            Text(aiConfigDirty
-                 ? "有修改还没保存，点「确定保存」后生效。"
-                 : (aiKey.isEmpty
-                    ? "还没填 Key，填好点「确定保存」。"
-                    : "已保存，助手会用上面的接口和模型。"))
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Divider().opacity(0.3)
             VStack(alignment: .leading, spacing: 6) {
                 Text("他记得的偏好")
                     .font(.subheadline.bold()).foregroundStyle(Theme.amber)
-                Text(aiMemory.isEmpty
-                     ? "还没有"
-                     : aiMemory)
+                Text(aiMemory.isEmpty ? "还没有" : aiMemory)
                 if !aiMemory.isEmpty {
                     Button(role: .destructive) {
                         aiMemory = ""
@@ -3766,42 +3971,32 @@ struct SettingsView: View {
                 }
             }
         }
-        .onAppear {
-            // 首次进这页把已保存的接口填进草稿；之后不覆盖
-            // 正在编辑的内容。
-            if !aiDraftLoaded {
-                aiEndpointDraft = aiEndpoint
-                aiKeyDraft = aiKey
-                aiModelDraft = aiModel
-                aiDraftLoaded = true
-            }
-        }
     }
 
     /// 草稿和已保存配置是否不一致（粘贴带的首尾空白不算改动）。
     private var aiConfigDirty: Bool {
-        aiEndpointDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-            != aiEndpoint
+        aiServerDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            != AIConnection.serverBase(fromEndpoint: aiEndpoint)
             || aiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
             != aiKey
             || aiModelDraft.trimmingCharacters(in: .whitespacesAndNewlines)
             != aiModel
+            || aiMethodDraft != aiMethod
+            || aiProviderDraft != aiProvider
+            || aiInterfaceDraft != aiInterface
     }
 
-    /// 「确定保存」：校验后才写入，收键盘并明确告诉用户已生效。
+    /// 「确定保存」：校验后才写入，密钥进钥匙串，收键盘并明确告诉用户已生效。
     private func saveAIConfig() {
-        let endpoint = aiEndpointDraft
+        let server = aiServerDraft
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let key = aiKeyDraft
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let model = aiModelDraft
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        if !key.isEmpty {
-            guard let url = URL(string: endpoint),
-                  let scheme = url.scheme?.lowercased(),
-                  scheme == "http" || scheme == "https",
-                  url.host != nil else {
-                message = "接口地址不对，要填完整的 http:// 或 https:// 地址，改好再点「确定保存」。"
+        if aiMethodDraft != "local", !key.isEmpty {
+            guard AIConnection.isValidServer(server) else {
+                message = "服务器地址不对，要填完整的 http:// 或 https:// 地址，改好再点「确定保存」。"
                 return
             }
             guard !model.isEmpty else {
@@ -3809,16 +4004,67 @@ struct SettingsView: View {
                 return
             }
         }
-        aiEndpoint = endpoint
-        aiKey = key
+        if AIConnection.isValidServer(server) {
+            aiEndpoint = AIConnection.endpoint(
+                server: server, interfaceKind: aiInterfaceDraft)
+        }
         aiModel = model
-        aiEndpointDraft = endpoint
+        aiMethod = aiMethodDraft
+        aiProvider = aiProviderDraft
+        aiInterface = aiInterfaceDraft
+        AIKeyStore.save(key)
+        aiKey = key
+        aiServerDraft = server
         aiKeyDraft = key
         aiModelDraft = model
         aiFieldFocused = false
-        message = key.isEmpty
-            ? "已保存。还没填 Key，助手先用本地能力，填好 Key 再点「确定保存」就能大模型闲聊。"
-            : "AI 接口已保存，助手会用「\(model)」跟你聊。"
+        message = aiMethodDraft == "local"
+            ? "已保存。助手只用本地能力，搜片、推荐、陪看照常。"
+            : (key.isEmpty
+               ? "已保存。还没填密钥，助手先用本地能力，填好密钥再点「确定保存」就能大模型闲聊。"
+               : "连接已保存，助手会用「\(model)」跟你聊。点「测试连接」可以先验一下。")
+    }
+
+    /// 测试连接：用当前草稿真发一次最小请求，401/404 当场说清。
+    private func testAIConnection() {
+        let server = aiServerDraft
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = aiKeyDraft
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let model = aiModelDraft
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard aiMethodDraft != "local" else {
+            message = "现在是本地能力，不用测连接。"
+            return
+        }
+        guard !key.isEmpty else {
+            message = "先填 API 密钥，再测连接。"
+            return
+        }
+        guard AIConnection.isValidServer(server) else {
+            message = "服务器地址不对，要填完整的 http:// 或 https:// 地址。"
+            return
+        }
+        guard !model.isEmpty else {
+            message = "模型还没填。"
+            return
+        }
+        testingConnection = true
+        let endpoint = AIConnection.endpoint(
+            server: server, interfaceKind: aiInterfaceDraft)
+        let kind = aiInterfaceDraft
+        Task {
+            do {
+                try await AIConnection.testConnection(
+                    endpoint: endpoint, apiKey: key,
+                    interfaceKind: kind, model: model)
+                testingConnection = false
+                message = "连接成功，「\(model)」能用。记得点「确定保存」。"
+            } catch {
+                testingConnection = false
+                message = "连接失败：\(error.localizedDescription)。检查密钥、模型名和接口类型。"
+            }
+        }
     }
 
     private var voiceCard: some View {
@@ -4405,8 +4651,10 @@ struct AvatarVideoView: View {
 struct AssistantCornerButton: View {
     var onDark = false
     @EnvironmentObject private var store: Store
+    @AppStorage(AIConnection.enabledKey) private var assistantEnabled = true
 
     var body: some View {
+        if assistantEnabled {
         NavigationLink {
             AIChatView().environmentObject(store)
         } label: {
@@ -4427,6 +4675,7 @@ struct AssistantCornerButton: View {
         .buttonStyle(.droplet)
         .liquidGlassCapsule(strong: true, onDark: onDark)
         .accessibilityLabel("助手")
+        }
     }
 }
 

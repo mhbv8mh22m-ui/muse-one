@@ -13,9 +13,12 @@ struct AIChatView: View {
     @EnvironmentObject private var store: Store
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var presence = MusePresence.shared
-    @AppStorage("aiEndpoint") private var endpoint = AIModelPreset.recommended.endpoint
-    @AppStorage("aiKey") private var apiKey = ""
     @AppStorage("aiModel") private var model = AIModelPreset.recommended.model
+    @AppStorage(AIConnection.methodKey) private var aiMethod = "apiKey"
+    @AppStorage(AIConnection.interfaceKey) private var aiInterface = "chat"
+    /// 密钥只存钥匙串；进页时读一次。
+    @State private var apiKey = AIKeyStore.load()
+    private var hasLLM: Bool { aiMethod != "local" && !apiKey.isEmpty }
     @AppStorage("aiVoiceReply") private var voiceReply = false
     @AppStorage("aiMemory") private var aiMemory = ""
     @AppStorage("aiChatHistory") private var chatHistoryRaw = ""
@@ -57,7 +60,7 @@ struct AIChatView: View {
                 header
                 Divider().opacity(0.25)
                 messageList
-                if apiKey.isEmpty {
+                if !hasLLM {
                     Text("不用 Key 我也能搜片、推荐、陪看和控制播放；填自己的 Key 后还能大模型闲聊（设置 → 助手与更新）。")
                         .font(.footnote)
                         .foregroundStyle(Theme.amber)
@@ -534,7 +537,7 @@ struct AIChatView: View {
         case .whoAreYou:
             reply(AssistantPhrases.whoAmI())
         case .help:
-            reply(AssistantPhrases.helpText(hasKey: !apiKey.isEmpty))
+            reply(AssistantPhrases.helpText(hasKey: hasLLM))
         case .unknown:
             await unknownReply(original)
         }
@@ -838,7 +841,7 @@ struct AIChatView: View {
         let (context, item) = progressContext()
         // 有 Key 时让大模型答，但提示词里封顶到当前进度；
         // 没 Key 用本地规则，同样绝不讲未来剧情。
-        if !apiKey.isEmpty, context != nil {
+        if hasLLM, context != nil {
             await streamLLM(extraSystem:
                 SpoilerGuard.promptConstraint(context: context))
             return
@@ -1047,7 +1050,7 @@ struct AIChatView: View {
     // MARK: 未知意图：有 Key 走大模型流式闲聊，没 Key 诚实引导
 
     private func unknownReply(_ original: String) async {
-        guard !apiKey.isEmpty else {
+        guard hasLLM else {
             reply(AssistantPhrases.pick([
                 "这句我没太听懂，不过搜片、推荐、陪看这些我都在行。试试「想笑一下」或者「搜一下」加片名？",
                 "嗯……开放式闲聊得连上大模型（设置里填你自己的 Key）。在这之前，挑片、续播、整理片单都可以交给我。",
@@ -1088,22 +1091,16 @@ struct AIChatView: View {
         \(SpoilerGuard.promptConstraint(context: progressContext().0))\
         \(extraSystem)
         """
-        var payload: [[String: String]] = [["role": "system", "content": system]]
-        payload += messages.suffix(12).map {
+        let history = messages.suffix(12).map {
             ["role": $0.role, "content": $0.text]
         }
-
-        guard let url = URL(string: endpoint) else {
-            reply("接口地址好像不对，去「设置 → 助手与更新」检查一下。")
+        guard let request = AIConnection.request(
+            endpoint: AIConnection.savedEndpoint, apiKey: apiKey,
+            interfaceKind: aiInterface, model: model,
+            system: system, messages: history, stream: true) else {
+            reply("服务器地址好像不对，去「设置 → 助手与更新」检查一下。")
             return
         }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try? JSONSerialization.data(withJSONObject: [
-            "model": model, "messages": payload, "stream": true,
-        ])
 
         messages.append(ChatMessage(role: "assistant", text: ""))
         let index = messages.count - 1
@@ -1120,13 +1117,6 @@ struct AIChatView: View {
                     _ = body
                     return
                 }
-                struct Chunk: Decodable {
-                    struct Choice: Decodable {
-                        struct Delta: Decodable { var content: String? }
-                        var delta: Delta
-                    }
-                    var choices: [Choice]
-                }
                 // 流式增量先攒批再刷界面：逐 token 改 @State 会
                 // 让整页每秒重排几十次，攒到 24 字/80ms 一刷。
                 var pending = ""
@@ -1137,9 +1127,7 @@ struct AIChatView: View {
                           let data = line.dropFirst(5)
                               .trimmingCharacters(in: .whitespaces)
                               .data(using: .utf8),
-                          let chunk = try? JSONDecoder().decode(
-                              Chunk.self, from: data),
-                          let piece = chunk.choices.first?.delta.content
+                          let piece = AIConnection.streamDelta(data)
                     else { continue }
                     if messages[index].text.isEmpty && pending.isEmpty {
                         presence.chatSpeaking()

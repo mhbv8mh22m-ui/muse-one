@@ -214,7 +214,8 @@ struct MuseApp: App {
           .onChange(of: wake.lastCommand?.seq) { _, _ in
               // 喊醒后弹出助手页执行指令（助手页消费 lastCommand；
               // 助手已移到右上角入口，不再切底栏页签）。
-              showAssistant = true
+              // 助手关掉时不弹。
+              if AIConnection.assistantEnabled { showAssistant = true }
           }
           .sheet(isPresented: $showAssistant) {
               AIChatView().environmentObject(store)

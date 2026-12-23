@@ -492,6 +492,58 @@ extension MuseTests {
             endpoint: "https://example.com/v1/chat/completions",
             model: "custom"))
     }
+
+    func testAIConnectionEndpoints() {
+        // 服务器地址 ↔ 完整接口地址，两种接口都认。
+        XCTAssertEqual(AIConnection.serverBase(
+            fromEndpoint: "https://api.deepseek.com/chat/completions"),
+            "https://api.deepseek.com")
+        XCTAssertEqual(AIConnection.serverBase(
+            fromEndpoint: "https://api.openai.com/v1/responses"),
+            "https://api.openai.com/v1")
+        XCTAssertEqual(AIConnection.endpoint(
+            server: "https://api.deepseek.com", interfaceKind: "chat"),
+            "https://api.deepseek.com/chat/completions")
+        // DeepSeek 填 /v1 也能拼对：Chat 去 /v1，Responses 保留。
+        XCTAssertEqual(AIConnection.endpoint(
+            server: "https://api.deepseek.com/v1", interfaceKind: "chat"),
+            "https://api.deepseek.com/chat/completions")
+        XCTAssertEqual(AIConnection.endpoint(
+            server: "https://api.deepseek.com/v1",
+            interfaceKind: "responses"),
+            "https://api.deepseek.com/v1/responses")
+        XCTAssertEqual(AIConnection.endpoint(
+            server: "https://api.openai.com/v1/",
+            interfaceKind: "responses"),
+            "https://api.openai.com/v1/responses")
+        XCTAssertTrue(AIConnection.isValidServer("https://api.deepseek.com"))
+        XCTAssertFalse(AIConnection.isValidServer("api.deepseek.com"))
+        XCTAssertFalse(AIConnection.isValidServer(""))
+        // 服务商预设齐全，自定义在最后。
+        XCTAssertEqual(AIConnection.providers.count, 5)
+        XCTAssertEqual(AIConnection.provider(id: "nope").id, "custom")
+    }
+
+    func testAIConnectionParsing() {
+        let chat = Data(#"{"choices":[{"message":{"content":"你好"}}]}"#.utf8)
+        XCTAssertEqual(AIConnection.parseCompletion(
+            chat, interfaceKind: "chat"), "你好")
+        let responses = Data(#"{"output_text":"你好"}"#.utf8)
+        XCTAssertEqual(AIConnection.parseCompletion(
+            responses, interfaceKind: "responses"), "你好")
+        let responsesNested = Data(
+            #"{"output":[{"content":[{"type":"output_text","text":"好"}]}]}"#.utf8)
+        XCTAssertEqual(AIConnection.parseCompletion(
+            responsesNested, interfaceKind: "responses"), "好")
+        // 流式增量：两种接口都解析。
+        let chatDelta = Data(
+            #"{"choices":[{"delta":{"content":"你"}}]}"#.utf8)
+        XCTAssertEqual(AIConnection.streamDelta(chatDelta), "你")
+        let responsesDelta = Data(
+            #"{"type":"response.output_text.delta","delta":"好"}"#.utf8)
+        XCTAssertEqual(AIConnection.streamDelta(responsesDelta), "好")
+        XCTAssertNil(AIConnection.streamDelta(Data("{}".utf8)))
+    }
 }
 
 extension MuseTests {

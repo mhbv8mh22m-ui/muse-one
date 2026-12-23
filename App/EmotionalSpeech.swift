@@ -361,7 +361,7 @@ final class EmotionalSpeech: NSObject, ObservableObject {
             ?? AIModelPreset.recommended.endpoint
     }
     private var aiKey: String {
-        UserDefaults.standard.string(forKey: "aiKey") ?? ""
+        AIConnection.usesAPIKey ? AIKeyStore.load() : ""
     }
     var neuralEnabled: Bool {
         // 默认开；设置里可关（关掉就只用系统音色，不联网合成）。

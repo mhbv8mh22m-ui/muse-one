@@ -44,6 +44,21 @@ struct PlayerView: View {
     @State private var timeObserver: Any?
     @State private var cues: [SubtitleCue] = []
     @State private var currentCue = ""
+    /// 用助手翻译外挂字幕（字幕菜单里开关，记住选择）。
+    @AppStorage("assistantSubtitleTranslate")
+    private var subtitleTranslate = false
+    @State private var translatedCues: [SubtitleCue] = []
+    @State private var translatingSubtitles = false
+    @State private var subtitleTranslateStatus = ""
+
+    /// 实际显示的字幕：翻译完成且与原字幕对应时用译文，否则原文。
+    private var effectiveCues: [SubtitleCue] {
+        if subtitleTranslate, translatedCues.count == cues.count,
+           !cues.isEmpty {
+            return translatedCues
+        }
+        return cues
+    }
     @State private var subtitleURL = ""
     @State private var showSubtitlePrompt = false
     @State private var danmaku: [DanmakuItem] = []
@@ -190,6 +205,8 @@ struct PlayerView: View {
             .sheet(isPresented: $showSubtitleSearch) {
                 SubtitleSearchView(initialQuery: title) { picked in
                     cues = picked
+                    translatedCues = []
+                    if subtitleTranslate { translateSubtitles() }
                 }
                 .blurredMenuBackground()
             }
@@ -668,7 +685,7 @@ struct PlayerView: View {
         if duration > 0 { durationSeconds = duration }
         if !cues.isEmpty {
             currentCue = SubtitleCueLookup.currentText(
-                cues: cues, position: position,
+                cues: effectiveCues, position: position,
                 offsetSeconds: subtitleOffset)
         }
         maybePreloadNext(position: position, duration: duration)
@@ -1259,7 +1276,7 @@ struct PlayerView: View {
                 }
                 if !cues.isEmpty {
                     currentCue = CueLookup.text(
-                        in: cues, at: time.seconds - subtitleOffset,
+                        in: effectiveCues, at: time.seconds - subtitleOffset,
                         start: \.start, end: \.end, text: \.text)
                 }
                 maybePreloadNext(position: time.seconds,
@@ -1306,6 +1323,8 @@ struct PlayerView: View {
         guard !url.isEmpty,
               let text = try? await APIClient.fetchText(url) else { return }
         cues = SubtitleParser.parse(text)
+        translatedCues = []
+        if subtitleTranslate { translateSubtitles() }
     }
 
     /// 按首选语言挑音轨：先比语言标签，再比音轨名关键词。
@@ -1548,6 +1567,72 @@ struct PlayerView: View {
     }
     #endif
 
+    /// 用助手把外挂字幕批量译成中文：分批编号发送、按编号回收，
+    /// 某批失败保留原文不整片报错。需要已填 API 密钥。
+    private func translateSubtitles() {
+        guard !cues.isEmpty, !translatingSubtitles else { return }
+        guard AIConnection.assistantEnabled, AIConnection.usesAPIKey,
+              !AIKeyStore.load().isEmpty else {
+            subtitleTranslateStatus =
+                "先去设置 → 助手与更新填好 API 密钥，才能翻译。"
+            return
+        }
+        translatingSubtitles = true
+        subtitleTranslateStatus = ""
+        let source = cues
+        Task {
+            var result = source
+            var failed = 0
+            let chunkSize = 30
+            var index = 0
+            while index < source.count {
+                let end = min(index + chunkSize, source.count)
+                let chunk = Array(source[index..<end])
+                let numbered = chunk.enumerated().map {
+                    "\($0.offset + 1). \($0.element.text.replacingOccurrences(of: "\n", with: " "))"
+                }.joined(separator: "\n")
+                do {
+                    let text = try await AIConnection.complete(
+                        endpoint: AIConnection.savedEndpoint,
+                        apiKey: AIKeyStore.load(),
+                        interfaceKind: AIConnection.savedInterfaceKind,
+                        model: AIConnection.savedModel,
+                        system: "你是字幕翻译。把每行译成简体中文，保持编号和行数不变，只输出译文行，不要解释。",
+                        user: numbered)
+                    var translated: [Int: String] = [:]
+                    for line in text.split(separator: "\n") {
+                        let trimmed = line.trimmingCharacters(
+                            in: .whitespaces)
+                        guard let dot = trimmed.firstIndex(where: {
+                            $0 == "." || $0 == "、" || $0 == ":" || $0 == "："
+                        }), let number = Int(trimmed[..<dot]) else {
+                            continue
+                        }
+                        let value = trimmed[trimmed.index(after: dot)...]
+                            .trimmingCharacters(in: .whitespaces)
+                        if !value.isEmpty { translated[number] = value }
+                    }
+                    for offset in chunk.indices {
+                        if let value = translated[offset + 1] {
+                            result[index + offset].text = value
+                        }
+                    }
+                } catch {
+                    failed += 1
+                }
+                index = end
+            }
+            translatingSubtitles = false
+            // 翻译期间换了字幕就作废，别把译文套到新字幕上。
+            guard cues.count == source.count,
+                  cues.first?.start == source.first?.start else { return }
+            translatedCues = result
+            subtitleTranslateStatus = failed == 0
+                ? "已翻译成中文，关掉开关看原文。"
+                : "翻译完成，\(failed) 批失败保留了原文。"
+        }
+    }
+
     /// 字幕面板（电视底部控制条「字幕」/工具栏共用逻辑）：
     /// 填地址、在线搜索、内置轨道、偏移、关闭。
     private var subtitleSheet: some View {
@@ -1611,6 +1696,27 @@ struct PlayerView: View {
                                 }
                             }
                         }
+                    }
+                }
+                Section("助手翻译") {
+                    Toggle(isOn: $subtitleTranslate) {
+                        Label("用助手翻译", systemImage: "sparkles")
+                    }
+                    .onChange(of: subtitleTranslate) { _, on in
+                        if on { translateSubtitles() }
+                    }
+                    if translatingSubtitles {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                            Text("助手正在翻译字幕…")
+                        }
+                    } else if !subtitleTranslateStatus.isEmpty {
+                        Text(subtitleTranslateStatus)
+                            .foregroundStyle(.secondary)
+                    }
+                    if cues.isEmpty {
+                        Text("先加载外挂字幕（填地址或在线搜索），再打开翻译。内置字幕轨读不到文字，译不了。")
+                            .foregroundStyle(.secondary)
                     }
                 }
                 if !cues.isEmpty {
