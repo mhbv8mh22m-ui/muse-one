@@ -8,6 +8,16 @@ struct DiscoverItem: Identifiable {
     var rating: String?
     var year: String?
     var overview: String?
+    /// 横版剧照（TMDB backdrop）；横排卡片优先用它，
+    /// 没有时拿竖版海报裁切。
+    var backdrop: String? = nil
+}
+
+/// 分类横排的一行：一类一个标题，卡片横滑。
+struct DiscoverRow: Identifiable {
+    var id: String
+    var label: String
+    var items: [DiscoverItem]
 }
 
 struct DiscoverView: View {
@@ -17,9 +27,12 @@ struct DiscoverView: View {
     @AppStorage("tmdbCategory") private var tmdbCategory = "all"
     @State private var source = "douban"
     @State private var items: [DiscoverItem] = []
+    @State private var rows: [DiscoverRow] = []
+    /// 分类横排上线时把旧布局切过来一次，之后尊重用户选择。
+    @AppStorage("discoverRowsMigrated") private var rowsMigrated = false
     @State private var loading = false
     @State private var error: String?
-    @AppStorage("discoverLayout") private var layout = "grid3"
+    @AppStorage("discoverLayout") private var layout = "rows"
     @AppStorage("discoverSort") private var sort = "hot"
     @State private var heroIndex = 0
     @State private var page = 1
@@ -197,7 +210,9 @@ struct DiscoverView: View {
                             #endif
                             .frame(height: heroHeight)
                         }
-                      if layout == "list" {
+                      if layout == "rows" {
+                        categoryRows
+                      } else if layout == "list" {
                         LazyVStack(spacing: 8) {
                             ForEach(Array(sortedItems.enumerated()),
                                     id: \.element.id) { index, item in
@@ -274,6 +289,10 @@ struct DiscoverView: View {
             .toolbar(.hidden, for: .navigationBar)
             #endif
             .task {
+                if !rowsMigrated {
+                    rowsMigrated = true
+                    layout = "rows"
+                }
                 // 头图自动轮播（轮播感），不用手动滑；
                 // 减少动态效果时不自动换。
                 while !Task.isCancelled {
@@ -287,7 +306,10 @@ struct DiscoverView: View {
                     }
                 }
             }
-            .task(id: source + "|" + tmdbCategory) { await load() }
+            .task(id: source + "|" + tmdbCategory + "|"
+                    + (layout == "rows" ? "rows" : "wall")) {
+                await load()
+            }
             .task(id: heroItem?.poster) {
                 palette = await PosterPalette.load(
                     urlString: heroItem?.poster)
@@ -405,7 +427,8 @@ struct DiscoverView: View {
                             }
                         }
                         Section("海报布局") {
-                            ForEach([("grid2", "大海报"),
+                            ForEach([("rows", "分类横排"),
+                                     ("grid2", "大海报"),
                                      ("grid3", "三列"),
                                      ("grid4", "四列"),
                                      ("list", "列表")],
@@ -443,6 +466,93 @@ struct DiscoverView: View {
         .environment(\.colorScheme, .dark)
     }
 
+    /// 分类横排：每类一行、标题在左、卡片横滑，
+    /// 上下滑换类，左右滑看这一类。
+    private var categoryRows: some View {
+        LazyVStack(alignment: .leading, spacing: 26) {
+            ForEach(rows) { row in
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(row.label)
+                        .font(.title3.bold())
+                        .padding(.horizontal, 14)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(spacing: 10) {
+                            ForEach(row.items) { item in
+                                NavigationLink {
+                                    SearchView(initialKeyword: item.title)
+                                        .environmentObject(store)
+                                } label: {
+                                    DiscoverRowCard(item: item)
+                                }
+                                .buttonStyle(.droplet)
+                                .accessibilityLabel(
+                                    "\(item.title)，点开搜索片源")
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 4)
+                    }
+                }
+            }
+        }
+        .padding(.top, 16)
+        .padding(.bottom, 14)
+    }
+
+    /// 横排模式一次拉全部类：并发请求、保序，
+    /// 哪类失败就少哪行，不整页报错。
+    private func loadRows() async {
+        if source == "tmdb", tmdbKey.isEmpty {
+            error = "先在「设置 → 订阅源与网盘」填入你的 TMDB API 密钥。"
+            items = []
+            rows = []
+            return
+        }
+        let categories: [(id: String, label: String)] =
+            source == "douban"
+            ? DiscoverFeed.doubanCategories.map {
+                (id: $0.id, label: $0.label) }
+            : DiscoverFeed.tmdbRowCategories.map {
+                (id: $0.id, label: $0.label) }
+        let fetched = await withTaskGroup(
+            of: (Int, DiscoverRow?).self
+        ) { group in
+            for (index, category) in categories.enumerated() {
+                group.addTask {
+                    let list = (try? await self.fetchCategory(
+                        category.id)) ?? []
+                    guard !list.isEmpty else { return (index, nil) }
+                    return (index, DiscoverRow(
+                        id: category.id, label: category.label,
+                        items: Array(list.prefix(20))))
+                }
+            }
+            var collected: [(Int, DiscoverRow)] = []
+            for await (index, row) in group {
+                if let row { collected.append((index, row)) }
+            }
+            return collected.sorted { $0.0 < $1.0 }.map { $0.1 }
+        }
+        rows = fetched
+        items = fetched.first?.items ?? []
+        hasMore = false
+        if fetched.isEmpty {
+            error = "分类海报没加载出来，点右上刷新再试。"
+        }
+    }
+
+    private func fetchCategory(_ id: String) async throws
+        -> [DiscoverItem] {
+        if source == "douban" {
+            guard let category = DiscoverFeed.doubanCategories
+                .first(where: { $0.id == id }) else { return [] }
+            return try await DiscoverFeed.doubanHot(
+                type: category.type, tag: category.tag,
+                pageLimit: 20)
+        }
+        return try await tmdbFetch(category: id, page: 1).items
+    }
+
     /// 滚动接近墙底（最后几张海报出现）时自动续载。
     private func autoLoadIfNearEnd(_ index: Int) {
         if index >= sortedItems.count - 6 {
@@ -457,6 +567,10 @@ struct DiscoverView: View {
         page = 1
         hasMore = true
         defer { loading = false }
+        if layout == "rows" {
+            await loadRows()
+            return
+        }
         do {
             let (fetched, more) = try await fetchPage(1)
             items = fetched
@@ -504,10 +618,15 @@ struct DiscoverView: View {
 
     private func tmdbTrending(page: Int) async throws
         -> (items: [DiscoverItem], hasMore: Bool) {
+        try await tmdbFetch(category: tmdbCategory, page: page)
+    }
+
+    private func tmdbFetch(category: String, page: Int) async throws
+        -> (items: [DiscoverItem], hasMore: Bool) {
         guard !tmdbKey.isEmpty else {
             throw PlayerError.message("先在「设置 → 订阅源与网盘」填入你的 TMDB API 密钥。")
         }
-        let url = DiscoverFeed.tmdbURL(category: tmdbCategory,
+        let url = DiscoverFeed.tmdbURL(category: category,
                                        key: tmdbKey, page: page)
         let data = try await APIClient.fetchData(url)
         struct Response: Decodable {
@@ -516,6 +635,7 @@ struct DiscoverView: View {
                 var title: String?
                 var name: String?
                 var posterPath: String?
+                var backdropPath: String?
                 var voteAverage: Double?
                 var releaseDate: String?
                 var firstAirDate: String?
@@ -525,6 +645,7 @@ struct DiscoverView: View {
                     case id, title, name, overview
                     case mediaType = "media_type"
                     case posterPath = "poster_path"
+                    case backdropPath = "backdrop_path"
                     case voteAverage = "vote_average"
                     case releaseDate = "release_date"
                     case firstAirDate = "first_air_date"
@@ -547,7 +668,10 @@ struct DiscoverView: View {
                 poster: $0.posterPath.map { "https://image.tmdb.org/t/p/w500\($0)" },
                 rating: $0.voteAverage.map { String(format: "%.1f", $0) },
                 year: String(($0.releaseDate ?? $0.firstAirDate ?? "").prefix(4)),
-                overview: $0.overview
+                overview: $0.overview,
+                backdrop: $0.backdropPath.map {
+                    "https://image.tmdb.org/t/p/w780\($0)"
+                }
             )
             }
         return (mapped, page < (decoded.totalPages ?? page))
@@ -585,6 +709,51 @@ enum DiscoverFeed {
         .init(id: "99", label: "纪录片"),
     ]
 
+    /// 横排模式展示的 TMDB 类（控制并发请求数，
+    /// 其余题材仍可在三点菜单里单看）。
+    static let tmdbRowCategories: [TMDBCategory] =
+        Array(tmdbCategories.prefix(13))
+
+    /// 豆瓣分类：电影与剧集的热门标签，
+    /// 横排模式每类一行。
+    struct DoubanCategory {
+        var id: String
+        var label: String
+        var type: String
+        var tag: String
+    }
+
+    static let doubanCategories: [DoubanCategory] = [
+        .init(id: "movie-hot", label: "热门电影",
+              type: "movie", tag: "热门"),
+        .init(id: "tv-hot", label: "热门剧集",
+              type: "tv", tag: "热门"),
+        .init(id: "tv-kr", label: "韩剧",
+              type: "tv", tag: "韩剧"),
+        .init(id: "movie-new", label: "最新电影",
+              type: "movie", tag: "最新"),
+        .init(id: "movie-top", label: "豆瓣高分",
+              type: "movie", tag: "豆瓣高分"),
+        .init(id: "tv-us", label: "美剧",
+              type: "tv", tag: "美剧"),
+        .init(id: "movie-cn", label: "华语电影",
+              type: "movie", tag: "华语"),
+        .init(id: "movie-action", label: "动作",
+              type: "movie", tag: "动作"),
+        .init(id: "movie-comedy", label: "喜剧",
+              type: "movie", tag: "喜剧"),
+        .init(id: "movie-romance", label: "爱情",
+              type: "movie", tag: "爱情"),
+        .init(id: "movie-scifi", label: "科幻",
+              type: "movie", tag: "科幻"),
+        .init(id: "movie-suspense", label: "悬疑",
+              type: "movie", tag: "悬疑"),
+        .init(id: "tv-jp", label: "日剧",
+              type: "tv", tag: "日剧"),
+        .init(id: "movie-classic", label: "经典",
+              type: "movie", tag: "经典"),
+    ]
+
     static func tmdbCategoryLabel(_ id: String) -> String {
         tmdbCategories.first { $0.id == id }?.label ?? "趋势"
     }
@@ -609,9 +778,13 @@ enum DiscoverFeed {
         }
     }
 
-    static func doubanHot(pageStart: Int = 0, pageLimit: Int = 30)
+    static func doubanHot(type: String = "movie",
+                          tag: String = "热门",
+                          pageStart: Int = 0, pageLimit: Int = 30)
         async throws -> [DiscoverItem] {
-        let url = "https://movie.douban.com/j/search_subjects?type=movie&tag=%E7%83%AD%E9%97%A8&sort=recommend&page_limit=\(pageLimit)&page_start=\(pageStart)"
+        let encodedTag = tag.addingPercentEncoding(
+            withAllowedCharacters: .urlQueryAllowed) ?? tag
+        let url = "https://movie.douban.com/j/search_subjects?type=\(type)&tag=\(encodedTag)&sort=recommend&page_limit=\(pageLimit)&page_start=\(pageStart)"
         // 带 Referer 更稳（豆瓣图床无 Referer 直接 418，
         // 图片侧在 PosterImageLoader 里同样补了）。
         let text = try await APIClient.fetchText(
@@ -693,6 +866,65 @@ struct DiscoverCard: View {
         .scaleEffect(focused ? 1.07 : 1)
         .shadow(color: focused ? Theme.amber.opacity(0.7) : .clear,
                 radius: focused ? 22 : 0, y: 8)
+        .animation(.spring(response: 0.28, dampingFraction: 0.8),
+                   value: focused)
+        #endif
+    }
+}
+
+
+/// 横排卡片：横版大卡，剧照铺满、片名压左下，
+/// 电视上焦点放大描边。
+struct DiscoverRowCard: View {
+    let item: DiscoverItem
+    @Environment(\.isFocused) private var focused
+
+    private var cardSize: CGSize {
+        #if os(tvOS)
+        return CGSize(width: 420, height: 236)
+        #elseif os(macOS)
+        return CGSize(width: 300, height: 169)
+        #else
+        return CGSize(width: 248, height: 140)
+        #endif
+    }
+
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            CachedPosterImage(
+                url: URL(string: item.backdrop ?? item.poster ?? "")
+            ) { image in
+                image.resizable().scaledToFill()
+            } placeholder: { Theme.amberGradient }
+            .frame(width: cardSize.width, height: cardSize.height)
+            .clipped()
+            LinearGradient(colors: [.clear, .black.opacity(0.78)],
+                           startPoint: .center, endPoint: .bottom)
+                .allowsHitTesting(false)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title)
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .shadow(color: .black.opacity(0.5),
+                            radius: 4, y: 1)
+                if let rating = item.rating {
+                    Label(rating, systemImage: "star.fill")
+                        .font(.caption.bold())
+                        .foregroundStyle(.white.opacity(0.92))
+                }
+            }
+            .padding(12)
+        }
+        .frame(width: cardSize.width, height: cardSize.height)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12)
+            .strokeBorder(.white, lineWidth: focused ? 3 : 0))
+        .posterReveal(seed: item.title)
+        #if os(tvOS)
+        .scaleEffect(focused ? 1.06 : 1)
+        .shadow(color: focused ? .black.opacity(0.55) : .clear,
+                radius: focused ? 24 : 0, y: 10)
         .animation(.spring(response: 0.28, dampingFraction: 0.8),
                    value: focused)
         #endif

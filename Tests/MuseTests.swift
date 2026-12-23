@@ -1293,5 +1293,15 @@ extension MuseTests {
         XCTAssertEqual(DiscoverFeed.tmdbCategoryLabel("tv"), "剧集")
         XCTAssertEqual(Set(DiscoverFeed.tmdbCategories.map(\.id)).count,
                        DiscoverFeed.tmdbCategories.count)
+        // 分类横排：豆瓣/TMDB 每类一行，id 不重复。
+        XCTAssertEqual(
+            Set(DiscoverFeed.doubanCategories.map(\.id)).count,
+            DiscoverFeed.doubanCategories.count)
+        XCTAssertTrue(DiscoverFeed.doubanCategories
+            .contains { $0.label == "韩剧" && $0.type == "tv" })
+        XCTAssertFalse(DiscoverFeed.tmdbRowCategories.isEmpty)
+        XCTAssertTrue(DiscoverFeed.tmdbRowCategories.allSatisfy {
+            DiscoverFeed.tmdbCategories.map(\.id).contains($0.id)
+        })
     }
 }
