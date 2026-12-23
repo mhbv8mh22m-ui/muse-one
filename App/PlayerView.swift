@@ -1953,10 +1953,12 @@ extension PlayerView {
                         } label: {
                             Image(systemName: "lock.fill")
                                 .font(.headline)
-                                .foregroundStyle(.white)
+                                .foregroundStyle(.black)
                                 .frame(width: 44, height: 44)
-                                .background(.black.opacity(0.45),
+                                .background(Color.white.opacity(0.88),
                                             in: Circle())
+                                .shadow(color: .black.opacity(0.35),
+                                        radius: 6, y: 2)
                         }
                         .buttonStyle(.droplet)
                         .accessibilityLabel("解锁控件")
@@ -1983,10 +1985,12 @@ extension PlayerView {
                         } label: {
                             Image(systemName: "lock.open.fill")
                                 .font(.headline)
-                                .foregroundStyle(.white)
+                                .foregroundStyle(.black)
                                 .frame(width: 44, height: 44)
-                                .background(.black.opacity(0.45),
+                                .background(Color.white.opacity(0.88),
                                             in: Circle())
+                                .shadow(color: .black.opacity(0.35),
+                                        radius: 6, y: 2)
                         }
                         .buttonStyle(.droplet)
                         .accessibilityLabel("锁定控件")
@@ -2026,30 +2030,29 @@ extension PlayerView {
         HStack(spacing: 34) {
             Button { seekRelative(-10); pokeControls() } label: {
                 Image(systemName: "gobackward.10")
-                    .font(.system(size: 30, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 58, height: 58)
-                    .background(.black.opacity(0.45), in: Circle())
+                    .font(.system(size: 28, weight: .semibold))
+                    .foregroundStyle(.black)
+                    .frame(width: 60, height: 60)
+                    .background(Color.white.opacity(0.85), in: Circle())
             }
             .buttonStyle(.droplet)
             .accessibilityLabel("快退 10 秒")
             Button { togglePlayPause() } label: {
                 Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 34, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 72, height: 72)
-                    .background(.black.opacity(0.5), in: Circle())
-                    .overlay(Circle().strokeBorder(
-                        Theme.amber.opacity(0.8), lineWidth: 1.5))
+                    .foregroundStyle(.black)
+                    .frame(width: 78, height: 78)
+                    .background(Color.white, in: Circle())
+                    .shadow(color: .white.opacity(0.45), radius: 18)
             }
             .buttonStyle(.droplet)
             .accessibilityLabel(isPlaying ? "暂停" : "播放")
             Button { seekRelative(10); pokeControls() } label: {
                 Image(systemName: "goforward.10")
-                    .font(.system(size: 30, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 58, height: 58)
-                    .background(.black.opacity(0.45), in: Circle())
+                    .font(.system(size: 28, weight: .semibold))
+                    .foregroundStyle(.black)
+                    .frame(width: 60, height: 60)
+                    .background(Color.white.opacity(0.85), in: Circle())
             }
             .buttonStyle(.droplet)
             .accessibilityLabel("快进 10 秒")
@@ -2059,27 +2062,6 @@ extension PlayerView {
 
     private var bottomControls: some View {
         VStack(spacing: 8) {
-            if !isLive && durationSeconds > 0 {
-                HStack(spacing: 10) {
-                    Text(timeText(scrubValue ?? nowSeconds))
-                    Slider(
-                        value: Binding(
-                            get: { scrubValue ?? nowSeconds },
-                            set: { scrubValue = $0 }),
-                        in: 0...max(durationSeconds, 1)
-                    ) { editing in
-                        if !editing, let target = scrubValue {
-                            seekAbsolute(target)
-                            scrubValue = nil
-                            pokeControls()
-                        }
-                    }
-                    .tint(Theme.amber)
-                    Text(timeText(durationSeconds))
-                }
-                .font(.subheadline.monospacedDigit().weight(.semibold))
-                .foregroundStyle(.white)
-            }
             HStack(spacing: 8) {
                 if isLive, let onLiveChannelStep {
                     controlButton("上一频道", "chevron.up") {
@@ -2115,9 +2097,17 @@ extension PlayerView {
                         }
                     }
                 } label: {
-                    controlLabel(String(format: "倍速 %g×", rate),
-                                 "gauge.with.dots.needle.50percent")
+                    Text(String(format: "%g×", rate))
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.black)
+                        .frame(width: 46, height: 46)
+                        .background(Color.white.opacity(0.88),
+                                    in: Circle())
+                        .shadow(color: .black.opacity(0.35),
+                                radius: 6, y: 2)
+                        .contentShape(Circle())
                 }
+                .accessibilityLabel("倍速")
                 controlButton("内核", "cpu") {
                     showKernelInfo = true
                 }
@@ -2139,12 +2129,36 @@ extension PlayerView {
                           ? "arrow.down.right.and.arrow.up.left"
                           : "arrow.up.left.and.arrow.down.right")
                         .font(.headline)
-                        .foregroundStyle(.white)
-                        .frame(width: 40, height: 40)
-                        .background(.black.opacity(0.45), in: Circle())
+                        .foregroundStyle(.black)
+                        .frame(width: 46, height: 46)
+                        .background(Color.white.opacity(0.88),
+                                    in: Circle())
+                        .shadow(color: .black.opacity(0.35),
+                                radius: 6, y: 2)
                 }
                 .buttonStyle(.droplet)
                 .accessibilityLabel(isFullscreen ? "退出全屏" : "全屏")
+            }
+            if !isLive && durationSeconds > 0 {
+                HStack(spacing: 10) {
+                    Text(timeText(scrubValue ?? nowSeconds))
+                    Slider(
+                        value: Binding(
+                            get: { scrubValue ?? nowSeconds },
+                            set: { scrubValue = $0 }),
+                        in: 0...max(durationSeconds, 1)
+                    ) { editing in
+                        if !editing, let target = scrubValue {
+                            seekAbsolute(target)
+                            scrubValue = nil
+                            pokeControls()
+                        }
+                    }
+                    .tint(.white)
+                    Text(timeText(durationSeconds))
+                }
+                .font(.subheadline.monospacedDigit().weight(.semibold))
+                .foregroundStyle(.white)
             }
         }
         .padding(.horizontal, 16)
@@ -2156,15 +2170,17 @@ extension PlayerView {
                 .allowsHitTesting(false))
     }
 
+    // 磨砂白圆钮：图标居中，标题只作无障碍标签。
     private func controlLabel(_ title: String,
                               _ icon: String) -> some View {
-        Label(title, systemImage: icon)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.white)
-            .lineLimit(1)
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(.black.opacity(0.45), in: Capsule())
-            .contentShape(Capsule())
+        Image(systemName: icon)
+            .font(.system(size: 19, weight: .semibold))
+            .foregroundStyle(.black)
+            .frame(width: 46, height: 46)
+            .background(Color.white.opacity(0.88), in: Circle())
+            .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
+            .contentShape(Circle())
+            .accessibilityLabel(title)
     }
 
     private func controlButton(_ title: String, _ icon: String,

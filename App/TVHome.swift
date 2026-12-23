@@ -833,7 +833,7 @@ struct TVHero: View {
                         .foregroundStyle(.black)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 7)
-                        .background(Theme.amberGradient, in: Capsule())
+                        .background(Color.white, in: Capsule())
                     if let rating = media.rating {
                         Label(rating, systemImage: "star.fill")
                             .font(.headline.weight(.bold))
@@ -1724,22 +1724,6 @@ struct TVPlayerControlBar: View {
                 }
             }
 
-            if !isLive {
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.25))
-                        Capsule().fill(Theme.amberGradient)
-                            .frame(width: geo.size.width * fraction)
-                        Circle().fill(Color.white)
-                            .frame(width: 22, height: 22)
-                            .shadow(color: Theme.amber.opacity(0.8),
-                                    radius: 8)
-                            .offset(x: geo.size.width * fraction - 11)
-                    }
-                }
-                .frame(height: 10)
-            }
-
             HStack(spacing: 22) {
                 controlButton(.back, icon: "gobackward.10",
                               label: "快退 10 秒") { onSeek(-10) }
@@ -1751,6 +1735,7 @@ struct TVPlayerControlBar: View {
                 }
                 .buttonStyle(.droplet)
                 .focused(focus, equals: .play)
+                .accessibilityLabel(isPlaying ? "暂停" : "播放")
                 controlButton(.forward, icon: "goforward.10",
                               label: "快进 10 秒") { onSeek(10) }
 
@@ -1773,7 +1758,8 @@ struct TVPlayerControlBar: View {
                 } label: {
                     TVControlLabel(
                         icon: "gauge.with.dots.needle.50percent",
-                        text: String(format: "%g× 倍速", rate))
+                        text: String(format: "%g×", rate),
+                        showsText: true)
                 }
                 .focused(focus, equals: .rate)
 
@@ -1785,6 +1771,22 @@ struct TVPlayerControlBar: View {
                               label: "更多") { onMore() }
             }
             .focusSection()
+
+            if !isLive {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.3))
+                        Capsule().fill(Color.white)
+                            .frame(width: geo.size.width * fraction)
+                        Circle().fill(Color.white)
+                            .frame(width: 18, height: 18)
+                            .shadow(color: .white.opacity(0.7),
+                                    radius: 8)
+                            .offset(x: geo.size.width * fraction - 9)
+                    }
+                }
+                .frame(height: 6)
+            }
         }
         .padding(.horizontal, 64)
         .padding(.top, 90)
@@ -1820,35 +1822,34 @@ private struct TVControlLabel: View {
     let icon: String
     let text: String
     var prominent = false
+    var showsText = false
     @Environment(\.isFocused) private var focused
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: icon)
-                .font(.title2.weight(.bold))
-            Text(text)
-                .font(.title3.weight(.bold))
-                .lineLimit(1)
-        }
-        .foregroundStyle(focused || prominent ? .black : .white)
-        .padding(.horizontal, prominent ? 36 : 26)
-        .padding(.vertical, prominent ? 18 : 15)
-        .background {
-            if focused {
-                Capsule().fill(Color.white)
-            } else if prominent {
-                Capsule().fill(Theme.amberGradient)
+        Group {
+            if showsText {
+                Text(text)
+                    .font(.title3.weight(.bold))
+                    .lineLimit(1)
             } else {
-                Capsule().fill(Color.white.opacity(0.16))
-                    .overlay(Capsule().strokeBorder(
-                        Color.white.opacity(0.28)))
+                Image(systemName: icon)
+                    .font(.system(size: prominent ? 34 : 28,
+                                  weight: .bold))
             }
         }
-        .scaleEffect(focused ? 1.1 : 1)
+        .foregroundStyle(.black)
+        .frame(width: prominent ? 96 : 78,
+               height: prominent ? 96 : 78)
+        .background {
+            Circle().fill(focused || prominent
+                          ? Color.white
+                          : Color.white.opacity(0.72))
+        }
+        .scaleEffect(focused ? 1.16 : 1)
         .shadow(color: focused
-                ? Color.white.opacity(0.5)
-                : prominent ? Theme.amber.opacity(0.45) : .clear,
-                radius: focused ? 20 : 12, y: 6)
+                ? Color.white.opacity(0.65)
+                : .black.opacity(0.35),
+                radius: focused ? 26 : 10, y: 6)
         .animation(.spring(response: 0.26, dampingFraction: 0.8),
                    value: focused)
     }
