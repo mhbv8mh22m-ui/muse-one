@@ -121,7 +121,7 @@ struct MuseApp: App {
                 } else if tabBarHidden {
                     // 收起后留一个小把手，点它唤回底栏。
                     Capsule()
-                        .fill(Theme.amber.opacity(0.85))
+                        .fill(Color.primary.opacity(0.45))
                         .frame(width: 56, height: 5)
                         .padding(.bottom, 10)
                         .contentShape(Rectangle().inset(by: -14))

@@ -2324,17 +2324,18 @@ struct SettingsView: View {
                     .frame(width: 30, height: 30)
                     .clipShape(Circle())
                     .overlay(Circle().strokeBorder(
-                        Theme.amber, lineWidth: 2.5))
-                    .shadow(color: Theme.amber.opacity(0.45), radius: 8)
+                        Color.primary.opacity(0.25), lineWidth: 2.5))
+                    .shadow(color: Color.primary.opacity(0.18), radius: 8)
                     .offset(x: 14, y: -10)
                     .rotationEffect(.degrees(8))
             }
-            VStack(alignment: .leading, spacing: 3) {
-                Text("设置").font(.largeTitle.weight(.black))
-                Text("光影之间 · 发现好电影")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Theme.amber)
-            }
+            // 只保留系统导航栏一个「设置」大标题，这里不再重复；
+            // 图标/标识不带颜色，口号用次级灰、单行不折。
+            Text("光影之间 · 发现好电影")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
             Spacer()
             Label(network.statusText, systemImage: "wifi")
                 .font(.subheadline.weight(.semibold))
@@ -2355,13 +2356,14 @@ struct SettingsView: View {
             HStack(spacing: 16) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 16)
-                        .fill(Theme.amberGradient)
+                        .fill(Color.primary.opacity(0.06))
+                        .overlay(RoundedRectangle(cornerRadius: 16)
+                            .strokeBorder(Color.primary.opacity(0.10),
+                                          lineWidth: 1))
                         .frame(width: 58, height: 58)
-                        .shadow(color: Theme.amber.opacity(0.4),
-                                radius: 10, y: 4)
                     Image(systemName: icon)
                         .font(.title2.weight(.semibold))
-                        .foregroundStyle(.black)
+                        .foregroundStyle(.primary)
                 }
                 Text(title).font(.title3.weight(.black))
                     .foregroundStyle(.primary)
@@ -3904,23 +3906,21 @@ struct TabBarItem: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
         }
-        .foregroundStyle(selected && !focused ? .black
-                         : focused ? Theme.amber
-                         : Color.primary.opacity(0.92))
+        .foregroundStyle(Color.primary.opacity(selected || focused ? 1 : 0.92))
         .frame(maxWidth: .infinity)
         .padding(.vertical, 4)
         .background {
             if focused {
                 Capsule()
-                    .fill(Theme.amber.opacity(0.30))
+                    .fill(Color.primary.opacity(0.16))
                     .overlay(Capsule().strokeBorder(
-                        Theme.amber, lineWidth: 1.6))
+                        Color.primary.opacity(0.55), lineWidth: 1.6))
                     .padding(.horizontal, 4)
             } else if selected {
                 Capsule()
-                    .fill(Theme.amberGradient)
-                    .shadow(color: Theme.amber.opacity(0.45),
-                            radius: 8, y: 3)
+                    .fill(Color.primary.opacity(0.10))
+                    .overlay(Capsule().strokeBorder(
+                        Color.primary.opacity(0.14), lineWidth: 1))
                     .padding(.horizontal, 4)
             }
         }
@@ -3929,8 +3929,8 @@ struct TabBarItem: View {
         .animation(.spring(response: 0.25, dampingFraction: 0.8),
                    value: focused)
         #endif
-        .shadow(color: focused || selected
-                ? Theme.amber.opacity(0.5) : .clear, radius: 8)
+        .shadow(color: focused
+                ? Color.primary.opacity(0.25) : .clear, radius: 8)
     }
 }
 
@@ -3949,8 +3949,9 @@ struct AssistantTabLabel: View {
                 Circle()
                     .strokeBorder(
                         AngularGradient(
-                            colors: [Theme.amber, .clear, Theme.amberDeep,
-                                     .clear, Theme.amber],
+                            colors: [Color.primary.opacity(0.55), .clear,
+                                     Color.primary.opacity(0.25),
+                                     .clear, Color.primary.opacity(0.55)],
                             center: .center),
                         lineWidth: focused ? 3 : 2)
                     .frame(width: 25, height: 25)
@@ -3958,15 +3959,15 @@ struct AssistantTabLabel: View {
                 AvatarVideoView()
                     .frame(width: 21, height: 21)
                     .clipShape(Circle())
-                    .shadow(color: Theme.amber.opacity(0.65),
+                    .shadow(color: Color.primary.opacity(0.25),
                             radius: breathe ? 8 : 4)
             }
             .frame(height: 21)
             Text("助手")
                 .font(.system(size: 10, weight: .semibold))
                 .lineLimit(1)
-                .foregroundStyle(focused || selected
-                                 ? Theme.amber : Color.primary.opacity(0.92))
+                .foregroundStyle(Color.primary.opacity(
+                    focused || selected ? 1 : 0.92))
         }
         .padding(.vertical, 4)
         #if os(tvOS)
