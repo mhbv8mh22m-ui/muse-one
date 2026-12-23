@@ -248,12 +248,7 @@ struct DiscoverView: View {
 
 
     // 拆小 body，防 SwiftUI 表达式 type-check 超时（Release #14）。
-    @ViewBuilder
-    private var heroCarousel: some View {
-                        if !sortedItems.isEmpty {
-                            TabView(selection: $heroIndex) {
-                                ForEach(Array(sortedItems.prefix(wall.heroCount).enumerated()),
-                                        id: \.offset) { index, item in
+    private func heroPage(index: Int, item: DiscoverItem) -> some View {
                                   NavigationLink {
                                     SearchView(initialKeyword: item.title)
                                         .environmentObject(store)
@@ -334,6 +329,15 @@ struct DiscoverView: View {
                                   .buttonStyle(.droplet)
                                   .accessibilityLabel("\(item.title)，点开搜索片源")
                                     .tag(index)
+    }
+
+    @ViewBuilder
+    private var heroCarousel: some View {
+                        if !sortedItems.isEmpty {
+                            TabView(selection: $heroIndex) {
+                                ForEach(Array(sortedItems.prefix(wall.heroCount).enumerated()),
+                                        id: \.offset) { index, item in
+                                  heroPage(index: index, item: item)
                                 }
                             }
                             #if os(macOS)
@@ -377,147 +381,198 @@ struct DiscoverView: View {
                         }
     }
 
+    // body 继续拆小（Release #16 仍在 body 处 type-check 超时）：
+    // 布局分支、行/格、内容状态、任务各自独立成小表达式。
     @ViewBuilder
     private var posterLayout: some View {
-                      if layout == "rows" {
-                        categoryRows
-                      } else if layout == "list" {
-                        LazyVStack(spacing: 8) {
-                            ForEach(Array(sortedItems.enumerated()),
-                                    id: \.element.id) { index, item in
-                              NavigationLink {
-                                SearchView(initialKeyword: item.title)
-                                    .environmentObject(store)
-                              } label: {
-                                HStack(spacing: 12) {
-                                    CachedPosterImage(url: URL(string: item.poster ?? "")) { image in
-                                        image.resizable().scaledToFill()
-                                    } placeholder: { Theme.amberGradient }
-                                    .frame(width: 84 * wall.cardScale, height: 120 * wall.cardScale)
-                                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(item.title).font(.headline)
-                                            .lineLimit(2)
-                                        Text([item.year, item.rating.map { "评分 " + $0 }]
-                                            .compactMap { $0 }.joined(separator: " · "))
-                                            .font(.subheadline)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                }
-                                .padding(8)
-                                .glassCard()
-                              }
-                              .buttonStyle(.droplet)
-                                .posterReveal(seed: item.title)
-                                .onAppear { autoLoadIfNearEnd(index) }
-                            }
-                        }
-                        .padding(.horizontal, wall.wallPadding)
-                        .padding(.top, 2)
-                        .padding(.bottom, 6)
-                      } else {
-                        LazyVGrid(columns: columns,
-                                  spacing: wall.cardSpacing) {
-                            ForEach(Array(sortedItems.enumerated()),
-                                    id: \.element.id) { index, item in
-                                NavigationLink {
-                                    SearchView(initialKeyword: item.title)
-                                        .environmentObject(store)
-                                } label: {
-                                    DiscoverCard(item: item)
-                                }
-                                .buttonStyle(.droplet)
-                                .accessibilityLabel("\(item.title)，点开搜索片源")
-                                    .onAppear { autoLoadIfNearEnd(index) }
-                            }
-                        }
-                        .padding(.horizontal, max(2, wall.wallPadding - 10))
-                        .padding(.top, 2)
-                        .padding(.bottom, 6)
-                      }
+        if layout == "rows" {
+            categoryRows
+        } else if layout == "list" {
+            listLayout
+        } else {
+            gridLayout
+        }
+    }
+
+    private var listLayout: some View {
+        LazyVStack(spacing: 8) {
+            ForEach(Array(sortedItems.enumerated()),
+                    id: \.element.id) { index, item in
+                listRow(index: index, item: item)
+            }
+        }
+        .padding(.horizontal, wall.wallPadding)
+        .padding(.top, 2)
+        .padding(.bottom, 6)
+    }
+
+    private func listRow(index: Int, item: DiscoverItem) -> some View {
+        NavigationLink {
+            SearchView(initialKeyword: item.title)
+                .environmentObject(store)
+        } label: {
+            listRowLabel(item: item)
+        }
+        .buttonStyle(.droplet)
+        .posterReveal(seed: item.title)
+        .onAppear { autoLoadIfNearEnd(index) }
+    }
+
+    private func listRowLabel(item: DiscoverItem) -> some View {
+        HStack(spacing: 12) {
+            CachedPosterImage(url: URL(string: item.poster ?? "")) { image in
+                image.resizable().scaledToFill()
+            } placeholder: { Theme.amberGradient }
+            .frame(width: 84 * wall.cardScale,
+                   height: 120 * wall.cardScale)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.title).font(.headline)
+                    .lineLimit(2)
+                Text(listRowSubtitle(item: item))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+        .padding(8)
+        .glassCard()
+    }
+
+    private func listRowSubtitle(item: DiscoverItem) -> String {
+        let parts: [String?] = [
+            item.year,
+            item.rating.map { "评分 " + $0 },
+        ]
+        return parts.compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private var gridLayout: some View {
+        LazyVGrid(columns: columns, spacing: wall.cardSpacing) {
+            ForEach(Array(sortedItems.enumerated()),
+                    id: \.element.id) { index, item in
+                gridCell(index: index, item: item)
+            }
+        }
+        .padding(.horizontal, max(2, wall.wallPadding - 10))
+        .padding(.top, 2)
+        .padding(.bottom, 6)
+    }
+
+    private func gridCell(index: Int, item: DiscoverItem) -> some View {
+        NavigationLink {
+            SearchView(initialKeyword: item.title)
+                .environmentObject(store)
+        } label: {
+            DiscoverCard(item: item)
+        }
+        .buttonStyle(.droplet)
+        .accessibilityLabel("\(item.title)，点开搜索片源")
+        .onAppear { autoLoadIfNearEnd(index) }
+    }
+
+    @ViewBuilder
+    private var emptyBackdrop: some View {
+        // 海报还没出来时垫一层暖色底，透明大字不浮在白底上
+        if sortedItems.isEmpty {
+            Theme.amberGradient
+                .frame(height: 340)
+                #if os(iOS)
+                .ignoresSafeArea(.container, edges: .top)
+                #endif
+        }
+    }
+
+    private var loadedContent: some View {
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                heroCarousel
+                posterLayout
+                if loadingMore {
+                    PosterWallSkeleton(label: "海报加载中…",
+                                       compact: true)
+                        .padding(.bottom, 10)
+                }
+            }
+        }
+        #if os(iOS)
+        // 头图贴顶铺满，连状态栏下一起填
+        .ignoresSafeArea(.container, edges: .top)
+        #endif
+    }
+
+    @ViewBuilder
+    private var mainContent: some View {
+        if loading {
+            ScrollView {
+                PosterWallSkeleton(label: "海报加载中…")
+                    .padding(.top, 120)
+            }
+        } else if let error {
+            EmptyHint(title: "加载失败", message: error)
+                .padding(.top, 120)
+        } else {
+            loadedContent
+        }
+    }
+
+    private var discoverStack: some View {
+        ZStack(alignment: .top) {
+            emptyBackdrop
+            mainContent
+            headerOverlay
+        }
+    }
+
+    private var loadTaskID: String {
+        let layoutKind = layout == "rows" ? "rows" : "wall"
+        return [source, tmdbCategory, doubanCategory,
+                customJSON, layoutKind].joined(separator: "|")
+    }
+
+    private func heroAutoAdvance() async {
+        if !rowsMigrated {
+            rowsMigrated = true
+            layout = "rows"
+        }
+        // 头图自动轮播（轮播感），不用手动滑；
+        // 减少动态效果时不自动换。
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(5))
+            guard !reduceMotion, sortedItems.count > 1 else {
+                continue
+            }
+            withAnimation(.easeInOut(duration: 0.55)) {
+                heroIndex = (heroIndex + 1)
+                    % min(wall.heroCount, sortedItems.count)
+            }
+        }
+    }
+
+    private func loadPalette() async {
+        palette = await PosterPalette.load(
+            urlString: heroItem?.poster)
     }
 
     var body: some View {
         NavigationStack {
-            ZStack(alignment: .top) {
-              // 海报还没出来时垫一层暖色底，透明大字不浮在白底上
-              if sortedItems.isEmpty {
-                  Theme.amberGradient
-                      .frame(height: 340)
-                      #if os(iOS)
-                      .ignoresSafeArea(.container, edges: .top)
-                      #endif
-              }
-              Group {
-                if loading {
-                    ScrollView {
-                        PosterWallSkeleton(label: "海报加载中…")
-                            .padding(.top, 120)
-                    }
-                } else if let error {
-                    EmptyHint(title: "加载失败", message: error)
-                        .padding(.top, 120)
-                } else {
-                    ScrollView {
-                      LazyVStack(spacing: 0) {
-                        heroCarousel
-                      posterLayout
-                      if loadingMore {
-                        PosterWallSkeleton(label: "海报加载中…",
-                                           compact: true)
-                            .padding(.bottom, 10)
-                      }
-                      }
-                    }
-                    #if os(iOS)
-                    // 头图贴顶铺满，连状态栏下一起填
-                    .ignoresSafeArea(.container, edges: .top)
-                    #endif
-                }
-              }
-              headerOverlay
-            }
-            .background { AmbienceSpillBackground(ambience: ambience) }
-            .navigationTitle("发现")
-            #if os(iOS)
-            // 不要标题栏：「发现」透明大字直接浮在海报墙里
-            .toolbar(.hidden, for: .navigationBar)
-            #endif
-            .assistantEdgeSwipe()
-            .sheet(isPresented: $showCustomize) {
-                PosterWallCustomizeView(settings: wallBinding,
-                                        initialSource: source)
-                    .blurredMenuBackground()
-            }
-            .task {
-                if !rowsMigrated {
-                    rowsMigrated = true
-                    layout = "rows"
-                }
-                // 头图自动轮播（轮播感），不用手动滑；
-                // 减少动态效果时不自动换。
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(5))
-                    guard !reduceMotion, sortedItems.count > 1 else {
-                        continue
-                    }
-                    withAnimation(.easeInOut(duration: 0.55)) {
-                        heroIndex = (heroIndex + 1)
-                            % min(wall.heroCount, sortedItems.count)
-                    }
-                }
-            }
-            .task(id: source + "|" + tmdbCategory + "|"
-                    + doubanCategory + "|" + customJSON + "|"
-                    + (layout == "rows" ? "rows" : "wall")) {
-                await load()
-            }
-            .task(id: heroItem?.poster) {
-                palette = await PosterPalette.load(
-                    urlString: heroItem?.poster)
-            }
+            discoverStack
         }
+        .background { AmbienceSpillBackground(ambience: ambience) }
+        .navigationTitle("发现")
+        #if os(iOS)
+        // 不要标题栏：「发现」透明大字直接浮在海报墙里
+        .toolbar(.hidden, for: .navigationBar)
+        #endif
+        .assistantEdgeSwipe()
+        .sheet(isPresented: $showCustomize) {
+            PosterWallCustomizeView(settings: wallBinding,
+                                    initialSource: source)
+                .blurredMenuBackground()
+        }
+        .task { await heroAutoAdvance() }
+        .task(id: loadTaskID) { await load() }
+        .task(id: heroItem?.poster) { await loadPalette() }
     }
 
     /// Muse 一句话：只引用真实评分/年份，不编造匹配度。
@@ -549,6 +604,16 @@ struct DiscoverView: View {
                             radius: 6, y: 2)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
+                headerControls
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 2)
+        // 玻璃控件在深色海报上按深色渲染，字才看得清
+        .environment(\.colorScheme, .dark)
+    }
+
+    private var headerControls: some View {
                 HStack(spacing: 4) {
                     if assistantEnabled {
                     NavigationLink {
@@ -586,6 +651,15 @@ struct DiscoverView: View {
                     }
                     .buttonStyle(.droplet)
                     .accessibilityLabel("刷新")
+                    optionsMenu
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .liquidGlassCapsule(onDark: true)
+                .padding(.top, 14)
+    }
+
+    private var optionsMenu: some View {
                     // 数据源（豆瓣/TMDB）与海报布局（大海报/三列/
                     // 四列/列表）不再常驻占屏，收进右上三点菜单，
                     // 点开直接显示选项，当前项打勾。
@@ -683,17 +757,6 @@ struct DiscoverView: View {
                             .contentShape(Rectangle())
                     }
                     .accessibilityLabel("显示选项")
-                }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
-                .liquidGlassCapsule(onDark: true)
-                .padding(.top, 14)
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.top, 2)
-        // 玻璃控件在深色海报上按深色渲染，字才看得清
-        .environment(\.colorScheme, .dark)
     }
 
     /// 分类横排：每类一行、标题在左、卡片横滑，
