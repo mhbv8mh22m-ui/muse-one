@@ -23,14 +23,14 @@ struct PlaybackKernelDescriptor: Equatable, Identifiable {
 
 enum PlaybackKernelRegistry {
     static let all: [PlaybackKernelDescriptor] = [
-        .init(id: "av", name: "系统核", isAvailable: true,
+        .init(id: "av", name: "AVPlayer", isAvailable: true,
               summary: "HLS / MP4 / MOV 主场，省电流畅",
               strengths: ["画中画", "AirPlay", "自适应清晰度", "HDR"]),
-        .init(id: "vlc", name: "VLC 核", isAvailable: true,
+        .init(id: "vlc", name: "VLC", isAvailable: true,
               summary: "MKV 等怪格式与直播协议兜底",
               strengths: ["格式广", "多音轨", "内嵌字幕", "RTSP/RTMP"]),
-        .init(id: "strong", name: "强核 mpv", isAvailable: false,
-              summary: "暂时停用（验证安装问题）",
+        .init(id: "strong", name: "mpv", isAvailable: true,
+              summary: "ASS 特效字幕 / 杜比视界 / 多音轨最强",
               strengths: ["ASS 特效字幕", "杜比视界映射", "多音轨", "色调映射"]),
     ]
 
@@ -40,8 +40,8 @@ enum PlaybackKernelRegistry {
 
     /// 强核说明（一句话版，设置与选核说明共用）。
     static let strongKernelNote =
-        "强核 mpv 暂时停用（验证安装问题），现在是系统/VLC 双核；"
-        + "播失败会在系统核和 VLC 核之间自动换核接着播。"
+        "三核都在：自动按格式选，ASS 特效字幕和杜比视界走强核 mpv；"
+        + "播失败会自动换核接着播，不用你操心。"
 }
 
 // MARK: 格式覆盖说明
@@ -50,7 +50,7 @@ struct FormatCoverage: Equatable, Identifiable {
     var format: String
     var system: Bool
     var vlc: Bool
-    var strong: Bool = false
+    var strong: Bool = true
     var note: String
     var id: String { format }
 }
@@ -121,10 +121,10 @@ enum KernelFallbackPlanner {
                            tried: Set<PlaybackKernelChoice>)
         -> PlaybackKernelChoice? {
         let ordered: [PlaybackKernelChoice]
-        // 强核停用期间换核链只在系统/VLC 双核之间走。
+        // 三级换核链：系统 → VLC → 强核，逐级兜底不回头。
         switch current {
-        case .system: ordered = [.vlc]
-        case .vlc: ordered = [.system]
+        case .system: ordered = [.vlc, .strong]
+        case .vlc: ordered = [.strong, .system]
         case .strong: ordered = [.vlc, .system]
         }
         return ordered.first { !tried.contains($0) }
