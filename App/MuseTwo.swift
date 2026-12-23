@@ -461,12 +461,17 @@ enum SmartKernel {
         let format = ext.isEmpty ? "流媒体" : ext.uppercased()
 
         if preference == "strong" {
-            // 强核 mpv/MPVKit 暂时停用（验证安装问题）：旧设置里
-            // 选了强核也回退自动选核，不进未链接的占位播放器。
+            #if os(macOS)
+            // Mac 版未链接 MPVKit：回退自动选核，不进占位播放器。
             var auto = decide(urlString: urlString, preference: "auto",
                               isLiveHint: isLiveHint)
-            auto.reason = "强核暂时停用，先用自动选核：" + auto.reason
+            auto.reason = "Mac 版没有强核，先用自动选核：" + auto.reason
             return auto
+            #else
+            return .init(choice: .strong, formatLabel: format,
+                         reason: "你手动选了强核 mpv：ASS 特效字幕、杜比视界映射、多音轨都强；费电一点。",
+                         isLive: isLive)
+            #endif
         }
         if preference == "vlc" {
             return .init(choice: .vlc, formatLabel: format,
@@ -478,7 +483,16 @@ enum SmartKernel {
                          reason: "你在设置里手动选了系统核，省电、支持画中画和 AirPlay；播不了的格式切回自动即可。",
                          isLive: isLive)
         }
-        // 强核停用期间 ASS/杜比视界不再自动走强核，按格式走系统/VLC。
+        #if !os(macOS)
+        // 自动路由：ASS 特效字幕 / 杜比视界走强核 mpv
+        // （libass 原生特效、libplacebo 色调映射，别的核做不好）。
+        if lower.contains(".ass") || lower.contains("dolby.vision")
+            || lower.contains("dolby vision") || lower.contains("dovi") {
+            return .init(choice: .strong, formatLabel: format,
+                         reason: "这类片源带 ASS 特效字幕或杜比视界，自动用强核 mpv，效果最好。",
+                         isLive: isLive)
+        }
+        #endif
         if lower.hasPrefix("rtmp") || lower.hasPrefix("rtsp")
             || lower.hasPrefix("udp") || lower.hasPrefix("rtp") {
             return .init(choice: .vlc, formatLabel: "直播协议",
