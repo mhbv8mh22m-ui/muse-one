@@ -2862,22 +2862,35 @@ struct LiveView: View {
     @State private var keyword = ""
     @State private var showPad = false
     @State private var tunedEntry: LiveChannelEntry?
+    /// APTV 式分组横排：全部 / 收藏 / 各分组，点哪个看哪个。
+    @State private var selectedGroup = "全部"
 
-    /// 带编号的频道表（编号与数字换台、播放页一致）。
     private var entries: [LiveChannelEntry] {
         LiveLineup.entries(from: store.allChannels)
     }
 
-    private var grouped: [(group: String, entries: [LiveChannelEntry])] {
-        let filtered = keyword.isEmpty
-            ? entries
-            : entries.filter {
+    private var groupNames: [String] {
+        var seen: [String] = []
+        for entry in entries where !seen.contains(entry.group) {
+            seen.append(entry.group)
+        }
+        return seen
+    }
+
+    private var visible: [LiveChannelEntry] {
+        var list = entries
+        if selectedGroup == "收藏" {
+            list = list.filter { store.isFavoriteChannel($0.asChannel) }
+        } else if selectedGroup != "全部" {
+            list = list.filter { $0.group == selectedGroup }
+        }
+        if !keyword.isEmpty {
+            list = list.filter {
                 $0.name.localizedCaseInsensitiveContains(keyword)
                     || String($0.number) == keyword
             }
-        return Dictionary(grouping: filtered, by: \.group)
-            .map { (group: $0.key, entries: $0.value) }
-            .sorted { $0.group < $1.group }
+        }
+        return list
     }
 
     var body: some View {
@@ -2889,56 +2902,25 @@ struct LiveView: View {
                         message: "在「设置」导入 M3U / TXT 直播列表，或从已导入的订阅里拉取直播。"
                     )
                 } else {
-                    List {
-                        ForEach(grouped, id: \.group) { section in
-                            Section(section.group) {
-                                ForEach(section.entries) { entry in
-                                    HStack {
-                                        NavigationLink {
-                                            LivePlayerView(
-                                                entries: entries,
-                                                startIndex: entry.number - 1
-                                            )
-                                        } label: {
-                                            HStack(spacing: 10) {
-                                                Text("\(entry.number)")
-                                                    .font(.headline.monospacedDigit())
-                                                    .foregroundStyle(Theme.amber)
-                                                    .frame(minWidth: 34,
-                                                           alignment: .trailing)
-                                                VStack(alignment: .leading,
-                                                       spacing: 2) {
-                                                    Label(entry.name,
-                                                          systemImage: "tv")
-                                                    if entry.lineCount > 1 {
-                                                        Text("\(entry.lineCount) 条线路 · 卡顿自动换")
-                                                            .font(.caption)
-                                                            .foregroundStyle(.secondary)
-                                                    }
-                                                    if let tvgId = entry.tvgId,
-                                                       let now = EPGParser.nowPlaying(
-                                                           store.epgPrograms, channel: tvgId) {
-                                                        Text("正在播：\(now.title)")
-                                                            .font(.caption)
-                                                            .foregroundStyle(Theme.amber)
-                                                            .lineLimit(1)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        Spacer()
-                                        Button {
-                                            store.toggleFavoriteChannel(
-                                                entry.asChannel)
-                                        } label: {
-                                            Image(systemName: store.isFavoriteChannel(entry.asChannel)
-                                                ? "heart.fill" : "heart")
-                                                .foregroundStyle(store.isFavoriteChannel(entry.asChannel)
-                                                    ? Theme.amber : .secondary)
-                                        }
-                                        .buttonStyle(.droplet)
+                    VStack(spacing: 0) {
+                        groupBar
+                        if visible.isEmpty {
+                            EmptyHint(title: "这个分组没有频道",
+                                      message: "换个分组看看。")
+                        } else {
+                            ScrollView {
+                                LazyVGrid(
+                                    columns: [GridItem(
+                                        .adaptive(minimum: 158),
+                                        spacing: 12)],
+                                    spacing: 14
+                                ) {
+                                    ForEach(visible) { entry in
+                                        channelCard(entry)
                                     }
                                 }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 12)
                             }
                         }
                     }
@@ -2971,6 +2953,142 @@ struct LiveView: View {
                                startIndex: entry.number - 1)
             }
         }
+    }
+
+    /// 分组横排（央视/卫视/地方…），选中胶囊高亮。
+    private var groupBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(["全部", "收藏"] + groupNames, id: \.self) { name in
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            selectedGroup = name
+                        }
+                    } label: {
+                        Text(name)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(selectedGroup == name
+                                             ? Color.white : .primary)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(
+                                selectedGroup == name
+                                    ? Theme.amber
+                                    : Color.primary.opacity(0.08),
+                                in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.droplet)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+        }
+    }
+
+    /// 频道卡：16:9 台标略图 + 编号/LIVE 角标 + 台名 + 正在播。
+    /// M3U 带 tvg-logo 的显示台标；没台标的用深海渐变 + 台名
+    /// 占位，每台都有图、不留白。
+    private func channelCard(_ entry: LiveChannelEntry) -> some View {
+        NavigationLink {
+            LivePlayerView(entries: entries,
+                           startIndex: entry.number - 1)
+        } label: {
+            VStack(alignment: .leading, spacing: 7) {
+                thumbnail(entry)
+                HStack(spacing: 5) {
+                    Text("\(entry.number)")
+                        .font(.caption.bold().monospacedDigit())
+                        .foregroundStyle(Theme.amber)
+                    Text(entry.name)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    if entry.lineCount > 1 {
+                        Text("\(entry.lineCount)线")
+                            .font(.caption2.bold())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if let tvgId = entry.tvgId,
+                   let now = EPGParser.nowPlaying(
+                       store.epgPrograms, channel: tvgId) {
+                    Text(now.title)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                } else {
+                    Text(entry.group)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.droplet)
+        .overlay(alignment: .topTrailing) {
+            Button {
+                store.toggleFavoriteChannel(entry.asChannel)
+            } label: {
+                Image(systemName: store.isFavoriteChannel(entry.asChannel)
+                      ? "heart.fill" : "heart")
+                    .font(.caption.bold())
+                    .foregroundStyle(store.isFavoriteChannel(entry.asChannel)
+                                     ? .red : .white)
+                    .frame(width: 30, height: 30)
+                    .background(Color.black.opacity(0.4), in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.droplet)
+            .padding(6)
+            .accessibilityLabel("收藏 \(entry.name)")
+        }
+    }
+
+    private func thumbnail(_ entry: LiveChannelEntry) -> some View {
+        ZStack {
+            LinearGradient(
+                colors: [Color(red: 0.04, green: 0.16, blue: 0.30),
+                         Color(red: 0.02, green: 0.07, blue: 0.16)],
+                startPoint: .topLeading, endPoint: .bottomTrailing)
+            CachedPosterImage(
+                url: entry.logo.flatMap(URL.init(string:)),
+                maxPixel: 360
+            ) { image in
+                image.resizable().scaledToFit()
+                    .padding(14)
+            } placeholder: {
+                VStack(spacing: 5) {
+                    Image(systemName: "tv.fill")
+                        .font(.title2)
+                        .foregroundStyle(.white.opacity(0.85))
+                    Text(entry.name)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .padding(.horizontal, 8)
+                }
+            }
+            VStack {
+                HStack {
+                    Text("LIVE")
+                        .font(.caption2.weight(.black))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Color.red, in: Capsule())
+                    Spacer()
+                }
+                Spacer()
+            }
+            .padding(7)
+        }
+        .aspectRatio(16 / 9, contentMode: .fit)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14)
+            .strokeBorder(Color.primary.opacity(0.10)))
+        .shadow(color: .black.opacity(0.16), radius: 6, y: 3)
     }
 }
 

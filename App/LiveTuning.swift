@@ -325,6 +325,7 @@ final class LivePlaybackController: ObservableObject {
 // MARK: - 直播播放页（数字换台 + 手动/自动换线）
 
 struct LivePlayerView: View {
+    @Environment(\.dismiss) private var dismiss
     @StateObject private var controller: LivePlaybackController
     @State private var showPad = false
     @State private var padInitialDigits = ""
@@ -384,9 +385,31 @@ struct LivePlayerView: View {
             onLiveChannelStep: { controller.stepChannel($0) }
         )
         .id(generation)
-        .overlay(alignment: .topTrailing) { channelBadge(entry) }
-        .overlay(alignment: .top) { bannerView }
+        .overlay(alignment: .topTrailing) {
+            channelBadge(entry).allowsHitTesting(false)
+        }
+        .overlay(alignment: .top) {
+            bannerView.allowsHitTesting(false)
+        }
         .overlay(alignment: .bottomLeading) { controls(entry) }
+        // 返回键压在最上层、常显：此前只在播放器控件浮层里，
+        // 控件自动收起/被上层 overlay 盖住时点了没反应。
+        // 直播层自己的 dismiss 直接回频道列表。
+        .overlay(alignment: .topLeading) {
+            Button { dismiss() } label: {
+                Image(systemName: "chevron.left")
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 48, height: 48)
+                    .background(Color.black.opacity(0.5), in: Circle())
+                    .overlay(Circle().strokeBorder(
+                        Color.white.opacity(0.35), lineWidth: 1))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.droplet)
+            .padding(.leading, 14).padding(.top, 10)
+            .accessibilityLabel("返回频道列表")
+        }
     }
 
     private func channelBadge(_ entry: LiveChannelEntry) -> some View {
