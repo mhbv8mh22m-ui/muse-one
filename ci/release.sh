@@ -376,7 +376,10 @@ sed -i '' "s/DEVELOPMENT_TEAM: \".*\"/DEVELOPMENT_TEAM: \"$TEAM_ID\"/" project.y
 # plain 100+run_number would re-upload the same build number and ASC
 # would reject it as duplicate. run_number*10+attempt stays monotonic
 # (attempts per run are <10 in practice) and always increases.
-BUILD_NUMBER=$((100 + ${GITHUB_RUN_NUMBER:-1} * 10 + ${GITHUB_RUN_ATTEMPT:-1}))
+# Base 1000: this repo's run numbers restarted at 1, but ASC already
+# holds 2.0 builds up to 571 from the old repo; build numbers must
+# stay above those or uploads are rejected as redundant.
+BUILD_NUMBER=$((1000 + ${GITHUB_RUN_NUMBER:-1} * 10 + ${GITHUB_RUN_ATTEMPT:-1}))
 export BUILD_NUMBER
 sed -i '' "s/CURRENT_PROJECT_VERSION: \".*\"/CURRENT_PROJECT_VERSION: \"$BUILD_NUMBER\"/" project.yml
 grep -q "DEVELOPMENT_TEAM: \"$TEAM_ID\"" project.yml || { echo "::error::TEAM_ID injection into project.yml failed"; exit 1; }
