@@ -1,0 +1,4 @@
+Generated/
+*.xcodeproj/
+adhoc/
+.DS_Store

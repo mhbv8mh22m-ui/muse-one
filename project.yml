@@ -1,0 +1,169 @@
+name: Muse
+options:
+  bundleIdPrefix: com.liujie
+  deploymentTarget:
+    iOS: "17.0"
+    macOS: "14.0"
+    tvOS: "17.0"
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    MARKETING_VERSION: "2.0"
+    CURRENT_PROJECT_VERSION: "2"
+    DEVELOPMENT_TEAM: "" # Fill in your Apple Developer team ID in Xcode
+    CODE_SIGN_STYLE: Automatic
+
+packages:
+  VLCKit:
+    url: https://code.videolan.org/videolan/VLCKit.git
+    branch: master
+  # 强核 mpv/MPVKit 暂时停用（2026-12-23）：2.0 构建装不上，
+  # 先去掉其嵌套框架验证安装；恢复时加回 MPVKit 1.1.1 LGPL 产品
+  # 并在 iOS/tvOS dependencies 重新链接（见 KERNEL.md）。
+
+targets:
+  Muse-iOS:
+    type: application
+    platform: iOS
+    # 完整版（极简验证已证包没问题、卡账号侧，恢复全量 + Ad Hoc 直装）。
+    sources:
+      - path: App
+    entitlements:
+      path: Generated/Muse-iOS.entitlements
+      properties:
+        com.apple.developer.ubiquity-kvstore-identifier: "$(TeamIdentifierPrefix)com.liujie.muse.player"
+        com.apple.security.application-groups:
+          - group.com.liujie.muse
+    info:
+      path: Generated/Muse-iOS-Info.plist
+      properties:
+        CFBundleDisplayName: Muse One
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIBackgroundModes:
+          - audio
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSMicrophoneUsageDescription: "用于和 AI 助手语音对话"
+        NSSpeechRecognitionUsageDescription: "用于把你的语音转成文字"
+        NSLocalNetworkUsageDescription: "用于连接家里的 Emby/Jellyfin/Plex 服务器"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.liujie.muse.player
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1,2"
+    dependencies:
+      - target: MuseWidget
+        embed: true
+      - package: VLCKit
+
+  Muse-macOS:
+    type: application
+    platform: macOS
+    sources:
+      - path: App
+    entitlements:
+      path: Generated/Muse-macOS.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.network.client: true
+        com.apple.security.network.server: true
+        com.apple.security.files.user-selected.read-write: true
+        com.apple.security.device.audio-input: true
+        com.apple.developer.ubiquity-kvstore-identifier: "$(TeamIdentifierPrefix)com.liujie.muse.player"
+    info:
+      path: Generated/Muse-macOS-Info.plist
+      properties:
+        CFBundleDisplayName: Muse One
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        ITSAppUsesNonExemptEncryption: false
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSMicrophoneUsageDescription: "用于和 AI 助手语音对话"
+        NSSpeechRecognitionUsageDescription: "用于把你的语音转成文字"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.liujie.muse.player
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ENABLE_HARDENED_RUNTIME: true
+
+  Muse-tvOS:
+    type: application
+    platform: tvOS
+    sources:
+      - path: App
+    entitlements:
+      path: Generated/Muse-tvOS.entitlements
+      properties:
+        com.apple.developer.ubiquity-kvstore-identifier: "$(TeamIdentifierPrefix)com.liujie.muse.player"
+        com.apple.security.application-groups:
+          - group.com.liujie.muse
+    info:
+      path: Generated/Muse-tvOS-Info.plist
+      properties:
+        CFBundleDisplayName: Muse One
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        ITSAppUsesNonExemptEncryption: false
+        UIBackgroundModes:
+          - audio
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSLocalNetworkUsageDescription: "用于连接家里的 Emby/Jellyfin/Plex 服务器"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.liujie.muse.player
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "3"
+    dependencies:
+      - package: VLCKit
+
+  MuseTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: App
+        excludes:
+          - MuseApp.swift
+      - path: Tests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.liujie.museone.tests
+        GENERATE_INFOPLIST_FILE: true
+
+  MuseWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widget
+    entitlements:
+      path: Generated/MuseWidget.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.liujie.muse
+    info:
+      path: Generated/MuseWidget-Info.plist
+      properties:
+        CFBundleDisplayName: Muse One
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.liujie.muse.player.widget
+        TARGETED_DEVICE_FAMILY: "1,2"
