@@ -104,7 +104,7 @@ enum SiteKind: String {
     case jsonCMS       // type 1, http API
     case xmlCMS        // type 0, http API (not implemented yet)
     case jsPlugin      // type 3, api is a .js spider / drpy engine
-    case pythonPlugin  // type 3, api is a .py spider (needs embedded CPython)
+    case pythonPlugin  // type 3, api is a .py spider (runs on the gateway)
     case jarPlugin     // type 3, api is csp_ClassName (Android DEX in a JAR)
     case unknown
 
@@ -113,7 +113,7 @@ enum SiteKind: String {
         case .jsonCMS: return "JSON 源"
         case .xmlCMS: return "XML 源"
         case .jsPlugin: return "JS 插件源"
-        case .pythonPlugin: return "Python 插件 · 暂不支持"
+        case .pythonPlugin: return "Python 插件源"
         case .jarPlugin: return "JAR 插件源"
         case .unknown: return "未知类型 · 暂不支持"
         }
@@ -150,8 +150,10 @@ struct Site: Codable, Identifiable, Hashable {
     var isJSONCMS: Bool { kind == .jsonCMS }
     var isJSPlugin: Bool { kind == .jsPlugin }
     var isJarPlugin: Bool { kind == .jarPlugin }
-    /// JS 与 JAR 插件都走 PluginEngine 的统一调用层。
-    var isPlugin: Bool { isJSPlugin || isJarPlugin }
+    var isPythonPlugin: Bool { kind == .pythonPlugin }
+    /// JS / JAR / Python 插件都走 PluginEngine 的统一调用层
+    ///（Python 与专有 JAR 在网关上跑，JS 本地优先、失败走网关）。
+    var isPlugin: Bool { isJSPlugin || isJarPlugin || isPythonPlugin }
     var isSupported: Bool { isJSONCMS || isPlugin || kind == .xmlCMS }
 
     enum CodingKeys: String, CodingKey {

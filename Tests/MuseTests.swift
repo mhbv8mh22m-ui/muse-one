@@ -7,16 +7,20 @@ final class MuseTests: XCTestCase {
           {"key":"a","name":"JSON源","type":1,"api":"https://example.com/api.php/provide/vod/"},
           {"key":"b","name":"JS源","type":3,"api":"./js/rule.js","ext":"./js/ext.json"},
           {"key":"c","name":"JAR源","type":3,"api":"csp_Demo"},
-          {"key":"d","name":"XML源","type":0,"api":"https://example.com/xml"}
+          {"key":"d","name":"XML源","type":0,"api":"https://example.com/xml"},
+          {"key":"e","name":"Python源","type":3,"api":"./py/demo.py"}
         ],"lives":[{"name":"直播","url":"https://example.com/live.m3u","type":0}]}
         """
         let config = try JSONDecoder().decode(TVBoxConfig.self, from: Data(json.utf8))
-        XCTAssertEqual(config.sites.count, 4)
+        XCTAssertEqual(config.sites.count, 5)
         XCTAssertEqual(config.lives.count, 1)
         XCTAssertEqual(config.sites[0].kind, .jsonCMS)
         XCTAssertEqual(config.sites[1].kind, .jsPlugin)
         XCTAssertEqual(config.sites[2].kind, .jarPlugin)
         XCTAssertEqual(config.sites[3].kind, .xmlCMS)
+        XCTAssertEqual(config.sites[4].kind, .pythonPlugin)
+        XCTAssertTrue(config.sites[4].isPlugin)
+        XCTAssertTrue(config.sites[4].isSupported)
         let resolved = config.sites[1].resolved(against: URL(string: "https://example.com/sub/config.json"))
         XCTAssertEqual(resolved.api, "https://example.com/sub/js/rule.js")
     }

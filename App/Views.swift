@@ -3850,7 +3850,7 @@ struct SettingsView: View {
 
     private var pluginCard: some View {
         card("插件源") {
-            TextField("JAR 网关地址（可选）", text: $jarGatewayURL)
+            TextField("插件网关地址（JAR/Python/JS）", text: $jarGatewayURL)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
             SecureField("网关 Token（可选）", text: $jarGatewayToken)

@@ -190,7 +190,7 @@ enum JarPluginEngine {
             : trimmed + "/v1/spider/invoke")
     }
 
-    private static func callGateway(gateway: URL, site: Site,
+    static func callGateway(gateway: URL, site: Site,
                                     function: String,
                                     args: [Any]) async throws -> String {
         var arguments: [String: Any] = [:]
@@ -218,6 +218,7 @@ enum JarPluginEngine {
             "action": function,
             "site": [
                 "key": site.key, "name": site.name, "api": site.api,
+                "type": site.type,
                 "jar": cleanJarURL(site.jar) ?? "",
                 "ext": site.ext ?? "",
             ],
@@ -238,7 +239,7 @@ enum JarPluginEngine {
         if let http = response as? HTTPURLResponse,
            !(200..<300).contains(http.statusCode) {
             throw PluginError.scriptFetch(
-                "JAR 网关返回 HTTP \(http.statusCode)")
+                "插件网关返回 HTTP \(http.statusCode)")
         }
         let text = String(data: data, encoding: .utf8) ?? ""
         // 网关可直接回 CMS JSON，也可包一层 {result|data|error}。
@@ -248,7 +249,7 @@ enum JarPluginEngine {
                 ?? dict["message"] as? String,
                dict["list"] == nil, dict["class"] == nil,
                dict["url"] == nil {
-                throw PluginError.scriptFetch("JAR 网关：\(message)")
+                throw PluginError.scriptFetch("插件网关：\(message)")
             }
             for key in ["result", "data"] {
                 if let inner = dict[key] as? String { return inner }

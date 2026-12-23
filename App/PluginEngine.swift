@@ -29,14 +29,15 @@ enum PluginError: LocalizedError {
             case .jarPlugin:
                 return "「\(site)」的 JAR 插件暂不支持"
             case .pythonPlugin:
-                return "「\(site)」是 Python 插件，需要内嵌 CPython，暂不支持"
+                return "「\(site)」是 Python 插件，去「设置 → 插件源」"
+                    + "填插件网关地址后就能用"
             default:
                 return "「\(site)」的来源类型暂不支持"
             }
         case .jarUnsupported(let site, let className):
             return "「\(site)」是专有 JAR 插件（csp_\(className)），"
                 + "iOS 不能直接跑 Android 代码。"
-                + "去「设置 → 插件源」填 JAR 网关地址后就能用；"
+                + "去「设置 → 插件源」填插件网关地址后就能用；"
                 + "XBPQ 规则类和 App 接口类不用网关、直接可用。"
         }
     }
@@ -69,6 +70,15 @@ enum PluginEngine {
             return try await JarPluginEngine.call(
                 site: site, function: function, args: args)
         }
+        if site.isPythonPlugin {
+            // Python 源在插件网关上跑（iOS 不能内嵌 CPython 跑远程脚本）。
+            guard let gateway = JarPluginEngine.gatewayURL() else {
+                throw PluginError.unsupportedKind(site.kind, site.name)
+            }
+            return try await JarPluginEngine.callGateway(
+                gateway: gateway, site: site,
+                function: function, args: args)
+        }
         guard site.isJSPlugin else {
             throw PluginError.unsupportedKind(site.kind, site.name)
         }
@@ -78,6 +88,13 @@ enum PluginEngine {
             return try await session.call(function: function, args: args)
         } catch let error as PluginError {
             if case .timeout = error { evict(site) }
+            // 本地 JS 引擎跑不了（缺库/drpy 引擎资源等）时，
+            // 填了网关就去网关 Node 环境再试一次。
+            if let gateway = JarPluginEngine.gatewayURL() {
+                return try await JarPluginEngine.callGateway(
+                    gateway: gateway, site: site,
+                    function: function, args: args)
+            }
             throw error
         }
     }

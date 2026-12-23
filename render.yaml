@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: muse-one-gateway
+    runtime: docker
+    dockerfilePath: ./gateway/Dockerfile
+    dockerContext: ./gateway
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: GATEWAY_TOKEN
+        generateValue: true
