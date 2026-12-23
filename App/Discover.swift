@@ -20,12 +20,141 @@ struct DiscoverRow: Identifiable {
     var items: [DiscoverItem]
 }
 
+
+/// 自定义分类：豆瓣按标签（电影/剧集），TMDB 按题材或关键词。
+struct PosterWallCustomCategory: Codable, Identifiable, Equatable {
+    var id: String
+    var name: String
+    var source: String          // douban / tmdb
+    var kind: String            // doubanMovie/doubanTV/tmdbGenre/tmdbKeyword
+    var value: String           // 标签名 / genre id / 关键词
+}
+
+struct PosterWallCategoryEntry: Identifiable {
+    var id: String
+    var label: String
+    var isCustom: Bool
+}
+
+/// 海报墙自定义：卡片大小、个数、间距、位置、分类
+/// （显隐/顺序/改名/新增），豆瓣与 TMDB 共用一份设置，
+/// JSON 存 AppStorage，改完即时生效。
+struct PosterWallSettings: Codable, Equatable {
+    var cardScale: Double = 1.0
+    var itemsPerRow: Int = 20
+    var heroCount: Int = 8
+    var cardSpacing: Double = 10
+    var rowSpacing: Double = 26
+    var wallPadding: Double = 14
+    var titleAlignment: String = "leading"
+    var heroAlignment: String = "center"
+    var hidden: [String] = []
+    var order: [String] = []
+    var renamed: [String: String] = [:]
+    var custom: [PosterWallCustomCategory] = []
+
+    static func decode(_ json: String) -> PosterWallSettings {
+        guard let data = json.data(using: .utf8),
+              let value = try? JSONDecoder().decode(
+                PosterWallSettings.self, from: data)
+        else { return PosterWallSettings() }
+        return value
+    }
+
+    var json: String {
+        guard let data = try? JSONEncoder().encode(self),
+              let text = String(data: data, encoding: .utf8)
+        else { return "" }
+        return text
+    }
+
+    func key(_ source: String, _ id: String) -> String {
+        "\(source):\(id)"
+    }
+
+    /// 某数据源的分类清单：内置 + 自定义，按用户顺序排，
+    /// 改名生效；includeHidden 时连隐藏的一起给（管理页用）。
+    func categories(source: String, includeHidden: Bool = false)
+        -> [PosterWallCategoryEntry] {
+        var all: [PosterWallCategoryEntry] =
+            source == "douban"
+            ? DiscoverFeed.doubanCategories.map {
+                PosterWallCategoryEntry(
+                    id: $0.id, label: $0.label, isCustom: false) }
+            : DiscoverFeed.tmdbCategories.map {
+                PosterWallCategoryEntry(
+                    id: $0.id, label: $0.label, isCustom: false) }
+        all += custom.filter { $0.source == source }.map {
+            PosterWallCategoryEntry(
+                id: $0.id, label: $0.name, isCustom: true) }
+        let rank = Dictionary(uniqueKeysWithValues:
+            order.enumerated().map { ($0.element, $0.offset) })
+        let sorted = all.enumerated().sorted { a, b in
+            let ra = rank[key(source, a.element.id)] ?? Int.max
+            let rb = rank[key(source, b.element.id)] ?? Int.max
+            return ra == rb ? a.offset < b.offset : ra < rb
+        }.map { $0.element }
+        return sorted.compactMap { entry in
+            let k = key(source, entry.id)
+            if !includeHidden && hidden.contains(k) { return nil }
+            return PosterWallCategoryEntry(
+                id: entry.id,
+                label: renamed[k] ?? entry.label,
+                isCustom: entry.isCustom)
+        }
+    }
+
+    var titleAlignmentValue: Alignment {
+        switch titleAlignment {
+        case "center": return .center
+        case "trailing": return .trailing
+        default: return .leading
+        }
+    }
+
+    var heroAlignmentValue: Alignment {
+        switch heroAlignment {
+        case "leading": return .leading
+        case "trailing": return .trailing
+        default: return .center
+        }
+    }
+
+    var heroTextAlignment: TextAlignment {
+        switch heroAlignment {
+        case "leading": return .leading
+        case "trailing": return .trailing
+        default: return .center
+        }
+    }
+
+    var heroStackAlignment: HorizontalAlignment {
+        switch heroAlignment {
+        case "leading": return .leading
+        case "trailing": return .trailing
+        default: return .center
+        }
+    }
+}
+
 struct DiscoverView: View {
     @EnvironmentObject private var store: Store
     @AppStorage("tmdbKey") private var tmdbKey = ""
     @AppStorage(AIConnection.enabledKey) private var assistantEnabled = true
     /// TMDB 分类（全部/电影/剧集/各题材），记住上次选的。
     @AppStorage("tmdbCategory") private var tmdbCategory = "all"
+    @AppStorage("doubanCategory") private var doubanCategory = "movie-hot"
+    @AppStorage("posterWallCustom") private var customJSON = ""
+    @State private var showCustomize = false
+
+    private var wall: PosterWallSettings {
+        PosterWallSettings.decode(customJSON)
+    }
+
+    private var wallBinding: Binding<PosterWallSettings> {
+        Binding(get: { wall },
+                set: { customJSON = $0.json })
+    }
     @State private var source = "douban"
     @State private var items: [DiscoverItem] = []
     @State private var rows: [DiscoverRow] = []
@@ -46,18 +175,20 @@ struct DiscoverView: View {
     /// 手机 480 高贴顶铺满（含状态栏下），「发现」透明大字
     /// 与控件浮在海报上；电视保持大图。
     private var heroHeight: CGFloat {
+        let base: CGFloat
         #if os(tvOS)
-        return 430
+        base = 430
         #elseif os(macOS)
-        return 420
+        base = 420
         #else
-        return 560
+        base = 560
         #endif
+        return base * CGFloat(0.8 + 0.2 * wall.cardScale)
     }
 
     private var heroItem: DiscoverItem? {
         guard !sortedItems.isEmpty else { return nil }
-        return sortedItems[min(heroIndex, min(8, sortedItems.count) - 1)]
+        return sortedItems[min(heroIndex, min(wall.heroCount, sortedItems.count) - 1)]
     }
 
     /// 全屏氛围色随当前头图海报走，轮播换图整页换光。
@@ -83,19 +214,23 @@ struct DiscoverView: View {
 
     private var columns: [GridItem] {
         #if os(tvOS)
-        // 电视上海报墙铺满：约 7 列大海报，焦点放大不挤。
-        return [GridItem(.adaptive(minimum: 230), spacing: 18)]
+        // 电视上海报墙铺满，卡片大小调节改最小列宽。
+        return [GridItem(.adaptive(
+            minimum: 230 * wall.cardScale),
+            spacing: wall.cardSpacing)]
         #else
-        switch layout {
-        case "grid2":
-            return [GridItem(.flexible(), spacing: 6),
-                    GridItem(.flexible(), spacing: 6)]
-        case "grid4":
-            return Array(repeating: GridItem(.flexible(), spacing: 4), count: 4)
-        default:
-            return Array(repeating: GridItem(.flexible(), spacing: 6), count: 3)
-        }
+        // 卡片越大列数越少、越小列数越多。
+        let base = layout == "grid2" ? 2 : (layout == "grid4" ? 4 : 3)
+        let count = min(6, max(1, Int(
+            (Double(base) / wall.cardScale).rounded())))
+        return Array(repeating: GridItem(
+            .flexible(), spacing: wall.cardSpacing), count: count)
         #endif
+    }
+
+    private func categoryLabel(_ id: String) -> String {
+        wall.categories(source: source, includeHidden: true)
+            .first { $0.id == id }?.label ?? "热门"
     }
 
     var body: some View {
@@ -123,7 +258,7 @@ struct DiscoverView: View {
                       LazyVStack(spacing: 0) {
                         if !sortedItems.isEmpty {
                             TabView(selection: $heroIndex) {
-                                ForEach(Array(sortedItems.prefix(8).enumerated()),
+                                ForEach(Array(sortedItems.prefix(wall.heroCount).enumerated()),
                                         id: \.offset) { index, item in
                                   NavigationLink {
                                     SearchView(initialKeyword: item.title)
@@ -144,13 +279,14 @@ struct DiscoverView: View {
                                         LinearGradient(
                                             colors: [.black.opacity(0.5), .clear],
                                             startPoint: .top, endPoint: .center)
-                                        VStack(spacing: 8) {
+                                        VStack(alignment: wall.heroStackAlignment,
+                                               spacing: 8) {
                                             Text(item.title)
                                                 .font(.system(
                                                     size: 46, weight: .black,
                                                     design: .rounded))
                                                 .foregroundStyle(.white)
-                                                .multilineTextAlignment(.center)
+                                                .multilineTextAlignment(wall.heroTextAlignment)
                                                 .lineLimit(2)
                                                 .minimumScaleFactor(0.6)
                                                 .shadow(color: .black.opacity(0.5),
@@ -162,7 +298,7 @@ struct DiscoverView: View {
                                                     .font(.subheadline)
                                                     .foregroundStyle(
                                                         .white.opacity(0.88))
-                                                    .multilineTextAlignment(.center)
+                                                    .multilineTextAlignment(wall.heroTextAlignment)
                                                     .lineLimit(2)
                                                     .padding(.horizontal, 28)
                                             }
@@ -179,7 +315,7 @@ struct DiscoverView: View {
                                                         .foregroundStyle(.white)
                                                 }
                                                 Text(source == "douban"
-                                                     ? "豆瓣热门"
+                                                     ? "豆瓣 · \(categoryLabel(doubanCategory))"
                                                      : "TMDB · \(DiscoverFeed.tmdbCategoryLabel(tmdbCategory))")
                                                     .foregroundStyle(
                                                         .white.opacity(0.85))
@@ -192,10 +328,12 @@ struct DiscoverView: View {
                                                 .font(.subheadline)
                                                 .foregroundStyle(
                                                     .white.opacity(0.92))
-                                                .multilineTextAlignment(.center)
+                                                .multilineTextAlignment(wall.heroTextAlignment)
                                                 .lineLimit(2)
                                                 .padding(.horizontal, 24)
                                         }
+                                        .frame(maxWidth: .infinity,
+                                               alignment: wall.heroAlignmentValue)
                                         .padding(.bottom, 26)
                                     }
                                   }
@@ -225,7 +363,7 @@ struct DiscoverView: View {
                                     CachedPosterImage(url: URL(string: item.poster ?? "")) { image in
                                         image.resizable().scaledToFill()
                                     } placeholder: { Theme.amberGradient }
-                                    .frame(width: 84, height: 120)
+                                    .frame(width: 84 * wall.cardScale, height: 120 * wall.cardScale)
                                     .clipShape(RoundedRectangle(cornerRadius: 10))
                                     VStack(alignment: .leading, spacing: 4) {
                                         Text(item.title).font(.headline)
@@ -245,12 +383,12 @@ struct DiscoverView: View {
                                 .onAppear { autoLoadIfNearEnd(index) }
                             }
                         }
-                        .padding(.horizontal, 6)
+                        .padding(.horizontal, wall.wallPadding)
                         .padding(.top, 2)
                         .padding(.bottom, 6)
                       } else {
                         LazyVGrid(columns: columns,
-                                  spacing: 6) {
+                                  spacing: wall.cardSpacing) {
                             ForEach(Array(sortedItems.enumerated()),
                                     id: \.element.id) { index, item in
                                 NavigationLink {
@@ -264,7 +402,7 @@ struct DiscoverView: View {
                                     .onAppear { autoLoadIfNearEnd(index) }
                             }
                         }
-                        .padding(.horizontal, 4)
+                        .padding(.horizontal, max(2, wall.wallPadding - 10))
                         .padding(.top, 2)
                         .padding(.bottom, 6)
                       }
@@ -290,6 +428,11 @@ struct DiscoverView: View {
             .toolbar(.hidden, for: .navigationBar)
             #endif
             .assistantEdgeSwipe()
+            .sheet(isPresented: $showCustomize) {
+                PosterWallCustomizeView(settings: wallBinding,
+                                        initialSource: source)
+                    .blurredMenuBackground()
+            }
             .task {
                 if !rowsMigrated {
                     rowsMigrated = true
@@ -304,11 +447,12 @@ struct DiscoverView: View {
                     }
                     withAnimation(.easeInOut(duration: 0.55)) {
                         heroIndex = (heroIndex + 1)
-                            % min(8, sortedItems.count)
+                            % min(wall.heroCount, sortedItems.count)
                     }
                 }
             }
             .task(id: source + "|" + tmdbCategory + "|"
+                    + doubanCategory + "|" + customJSON + "|"
                     + (layout == "rows" ? "rows" : "wall")) {
                 await load()
             }
@@ -411,10 +555,27 @@ struct DiscoverView: View {
                                 }
                             }
                         }
+                        Section("豆瓣分类") {
+                            ForEach(wall.categories(source: "douban"),
+                                    id: \.id) { category in
+                                Button {
+                                    doubanCategory = category.id
+                                    source = "douban"
+                                } label: {
+                                    if source == "douban"
+                                        && doubanCategory == category.id {
+                                        Label(category.label,
+                                              systemImage: "checkmark")
+                                    } else {
+                                        Text(category.label)
+                                    }
+                                }
+                            }
+                        }
                         // TMDB 分类：全部/电影/剧集 + 题材，
                         // 点哪类就切到 TMDB 看哪类海报。
                         Section("TMDB 分类") {
-                            ForEach(DiscoverFeed.tmdbCategories,
+                            ForEach(wall.categories(source: "tmdb"),
                                     id: \.id) { category in
                                 Button {
                                     tmdbCategory = category.id
@@ -428,6 +589,14 @@ struct DiscoverView: View {
                                         Text(category.label)
                                     }
                                 }
+                            }
+                        }
+                        Section("海报墙") {
+                            Button {
+                                showCustomize = true
+                            } label: {
+                                Label("自定义海报墙",
+                                      systemImage: "slider.horizontal.3")
                             }
                         }
                         Section("海报布局") {
@@ -473,27 +642,30 @@ struct DiscoverView: View {
     /// 分类横排：每类一行、标题在左、卡片横滑，
     /// 上下滑换类，左右滑看这一类。
     private var categoryRows: some View {
-        LazyVStack(alignment: .leading, spacing: 26) {
+        LazyVStack(alignment: .leading, spacing: wall.rowSpacing) {
             ForEach(rows) { row in
                 VStack(alignment: .leading, spacing: 10) {
                     Text(row.label)
                         .font(.title3.bold())
-                        .padding(.horizontal, 14)
+                        .frame(maxWidth: .infinity,
+                               alignment: wall.titleAlignmentValue)
+                        .padding(.horizontal, wall.wallPadding)
                     ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(spacing: 10) {
+                        LazyHStack(spacing: wall.cardSpacing) {
                             ForEach(row.items) { item in
                                 NavigationLink {
                                     SearchView(initialKeyword: item.title)
                                         .environmentObject(store)
                                 } label: {
-                                    DiscoverRowCard(item: item)
+                                    DiscoverRowCard(item: item,
+                                                    scale: wall.cardScale)
                                 }
                                 .buttonStyle(.droplet)
                                 .accessibilityLabel(
                                     "\(item.title)，点开搜索片源")
                             }
                         }
-                        .padding(.horizontal, 14)
+                        .padding(.horizontal, wall.wallPadding)
                         .padding(.vertical, 4)
                     }
                 }
@@ -512,23 +684,26 @@ struct DiscoverView: View {
             rows = []
             return
         }
-        let categories: [(id: String, label: String)] =
-            source == "douban"
-            ? DiscoverFeed.doubanCategories.map {
-                (id: $0.id, label: $0.label) }
-            : DiscoverFeed.tmdbRowCategories.map {
-                (id: $0.id, label: $0.label) }
+        // 分类显隐/顺序/改名/自定义都按用户设置走；
+        // TMDB 内置题材只取前 13 类控制并发，自定义类全上。
+        var categories = wall.categories(source: source)
+        if source == "tmdb" {
+            let rowIDs = Set(DiscoverFeed.tmdbRowCategories.map(\.id))
+            categories = categories.filter {
+                $0.isCustom || rowIDs.contains($0.id) }
+        }
         let fetched = await withTaskGroup(
             of: (Int, DiscoverRow?).self
         ) { group in
             for (index, category) in categories.enumerated() {
                 group.addTask {
                     let list = (try? await self.fetchCategory(
-                        category.id)) ?? []
+                        category.id,
+                        limit: self.wall.itemsPerRow)) ?? []
                     guard !list.isEmpty else { return (index, nil) }
                     return (index, DiscoverRow(
                         id: category.id, label: category.label,
-                        items: Array(list.prefix(20))))
+                        items: Array(list.prefix(self.wall.itemsPerRow))))
                 }
             }
             var collected: [(Int, DiscoverRow)] = []
@@ -545,16 +720,36 @@ struct DiscoverView: View {
         }
     }
 
-    private func fetchCategory(_ id: String) async throws
+    private func fetchCategory(_ id: String, limit: Int = 30,
+                               page: Int = 1) async throws
         -> [DiscoverItem] {
+        if let custom = wall.custom.first(where: {
+            $0.id == id && $0.source == source }) {
+            switch custom.kind {
+            case "doubanMovie", "doubanTV":
+                return try await DiscoverFeed.doubanHot(
+                    type: custom.kind == "doubanTV" ? "tv" : "movie",
+                    tag: custom.value,
+                    pageStart: (page - 1) * limit,
+                    pageLimit: limit)
+            case "tmdbGenre":
+                return try await tmdbFetch(
+                    category: custom.value, page: page).items
+            default:
+                return try await tmdbFetch(
+                    category: "keyword:" + custom.value,
+                    page: page).items
+            }
+        }
         if source == "douban" {
             guard let category = DiscoverFeed.doubanCategories
                 .first(where: { $0.id == id }) else { return [] }
             return try await DiscoverFeed.doubanHot(
                 type: category.type, tag: category.tag,
-                pageLimit: 20)
+                pageStart: (page - 1) * limit,
+                pageLimit: limit)
         }
-        return try await tmdbFetch(category: id, page: 1).items
+        return try await tmdbFetch(category: id, page: page).items
     }
 
     /// 滚动接近墙底（最后几张海报出现）时自动续载。
@@ -613,8 +808,8 @@ struct DiscoverView: View {
     private func fetchPage(_ page: Int) async throws
         -> (items: [DiscoverItem], hasMore: Bool) {
         if source == "douban" {
-            let fetched = try await DiscoverFeed.doubanHot(
-                pageStart: (page - 1) * 30)
+            let fetched = try await fetchCategory(
+                doubanCategory, limit: 30, page: page)
             return (fetched, fetched.count >= 30)
         }
         return try await tmdbTrending(page: page)
@@ -622,7 +817,9 @@ struct DiscoverView: View {
 
     private func tmdbTrending(page: Int) async throws
         -> (items: [DiscoverItem], hasMore: Bool) {
-        try await tmdbFetch(category: tmdbCategory, page: page)
+        let items = try await fetchCategory(
+            tmdbCategory, limit: 30, page: page)
+        return (items, items.count >= 10)
     }
 
     private func tmdbFetch(category: String, page: Int) async throws
@@ -766,6 +963,13 @@ enum DiscoverFeed {
                         page: Int) -> String {
         let base = "https://api.themoviedb.org/3"
         let common = "api_key=\(key)&language=zh-CN&page=\(page)"
+        if category.hasPrefix("keyword:") {
+            let query = String(category.dropFirst(8))
+                .addingPercentEncoding(
+                    withAllowedCharacters: .urlQueryAllowed) ?? ""
+            return "\(base)/search/multi?\(common)&query=\(query)"
+                + "&include_adult=false"
+        }
         switch category {
         case "all":
             return "\(base)/trending/all/week?\(common)"
@@ -881,16 +1085,20 @@ struct DiscoverCard: View {
 /// 电视上焦点放大描边。
 struct DiscoverRowCard: View {
     let item: DiscoverItem
+    var scale: Double = 1.0
     @Environment(\.isFocused) private var focused
 
     private var cardSize: CGSize {
+        let base: CGSize
         #if os(tvOS)
-        return CGSize(width: 420, height: 236)
+        base = CGSize(width: 420, height: 236)
         #elseif os(macOS)
-        return CGSize(width: 300, height: 169)
+        base = CGSize(width: 300, height: 169)
         #else
-        return CGSize(width: 248, height: 140)
+        base = CGSize(width: 248, height: 140)
         #endif
+        return CGSize(width: base.width * scale,
+                      height: base.height * scale)
     }
 
     var body: some View {
@@ -931,6 +1139,274 @@ struct DiscoverRowCard: View {
                 radius: focused ? 24 : 0, y: 10)
         .animation(.spring(response: 0.28, dampingFraction: 0.8),
                    value: focused)
+        #endif
+    }
+}
+
+/// 自定义海报墙：卡片大小、每行个数、间距、位置，
+/// 分类显隐/顺序/改名/新增，改完即时生效并记住。
+struct PosterWallCustomizeView: View {
+    @Binding var settings: PosterWallSettings
+    @State private var editSource: String
+    @State private var newName = ""
+    @State private var newKind = "doubanMovie"
+    @State private var newValue = ""
+    @State private var newGenre = "28"
+    @Environment(\.dismiss) private var dismiss
+
+    init(settings: Binding<PosterWallSettings>,
+         initialSource: String) {
+        _settings = settings
+        _editSource = State(initialValue: initialSource)
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("预览") {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: settings.cardSpacing) {
+                            ForEach(0..<4, id: \.self) { _ in
+                                RoundedRectangle(cornerRadius: 12)
+                                    .fill(Theme.amberGradient)
+                                    .frame(width: 124 * settings.cardScale,
+                                           height: 70 * settings.cardScale)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+                Section("卡片大小与个数") {
+                    WallSliderRow(title: "卡片大小 \(Int(settings.cardScale * 100))%", value: $settings.cardScale,
+                                  range: 0.7...1.6, step: 0.05)
+                    WallCountRow(title: "每行个数",
+                                 value: $settings.itemsPerRow,
+                                 range: 5...30)
+                    WallCountRow(title: "头图轮播个数",
+                                 value: $settings.heroCount,
+                                 range: 3...12)
+                }
+                Section("间距与位置") {
+                    WallSliderRow(title: "卡片间距 \(Int(settings.cardSpacing))", value: $settings.cardSpacing,
+                                  range: 2...24, step: 1)
+                    WallSliderRow(title: "分类行距 \(Int(settings.rowSpacing))", value: $settings.rowSpacing,
+                                  range: 8...48, step: 2)
+                    WallSliderRow(title: "海报墙边距 \(Int(settings.wallPadding))", value: $settings.wallPadding,
+                                  range: 0...28, step: 2)
+                    Picker("分类标题位置",
+                           selection: $settings.titleAlignment) {
+                        Text("左").tag("leading")
+                        Text("中").tag("center")
+                        Text("右").tag("trailing")
+                    }
+                    .pickerStyle(.segmented)
+                    Picker("头图文字位置",
+                           selection: $settings.heroAlignment) {
+                        Text("左").tag("leading")
+                        Text("中").tag("center")
+                        Text("右").tag("trailing")
+                    }
+                    .pickerStyle(.segmented)
+                }
+                Section("分类") {
+                    Picker("数据源", selection: $editSource) {
+                        Text("豆瓣").tag("douban")
+                        Text("TMDB").tag("tmdb")
+                    }
+                    .pickerStyle(.segmented)
+                    .onChange(of: editSource) { _, source in
+                        newKind = source == "douban"
+                            ? "doubanMovie" : "tmdbGenre"
+                    }
+                    ForEach(Array(settings.categories(
+                        source: editSource, includeHidden: true)
+                        .enumerated()), id: \.element.id) { index, entry in
+                        HStack(spacing: 10) {
+                            TextField("分类名", text: renameBinding(entry))
+                                .lineLimit(1)
+                            Spacer()
+                            Button {
+                                move(entry.id, by: -1)
+                            } label: {
+                                Image(systemName: "chevron.up")
+                            }
+                            .disabled(index == 0)
+                            Button {
+                                move(entry.id, by: 1)
+                            } label: {
+                                Image(systemName: "chevron.down")
+                            }
+                            Button {
+                                toggleHidden(entry.id)
+                            } label: {
+                                Image(systemName: isHidden(entry.id)
+                                      ? "eye.slash" : "eye")
+                            }
+                            if entry.isCustom {
+                                Button(role: .destructive) {
+                                    settings.custom.removeAll {
+                                        $0.id == entry.id }
+                                } label: {
+                                    Image(systemName: "trash")
+                                }
+                            }
+                        }
+                        .buttonStyle(.droplet)
+                        .opacity(isHidden(entry.id) ? 0.45 : 1)
+                    }
+                }
+                Section("新增自定义分类") {
+                    TextField("分类名，如：港剧", text: $newName)
+                    if editSource == "douban" {
+                        Picker("类型", selection: $newKind) {
+                            Text("豆瓣电影标签").tag("doubanMovie")
+                            Text("豆瓣剧集标签").tag("doubanTV")
+                        }
+                        TextField("豆瓣标签，如：港剧 / 冷门佳片",
+                                  text: $newValue)
+                    } else {
+                        Picker("类型", selection: $newKind) {
+                            Text("TMDB 题材").tag("tmdbGenre")
+                            Text("TMDB 关键词").tag("tmdbKeyword")
+                        }
+                        if newKind == "tmdbGenre" {
+                            Picker("题材", selection: $newGenre) {
+                                ForEach(Array(DiscoverFeed.tmdbCategories
+                                    .dropFirst(3)), id: \.id) { genre in
+                                    Text(genre.label).tag(genre.id)
+                                }
+                            }
+                        } else {
+                            TextField("关键词，如：周星驰 / 宫崎骏",
+                                      text: $newValue)
+                        }
+                    }
+                    Button("添加分类") { addCategory() }
+                        .disabled(newName.trimmingCharacters(
+                            in: .whitespaces).isEmpty
+                            || (newKind != "tmdbGenre"
+                                && newValue.trimmingCharacters(
+                                    in: .whitespaces).isEmpty))
+                }
+                Section {
+                    Button("恢复默认", role: .destructive) {
+                        settings = PosterWallSettings()
+                    }
+                }
+            }
+            .navigationTitle("自定义海报墙")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func isHidden(_ id: String) -> Bool {
+        settings.hidden.contains(settings.key(editSource, id))
+    }
+
+    private func toggleHidden(_ id: String) {
+        let key = settings.key(editSource, id)
+        if settings.hidden.contains(key) {
+            settings.hidden.removeAll { $0 == key }
+        } else {
+            settings.hidden.append(key)
+        }
+    }
+
+    private func renameBinding(
+        _ entry: PosterWallCategoryEntry
+    ) -> Binding<String> {
+        Binding(
+            get: { entry.label },
+            set: { name in
+                let key = settings.key(editSource, entry.id)
+                if entry.isCustom {
+                    if let index = settings.custom.firstIndex(
+                        where: { $0.id == entry.id }) {
+                        settings.custom[index].name = name
+                    }
+                } else if name.isEmpty {
+                    settings.renamed.removeValue(forKey: key)
+                } else {
+                    settings.renamed[key] = name
+                }
+            })
+    }
+
+    private func move(_ id: String, by offset: Int) {
+        var ids = settings.categories(source: editSource,
+                                      includeHidden: true).map(\.id)
+        guard let index = ids.firstIndex(of: id) else { return }
+        let target = index + offset
+        guard ids.indices.contains(target) else { return }
+        ids.swapAt(index, target)
+        let others = settings.order.filter {
+            !$0.hasPrefix(editSource + ":") }
+        settings.order = others + ids.map {
+            settings.key(editSource, $0) }
+    }
+
+    private func addCategory() {
+        let name = newName.trimmingCharacters(in: .whitespaces)
+        let value = newKind == "tmdbGenre"
+            ? newGenre
+            : newValue.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty, !value.isEmpty else { return }
+        settings.custom.append(PosterWallCustomCategory(
+            id: "custom-" + UUID().uuidString,
+            name: name, source: editSource,
+            kind: newKind, value: value))
+        newName = ""
+        newValue = ""
+    }
+}
+
+/// 自定义页滑杆行：电视没有 Slider，换遥控 −/+ 步进。
+struct WallSliderRow: View {
+    let title: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let step: Double
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            Text(title)
+            #if os(tvOS)
+            TVStepper(value: $value, range: range, step: step)
+            #else
+            Slider(value: $value, in: range, step: step)
+            #endif
+        }
+    }
+}
+
+/// 自定义页个数行：电视没有 Stepper，同样换 −/+。
+struct WallCountRow: View {
+    let title: String
+    @Binding var value: Int
+    let range: ClosedRange<Int>
+
+    var body: some View {
+        #if os(tvOS)
+        HStack {
+            Text("\(title) \(value)")
+            Spacer()
+            Button {
+                value = max(range.lowerBound, value - 1)
+            } label: { Image(systemName: "minus.circle.fill") }
+            .buttonStyle(.droplet)
+            .disabled(value <= range.lowerBound)
+            Button {
+                value = min(range.upperBound, value + 1)
+            } label: { Image(systemName: "plus.circle.fill") }
+            .buttonStyle(.droplet)
+            .disabled(value >= range.upperBound)
+        }
+        #else
+        Stepper("\(title) \(value)", value: $value, in: range)
         #endif
     }
 }
