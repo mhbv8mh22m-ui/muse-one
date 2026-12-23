@@ -294,6 +294,15 @@ final class Store: ObservableObject {
         }
     }
 
+    /// 删除一个仓：订阅移除，仓的置顶记录和只属于这个仓的
+    /// 置顶源一并清掉（同源在别的仓还有则保留置顶）。
+    func removeWarehouse(_ record: SubscriptionRecord) {
+        subscriptions.removeAll { $0.id == record.id }
+        pinnedWarehouseURLs.removeAll { $0 == record.urlString }
+        let remaining = Set(allSites.map(\.key))
+        pinnedSiteKeys.removeAll { !remaining.contains($0) }
+    }
+
     /// 置顶仓在前，其余保持导入顺序。
     var subscriptionsPinnedFirst: [SubscriptionRecord] {
         guard !pinnedWarehouseURLs.isEmpty else { return subscriptions }

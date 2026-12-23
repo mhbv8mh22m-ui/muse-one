@@ -850,6 +850,14 @@ struct NowView: View {
                         sectionTitle("仓库")
                         VStack(spacing: 10) {
                             ForEach(store.subscriptionsPinnedFirst) { record in
+                              WarehouseSwipeRow(
+                                pinned: store.isPinned(warehouse: record),
+                                onPin: { store.togglePin(warehouse: record) },
+                                onDelete: {
+                                    withAnimation {
+                                        store.removeWarehouse(record)
+                                    }
+                                }) {
                                 HStack(spacing: 0) {
                                     NavigationLink {
                                         WarehouseSourcesView(record: record)
@@ -900,6 +908,7 @@ struct NowView: View {
                                               ? "pin.slash" : "pin")
                                     }
                                 }
+                              }
                             }
                         }
                         .padding(.horizontal, 6)
@@ -1506,6 +1515,14 @@ struct SourcesView: View {
                                     .padding(.horizontal, 4)
                             }
                             ForEach(store.subscriptionsPinnedFirst) { record in
+                              WarehouseSwipeRow(
+                                pinned: store.isPinned(warehouse: record),
+                                onPin: { store.togglePin(warehouse: record) },
+                                onDelete: {
+                                    withAnimation {
+                                        store.removeWarehouse(record)
+                                    }
+                                }) {
                                 HStack(spacing: 0) {
                                     NavigationLink {
                                         WarehouseSourcesView(record: record)
@@ -1528,6 +1545,7 @@ struct SourcesView: View {
                                               ? "pin.slash" : "pin")
                                     }
                                 }
+                              }
                             }
                         }
                         .padding()
@@ -1591,6 +1609,114 @@ struct SourcesView: View {
         }
         return parts.joined(separator: " · ")
     }
+}
+
+/// 仓行左滑（iOS）：往左滑，行后面露出「置顶 / 删除」，
+/// 点置顶直接置顶/取消，点删除先确认再删（仓里的源一起
+/// 移除）。滑开后点行本身收起，不进仓。tvOS/Mac 没有左滑，
+/// 原样显示，置顶走图钉/长按菜单，删除走设置里的订阅列表。
+struct WarehouseSwipeRow<Content: View>: View {
+    let pinned: Bool
+    let onPin: () -> Void
+    let onDelete: () -> Void
+    @ViewBuilder let content: () -> Content
+
+    #if os(iOS)
+    @State private var offset: CGFloat = 0
+    @State private var startOffset: CGFloat = 0
+    @State private var confirmDelete = false
+    private let revealWidth: CGFloat = 152
+
+    var body: some View {
+        ZStack(alignment: .trailing) {
+            content()
+                .offset(x: offset)
+                .overlay {
+                    if offset < -revealWidth / 2 {
+                        Color.clear
+                            .contentShape(Rectangle())
+                            .onTapGesture { close() }
+                    }
+                }
+        }
+        .background(alignment: .trailing) {
+            HStack(spacing: 0) {
+                swipeButton(title: pinned ? "取消置顶" : "置顶",
+                            icon: pinned ? "pin.slash" : "pin",
+                            background: Color(white: 0.45)) {
+                    close()
+                    onPin()
+                }
+                swipeButton(title: "删除", icon: "trash",
+                            background: .red) {
+                    confirmDelete = true
+                }
+            }
+            .frame(width: revealWidth)
+            .opacity(offset < -4 ? 1 : 0)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 14)
+                .onChanged { value in
+                    guard abs(value.translation.width)
+                            > abs(value.translation.height) else { return }
+                    offset = min(0, max(-revealWidth,
+                                        startOffset
+                                            + value.translation.width))
+                }
+                .onEnded { value in
+                    let open = offset < -revealWidth / 2
+                        || value.predictedEndTranslation.width
+                            < -revealWidth
+                    let target: CGFloat = open ? -revealWidth : 0
+                    withAnimation(.spring(response: 0.32,
+                                          dampingFraction: 0.85)) {
+                        offset = target
+                    }
+                    startOffset = target
+                })
+        .confirmationDialog("删除这个仓？",
+                            isPresented: $confirmDelete,
+                            titleVisibility: .visible) {
+            Button("删除", role: .destructive) {
+                close()
+                onDelete()
+            }
+            Button("取消", role: .cancel) { close() }
+        } message: {
+            Text("仓里的源会一起移除，之后可以重新导入。")
+        }
+    }
+
+    private func close() {
+        withAnimation(.spring(response: 0.32,
+                              dampingFraction: 0.85)) {
+            offset = 0
+        }
+        startOffset = 0
+    }
+
+    private func swipeButton(title: String, icon: String,
+                             background: Color,
+                             action: @escaping () -> Void)
+        -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: icon).font(.body)
+                Text(title).font(.caption)
+            }
+            .foregroundStyle(.white)
+            .frame(width: revealWidth / 2)
+            .frame(maxHeight: .infinity)
+            .background(background)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+    #else
+    var body: some View { content() }
+    #endif
 }
 
 /// 置顶图钉按钮（仓/源行右侧，点按置顶/取消，长按行也有菜单）。

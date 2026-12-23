@@ -1188,7 +1188,25 @@ extension MuseTests {
         store.pinnedWarehouseURLs = []
         store.togglePin(warehouse: w2)
         XCTAssertEqual(store.subscriptionsPinnedFirst.map(\.name), ["仓二", "仓一"])
+        // 左滑删除仓：订阅、仓置顶、只属于该仓的置顶源
+        // 一起清掉；同源在别的仓还有则保留置顶。
+        let shared = Site(key: "pin-shared", name: "共", type: 1,
+                          api: "https://s.example.com/")
+        let w3 = SubscriptionRecord(
+            name: "仓三", urlString: "https://w3.example.com/x.json",
+            sites: [a, shared], lives: [])
+        let w4 = SubscriptionRecord(
+            name: "仓四", urlString: "https://w4.example.com/x.json",
+            sites: [shared], lives: [])
+        store.subscriptions = [w3, w4]
+        store.pinnedSiteKeys = ["pin-a", "pin-shared"]
+        store.togglePin(warehouse: w3)
+        store.removeWarehouse(w3)
+        XCTAssertEqual(store.subscriptions.map(\.name), ["仓四"])
+        XCTAssertFalse(store.isPinned(warehouse: w3))
+        XCTAssertEqual(store.pinnedSiteKeys, ["pin-shared"])
         store.pinnedWarehouseURLs = []
+        store.pinnedSiteKeys = []
         store.subscriptions = []
     }
 }
