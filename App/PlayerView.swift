@@ -467,6 +467,26 @@ struct PlayerView: View {
                     .lineLimit(1)
                     .shadow(color: .black.opacity(0.6), radius: 4)
                 Spacer()
+                // 助手进顶部控件：本人头像（会动）+「助手」，
+                // 点开陪看聊天，不用退出播放。
+                Button { showCompanionChat = true } label: {
+                    HStack(spacing: 6) {
+                        AvatarVideoView()
+                            .frame(width: 28, height: 28)
+                            .clipShape(Circle())
+                            .overlay(Circle().strokeBorder(
+                                Color.white.opacity(0.5), lineWidth: 1.5))
+                        Text("助手")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.droplet)
+                .liquidGlassCapsule(strong: true, onDark: true)
+                .accessibilityLabel("助手")
                 Button { setFullscreen(false) } label: {
                     Image(systemName:
                         "arrow.down.right.and.arrow.up.left")
@@ -948,6 +968,18 @@ struct PlayerView: View {
 
     @ToolbarContentBuilder
     private var playerToolbar: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            Button { showCompanionChat = true } label: {
+                HStack(spacing: 5) {
+                    AvatarVideoView()
+                        .frame(width: 24, height: 24)
+                        .clipShape(Circle())
+                    Text("助手")
+                        .font(.subheadline.weight(.semibold))
+                }
+            }
+            .accessibilityLabel("助手")
+        }
         #if os(iOS)
         ToolbarItem(placement: .primaryAction) {
             Button { setFullscreen(true) } label: {
