@@ -12,9 +12,30 @@ enum DriveKind: String, Codable, CaseIterable {
     case webdav = "WebDAV"
     case aliyun = "阿里云盘"
     case quark = "夸克网盘"
+    case uc = "UC网盘"
     case pan115 = "115网盘"
+    case baidu = "百度网盘"
+    case pan123 = "123云盘"
+    case tianyi = "天翼云盘"
+    case yun139 = "移动云盘"
 
-    var isQRLogin: Bool { self == .aliyun || self == .quark || self == .pan115 }
+    var isQRLogin: Bool {
+        self == .aliyun || self == .quark || self == .uc || self == .pan115
+    }
+
+    /// 界面显示名（rawValue 是存档值，不能改）。
+    var label: String { self == .alist ? "AList / OpenList" : rawValue }
+
+    /// 登录方式一句话，列表副标题和添加页说明用。
+    var authDescription: String {
+        switch self {
+        case .alist, .webdav: return "服务器地址 + 账号"
+        case .aliyun, .quark, .uc, .pan115: return "扫码登录"
+        case .baidu, .tianyi: return "Cookie 登录"
+        case .pan123: return "账号密码登录"
+        case .yun139: return "Authorization 登录"
+        }
+    }
 }
 
 struct DriveRecord: Codable, Identifiable, Hashable {
@@ -57,8 +78,10 @@ enum DriveClient {
         switch drive.kind {
         case .alist: return try await alistList(drive, path: path)
         case .webdav: return try await webdavList(drive, path: path)
-        case .aliyun, .quark, .pan115:
+        case .aliyun, .quark, .uc, .pan115:
             return try await QRDriveClient.list(drive, path: path)
+        case .baidu, .pan123, .tianyi, .yun139:
+            return try await ExtraDriveClient.list(drive, path: path)
         }
     }
 
@@ -72,8 +95,10 @@ enum DriveClient {
             let url = drive.baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
                 + item.path
             return (url, ["Authorization": basicAuth(drive)])
-        case .aliyun, .quark, .pan115:
+        case .aliyun, .quark, .uc, .pan115:
             return try await QRDriveClient.playInfo(drive, item: item)
+        case .baidu, .pan123, .tianyi, .yun139:
+            return try await ExtraDriveClient.playInfo(drive, item: item)
         }
     }
 
@@ -227,7 +252,7 @@ struct DriveListView: View {
                     if store.drives.isEmpty {
                         EmptyHint(
                             title: "还没有网盘",
-                            message: "阿里云盘、夸克、115 可直接扫码登录；也可添加 AList 或 WebDAV 网盘浏览播放里面的视频。"
+                            message: "阿里云盘、夸克、UC、115 可直接扫码登录；百度、123、天翼、移动点右上 + 添加；也可接 AList/OpenList 或 WebDAV（坚果云、Nextcloud、群晖等）。"
                         )
                     }
                     Button {
@@ -235,7 +260,7 @@ struct DriveListView: View {
                     } label: {
                         HStack(spacing: 10) {
                             Image(systemName: "qrcode.viewfinder")
-                            Text("扫码登录网盘（阿里云盘 / 夸克 / 115）")
+                            Text("扫码登录网盘（阿里云盘 / 夸克 / UC / 115）")
                                 .fontWeight(.semibold)
                             Spacer()
                             Image(systemName: "chevron.right")
@@ -263,9 +288,10 @@ struct DriveListView: View {
                                 }
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(drive.name).font(.headline)
-                                    Text(drive.kind.isQRLogin
-                                         ? "\(drive.kind.rawValue) · 扫码登录"
-                                         : "\(drive.kind.rawValue) · \(drive.baseURL)")
+                                    Text(drive.kind == .alist
+                                         || drive.kind == .webdav
+                                         ? "\(drive.kind.label) · \(drive.baseURL)"
+                                         : "\(drive.kind.label) · \(drive.kind.authDescription)")
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                         .lineLimit(1)
@@ -322,36 +348,107 @@ struct AddDriveView: View {
     @State private var baseURL = ""
     @State private var username = ""
     @State private var password = ""
+    @State private var credential = ""
+    @State private var presetName = WebDAVPreset.all[0].name
     @State private var errorText: String?
     @State private var isSaving = false
+
+    private var preset: WebDAVPreset {
+        WebDAVPreset.all.first { $0.name == presetName } ?? WebDAVPreset.all[0]
+    }
+
+    private var canSave: Bool {
+        if isSaving { return false }
+        switch kind {
+        case .alist, .webdav: return !baseURL.isEmpty
+        case .baidu, .tianyi, .yun139: return !credential.isEmpty
+        case .pan123: return !username.isEmpty && !password.isEmpty
+        default: return false
+        }
+    }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section("类型") {
                     Picker("类型", selection: $kind) {
-                        ForEach([DriveKind.alist, .webdav], id: \.self) { value in
-                            Text(value.rawValue).tag(value)
+                        ForEach([DriveKind.alist, .webdav, .baidu, .pan123,
+                                 .tianyi, .yun139], id: \.self) { value in
+                            Text("\(value.label)（\(value.authDescription)）")
+                                .tag(value)
                         }
                     }
-                    .pickerStyle(.segmented)
+                    Text("阿里云盘、夸克、UC、115 不用在这里填，"
+                         + "回网盘页点「扫码登录」即可。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
-                Section("服务器") {
+                Section("登录") {
                     TextField("名称（可选）", text: $name)
-                    TextField(kind == .alist ? "AList 地址，如 https://alist.example.com"
-                                             : "WebDAV 地址，如 https://dav.example.com/dav",
-                              text: $baseURL)
-                        .autocorrectionDisabled()
-                        #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        .keyboardType(.URL)
-                        #endif
-                    TextField("账号（可选）", text: $username)
-                        .autocorrectionDisabled()
-                        #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        #endif
-                    SecureField("密码（可选）", text: $password)
+                    switch kind {
+                    case .alist:
+                        TextField("AList/OpenList 地址，如 https://alist.example.com",
+                                  text: $baseURL)
+                            .autocorrectionDisabled()
+                            #if os(iOS)
+                            .textInputAutocapitalization(.never)
+                            .keyboardType(.URL)
+                            #endif
+                        accountFields
+                    case .webdav:
+                        Picker("预设", selection: $presetName) {
+                            ForEach(WebDAVPreset.all) { item in
+                                Text(item.name).tag(item.name)
+                            }
+                        }
+                        .onChange(of: presetName) { _, _ in
+                            if !preset.url.isEmpty { baseURL = preset.url }
+                            if name.isEmpty, preset.name != "自定义" {
+                                name = preset.name
+                            }
+                        }
+                        TextField("WebDAV 地址", text: $baseURL)
+                            .autocorrectionDisabled()
+                            #if os(iOS)
+                            .textInputAutocapitalization(.never)
+                            .keyboardType(.URL)
+                            #endif
+                        accountFields
+                        Text(preset.hint)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    case .baidu:
+                        credentialField("粘贴 Cookie（BDUSS + STOKEN）")
+                        Text("在电脑浏览器登录 pan.baidu.com 后，"
+                             + "从开发者工具里复制 BDUSS 和 STOKEN 两项，"
+                             + "形如 BDUSS=xxx; STOKEN=yyy。只保存在本机。"
+                             + "非会员账号播放会被百度限速。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    case .pan123:
+                        accountFields
+                        Text("填 123云盘的手机号/邮箱和密码，只保存在本机。"
+                             + "若提示需要验证，先在 123云盘网页登录一次再试。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    case .tianyi:
+                        credentialField("粘贴 Cookie")
+                        Text("在电脑浏览器登录 cloud.189.cn 后，"
+                             + "从开发者工具里复制整串 Cookie 粘贴。"
+                             + "只保存在本机，过期后重新粘贴。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    case .yun139:
+                        credentialField("粘贴 Authorization（Basic 后面的内容）")
+                        Text("在电脑浏览器登录 yun.139.com 后，"
+                             + "在开发者工具的网络请求里找 hcy/file/list，"
+                             + "复制请求头 Authorization 里 Basic 后面的内容。"
+                             + "只保存在本机，过期后重新粘贴。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    default:
+                        EmptyView()
+                    }
                 }
                 if let errorText {
                     Section {
@@ -359,7 +456,8 @@ struct AddDriveView: View {
                     }
                 }
                 Section {
-                    Text("账号密码只保存在本机。阿里云盘、夸克、115 也可在网盘页直接扫码登录；AList 可挂载更多网盘。")
+                    Text("账号、密码和 Cookie 只保存在本机，不上传。"
+                         + "AList/OpenList 还能挂载更多网盘。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -373,26 +471,88 @@ struct AddDriveView: View {
                     Button(isSaving ? "连接中…" : "保存") {
                         Task { await save() }
                     }
-                    .disabled(baseURL.isEmpty || isSaving)
+                    .disabled(!canSave)
                 }
             }
         }
     }
 
+    private var accountFields: some View {
+        Group {
+            TextField(kind == .pan123 ? "手机号 / 邮箱" : "账号（可选）",
+                      text: $username)
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
+            SecureField(kind == .pan123 ? "密码" : "密码（可选）",
+                        text: $password)
+        }
+    }
+
+    private func credentialField(_ title: String) -> some View {
+        TextField(title, text: $credential, axis: .vertical)
+            .lineLimit(3...6)
+            .autocorrectionDisabled()
+            #if os(iOS)
+            .textInputAutocapitalization(.never)
+            #endif
+    }
+
     private func save() async {
         isSaving = true
         defer { isSaving = false }
-        var drive = DriveRecord(
-            name: name.isEmpty ? (URL(string: baseURL)?.host ?? "网盘") : name,
-            kind: kind, baseURL: baseURL.trimmingCharacters(in: .whitespaces),
-            username: username, password: password
-        )
+        let trimmedCredential = credential
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        var drive: DriveRecord
+        switch kind {
+        case .alist, .webdav:
+            drive = DriveRecord(
+                name: name.isEmpty
+                    ? (URL(string: baseURL)?.host ?? kind.label) : name,
+                kind: kind,
+                baseURL: baseURL.trimmingCharacters(in: .whitespaces),
+                username: username, password: password)
+        case .baidu:
+            drive = DriveRecord(
+                name: name.isEmpty ? "百度网盘" : name, kind: kind,
+                baseURL: "https://pan.baidu.com")
+            drive.cookie = ExtraDriveClient.baiduCookie(trimmedCredential)
+        case .pan123:
+            drive = DriveRecord(
+                name: name.isEmpty ? "123云盘" : name, kind: kind,
+                baseURL: "https://yun.123pan.com",
+                username: username, password: password)
+        case .tianyi:
+            drive = DriveRecord(
+                name: name.isEmpty ? "天翼云盘" : name, kind: kind,
+                baseURL: "https://cloud.189.cn")
+            drive.cookie = trimmedCredential
+        case .yun139:
+            drive = DriveRecord(
+                name: name.isEmpty ? "移动云盘" : name, kind: kind,
+                baseURL: "https://yun.139.com")
+            drive.token = ExtraDriveClient.yun139Auth(trimmedCredential)
+        default:
+            return
+        }
         do {
             if kind == .alist, !username.isEmpty {
                 drive.token = try await DriveClient.alistLogin(drive)
             }
+            if kind == .pan123 {
+                drive.token = try await ExtraDriveClient.pan123Login(drive)
+            }
             _ = try await DriveClient.list(drive, path: "/")
-            store.drives.append(drive)
+            // 同一网盘重复添加时更新旧记录，避免重复。
+            if kind != .alist, kind != .webdav,
+               let index = store.drives.firstIndex(
+                   where: { $0.kind == kind }) {
+                drive.id = store.drives[index].id
+                store.drives[index] = drive
+            } else {
+                store.drives.append(drive)
+            }
             dismiss()
         } catch {
             errorText = "连接失败：\(error.localizedDescription)"

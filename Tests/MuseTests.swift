@@ -1739,4 +1739,87 @@ extension MuseTests {
             XCTAssertFalse(state.icon.isEmpty)
         }
     }
+
+    func testExtraDrives() {
+        // 网盘扩到十家：扫码四家（阿里/夸克/UC/115）+ 其余登录方式。
+        XCTAssertEqual(DriveKind.allCases.count, 10)
+        XCTAssertEqual(DriveKind.allCases.filter(\.isQRLogin).count, 4)
+        XCTAssertTrue(DriveKind.uc.isQRLogin)
+        XCTAssertEqual(DriveKind.alist.label, "AList / OpenList")
+        XCTAssertEqual(QRDriveProvider.allCases.count, 4)
+        XCTAssertEqual(QRDriveProvider.uc.kind, .uc)
+
+        // 百度：只粘 BDUSS 值也能拼 Cookie；列表解析分目录/文件。
+        XCTAssertEqual(ExtraDriveClient.baiduCookie("abc"), "BDUSS=abc")
+        XCTAssertEqual(ExtraDriveClient.baiduCookie("BDUSS=a; STOKEN=b"),
+                       "BDUSS=a; STOKEN=b")
+        let baidu = ExtraDriveClient.baiduItems(["list": [
+            ["server_filename": "电影", "path": "/电影", "isdir": 1,
+             "size": 0],
+            ["server_filename": "a.mkv", "path": "/电影/a.mkv",
+             "isdir": 0, "size": 123],
+        ]])
+        XCTAssertEqual(baidu.count, 2)
+        XCTAssertTrue(baidu[0].isDirectory)
+        XCTAssertEqual(baidu[1].size, 123)
+
+        // 123：CRC32 已知值 + 签名确定性 + 列表/下载地址解析。
+        XCTAssertEqual(ExtraDriveClient.crc32("123456789"), 0xCBF4_3926)
+        let sign1 = ExtraDriveClient.pan123Sign(
+            path: "/b/api/file/list/new", timestamp: 1_700_000_000,
+            random: 42, nowStr: "202312240130")
+        let sign2 = ExtraDriveClient.pan123Sign(
+            path: "/b/api/file/list/new", timestamp: 1_700_000_000,
+            random: 42, nowStr: "202312240130")
+        XCTAssertEqual(sign1.0, sign2.0)
+        XCTAssertEqual(sign1.1, sign2.1)
+        XCTAssertTrue(sign1.1.hasPrefix("1700000000-42-"))
+        let pan123 = ExtraDriveClient.pan123Items(["data": ["InfoList": [
+            ["FileName": "剧集", "FileId": 10, "Type": 1, "Size": 0,
+             "Etag": "", "S3KeyFlag": ""],
+            ["FileName": "b.mp4", "FileId": 11, "Type": 2, "Size": 99,
+             "Etag": "etag1", "S3KeyFlag": "s3flag"],
+        ]]])
+        XCTAssertTrue(pan123[0].isDirectory)
+        XCTAssertEqual(pan123[1].pickCode, "etag1|s3flag")
+        let encoded = Data("https://cdn.example.com/b.mp4".utf8)
+            .base64EncodedString()
+        XCTAssertEqual(
+            ExtraDriveClient.pan123DownloadURL(
+                ["data": ["DownloadUrl":
+                    "https://www.123pan.com/s/x?params=\(encoded)"]]),
+            "https://cdn.example.com/b.mp4")
+
+        // 天翼：folderList + fileList 合并，id 数字/字符串都认。
+        let tianyi = ExtraDriveClient.tianyiItems(["fileListAO": [
+            "count": 2,
+            "folderList": [["id": 123, "name": "文件夹"]],
+            "fileList": [["id": "456", "name": "c.mkv", "size": 7]],
+        ]])
+        XCTAssertEqual(tianyi.count, 2)
+        XCTAssertTrue(tianyi[0].isDirectory)
+        XCTAssertEqual(tianyi[0].path, "123")
+        XCTAssertEqual(tianyi[1].path, "456")
+
+        // 移动：Authorization 去 Basic 前缀；列表字段兼容。
+        XCTAssertEqual(ExtraDriveClient.yun139Auth("Basic abc123"),
+                       "abc123")
+        XCTAssertEqual(ExtraDriveClient.yun139Auth("abc123"), "abc123")
+        let yun139 = ExtraDriveClient.yun139Items(["data": ["items": [
+            ["fileId": "f1", "name": "目录", "type": "folder"],
+            ["fileId": "f2", "name": "d.mp4", "type": "file",
+             "size": 55],
+        ]]])
+        XCTAssertTrue(yun139[0].isDirectory)
+        XCTAssertEqual(yun139[1].size, 55)
+        XCTAssertEqual(
+            ExtraDriveClient.yun139DownloadURL(
+                ["data": ["cdnUrl": "https://cdn.example.com/d.mp4"]]),
+            "https://cdn.example.com/d.mp4")
+
+        // WebDAV 预设含坚果云等，id 不重复。
+        XCTAssertTrue(WebDAVPreset.all.contains { $0.name == "坚果云" })
+        XCTAssertEqual(Set(WebDAVPreset.all.map(\.id)).count,
+                       WebDAVPreset.all.count)
+    }
 }

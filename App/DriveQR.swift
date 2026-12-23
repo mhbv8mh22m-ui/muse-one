@@ -2,15 +2,16 @@ import Foundation
 import SwiftUI
 import CoreImage
 
-// MARK: - 网盘扫码登录（阿里云盘 / 夸克 / 115）
+// MARK: - 网盘扫码登录（阿里云盘 / 夸克 / UC / 115）
 //
 // 使用各网盘网页端公开的扫码登录接口（非官方开放平台），凭据只保存在本机。
 // 接口可能随官方调整而失效，失效时界面会显示具体错误，可改用 AList/WebDAV。
-// 百度网盘、123 云盘的扫码需要开放平台应用资质，暂未接入（见登录页说明）。
+// 百度、123、天翼、移动走 DriveExtra 的 Cookie/账号密码/Authorization 登录。
 
 enum QRDriveProvider: String, CaseIterable, Identifiable {
     case aliyun = "阿里云盘"
     case quark = "夸克网盘"
+    case uc = "UC网盘"
     case pan115 = "115网盘"
 
     var id: String { rawValue }
@@ -19,6 +20,7 @@ enum QRDriveProvider: String, CaseIterable, Identifiable {
         switch self {
         case .aliyun: return .aliyun
         case .quark: return .quark
+        case .uc: return .uc
         case .pan115: return .pan115
         }
     }
@@ -27,6 +29,7 @@ enum QRDriveProvider: String, CaseIterable, Identifiable {
         switch self {
         case .aliyun: return "用阿里云盘 App「扫一扫」扫描"
         case .quark: return "用夸克 App「扫一扫」扫描"
+        case .uc: return "用 UC 网盘 App「扫一扫」扫描"
         case .pan115: return "用 115 App「扫一扫」扫描（电视端登录，少互踢）"
         }
     }
@@ -188,6 +191,26 @@ enum QRDriveClient {
             let content = "https://su.quark.cn/4_eMHBJ?token=\(token)&client_id=532&ssb=weblogin"
             return QRChallenge(provider: provider, qrContent: content,
                                session: session, token: token)
+        case .uc:
+            let (json, _) = try await requestJSON(
+                session, "https://api.open.uc.cn/cas/ajax/getTokenForQrcodeLogin",
+                method: "POST",
+                query: ["__dt": String(Int.random(in: 1000..<100000)),
+                        "__t": String(Int(Date().timeIntervalSince1970 * 1000))],
+                formBody: ["client_id": "381", "v": "1.2",
+                           "request_id": UUID().uuidString],
+                headers: ["Referer": "https://drive.uc.cn/"])
+            let members = ((json["data"] as? [String: Any])?["members"] as? [String: Any]) ?? [:]
+            let token = str(members["token"])
+            guard !token.isEmpty else {
+                throw PlayerError.message("UC 二维码生成失败，请稍后重试")
+            }
+            let content = "https://su.uc.cn/1_n0ZCv"
+                + "?uc_param_str=dsdnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmt"
+                + "&token=\(token)&client_id=381"
+                + "&uc_biz_str=S%3Acustom%7CC%3Atitlebar_fix"
+            return QRChallenge(provider: provider, qrContent: content,
+                               session: session, token: token)
         case .pan115:
             // tv 端登录，减少把手机/网页端挤下线。
             let (json, _) = try await requestJSON(
@@ -210,6 +233,7 @@ enum QRDriveClient {
         switch challenge.provider {
         case .aliyun: return try await pollAliyun(challenge)
         case .quark: return try await pollQuark(challenge)
+        case .uc: return try await pollUC(challenge)
         case .pan115: return try await poll115(challenge)
         }
     }
@@ -298,6 +322,47 @@ enum QRDriveClient {
         return .done(record)
     }
 
+    private static func pollUC(_ challenge: QRChallenge) async throws -> QRPollResult {
+        let (json, _) = try await requestJSON(
+            challenge.session,
+            "https://api.open.uc.cn/cas/ajax/getServiceTicketByQrcodeToken",
+            query: ["__dt": String(Int.random(in: 1000..<100000)),
+                    "__t": String(Int(Date().timeIntervalSince1970 * 1000)),
+                    "client_id": "381", "v": "1.2",
+                    "token": challenge.token,
+                    "request_id": UUID().uuidString],
+            headers: ["Referer": "https://drive.uc.cn/"])
+        let members = ((json["data"] as? [String: Any])?["members"] as? [String: Any]) ?? [:]
+        let ticket = str(members["service_ticket"])
+        guard (json["status"] as? NSNumber)?.intValue == 2000000,
+              !ticket.isEmpty else {
+            return .waiting("等待扫码确认…")
+        }
+        // 用 ticket 换取登录 Cookie（同一 session 收集 Set-Cookie）。
+        _ = try await requestJSON(
+            challenge.session, "https://drive.uc.cn/account/info",
+            query: ["st": ticket, "lw": "scan"],
+            headers: ["Referer": "https://drive.uc.cn/"])
+        var seen: [String: String] = [:]
+        for host in ["https://drive.uc.cn", "https://pc-api.uc.cn",
+                     "https://api.open.uc.cn"] {
+            if let url = URL(string: host),
+               let cookies = challenge.session.configuration.httpCookieStorage?
+                   .cookies(for: url) {
+                for cookie in cookies { seen[cookie.name] = cookie.value }
+            }
+        }
+        let cookie = seen.sorted { $0.key < $1.key }
+            .map { "\($0.key)=\($0.value)" }.joined(separator: "; ")
+        guard cookie.contains("__pus") || cookie.contains("__puus") else {
+            throw PlayerError.message("UC 登录未拿到 Cookie，请重新扫码")
+        }
+        var record = DriveRecord(name: "UC网盘", kind: .uc,
+                                 baseURL: "https://drive.uc.cn")
+        record.cookie = cookie
+        return .done(record)
+    }
+
     /// 115 扫码状态码含义：0 等待、1 已扫、2 已确认、-1 过期、-2 取消。
     static func pan115StatusText(_ status: Int) -> String {
         switch status {
@@ -358,6 +423,7 @@ enum QRDriveClient {
         switch drive.kind {
         case .aliyun: return try await aliyunList(drive, parent: path)
         case .quark: return try await quarkList(drive, parent: path)
+        case .uc: return try await ucList(drive, parent: path)
         case .pan115: return try await pan115List(drive, parent: path)
         default: throw PlayerError.message("该网盘不支持扫码登录浏览")
         }
@@ -369,6 +435,7 @@ enum QRDriveClient {
         switch drive.kind {
         case .aliyun: return try await aliyunPlay(drive, item: item)
         case .quark: return try await quarkPlay(drive, item: item)
+        case .uc: return try await ucPlay(drive, item: item)
         case .pan115: return try await pan115Play(drive, item: item)
         default: throw PlayerError.message("该网盘不支持扫码登录播放")
         }
@@ -556,6 +623,82 @@ enum QRDriveClient {
                       "User-Agent": userAgent])
     }
 
+    // MARK: UC 文件（与夸克同系接口，pc-api.uc.cn）
+
+    private static func ucHeaders(_ drive: DriveRecord) -> [String: String] {
+        ["Cookie": drive.cookie ?? "",
+         "Referer": "https://drive.uc.cn/",
+         "Origin": "https://drive.uc.cn"]
+    }
+
+    private static func ucJSON(_ drive: DriveRecord, _ url: String,
+                               method: String = "GET",
+                               query: [String: String] = [:],
+                               body: [String: Any]? = nil) async throws -> [String: Any] {
+        var query = query
+        query["pr"] = "UCBrowser"
+        query["fr"] = "pc"
+        let (json, response) = try await requestJSON(
+            makeSession(), url, method: method, query: query, jsonBody: body,
+            headers: ucHeaders(drive))
+        if let setCookie = response?.value(forHTTPHeaderField: "Set-Cookie"),
+           setCookie.contains("__puus") {
+            var updated = drive
+            updated.cookie = mergeCookie(drive.cookie ?? "",
+                                         setCookieHeader: setCookie)
+            persist(updated)
+        }
+        if let code = (json["code"] as? NSNumber)?.intValue, code != 0 {
+            throw PlayerError.message(str(json["message"]).isEmpty
+                ? "UC 请求失败（\(code)），可能登录已过期，请重新扫码"
+                : str(json["message"]))
+        }
+        return json
+    }
+
+    private static func ucList(_ drive: DriveRecord,
+                               parent: String) async throws -> [DriveItem] {
+        var items: [DriveItem] = []
+        var page = 1
+        var total = Int.max
+        while items.count < total {
+            let json = try await ucJSON(
+                drive, "https://pc-api.uc.cn/1/clouddrive/file/sort",
+                query: ["pdir_fid": parent == "/" ? "0" : parent,
+                        "_page": String(page), "_size": "100",
+                        "_fetch_total": "1", "_fetch_sub_dirs": "0",
+                        "_sort": "file_type:asc,updated_at:desc"])
+            let data = (json["data"] as? [String: Any]) ?? [:]
+            let metadata = (json["metadata"] as? [String: Any]) ?? [:]
+            total = (metadata["_total"] as? NSNumber)?.intValue ?? 0
+            let list = (data["list"] as? [[String: Any]]) ?? []
+            if list.isEmpty { break }
+            for entry in list {
+                let name = str(entry["file_name"])
+                guard !name.isEmpty else { continue }
+                items.append(DriveItem(
+                    name: name, path: str(entry["fid"]),
+                    isDirectory: (entry["dir"] as? NSNumber)?.boolValue ?? false,
+                    size: int64(entry["size"])))
+            }
+            page += 1
+        }
+        return items
+    }
+
+    private static func ucPlay(_ drive: DriveRecord,
+                               item: DriveItem) async throws -> (String, [String: String]) {
+        let json = try await ucJSON(
+            drive, "https://pc-api.uc.cn/1/clouddrive/file/download",
+            method: "POST", body: ["fids": [item.path]])
+        let first = ((json["data"] as? [[String: Any]]) ?? []).first ?? [:]
+        let url = str(first["download_url"])
+        guard !url.isEmpty else { throw PlayerError.emptyResponse }
+        return (url, ["Cookie": drive.cookie ?? "",
+                      "Referer": "https://drive.uc.cn/",
+                      "User-Agent": userAgent])
+    }
+
     // MARK: 115 文件
 
     private static func pan115Headers(_ drive: DriveRecord) -> [String: String] {
@@ -722,8 +865,8 @@ struct QRDriveLoginView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("说明").font(.subheadline.bold()).foregroundStyle(Theme.amber)
                     Text("二维码显示在电视/Mac 上、用手机扫最方便；只有一台手机时，可截图后在官方 App 里识别相册二维码（部分 App 支持）。登录凭据只保存在本机。")
-                    Text("百度网盘、123 云盘：官方扫码需要开放平台应用资质，暂未接入；可通过 AList / WebDAV 挂载后浏览播放。")
-                    Text("扫码接口为各网盘网页端接口，可能随官方调整失效；失效时请改用 AList / WebDAV。")
+                    Text("百度、123、天翼、移动：回网盘页点右上 + 添加（Cookie / 账号密码 / Authorization 登录）；也可通过 AList/OpenList / WebDAV 挂载。")
+                    Text("扫码接口为各网盘网页端接口，可能随官方调整失效；失效时请改用 AList/OpenList / WebDAV。")
                 }
                 .font(.footnote)
                 .foregroundStyle(.secondary)
