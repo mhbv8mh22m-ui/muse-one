@@ -962,6 +962,26 @@ extension MuseTests {
         XCTAssertEqual(txtEntries[0].lineCount, 2)
     }
 
+    func testLiveSourceSelection() {
+        let a = PlaylistRecord(name: "源A", urlString: "https://a.example/x.m3u",
+                               channels: [LiveChannel(
+                                   name: "CCTV-1", group: "央视",
+                                   urlString: "https://a.example/1.m3u8",
+                                   logo: nil)])
+        let b = PlaylistRecord(name: "源B", urlString: "https://b.example/y.m3u",
+                               channels: [LiveChannel(
+                                   name: "湖南卫视", group: "卫视",
+                                   urlString: "https://b.example/hn.m3u8",
+                                   logo: nil)])
+        // 没选 = 全部源合并；选了只看那个源；选中的源没了回全部。
+        XCTAssertEqual(Store.channels(playlists: [a, b], selectedURL: "").count, 2)
+        XCTAssertEqual(Store.channels(playlists: [a, b],
+                                      selectedURL: b.urlString).map(\.name),
+                       ["湖南卫视"])
+        XCTAssertEqual(Store.channels(playlists: [a, b],
+                                      selectedURL: "https://gone.example/z.m3u").count, 2)
+    }
+
     func testDigitTuningBuffer() {
         var buffer = DigitTuningBuffer()
         XCTAssertFalse(buffer.append(0, channelCount: 120)) // 前导零拒绝

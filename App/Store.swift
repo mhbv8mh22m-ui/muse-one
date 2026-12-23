@@ -6,7 +6,21 @@ final class Store: ObservableObject {
         didSet { save(subscriptions, key: "subscriptions"); rebuildSiteCache() }
     }
     @Published var playlists: [PlaylistRecord] = [] {
-        didSet { save(playlists, key: "playlists"); rebuildChannelCache() }
+        didSet {
+            save(playlists, key: "playlists"); rebuildChannelCache()
+            // 选中的直播源被删了就回到全部源，不留空列表。
+            if !selectedLiveSourceURL.isEmpty,
+               !playlists.contains(where: {
+                   $0.urlString == selectedLiveSourceURL
+               }) {
+                selectedLiveSourceURL = ""
+            }
+        }
+    }
+    /// 当前选中的直播源（PlaylistRecord.urlString）；
+    /// 空 = 全部源合并。直播页顶部选源，重启保留。
+    @Published var selectedLiveSourceURL = "" {
+        didSet { save(selectedLiveSourceURL, key: "selectedLiveSourceURL") }
     }
     @Published var favorites: [VodItem] = [] { didSet { save(favorites, key: "favorites") } }
     @Published var favoriteChannels: [LiveChannel] = [] { didSet { save(favoriteChannels, key: "favoriteChannels") } }
@@ -74,6 +88,8 @@ final class Store: ObservableObject {
     init() {
         subscriptions = load([SubscriptionRecord].self, key: "subscriptions") ?? []
         playlists = load([PlaylistRecord].self, key: "playlists") ?? []
+        selectedLiveSourceURL = load(String.self,
+                                     key: "selectedLiveSourceURL") ?? ""
         favorites = load([VodItem].self, key: "favorites") ?? []
         favoriteChannels = load([LiveChannel].self, key: "favoriteChannels") ?? []
         history = load([HistoryEntry].self, key: "history") ?? []
@@ -133,6 +149,26 @@ final class Store: ObservableObject {
     var allSites: [Site] { cachedSites }
     var supportedSites: [Site] { cachedSupported }
     var allChannels: [LiveChannel] { cachedChannels }
+
+    /// 直播页实际显示的频道：选了某个源就只看那个源的，
+    /// 没选（或选中的源已不在）看全部源合并。
+    var liveChannels: [LiveChannel] {
+        Self.channels(playlists: playlists,
+                      selectedURL: selectedLiveSourceURL)
+    }
+
+    nonisolated static func channels(playlists: [PlaylistRecord],
+                         selectedURL: String) -> [LiveChannel] {
+        guard !selectedURL.isEmpty,
+              let record = playlists.first(
+                where: { $0.urlString == selectedURL })
+        else { return playlists.flatMap(\.channels) }
+        return record.channels
+    }
+
+    var selectedPlaylist: PlaylistRecord? {
+        playlists.first { $0.urlString == selectedLiveSourceURL }
+    }
 
     /// 全部源（含隐藏的、关掉的仓里的）：源管理页用，
     /// 普通界面走 allSites（已过滤）。
@@ -262,7 +298,8 @@ final class Store: ObservableObject {
         return records
     }
 
-    func importPlaylist(urlString: String, name: String) async throws {
+    func importPlaylist(urlString: String, name: String,
+                        select: Bool = true) async throws {
         let trimmed = urlString.trimmingCharacters(in: .whitespaces)
         let text = try await APIClient.fetchText(trimmed)
         let channels = PlaylistParser.parse(text)
@@ -280,6 +317,9 @@ final class Store: ObservableObject {
         } else {
             playlists.append(record)
         }
+        // 刚导入的源直接选中，直播页立刻只看它；
+        // 批量拉取时不抢选择。
+        if select { selectedLiveSourceURL = trimmed }
     }
 
     /// Built-in sample JS spider, for verifying the plugin pipeline
@@ -305,7 +345,8 @@ final class Store: ObservableObject {
         var imported = 0
         for live in subscriptions.flatMap(\.lives) where live.url.hasPrefix("http") {
             do {
-                try await importPlaylist(urlString: live.url, name: live.name)
+                try await importPlaylist(urlString: live.url, name: live.name,
+                                         select: false)
                 imported += 1
             } catch {
                 continue

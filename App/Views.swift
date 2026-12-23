@@ -2864,9 +2864,15 @@ struct LiveView: View {
     @State private var tunedEntry: LiveChannelEntry?
     /// APTV 式分组横排：全部 / 收藏 / 各分组，点哪个看哪个。
     @State private var selectedGroup = "全部"
+    /// 直播选源：顶部横排选全部源或某个源，只看选中源频道。
+    @State private var showAddSource = false
+    @State private var newSourceName = ""
+    @State private var newSourceURL = ""
+    @State private var importingSource = false
+    @State private var sourceError: String?
 
     private var entries: [LiveChannelEntry] {
-        LiveLineup.entries(from: store.allChannels)
+        LiveLineup.entries(from: store.liveChannels)
     }
 
     private var groupNames: [String] {
@@ -2896,13 +2902,23 @@ struct LiveView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if entries.isEmpty {
-                    EmptyHint(
-                        title: "还没有直播频道",
-                        message: "在「设置」导入 M3U / TXT 直播列表，或从已导入的订阅里拉取直播。"
-                    )
+                if store.playlists.isEmpty {
+                    VStack(spacing: 16) {
+                        EmptyHint(
+                            title: "还没有直播源",
+                            message: "添加 M3U / TXT 直播源，或在「设置」从已导入的订阅里拉取直播。"
+                        )
+                        Button {
+                            showAddSource = true
+                        } label: {
+                            Label("添加直播源", systemImage: "plus")
+                                .font(.headline)
+                        }
+                        .buttonStyle(.droplet)
+                    }
                 } else {
                     VStack(spacing: 0) {
+                        sourceBar
                         groupBar
                         if visible.isEmpty {
                             EmptyHint(title: "这个分组没有频道",
@@ -2932,6 +2948,13 @@ struct LiveView: View {
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button {
+                        showAddSource = true
+                    } label: {
+                        Label("添加直播源", systemImage: "plus")
+                    }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
                         showPad = true
                     } label: {
                         Label("数字换台", systemImage: "number.square")
@@ -2948,11 +2971,137 @@ struct LiveView: View {
                 }
                 .blurredMenuBackground()
             }
+            .sheet(isPresented: $showAddSource) {
+                addSourceSheet
+            }
             .navigationDestination(item: $tunedEntry) { entry in
                 LivePlayerView(entries: entries,
                                startIndex: entry.number - 1)
             }
         }
+    }
+
+    /// 选源横排：全部源 / 每个已导入的源（带频道数），
+    /// 点哪个只看哪个；长按某个源可刷新或删除。
+    private var sourceBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                sourceChip(name: "全部源", count: store.allChannels.count,
+                           url: "")
+                ForEach(store.playlists) { playlist in
+                    sourceChip(name: playlist.name,
+                               count: playlist.channels.count,
+                               url: playlist.urlString)
+                        .contextMenu {
+                            Button {
+                                Task {
+                                    try? await store.importPlaylist(
+                                        urlString: playlist.urlString,
+                                        name: playlist.name,
+                                        select: false)
+                                }
+                            } label: {
+                                Label("刷新这个源",
+                                      systemImage: "arrow.clockwise")
+                            }
+                            Button(role: .destructive) {
+                                store.playlists.removeAll {
+                                    $0.id == playlist.id
+                                }
+                                selectedGroup = "全部"
+                            } label: {
+                                Label("删除这个源", systemImage: "trash")
+                            }
+                        }
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+        }
+    }
+
+    private func sourceChip(name: String, count: Int,
+                            url: String) -> some View {
+        let selected = store.selectedLiveSourceURL == url
+        return Button {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                store.selectedLiveSourceURL = url
+                selectedGroup = "全部"
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: selected
+                      ? "checkmark.circle.fill" : "antenna.radiowaves.left.and.right")
+                    .font(.caption.bold())
+                Text(name)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                Text("\(count)")
+                    .font(.caption.bold().monospacedDigit())
+                    .opacity(0.75)
+            }
+            .foregroundStyle(selected ? Color.white : .primary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(selected ? Theme.amber
+                        : Color.primary.opacity(0.08),
+                        in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.droplet)
+        .accessibilityLabel("直播源 \(name)，\(count) 个频道")
+    }
+
+    private var addSourceSheet: some View {
+        NavigationStack {
+            Form {
+                Section("直播源") {
+                    TextField("名称（可不填）", text: $newSourceName)
+                    TextField("M3U / TXT 地址", text: $newSourceURL)
+                    if let sourceError {
+                        Text(sourceError)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    }
+                }
+                Section {
+                    Button {
+                        importingSource = true
+                        sourceError = nil
+                        Task {
+                            do {
+                                try await store.importPlaylist(
+                                    urlString: newSourceURL,
+                                    name: newSourceName)
+                                selectedGroup = "全部"
+                                newSourceName = ""
+                                newSourceURL = ""
+                                showAddSource = false
+                            } catch {
+                                sourceError = "导入失败，检查地址能不能打开。"
+                            }
+                            importingSource = false
+                        }
+                    } label: {
+                        if importingSource {
+                            ProgressView()
+                        } else {
+                            Text("添加并选中")
+                        }
+                    }
+                    .disabled(importingSource
+                              || newSourceURL.trimmingCharacters(
+                                in: .whitespaces).isEmpty)
+                }
+            }
+            .navigationTitle("添加直播源")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { showAddSource = false }
+                }
+            }
+        }
+        .blurredMenuBackground()
     }
 
     /// 分组横排（央视/卫视/地方…），选中胶囊高亮。
