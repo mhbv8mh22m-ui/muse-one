@@ -2811,6 +2811,7 @@ struct SettingsView: View {
     @AppStorage("companionMode") private var companionMode = true
     @AppStorage("aiVoiceReply") private var aiVoiceReply = false
     @AppStorage("aiVoiceStyle") private var aiVoiceStyle = "natural"
+    @AppStorage("aiNeuralVoice") private var aiNeuralVoice = true
     @AppStorage("jarGatewayURL") private var jarGatewayURL = ""
     @AppStorage("jarGatewayToken") private var jarGatewayToken = ""
     @StateObject private var speechPreview = SpeechReply()
@@ -3848,6 +3849,9 @@ struct SettingsView: View {
             Toggle(isOn: $aiVoiceReply) {
                 Label("语音回复", systemImage: "speaker.wave.2")
             }.tint(Theme.amber)
+            Toggle(isOn: $aiNeuralVoice) {
+                Label("真人感语音", systemImage: "person.wave.2")
+            }.tint(Theme.amber)
             Picker(selection: $aiVoiceStyle) {
                 ForEach(VoiceStyle.allCases) { style in
                     Text(style.label).tag(style.rawValue)
@@ -3858,7 +3862,8 @@ struct SettingsView: View {
             .pickerStyle(.segmented)
             Button {
                 speechPreview.speak(
-                    "刘杰，我在呢。今晚想看点轻松的，还是来部刺激的？")
+                    "刘杰，我在呢。今晚想看点轻松的，还是来部刺激的？",
+                    forceNeural: true)
             } label: {
                 HStack(spacing: 10) {
                     Image(systemName: "play.circle")

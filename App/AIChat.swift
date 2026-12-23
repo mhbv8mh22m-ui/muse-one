@@ -1251,12 +1251,12 @@ private struct TypingDots: View {
     }
 }
 
-/// 语音回复：走情感语音引擎（优质音色 + 逐句情绪语调 + 换气停顿），
+/// 语音回复：优先真人感神经语音，系统音色兜底，
 /// 见 EmotionalSpeech.swift。
 @MainActor
 final class SpeechReply: ObservableObject {
-    func speak(_ text: String) {
-        EmotionalSpeech.shared.speak(text)
+    func speak(_ text: String, forceNeural: Bool = false) {
+        EmotionalSpeech.shared.speak(text, forceNeural: forceNeural)
     }
 
     func stop() {

@@ -1050,17 +1050,47 @@ extension MuseTests {
 
 extension MuseTests {
     func testSpeechProsodyEmotionAndPauses() {
+        // 短句合并成一口气说完，不逐句断开重起调（那是播音腔）。
         let plan = SpeechProsodyPlanner.plan(
             "太好了，找到了！今晚想看这部吗？别担心，慢慢来。")
-        XCTAssertEqual(plan.count, 3)
+        XCTAssertEqual(plan.count, 1)
         XCTAssertEqual(plan[0].emotion, .excited)
-        XCTAssertEqual(plan[1].emotion, .question)
-        XCTAssertEqual(plan[2].emotion, .comfort)
-        // 感叹句比安慰句快、音调高；句间有换气停顿。
-        XCTAssertGreaterThan(plan[0].rate, plan[2].rate)
-        XCTAssertGreaterThan(plan[0].pitch, plan[2].pitch)
-        XCTAssertGreaterThan(plan[1].delayBefore, 0)
-        XCTAssertGreaterThan(plan[2].delayBefore, plan[1].delayBefore)
+        // 音调贴着原声，不大幅改调（改调最像机器人）。
+        XCTAssertLessThan(abs(plan[0].pitch - 1.0), 0.08)
+        // 长文本才换气分段，段间有停顿。
+        let long = SpeechProsodyPlanner.plan(
+            String(repeating: "今晚我们一起看一部轻松的电影吧。", count: 12))
+        XCTAssertGreaterThan(long.count, 1)
+        XCTAssertGreaterThan(long[1].delayBefore, 0)
+        // 安慰句比兴奋句慢、音调低。
+        let comfort = SpeechProsodyPlanner.plan("别担心，慢慢来。")
+        XCTAssertEqual(comfort[0].emotion, .comfort)
+        XCTAssertLessThan(comfort[0].rate, plan[0].rate)
+        XCTAssertLessThan(comfort[0].pitch, plan[0].pitch)
+    }
+
+    func testSpeechSpokenRewriteAndNeuralProvider() {
+        // 客服腔改口语再念。
+        let spoken = SpeechProsodyPlanner.spokenText(
+            "已为您找到，请稍等。以下是为您推荐的影片。")
+        XCTAssertFalse(spoken.contains("您"))
+        XCTAssertFalse(spoken.contains("请稍等"))
+        XCTAssertTrue(spoken.contains("稍等我一下"))
+        // 服务商识别：千问/OpenAI/中转有真人感语音，
+        // DeepSeek/Gemini 没有，直接走系统音色不白等。
+        XCTAssertEqual(NeuralVoiceProvider.detect(
+            endpoint: "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"),
+            .qwen)
+        XCTAssertEqual(NeuralVoiceProvider.detect(
+            endpoint: "https://api.openai.com/v1/chat/completions"),
+            .openAIStyle)
+        XCTAssertNil(NeuralVoiceProvider.detect(
+            endpoint: "https://api.deepseek.com/chat/completions"))
+        XCTAssertNil(NeuralVoiceProvider.detect(
+            endpoint: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"))
+        // 语气指令明确压播音腔。
+        XCTAssertTrue(NeuralVoiceProvider.instructions(
+            style: .natural, emotion: .warm).contains("不要播音腔"))
     }
 
     func testSpeechNormalizeForReading() {
