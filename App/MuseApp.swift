@@ -6,6 +6,21 @@ import SwiftUI
 struct MuseApp: App {
     @StateObject private var store = Store()
     @AppStorage("appearanceV2") private var appearance = "light"
+    // 外观自定义键在根视图观察：设置里改主题色/背景/风格，
+    // 整棵树随之重算刷新（不用 .id 重建，导航栈不丢）。
+    @AppStorage(AppearanceCustom.accentKey)
+    private var accentChoice = "mono"
+    @AppStorage(AppearanceCustom.accentCustomKey)
+    private var accentCustomHex = "#0A84FF"
+    @AppStorage(AppearanceCustom.backgroundKey)
+    private var backgroundChoice = "default"
+    @AppStorage(AppearanceCustom.backgroundCustomKey)
+    private var backgroundCustomHex = "#F5F0E8"
+    @AppStorage(AppearanceCustom.ambientKey)
+    private var ambientIntensity = AppearanceCustom.defaultAmbient
+    @AppStorage(AppearanceCustom.iconColorsKey)
+    private var iconColorOverrides = ""
+    @AppStorage("uiStyle") private var uiStyle = "glass"
     @AppStorage("visibleTabs") private var visibleTabs = AppTab.defaultTabs
     @State private var selection: AppTab = .now
     /// 只实例化打开过的页签：冷启动不再把搜索/发现/网盘/

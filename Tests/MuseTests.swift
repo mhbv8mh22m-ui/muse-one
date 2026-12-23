@@ -1622,4 +1622,78 @@ extension MuseTests {
         XCTAssertEqual(PosterParticleKind.classify(title: "流浪地球"),
                        PosterParticleKind.classify(title: "流浪地球"))
     }
+
+    func testAppearanceCustomDefaultsAndColors() {
+        // 默认就是现在这套：无色主题、默认背景、液态玻璃。
+        XCTAssertNil(AppearanceCustom.accentRGB(
+            choice: "mono", customHex: "#FF0000"))
+        XCTAssertNil(AppearanceCustom.accentRGB(
+            choice: "unknown", customHex: "#FF0000"))
+        XCTAssertNil(AppearanceCustom.backgroundRGB(
+            choice: "default", customHex: "#FF0000"))
+        XCTAssertEqual(AppearanceCustom.styleName("glass"), "液态玻璃")
+        XCTAssertEqual(AppearanceCustom.ambientFactor(
+            style: "glass", intensity: 0.5), 1.0, accuracy: 0.001)
+        XCTAssertEqual(AppearanceCustom.ambientFactor(
+            style: "minimal", intensity: 1), 0, accuracy: 0.001)
+        XCTAssertGreaterThan(AppearanceCustom.ambientFactor(
+            style: "cinema", intensity: 0.5), 1.0)
+        // 预设色与自定义色都能取到。
+        XCTAssertNotNil(AppearanceCustom.accentRGB(
+            choice: "whale", customHex: ""))
+        XCTAssertEqual(AppearanceCustom.accentRGB(
+            choice: "custom", customHex: "#FF8000"),
+            ThemeRGB(red: 1, green: 128.0 / 255, blue: 0))
+        // 坏的自定义色回退到蓝色，不崩。
+        XCTAssertNotNil(AppearanceCustom.accentRGB(
+            choice: "custom", customHex: "not-a-color"))
+        // 背景渐变：浅色冲淡近白、深色压暗近黑。
+        let whale = ThemeRGB(red: 0.05, green: 0.30, blue: 0.52)
+        let light = AppearanceCustom.backgroundGradient(
+            rgb: whale, isLight: true)
+        let dark = AppearanceCustom.backgroundGradient(
+            rgb: whale, isLight: false)
+        XCTAssertEqual(light.count, 3)
+        XCTAssertEqual(dark.count, 3)
+        XCTAssertGreaterThan(
+            whale.mixed(with: .white, amount: 0.92).luminance, 0.85)
+        XCTAssertLessThan(
+            whale.mixed(with: .black, amount: 0.93).luminance, 0.05)
+        // hex 解析与往返。
+        XCTAssertEqual(ThemeRGB.parse(hex: "#0A84FF")?.hexString,
+                       "#0A84FF")
+        XCTAssertEqual(ThemeRGB.parse(hex: "f80")?.hexString, "#FF8800")
+        XCTAssertNil(ThemeRGB.parse(hex: "#12345"))
+        XCTAssertNil(ThemeRGB.parse(hex: ""))
+    }
+
+    func testIconColorOverridesPerIcon() {
+        // 逐个图标：解析/序列化往返，坏片段跳过。
+        let raw = "tab.now=whale,settings.pro=#FF9500,broken,,tab.live=mono"
+        let parsed = AppearanceCustom.parseIconOverrides(raw)
+        XCTAssertEqual(parsed.count, 3)
+        XCTAssertEqual(parsed["tab.now"], "whale")
+        XCTAssertEqual(parsed["settings.pro"], "#FF9500")
+        let serialized = AppearanceCustom
+            .serializeIconOverrides(parsed)
+        XCTAssertEqual(AppearanceCustom.parseIconOverrides(serialized),
+                       parsed)
+        // 没单独选的图标跟随主题（nil），选了的才有色。
+        XCTAssertNil(AppearanceCustom.iconColor(
+            slot: "tab.search", overridesRaw: raw, isLight: true))
+        XCTAssertNotNil(AppearanceCustom.iconColor(
+            slot: "tab.now", overridesRaw: raw, isLight: true))
+        XCTAssertNotNil(AppearanceCustom.iconColor(
+            slot: "settings.pro", overridesRaw: raw, isLight: false))
+        XCTAssertNotNil(AppearanceCustom.iconColor(
+            slot: "tab.live", overridesRaw: raw, isLight: true))
+        // 槽位齐全且 id 不重复：底栏 11 + 设置 7 + 电视 11。
+        XCTAssertEqual(AppearanceCustom.iconSlots.count, 29)
+        XCTAssertEqual(Set(AppearanceCustom.iconSlots.map(\.id)).count,
+                       29)
+        XCTAssertEqual(AppearanceCustom.iconValueName(nil), "跟随主题")
+        XCTAssertEqual(AppearanceCustom.iconValueName("#FF9500"),
+                       "自定义")
+        XCTAssertEqual(AppearanceCustom.iconValueName("whale"), "深海蓝")
+    }
 }

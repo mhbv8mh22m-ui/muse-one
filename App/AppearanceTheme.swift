@@ -1,0 +1,553 @@
+import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
+
+// MARK: - 外观自定义（模式 / 界面风格 / 颜色）
+//
+// 默认就是现在这套：浅色白底 + 液态玻璃 + 无色黑白灰。
+// 用户可在设置 → 界面与交互 里改：
+// - 外观模式 appearanceV2：light / dark / auto（已有键）
+// - 界面风格 uiStyle：glass（默认）/ cinema / tech / minimal
+// - 主题色 accentChoice：mono（默认无色）/ 预设色 / custom 自定义
+// - 背景色 backgroundChoice：default（默认）/ 预设色 / custom 自定义
+// - 氛围强度 ambientIntensity：0...1，默认 0.5 = 现在的浓度
+// 自定义颜色以 #RRGGBB 存 accentCustomHex / backgroundCustomHex。
+
+/// 简单 RGB（0...1），方便混色与单测，不依赖平台颜色类。
+struct ThemeRGB: Equatable {
+    var red: Double
+    var green: Double
+    var blue: Double
+
+    var color: Color { Color(red: red, green: green, blue: blue) }
+
+    /// 向另一颜色混 amount（0 = 自己，1 = 对方）。
+    func mixed(with other: ThemeRGB, amount: Double) -> ThemeRGB {
+        let t = min(max(amount, 0), 1)
+        return ThemeRGB(
+            red: red + (other.red - red) * t,
+            green: green + (other.green - green) * t,
+            blue: blue + (other.blue - blue) * t)
+    }
+
+    var luminance: Double {
+        0.2126 * red + 0.7152 * green + 0.0722 * blue
+    }
+
+    static let white = ThemeRGB(red: 1, green: 1, blue: 1)
+    static let black = ThemeRGB(red: 0, green: 0, blue: 0)
+
+    /// 解析 #RRGGBB / RRGGBB / #RGB，失败返回 nil。
+    static func parse(hex: String) -> ThemeRGB? {
+        var text = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("#") { text.removeFirst() }
+        if text.count == 3 {
+            text = text.map { "\($0)\($0)" }.joined()
+        }
+        guard text.count == 6,
+              let value = UInt32(text, radix: 16) else { return nil }
+        return ThemeRGB(
+            red: Double((value >> 16) & 0xFF) / 255,
+            green: Double((value >> 8) & 0xFF) / 255,
+            blue: Double(value & 0xFF) / 255)
+    }
+
+    var hexString: String {
+        func part(_ v: Double) -> String {
+            String(format: "%02X", Int((min(max(v, 0), 1) * 255).rounded()))
+        }
+        return "#" + part(red) + part(green) + part(blue)
+    }
+}
+
+/// 一个可选颜色：id 存设置，name 显示，rgb 为基准色。
+/// 深色模式下自动提亮，保证压在黑底上也看得清。
+struct ThemeColorChoice: Identifiable, Equatable {
+    let id: String
+    let name: String
+    let rgb: ThemeRGB?
+}
+
+enum AppearanceCustom {
+    static let accentKey = "accentChoice"
+    static let accentCustomKey = "accentCustomHex"
+    static let backgroundKey = "backgroundChoice"
+    static let backgroundCustomKey = "backgroundCustomHex"
+    static let ambientKey = "ambientIntensity"
+    static let defaultAmbient = 0.5
+
+    /// 主题色预设。mono 是默认（无色黑白灰，和现在一样）。
+    static let accentChoices: [ThemeColorChoice] = [
+        ThemeColorChoice(id: "mono", name: "无色", rgb: nil),
+        ThemeColorChoice(id: "whale", name: "深海蓝",
+                         rgb: ThemeRGB(red: 0.04, green: 0.36, blue: 0.62)),
+        ThemeColorChoice(id: "amber", name: "琥珀",
+                         rgb: ThemeRGB(red: 0.85, green: 0.52, blue: 0.08)),
+        ThemeColorChoice(id: "coral", name: "珊瑚红",
+                         rgb: ThemeRGB(red: 0.88, green: 0.30, blue: 0.24)),
+        ThemeColorChoice(id: "pink", name: "樱粉",
+                         rgb: ThemeRGB(red: 0.90, green: 0.38, blue: 0.58)),
+        ThemeColorChoice(id: "purple", name: "紫罗兰",
+                         rgb: ThemeRGB(red: 0.50, green: 0.32, blue: 0.85)),
+        ThemeColorChoice(id: "teal", name: "青绿",
+                         rgb: ThemeRGB(red: 0.02, green: 0.58, blue: 0.55)),
+        ThemeColorChoice(id: "green", name: "森绿",
+                         rgb: ThemeRGB(red: 0.18, green: 0.62, blue: 0.30)),
+        ThemeColorChoice(id: "custom", name: "自定义", rgb: nil),
+    ]
+
+    /// 背景色预设。default 是默认（现在的白底/黑底渐变）。
+    static let backgroundChoices: [ThemeColorChoice] = [
+        ThemeColorChoice(id: "default", name: "默认", rgb: nil),
+        ThemeColorChoice(id: "whale", name: "深海",
+                         rgb: ThemeRGB(red: 0.05, green: 0.30, blue: 0.52)),
+        ThemeColorChoice(id: "warm", name: "暖阳",
+                         rgb: ThemeRGB(red: 0.88, green: 0.55, blue: 0.22)),
+        ThemeColorChoice(id: "rose", name: "玫瑰",
+                         rgb: ThemeRGB(red: 0.88, green: 0.42, blue: 0.52)),
+        ThemeColorChoice(id: "lavender", name: "薰衣草",
+                         rgb: ThemeRGB(red: 0.55, green: 0.45, blue: 0.88)),
+        ThemeColorChoice(id: "mint", name: "薄荷",
+                         rgb: ThemeRGB(red: 0.25, green: 0.75, blue: 0.58)),
+        ThemeColorChoice(id: "sky", name: "天青",
+                         rgb: ThemeRGB(red: 0.30, green: 0.62, blue: 0.90)),
+        ThemeColorChoice(id: "custom", name: "自定义", rgb: nil),
+    ]
+
+    /// 界面风格：id / 显示名。glass 是默认（现在的液态玻璃）。
+    static let styleChoices: [(id: String, name: String)] = [
+        ("glass", "液态玻璃"),
+        ("cinema", "影院氛围"),
+        ("tech", "科技霓虹"),
+        ("minimal", "极简纯净"),
+    ]
+
+    static func accentName(_ id: String) -> String {
+        accentChoices.first { $0.id == id }?.name ?? "无色"
+    }
+
+    static func backgroundName(_ id: String) -> String {
+        backgroundChoices.first { $0.id == id }?.name ?? "默认"
+    }
+
+    static func styleName(_ id: String) -> String {
+        styleChoices.first { $0.id == id }?.name ?? "液态玻璃"
+    }
+
+    /// 当前主题色基准 RGB；mono / 未知返回 nil（走无色黑白灰）。
+    static func accentRGB(choice: String, customHex: String) -> ThemeRGB? {
+        if choice == "custom" {
+            return ThemeRGB.parse(hex: customHex)
+                ?? ThemeRGB(red: 0.04, green: 0.52, blue: 1.0)
+        }
+        return accentChoices.first { $0.id == choice }?.rgb
+    }
+
+    /// 当前背景色基准 RGB；default / 未知返回 nil（走默认渐变）。
+    static func backgroundRGB(choice: String,
+                              customHex: String) -> ThemeRGB? {
+        if choice == "custom" {
+            return ThemeRGB.parse(hex: customHex)
+                ?? ThemeRGB(red: 0.96, green: 0.92, blue: 0.85)
+        }
+        return backgroundChoices.first { $0.id == choice }?.rgb
+    }
+
+    /// 主题色在当前明暗下的实际颜色：深色提亮、浅色压暗过亮色，
+    /// 保证当文字/图标时两种底都看得清。
+    static func accentColor(choice: String, customHex: String,
+                            isLight: Bool) -> Color? {
+        guard let base = accentRGB(choice: choice,
+                                   customHex: customHex) else {
+            return nil
+        }
+        if isLight {
+            // 太亮的颜色（黄/浅粉）在白底上看不清，压暗一点。
+            let adjusted = base.luminance > 0.55
+                ? base.mixed(with: .black, amount: 0.28) : base
+            return adjusted.color
+        }
+        return base.mixed(with: .white, amount: 0.30).color
+    }
+
+    /// 主题色深一档（渐变尾、次要强调）。
+    static func accentDeepColor(choice: String, customHex: String,
+                                isLight: Bool) -> Color? {
+        guard let base = accentRGB(choice: choice,
+                                   customHex: customHex) else {
+            return nil
+        }
+        return isLight
+            ? base.mixed(with: .black, amount: 0.22).color
+            : base.mixed(with: .white, amount: 0.08).color
+    }
+
+    /// 背景渐变三档：浅色把所选色冲淡成近白，深色压暗成近黑，
+    /// 文字可读性不被背景色破坏。
+    static func backgroundGradient(rgb: ThemeRGB,
+                                   isLight: Bool) -> [Color] {
+        if isLight {
+            return [rgb.mixed(with: .white, amount: 0.92).color,
+                    rgb.mixed(with: .white, amount: 0.84).color,
+                    rgb.mixed(with: .white, amount: 0.74).color]
+        }
+        return [rgb.mixed(with: .black, amount: 0.72).color,
+                rgb.mixed(with: .black, amount: 0.84).color,
+                rgb.mixed(with: .black, amount: 0.93).color]
+    }
+
+    /// 氛围光团浓度倍率：滑杆 0...1，默认 0.5 = 现在的浓度（1 倍）；
+    /// 极简风格直接关掉氛围，影院/科技加强。
+    static func ambientFactor(style: String, intensity: Double) -> Double {
+        let base = min(max(intensity, 0), 1) * 2
+        switch style {
+        case "minimal": return 0
+        case "cinema": return base * 1.6
+        case "tech": return base * 1.3
+        default: return base
+        }
+    }
+}
+
+// MARK: - 图标逐个选色
+//
+// 每个主要图标一个槽位：底栏 tab.*、电视导航 tv.*、
+// 设置清单 settings.*。默认跟随主题（无色/主题色），
+// 逐个选了颜色只影响那一个图标。存法：
+// iconColorOverrides = "tab.now=whale,settings.pro=#FF9500"
+
+struct IconColorSlot: Identifiable, Equatable {
+    let id: String
+    let group: String
+    let title: String
+    let icon: String
+}
+
+extension AppearanceCustom {
+    static let iconColorsKey = "iconColorOverrides"
+
+    static let iconSlots: [IconColorSlot] = [
+        // 底栏（手机/iPad/Mac）
+        IconColorSlot(id: "tab.now", group: "底部栏",
+                      title: "现在播放", icon: "play.rectangle"),
+        IconColorSlot(id: "tab.sources", group: "底部栏",
+                      title: "点播源",
+                      icon: "antenna.radiowaves.left.and.right"),
+        IconColorSlot(id: "tab.live", group: "底部栏",
+                      title: "直播", icon: "tv"),
+        IconColorSlot(id: "tab.search", group: "底部栏",
+                      title: "搜索", icon: "magnifyingglass"),
+        IconColorSlot(id: "tab.discover", group: "底部栏",
+                      title: "发现", icon: "safari"),
+        IconColorSlot(id: "tab.favorites", group: "底部栏",
+                      title: "收藏", icon: "heart"),
+        IconColorSlot(id: "tab.drive", group: "底部栏",
+                      title: "网盘", icon: "externaldrive"),
+        IconColorSlot(id: "tab.library", group: "底部栏",
+                      title: "媒体库", icon: "server.rack"),
+        IconColorSlot(id: "tab.local", group: "底部栏",
+                      title: "本地文件", icon: "folder"),
+        IconColorSlot(id: "tab.settings", group: "底部栏",
+                      title: "设置", icon: "gearshape"),
+        IconColorSlot(id: "tab.assistant", group: "底部栏",
+                      title: "助手", icon: "sparkles"),
+        // 设置清单
+        IconColorSlot(id: "settings.sources", group: "设置",
+                      title: "订阅源与网盘",
+                      icon: "antenna.radiowaves.left.and.right"),
+        IconColorSlot(id: "settings.interface", group: "设置",
+                      title: "界面与交互", icon: "paintbrush"),
+        IconColorSlot(id: "settings.av", group: "设置",
+                      title: "声音与视频", icon: "play.rectangle"),
+        IconColorSlot(id: "settings.data", group: "设置",
+                      title: "数据与缓存", icon: "internaldrive"),
+        IconColorSlot(id: "settings.assistant", group: "设置",
+                      title: "助手与更新", icon: "sparkles"),
+        IconColorSlot(id: "settings.pro", group: "设置",
+                      title: "积分与 Pro", icon: "crown"),
+        IconColorSlot(id: "settings.about", group: "设置",
+                      title: "关于 Muse One", icon: "info.circle"),
+        // 电视导航
+        IconColorSlot(id: "tv.home", group: "电视导航",
+                      title: "首页", icon: "house.fill"),
+        IconColorSlot(id: "tv.movie", group: "电视导航",
+                      title: "电影", icon: "film.fill"),
+        IconColorSlot(id: "tv.series", group: "电视导航",
+                      title: "电视剧", icon: "tv.fill"),
+        IconColorSlot(id: "tv.anime", group: "电视导航",
+                      title: "动漫", icon: "wand.and.stars"),
+        IconColorSlot(id: "tv.variety", group: "电视导航",
+                      title: "综艺", icon: "theatermasks.fill"),
+        IconColorSlot(id: "tv.favorites", group: "电视导航",
+                      title: "收藏", icon: "heart.fill"),
+        IconColorSlot(id: "tv.history", group: "电视导航",
+                      title: "历史", icon: "clock.arrow.circlepath"),
+        IconColorSlot(id: "tv.live", group: "电视导航",
+                      title: "直播",
+                      icon: "antenna.radiowaves.left.and.right"),
+        IconColorSlot(id: "tv.sources", group: "电视导航",
+                      title: "点播源", icon: "square.stack.3d.up.fill"),
+        IconColorSlot(id: "tv.settings", group: "电视导航",
+                      title: "设置", icon: "gearshape.fill"),
+        IconColorSlot(id: "tv.search", group: "电视导航",
+                      title: "搜索", icon: "magnifyingglass"),
+    ]
+
+    /// 解析 "slot=value,slot=value"；坏片段跳过。
+    static func parseIconOverrides(_ raw: String) -> [String: String] {
+        var result: [String: String] = [:]
+        for pair in raw.split(separator: ",") {
+            let parts = pair.split(separator: "=", maxSplits: 1)
+            guard parts.count == 2 else { continue }
+            let slot = parts[0].trimmingCharacters(in: .whitespaces)
+            let value = parts[1].trimmingCharacters(in: .whitespaces)
+            if !slot.isEmpty && !value.isEmpty {
+                result[slot] = value
+            }
+        }
+        return result
+    }
+
+    /// 按槽位 id 排序序列化，存取稳定。
+    static func serializeIconOverrides(
+        _ overrides: [String: String]) -> String {
+        overrides.keys.sorted()
+            .map { "\($0)=\(overrides[$0] ?? "")" }
+            .joined(separator: ",")
+    }
+
+    /// 某个图标槽位的颜色；没单独选返回 nil（跟随主题）。
+    /// value 可以是预设 id（whale/amber/…）、mono 无色、
+    /// 或 #RRGGBB 自定义。
+    static func iconColor(slot: String, overridesRaw: String,
+                          isLight: Bool) -> Color? {
+        guard let value = parseIconOverrides(overridesRaw)[slot]
+        else { return nil }
+        return iconColor(value: value, isLight: isLight)
+    }
+
+    static func iconColor(value: String, isLight: Bool) -> Color? {
+        if value == "mono" {
+            return isLight ? Color(white: 0.12) : Color(white: 0.94)
+        }
+        if value.hasPrefix("#") {
+            return accentColor(choice: "custom", customHex: value,
+                               isLight: isLight)
+        }
+        return accentColor(choice: value, customHex: "#0A84FF",
+                           isLight: isLight)
+    }
+
+    /// 当前存档里某槽位的颜色（渲染处直接读）。
+    static func storedIconColor(slot: String, isLight: Bool) -> Color? {
+        iconColor(slot: slot,
+                  overridesRaw: UserDefaults.standard.string(
+                      forKey: iconColorsKey) ?? "",
+                  isLight: isLight)
+    }
+
+    static func iconValueName(_ value: String?) -> String {
+        guard let value else { return "跟随主题" }
+        if value.hasPrefix("#") { return "自定义" }
+        return accentName(value)
+    }
+}
+
+/// 图标颜色逐个设置页：按组列出每个图标，点开选色，
+/// 选「跟随主题」恢复默认。改完即时生效。
+struct IconColorSettingsView: View {
+    @AppStorage(AppearanceCustom.iconColorsKey)
+    private var overridesRaw = ""
+    @State private var expandedSlot: String?
+
+    private var overrides: [String: String] {
+        AppearanceCustom.parseIconOverrides(overridesRaw)
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                ForEach(["底部栏", "设置", "电视导航"], id: \.self) {
+                    group in
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(group)
+                            .font(.headline)
+                            .padding(.horizontal, 4)
+                        VStack(spacing: 0) {
+                            ForEach(AppearanceCustom.iconSlots
+                                .filter { $0.group == group }) { slot in
+                                slotRow(slot)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 6)
+                        .glassCard()
+                    }
+                }
+                if !overrides.isEmpty {
+                    Button("全部恢复跟随主题") {
+                        overridesRaw = ""
+                        expandedSlot = nil
+                    }
+                    .foregroundStyle(Theme.amber)
+                    .padding(.horizontal, 4)
+                }
+            }
+            .padding(16)
+        }
+        .cinemaBackground()
+        .navigationTitle("图标颜色")
+    }
+
+    private func slotRow(_ slot: IconColorSlot) -> some View {
+        VStack(spacing: 0) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    expandedSlot = expandedSlot == slot.id
+                        ? nil : slot.id
+                }
+            } label: {
+                HStack(spacing: 14) {
+                    Image(systemName: slot.icon)
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(
+                            AppearanceCustom.iconColor(
+                                slot: slot.id,
+                                overridesRaw: overridesRaw,
+                                isLight: Theme.isLight) ?? Theme.amber)
+                        .frame(width: 30)
+                    Text(slot.title)
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    Text(AppearanceCustom.iconValueName(
+                        overrides[slot.id]))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Image(systemName: expandedSlot == slot.id
+                          ? "chevron.down" : "chevron.right")
+                        .font(.subheadline.weight(.black))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 13)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.droplet)
+            if expandedSlot == slot.id {
+                slotColorPicker(slot)
+                    .padding(.bottom, 14)
+            }
+            Divider().opacity(0.3)
+        }
+    }
+
+    private func slotColorPicker(_ slot: IconColorSlot) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    swatch(title: "跟随主题", color: nil,
+                           selected: overrides[slot.id] == nil) {
+                        setValue(nil, for: slot)
+                    }
+                    ForEach(AppearanceCustom.accentChoices
+                        .filter { $0.id != "custom" }) { choice in
+                        swatch(title: choice.name,
+                               color: choice.rgb?.color
+                                   ?? Color(white: 0.94),
+                               selected: overrides[slot.id] == choice.id) {
+                            setValue(choice.id, for: slot)
+                        }
+                    }
+                }
+                .padding(.vertical, 4)
+                .padding(.horizontal, 2)
+            }
+            #if !os(tvOS)
+            ColorPicker("自选颜色",
+                        selection: Binding(
+                            get: {
+                                if let value = overrides[slot.id],
+                                   value.hasPrefix("#"),
+                                   let rgb = ThemeRGB.parse(hex: value) {
+                                    return rgb.color
+                                }
+                                return Theme.amber
+                            },
+                            set: { newColor in
+                                setValue(Self.hexString(of: newColor),
+                                         for: slot)
+                            }),
+                        supportsOpacity: false)
+            #endif
+        }
+    }
+
+    private func swatch(title: String, color: Color?, selected: Bool,
+                        action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 5) {
+                ZStack {
+                    Circle()
+                        .fill(color ?? Color(white: 0.94))
+                        .frame(width: 38, height: 38)
+                        .overlay(Circle().strokeBorder(
+                            Color.primary.opacity(0.15)))
+                    if color == nil {
+                        Image(systemName: "paintbrush")
+                            .font(.subheadline)
+                            .foregroundStyle(Color(white: 0.35))
+                    }
+                    if selected {
+                        Image(systemName: "checkmark")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(.white)
+                            .shadow(color: .black.opacity(0.45),
+                                    radius: 2)
+                    }
+                }
+                .overlay(Circle().strokeBorder(
+                    selected ? Theme.amber : .clear, lineWidth: 2.5)
+                    .frame(width: 46, height: 46))
+                Text(title)
+                    .font(.caption2)
+                    .foregroundStyle(selected ? .primary : .secondary)
+            }
+            .frame(width: 56)
+        }
+        .buttonStyle(.droplet)
+        .accessibilityLabel(title)
+    }
+
+    private func setValue(_ value: String?, for slot: IconColorSlot) {
+        var next = overrides
+        if let value {
+            next[slot.id] = value
+        } else {
+            next.removeValue(forKey: slot.id)
+        }
+        overridesRaw = AppearanceCustom.serializeIconOverrides(next)
+    }
+
+    private static func hexString(of color: Color) -> String {
+        #if canImport(UIKit)
+        var red: CGFloat = 0, green: CGFloat = 0
+        var blue: CGFloat = 0, alpha: CGFloat = 0
+        UIColor(color).getRed(&red, green: &green,
+                              blue: &blue, alpha: &alpha)
+        return ThemeRGB(red: Double(red), green: Double(green),
+                        blue: Double(blue)).hexString
+        #elseif canImport(AppKit)
+        let converted = NSColor(color)
+            .usingColorSpace(.sRGB) ?? .black
+        return ThemeRGB(red: Double(converted.redComponent),
+                        green: Double(converted.greenComponent),
+                        blue: Double(converted.blueComponent)).hexString
+        #else
+        return "#0A84FF"
+        #endif
+    }
+}

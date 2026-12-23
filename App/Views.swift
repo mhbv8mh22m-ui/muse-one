@@ -14,17 +14,43 @@ import PhotosUI
 // MARK: - Cinema theme
 
 enum Theme {
-    /// 全应用图标无色：黑白灰（用户 2026-12-23 定版，参考
-    /// 控制中心清透玻璃）。amber 保留旧名供全站引用，实际
-    /// 是自适应黑/白；海报与视频本身的颜色不受影响。
-    static var accentName: String { "mono" }
+    /// 默认全应用图标无色：黑白灰（用户 2026-12-23 定版）。
+    /// 2026-12-24 起可在设置 → 界面与交互 自定义主题色/背景色/
+    /// 界面风格，默认仍是这套无色。amber 保留旧名供全站引用；
+    /// 海报与视频本身的颜色不受影响。
+    static var accentName: String {
+        UserDefaults.standard.string(forKey: AppearanceCustom.accentKey)
+            ?? "mono"
+    }
+    private static var accentCustomHex: String {
+        UserDefaults.standard.string(
+            forKey: AppearanceCustom.accentCustomKey) ?? "#0A84FF"
+    }
     static var amber: Color {
-        isLight ? Color(white: 0.12) : Color(white: 0.94)
+        AppearanceCustom.accentColor(choice: accentName,
+                                     customHex: accentCustomHex,
+                                     isLight: isLight)
+            ?? (isLight ? Color(white: 0.12) : Color(white: 0.94))
     }
     static var amberDeep: Color {
-        isLight ? Color(white: 0.38) : Color(white: 0.62)
+        AppearanceCustom.accentDeepColor(choice: accentName,
+                                         customHex: accentCustomHex,
+                                         isLight: isLight)
+            ?? (isLight ? Color(white: 0.38) : Color(white: 0.62))
     }
-    /// 2.0 基调：白底简约（默认）；深色影院仍可在设置里选。
+    /// 界面风格：glass（默认液态玻璃）/ cinema / tech / minimal。
+    static var uiStyle: String {
+        UserDefaults.standard.string(forKey: "uiStyle") ?? "glass"
+    }
+    /// 氛围光团浓度倍率（默认 1 = 现在的浓度）。
+    static var ambientFactor: Double {
+        let stored = UserDefaults.standard.object(
+            forKey: AppearanceCustom.ambientKey) as? Double
+            ?? AppearanceCustom.defaultAmbient
+        return AppearanceCustom.ambientFactor(style: uiStyle,
+                                              intensity: stored)
+    }
+    /// 白底简约（默认）；深色影院、跟随系统可在设置里选。
     /// tvOS 例外：客厅暗光大屏走深色影院（白底刺眼、海报
     /// 在黑底更出片），导航/列表/设置/助手统一深色玻璃，
     /// 白底简约保留给 iPhone/iPad/Mac。
@@ -32,11 +58,41 @@ enum Theme {
         #if os(tvOS)
         return false
         #else
-        return (UserDefaults.standard.string(forKey: "appearanceV2")
-            ?? "light") != "dark"
+        switch UserDefaults.standard.string(forKey: "appearanceV2")
+            ?? "light" {
+        case "dark": return false
+        case "auto": return !systemIsDark
+        default: return true
+        }
         #endif
     }
+    #if !os(tvOS)
+    /// 跟随系统时读当前系统明暗（此前 auto 一律按浅色算，
+    /// 系统深色时界面会白底配深色文字，看不清）。
+    private static var systemIsDark: Bool {
+        #if canImport(UIKit)
+        return UITraitCollection.current.userInterfaceStyle == .dark
+        #elseif canImport(AppKit)
+        return NSApp?.effectiveAppearance.bestMatch(
+            from: [.aqua, .darkAqua]) == .darkAqua
+        #else
+        return false
+        #endif
+    }
+    #endif
     static var background: LinearGradient {
+        // 自定义背景色：浅色冲淡、深色压暗，保文字可读。
+        if let rgb = AppearanceCustom.backgroundRGB(
+            choice: UserDefaults.standard.string(
+                forKey: AppearanceCustom.backgroundKey) ?? "default",
+            customHex: UserDefaults.standard.string(
+                forKey: AppearanceCustom.backgroundCustomKey)
+                ?? "#F5F0E8") {
+            return LinearGradient(
+                colors: AppearanceCustom.backgroundGradient(
+                    rgb: rgb, isLight: isLight),
+                startPoint: .topLeading, endPoint: .bottomTrailing)
+        }
         if isLight {
             return LinearGradient(
                 colors: [Color.white,
@@ -52,9 +108,15 @@ enum Theme {
             startPoint: .topLeading, endPoint: .bottomTrailing
         )
     }
-    /// 主按钮渐变：深灰→黑（白字/白图标两种底都清楚）。
+    /// 主按钮渐变：默认深灰→黑；选了主题色则主题色→深一档。
     static var amberGradient: LinearGradient {
-        LinearGradient(colors: [Color(white: 0.32), Color(white: 0.05)],
+        if AppearanceCustom.accentRGB(choice: accentName,
+                                      customHex: accentCustomHex) != nil {
+            return LinearGradient(colors: [amber, amberDeep],
+                                  startPoint: .topLeading,
+                                  endPoint: .bottomTrailing)
+        }
+        return LinearGradient(colors: [Color(white: 0.32), Color(white: 0.05)],
                        startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 }
@@ -86,35 +148,47 @@ extension View {
         background {
             ZStack {
                 Theme.background
-                Circle()
-                    .fill(Theme.amber.opacity(
-                        Theme.isLight ? 0.10 : 0.20))
-                    .frame(width: 340, height: 340)
-                    .blur(radius: 90)
-                    .offset(x: -140, y: -260)
-                Circle()
-                    .fill(Theme.amberDeep.opacity(
-                        Theme.isLight ? 0.07 : 0.16))
-                    .frame(width: 300, height: 300)
-                    .blur(radius: 90)
-                    .offset(x: 160, y: 300)
-                // 液态玻璃需要有颜色可折射：再铺两团柔和的
-                // 冷/暖氛围色，玻璃卡片压上去才有通透层次，
-                // 浓度压得很低，不抢海报、不伤可读。
-                Circle()
-                    .fill(Color(white: 0.55)
-                        .opacity(Theme.isLight ? 0.10 : 0.14))
-                    .frame(width: 320, height: 320)
-                    .blur(radius: 100)
-                    .offset(x: 150, y: -180)
-                Circle()
-                    .fill(Color(white: 0.75)
-                        .opacity(Theme.isLight ? 0.08 : 0.12))
-                    .frame(width: 280, height: 280)
-                    .blur(radius: 100)
-                    .offset(x: -160, y: 180)
+                // 氛围光团：浓度由设置「氛围强度」× 界面风格决定
+                // （默认 1 倍 = 现在的样子；极简纯净关掉）。
+                if Theme.ambientFactor > 0 {
+                    Circle()
+                        .fill(Theme.amber.opacity(
+                            (Theme.isLight ? 0.10 : 0.20) * Theme.ambientFactor))
+                        .frame(width: 340, height: 340)
+                        .blur(radius: 90)
+                        .offset(x: -140, y: -260)
+                    Circle()
+                        .fill(Theme.amberDeep.opacity(
+                            (Theme.isLight ? 0.07 : 0.16) * Theme.ambientFactor))
+                        .frame(width: 300, height: 300)
+                        .blur(radius: 90)
+                        .offset(x: 160, y: 300)
+                    // 液态玻璃需要有颜色可折射：再铺两团柔和的
+                    // 冷/暖氛围色，玻璃卡片压上去才有通透层次，
+                    // 浓度压得很低，不抢海报、不伤可读。
+                    Circle()
+                        .fill(Color(white: 0.55)
+                            .opacity((Theme.isLight ? 0.10 : 0.14) * Theme.ambientFactor))
+                        .frame(width: 320, height: 320)
+                        .blur(radius: 100)
+                        .offset(x: 150, y: -180)
+                    Circle()
+                        .fill(Color(white: 0.75)
+                            .opacity((Theme.isLight ? 0.08 : 0.12) * Theme.ambientFactor))
+                        .frame(width: 280, height: 280)
+                        .blur(radius: 100)
+                        .offset(x: -160, y: 180)
+                }
+                // 影院氛围：四周压暗的暗角，画面往中间聚。
+                if Theme.uiStyle == "cinema" {
+                    RadialGradient(
+                        colors: [.clear,
+                                 Color.black.opacity(
+                                    Theme.isLight ? 0.10 : 0.42)],
+                        center: .center, startRadius: 240, endRadius: 720)
+                }
                 // Tech grid overlay (tech style)
-                if UserDefaults.standard.string(forKey: "uiStyle") == "tech" {
+                if Theme.uiStyle == "tech" {
                 Canvas { context, size in
                     let step: CGFloat = 44
                     var path = Path()
@@ -3099,7 +3173,18 @@ struct SettingsView: View {
     @AppStorage("playbackKernel") private var kernel = "auto"
     @AppStorage("mpvSuperResolution") private var superResolution = "standard"
     @AppStorage("appearanceV2") private var appearance = "light"
-    @AppStorage("accentColor") private var accentColor = "amber"
+    @AppStorage(AppearanceCustom.accentKey)
+    private var accentChoice = "mono"
+    @AppStorage(AppearanceCustom.accentCustomKey)
+    private var accentCustomHex = "#0A84FF"
+    @AppStorage(AppearanceCustom.backgroundKey)
+    private var backgroundChoice = "default"
+    @AppStorage(AppearanceCustom.backgroundCustomKey)
+    private var backgroundCustomHex = "#F5F0E8"
+    @AppStorage(AppearanceCustom.ambientKey)
+    private var ambientIntensity = AppearanceCustom.defaultAmbient
+    @AppStorage(AppearanceCustom.iconColorsKey)
+    private var iconColorOverrides = ""
     @AppStorage("glassIntensity") private var glassIntensity = 0.5
     @AppStorage("uiStyle") private var uiStyle = "glass"
     @AppStorage("tmdbKey") private var tmdbKey = ""
@@ -3167,21 +3252,21 @@ struct SettingsView: View {
                     settingsGroup {
                         settingRow("订阅源与网盘",
                                    "antenna.radiowaves.left.and.right",
-                                   sourcesSummary) { sourcesPage }
+                                   sourcesSummary, slot: "settings.sources") { sourcesPage }
                         settingRow("界面与交互", "paintbrush",
-                                   interfaceSummary) { interfacePage }
+                                   interfaceSummary, slot: "settings.interface") { interfacePage }
                         settingRow("声音与视频", "play.rectangle",
-                                   avSummary) { avPage }
+                                   avSummary, slot: "settings.av") { avPage }
                         settingRow("数据与缓存", "internaldrive",
-                                   dataSummary) { dataPage }
+                                   dataSummary, slot: "settings.data") { dataPage }
                         settingRow("助手与更新", "sparkles",
-                                   assistantSummary) { assistantPage }
+                                   assistantSummary, slot: "settings.assistant") { assistantPage }
                     }
                     settingsGroup {
                         settingRow("积分与 Pro", "crown",
-                                   pointsSummary) { proPage }
+                                   pointsSummary, slot: "settings.pro") { proPage }
                         settingRow("关于 Muse One", "info.circle",
-                                   "版本 \(appVersionText) · 光影之间 · 发现好电影") { aboutPage }
+                                   "版本 \(appVersionText) · 光影之间 · 发现好电影", slot: "settings.about") { aboutPage }
                     }
                     Text("Muse One 不提供内容；片源、网盘与媒体库都来自你自己的配置。")
                         .font(.subheadline).foregroundStyle(.secondary)
@@ -3490,12 +3575,16 @@ struct SettingsView: View {
 
     private func settingRow<Dest: View>(_ title: String, _ icon: String,
                                         _ summary: String,
+                                        slot: String? = nil,
                                         @ViewBuilder dest: @escaping () -> Dest) -> some View {
         NavigationLink { LazyDestinationView { dest() } } label: {
             HStack(spacing: 14) {
                 Image(systemName: icon)
                     .font(.title3.weight(.semibold))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(slot.flatMap {
+                        AppearanceCustom.storedIconColor(
+                            slot: $0, isLight: Theme.isLight)
+                    } ?? Color.primary)
                     .frame(width: 30)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title).font(.headline.weight(.bold))
@@ -3531,10 +3620,12 @@ struct SettingsView: View {
     }
 
     private var interfaceSummary: String {
-        let mode = appearance == "light" ? "白底简约"
-            : appearance == "auto" ? "跟随系统" : "深色影院"
+        let mode = appearance == "light" ? "浅色"
+            : appearance == "auto" ? "跟随系统" : "深色"
         let tabs = visibleTabs.split(separator: ",").count
-        return "\(mode) · 玻璃 \(Int(glassIntensity * 100))% · 底部栏 \(tabs) 项"
+        return "\(mode) · \(AppearanceCustom.styleName(uiStyle))"
+            + " · \(AppearanceCustom.accentName(accentChoice))"
+            + " · 底部栏 \(tabs) 项"
     }
 
     private var avSummary: String {
@@ -4010,12 +4101,13 @@ struct SettingsView: View {
 
     private var appearanceCard: some View {
         card("外观") {
+            appearancePreview
             HStack {
                 Text("外观模式")
                 Spacer()
                 Picker("", selection: $appearance) {
-                    Text("白底简约").tag("light")
-                    Text("深色影院").tag("dark")
+                    Text("浅色").tag("light")
+                    Text("深色").tag("dark")
                     Text("跟随系统").tag("auto")
                 }
                 .pickerStyle(.menu)
@@ -4025,13 +4117,24 @@ struct SettingsView: View {
                 Text("界面风格")
                 Spacer()
                 Picker("", selection: $uiStyle) {
-                    Text("白底简约").tag("glass")
-                    Text("影院氛围").tag("cinema")
-                    Text("科技霓虹").tag("tech")
+                    ForEach(AppearanceCustom.styleChoices,
+                            id: \.id) { style in
+                        Text(style.name).tag(style.id)
+                    }
                 }
                 .pickerStyle(.menu)
                 .tint(Theme.amber)
             }
+            colorChoiceRow(
+                title: "主题色",
+                choices: AppearanceCustom.accentChoices,
+                selection: $accentChoice,
+                customHex: $accentCustomHex)
+            colorChoiceRow(
+                title: "背景色",
+                choices: AppearanceCustom.backgroundChoices,
+                selection: $backgroundChoice,
+                customHex: $backgroundCustomHex)
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text("玻璃强度")
@@ -4047,7 +4150,205 @@ struct SettingsView: View {
                     .tint(Theme.amber)
                 #endif
             }
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("氛围强度")
+                    Spacer()
+                    Text("\(Int(ambientIntensity * 100))%")
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(Theme.amber)
+                }
+                #if os(tvOS)
+                TVStepper(value: $ambientIntensity, range: 0...1, step: 0.1)
+                #else
+                Slider(value: $ambientIntensity, in: 0...1)
+                    .tint(Theme.amber)
+                #endif
+            }
+            linkRow("图标颜色（逐个）", "paintpalette",
+                    iconOverridesSummary) {
+                IconColorSettingsView()
+            }
+            Button("恢复默认外观") {
+                appearance = "light"
+                uiStyle = "glass"
+                accentChoice = "mono"
+                backgroundChoice = "default"
+                glassIntensity = 0.5
+                ambientIntensity = AppearanceCustom.defaultAmbient
+                iconColorOverrides = ""
+            }
+            .foregroundStyle(Theme.amber)
         }
+    }
+
+    private var iconOverridesSummary: String {
+        let count = AppearanceCustom
+            .parseIconOverrides(iconColorOverrides).count
+        return count == 0 ? "跟随主题" : "已单独选 \(count) 个"
+    }
+
+    /// 外观实时预览：背景渐变 + 主题色按钮 + 玻璃卡，
+    /// 改任何一项立刻能看到效果，不用退出设置去猜。
+    private var appearancePreview: some View {
+        ZStack {
+            Theme.background
+            Circle()
+                .fill(Theme.amber.opacity(
+                    (Theme.isLight ? 0.18 : 0.32)
+                        * Theme.ambientFactor))
+                .frame(width: 150, height: 150)
+                .blur(radius: 42)
+                .offset(x: -80, y: -34)
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Muse One")
+                    .font(.headline)
+                Text("光影之间 · 发现好电影")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    Text("播放")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 8)
+                        .background(Theme.amberGradient, in: Capsule())
+                    Image(systemName: "heart.fill")
+                        .foregroundStyle(Theme.amber)
+                    Image(systemName: "star.fill")
+                        .foregroundStyle(Theme.amber)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+            .glassCard(cornerRadius: 18)
+            .padding(14)
+        }
+        .frame(height: 148)
+        .clipShape(RoundedRectangle(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20)
+            .strokeBorder(Color.primary.opacity(0.08)))
+    }
+
+    /// 一行颜色选择：色点横排，选中带圈；选「自定义」后
+    /// 出现系统取色器（电视版没有取色器，只用预设色）。
+    private func colorChoiceRow(
+        title: String,
+        choices: [ThemeColorChoice],
+        selection: Binding<String>,
+        customHex: Binding<String>
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(title)
+                Spacer()
+                Text(choices.first { $0.id == selection.wrappedValue }?.name
+                     ?? "")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    ForEach(choices) { choice in
+                        colorSwatch(choice,
+                                    selected: selection.wrappedValue
+                                        == choice.id,
+                                    customHex: customHex.wrappedValue) {
+                            selection.wrappedValue = choice.id
+                        }
+                    }
+                }
+                .padding(.vertical, 4)
+                .padding(.horizontal, 2)
+            }
+            #if !os(tvOS)
+            if selection.wrappedValue == "custom" {
+                ColorPicker("自选颜色",
+                            selection: Binding(
+                                get: {
+                                    (ThemeRGB.parse(
+                                        hex: customHex.wrappedValue)
+                                        ?? ThemeRGB(red: 0.04, green: 0.52,
+                                                    blue: 1)).color
+                                },
+                                set: { newColor in
+                                    customHex.wrappedValue =
+                                        Self.hexString(of: newColor)
+                                }),
+                            supportsOpacity: false)
+            }
+            #endif
+        }
+    }
+
+    private func colorSwatch(_ choice: ThemeColorChoice,
+                             selected: Bool,
+                             customHex: String,
+                             action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 5) {
+                ZStack {
+                    Circle()
+                        .fill(swatchColor(choice, customHex: customHex))
+                        .frame(width: 38, height: 38)
+                        .overlay(Circle().strokeBorder(
+                            Color.primary.opacity(0.15)))
+                    if choice.id == "mono" || choice.id == "default" {
+                        // 默认/无色：半黑半白，一眼看出是黑白灰。
+                        Circle()
+                            .trim(from: 0.25, to: 0.75)
+                            .fill(Color(white: 0.12))
+                            .frame(width: 38, height: 38)
+                    }
+                    if selected {
+                        Image(systemName: "checkmark")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(.white)
+                            .shadow(color: .black.opacity(0.45),
+                                    radius: 2)
+                    }
+                }
+                .overlay(Circle().strokeBorder(
+                    selected ? Theme.amber : .clear, lineWidth: 2.5)
+                    .frame(width: 46, height: 46))
+                Text(choice.name)
+                    .font(.caption2)
+                    .foregroundStyle(selected ? .primary : .secondary)
+            }
+            .frame(width: 52)
+        }
+        .buttonStyle(.droplet)
+        .accessibilityLabel(choice.name)
+    }
+
+    private func swatchColor(_ choice: ThemeColorChoice,
+                             customHex: String) -> Color {
+        if let rgb = choice.rgb { return rgb.color }
+        if choice.id == "custom" {
+            return (ThemeRGB.parse(hex: customHex)
+                    ?? ThemeRGB(red: 0.04, green: 0.52, blue: 1)).color
+        }
+        return Color(white: 0.94)
+    }
+
+    /// 系统取色器选的颜色转 #RRGGBB 存设置。
+    private static func hexString(of color: Color) -> String {
+        #if canImport(UIKit)
+        var red: CGFloat = 0, green: CGFloat = 0
+        var blue: CGFloat = 0, alpha: CGFloat = 0
+        UIColor(color).getRed(&red, green: &green,
+                              blue: &blue, alpha: &alpha)
+        return ThemeRGB(red: Double(red), green: Double(green),
+                        blue: Double(blue)).hexString
+        #elseif canImport(AppKit)
+        let converted = NSColor(color)
+            .usingColorSpace(.sRGB) ?? .black
+        return ThemeRGB(red: Double(converted.redComponent),
+                        green: Double(converted.greenComponent),
+                        blue: Double(converted.blueComponent)).hexString
+        #else
+        return "#0A84FF"
+        #endif
     }
 
     private var bottomBarCard: some View {
@@ -5388,11 +5689,23 @@ struct TabBarItem: View {
     let tab: AppTab
     let selected: Bool
     @Environment(\.isFocused) private var focused
+    @AppStorage(AppearanceCustom.iconColorsKey)
+    private var iconColorOverrides = ""
+
+    private var iconColor: Color? {
+        AppearanceCustom.iconColor(
+            slot: "tab.\(tab.rawValue)",
+            overridesRaw: iconColorOverrides,
+            isLight: Theme.isLight)
+    }
 
     var body: some View {
         VStack(spacing: 1) {
             Image(systemName: tab.icon)
                 .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(iconColor
+                    ?? Color.primary.opacity(
+                        selected || focused ? 1 : 0.92))
                 .symbolEffect(.bounce, value: selected)
                 .frame(height: 21)
             Text(tab.title)
@@ -5412,9 +5725,10 @@ struct TabBarItem: View {
                     .padding(.horizontal, 4)
             } else if selected {
                 Capsule()
-                    .fill(Color.primary.opacity(0.10))
+                    .fill((iconColor ?? Color.primary).opacity(0.12))
                     .overlay(Capsule().strokeBorder(
-                        Color.primary.opacity(0.14), lineWidth: 1))
+                        (iconColor ?? Color.primary).opacity(0.16),
+                        lineWidth: 1))
                     .padding(.horizontal, 4)
             }
         }

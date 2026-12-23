@@ -26,6 +26,9 @@ final class CloudSyncManager: ObservableObject {
     /// 非敏感偏好键（UserDefaults 原生类型）。
     static let preferenceKeys = [
         "appearanceV2", "accentColor", "glassIntensity", "uiStyle",
+        "accentChoice", "accentCustomHex", "backgroundChoice",
+        "backgroundCustomHex", "ambientIntensity",
+        "iconColorOverrides",
         "visibleTabs", "playbackRate", "playbackKernel",
         "skipIntroSeconds", "skipOutroSeconds",
         "companionMode", "companionWhisper", "aiVoiceReply",

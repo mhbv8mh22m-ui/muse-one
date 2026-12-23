@@ -123,11 +123,19 @@ struct TVMedia: Identifiable {
 }
 
 enum TVTheme {
-    static let background = LinearGradient(
-        colors: [Color(red: 0.09, green: 0.075, blue: 0.06),
-                 Color(red: 0.045, green: 0.045, blue: 0.055),
-                 Color.black],
-        startPoint: .topLeading, endPoint: .bottomTrailing)
+    /// 默认深色影院底；选了背景色则跟随自定义（深色压暗版）。
+    static var background: LinearGradient {
+        if (UserDefaults.standard.string(
+                forKey: AppearanceCustom.backgroundKey)
+                ?? "default") != "default" {
+            return Theme.background
+        }
+        return LinearGradient(
+            colors: [Color(red: 0.09, green: 0.075, blue: 0.06),
+                     Color(red: 0.045, green: 0.045, blue: 0.055),
+                     Color.black],
+            startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
     static let panel = Color.white.opacity(0.07)
     static let panelBorder = Color.white.opacity(0.12)
 }
@@ -138,7 +146,7 @@ extension View {
             ZStack {
                 TVTheme.background
                 Circle()
-                    .fill(Theme.amber.opacity(0.16))
+                    .fill(Theme.amber.opacity(0.16 * Theme.ambientFactor))
                     .frame(width: 620, height: 620)
                     .blur(radius: 160)
                     .offset(x: 620, y: -380)
@@ -450,6 +458,12 @@ private struct TVRailItem: View {
             } else {
                 Image(systemName: item.icon)
                     .font(.title3.weight(.bold))
+                    .foregroundStyle(focused ? Color.black
+                        : (AppearanceCustom.storedIconColor(
+                            slot: "tv.\(item.rawValue)",
+                            isLight: false)
+                           ?? (selected ? Color.white
+                               : Color.white.opacity(0.72))))
                     .frame(width: 34)
             }
             if expanded {
