@@ -176,22 +176,7 @@ extension MuseTests {
 }
 
 extension MuseTests {
-    func testWifiOnlyCachePreference() {
-        let key = CachePreferences.wifiOnlyKey
-        let saved = UserDefaults.standard.object(forKey: key)
-        defer {
-            if let saved {
-                UserDefaults.standard.set(saved, forKey: key)
-            } else {
-                UserDefaults.standard.removeObject(forKey: key)
-            }
-        }
-        UserDefaults.standard.removeObject(forKey: key)
-        XCTAssertTrue(CachePreferences.wifiOnly, "默认应为仅 Wi-Fi 下缓存")
-        CachePreferences.wifiOnly = false
-        XCTAssertFalse(CachePreferences.wifiOnly)
-        CachePreferences.wifiOnly = true
-        XCTAssertTrue(CachePreferences.wifiOnly)
+    func testCacheSizeFormatting() {
         XCTAssertFalse(CacheManager.formattedSize(0).isEmpty)
     }
 }

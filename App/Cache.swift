@@ -7,8 +7,8 @@ import WebKit
 
 // MARK: - Network reachability (Wi-Fi check for caching / downloads)
 
-/// Watches the current network path so downloads and caching can be
-/// restricted to Wi-Fi (or wired ethernet on Mac / Apple TV).
+/// Watches the current network path for the settings status row.
+/// 下载/缓存不限制网络：蜂窝、Wi-Fi 都能用。
 @MainActor
 final class NetworkMonitor: ObservableObject {
     static let shared = NetworkMonitor()
@@ -48,27 +48,6 @@ final class NetworkMonitor: ObservableObject {
         if !isConnected { return "无网络" }
         if isOnWiFiOrWired { return "Wi-Fi / 有线网络" }
         return isExpensive ? "蜂窝 / 计费网络" : "其他网络"
-    }
-}
-
-/// User preference: only cache / download on Wi-Fi. Defaults to on.
-enum CachePreferences {
-    static let wifiOnlyKey = "wifiOnlyCache"
-
-    static var wifiOnly: Bool {
-        get {
-            if UserDefaults.standard.object(forKey: wifiOnlyKey) == nil {
-                return true
-            }
-            return UserDefaults.standard.bool(forKey: wifiOnlyKey)
-        }
-        set { UserDefaults.standard.set(newValue, forKey: wifiOnlyKey) }
-    }
-
-    /// Whether a cache/download operation may start right now.
-    @MainActor
-    static var canCacheNow: Bool {
-        !wifiOnly || NetworkMonitor.shared.isOnWiFiOrWired
     }
 }
 

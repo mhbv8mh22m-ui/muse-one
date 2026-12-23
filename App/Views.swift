@@ -2794,7 +2794,6 @@ struct SettingsView: View {
     @AppStorage("uiStyle") private var uiStyle = "glass"
     @AppStorage("tmdbKey") private var tmdbKey = ""
     @AppStorage("visibleTabs") private var visibleTabs = AppTab.defaultTabs
-    @AppStorage(CachePreferences.wifiOnlyKey) private var wifiOnlyCache = true
     @ObservedObject private var network = NetworkMonitor.shared
     @State private var cacheSizeText = "计算中…"
     @State private var clearingCache = false
@@ -3580,10 +3579,6 @@ struct SettingsView: View {
     private var downloadCard: some View {
         card("下载与缓存") {
             linkRow("我的下载", "arrow.down.circle.fill") { DownloadsView() }
-            Toggle(isOn: $wifiOnlyCache) {
-                Label("仅 Wi-Fi 下缓存", systemImage: "wifi")
-            }
-            .tint(Theme.amber)
             HStack {
                 Label("缓存大小", systemImage: "internaldrive")
                 Spacer()
