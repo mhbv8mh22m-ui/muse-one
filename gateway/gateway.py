@@ -337,13 +337,97 @@ def invoke(payload: dict) -> str:
         raise
 
 
+# ---------------------------------------------------------------- UDID 页
+# iPad/iPhone 无电脑取 UDID：Profile Service 描述文件只读 UDID/名称/型号，
+# 设备回 POST 后 301 跳回显示页。UDID 不写日志、不存盘。
+
+def _udid_page(body: str) -> bytes:
+    return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Muse One 设备注册</title><style>
+body{{margin:0;font-family:-apple-system,"PingFang SC",sans-serif;background:#04121f;color:#fff;min-height:100vh;display:flex;align-items:center;justify-content:center}}
+.card{{text-align:center;padding:32px 24px;max-width:480px;width:100%;box-sizing:border-box}}
+h1{{font-size:32px;margin:0 0 10px}}.sub{{color:#9fc3d8;font-size:17px;line-height:1.7;margin:0 0 28px}}
+a.btn,button.btn{{display:block;width:100%;box-sizing:border-box;background:#0a84ff;color:#fff;text-decoration:none;font-size:22px;font-weight:700;padding:20px;border-radius:20px;border:0}}
+.steps{{text-align:left;color:#cfe6f2;font-size:17px;line-height:2;margin:26px 4px}}
+.note{{color:#7d9db0;font-size:14px;line-height:1.7;margin-top:24px}}
+.udid{{background:#0b2438;border:1px solid #1d4a68;border-radius:16px;padding:18px 12px;font-size:19px;word-break:break-all;line-height:1.6;margin:0 0 20px;-webkit-user-select:all;user-select:all}}
+</style></head><body><div class="card">{body}</div></body></html>""".encode()
+
+
+def _udid_home() -> bytes:
+    return _udid_page("""
+<h1>获取这台设备的 UDID</h1>
+<p class="sub">用来把这台 iPad 注册到你的开发者账号，<br>注册后才能装 Muse One。</p>
+<a class="btn" href="/udid/profile">点这里开始</a>
+<div class="steps">
+1. 弹窗点「允许」<br>
+2. 打开「设置」，点最上面的「已下载描述文件」<br>
+3. 点「安装」，输入锁屏密码，再点「安装」<br>
+4. 自动跳回这一页，就会显示 UDID
+</div>
+<p class="note">必须用这台 iPad 的 Safari 打开本页。<br>
+描述文件只读取 UDID、设备名和型号，不装任何东西；<br>
+显示「未验证」是正常的。拿到 UDID 后可在设置里删掉它。</p>""")
+
+
+def _udid_profile(host: str) -> bytes:
+    callback = f"https://{host}/udid/callback"
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>PayloadContent</key><dict>
+<key>URL</key><string>{callback}</string>
+<key>DeviceAttributes</key><array>
+<string>UDID</string><string>DEVICE_NAME</string>
+<string>PRODUCT</string><string>VERSION</string>
+</array></dict>
+<key>PayloadDisplayName</key><string>Muse One 设备注册</string>
+<key>PayloadDescription</key><string>只读取 UDID、设备名和型号，用于注册到你的开发者账号装 Muse One。</string>
+<key>PayloadIdentifier</key><string>com.liujie.muse.udid</string>
+<key>PayloadOrganization</key><string>Muse One</string>
+<key>PayloadType</key><string>Profile Service</string>
+<key>PayloadUUID</key><string>7E3A9C14-5B2D-4F8A-9E61-2C4D8B0A6F35</string>
+<key>PayloadVersion</key><integer>1</integer>
+</dict></plist>""".encode()
+
+
+def _udid_show(query: str) -> bytes:
+    import html as _html
+    params = urllib.parse.parse_qs(query)
+    udid = (params.get("u") or [""])[0]
+    name = (params.get("n") or [""])[0]
+    if not re.fullmatch(r"[0-9A-Fa-f-]{25,40}", udid or ""):
+        return _udid_page("""
+<h1>没拿到 UDID</h1>
+<p class="sub">再试一次，按步骤装描述文件。</p>
+<a class="btn" href="/udid">重新开始</a>""")
+    label = _html.escape(name) if name else "这台设备"
+    return _udid_page(f"""
+<h1>拿到了</h1>
+<p class="sub">{label} 的 UDID 是：</p>
+<div class="udid" id="u">{_html.escape(udid)}</div>
+<button class="btn" onclick="navigator.clipboard.writeText(document.getElementById('u').textContent.trim()).then(()=>this.textContent='已复制 ✓')">点这里复制 UDID</button>
+<div class="steps">
+1. 打开苹果设备注册页（下面链接）<br>
+2. Device Name 填：iPad 10<br>
+3. Device ID (UDID) 粘贴刚复制的<br>
+4. 点 Continue，再点 Register
+</div>
+<a class="btn" style="background:#123a56" href="https://developer.apple.com/account/resources/devices/list">打开苹果注册页</a>
+<p class="note">注册完告诉 Muse，重新打包后 iPad 就能装了。<br>UDID 不要发到聊天里，自己粘贴就行。</p>""")
+
+
 # ---------------------------------------------------------------- HTTP
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt, *args):
-        log(self.address_string(), fmt % args)
+        # UDID 显示页的 query 里有 UDID，日志里抹掉。
+        msg = fmt % args
+        msg = re.sub(r"(/udid/show)\?[^ ]*", r"\1?<redacted>", msg)
+        log(self.address_string(), msg)
 
     def _send(self, code: int, body: bytes, ctype="application/json"):
         self.send_response(code)
@@ -356,14 +440,54 @@ class Handler(BaseHTTPRequestHandler):
         self._send(code, json.dumps(obj, ensure_ascii=False).encode())
 
     def do_GET(self):
-        if self.path.rstrip("/") in ("/health", ""):
+        path, _, query = self.path.partition("?")
+        if path.rstrip("/") in ("/health", ""):
             self._json(200, {"ok": True, "service": "muse-one-gateway",
                              "kinds": ["jar", "python", "js"],
                              "workers": len(_workers)})
+        elif path.rstrip("/") == "/udid":
+            self._send(200, _udid_home(), "text/html")
+        elif path == "/udid/profile":
+            host = self.headers.get("Host", "muse-one-gateway.onrender.com")
+            body = _udid_profile(host)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-apple-aspen-config")
+            self.send_header("Content-Disposition",
+                             'attachment; filename="muse-one-udid.mobileconfig"')
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        elif path == "/udid/show":
+            self._send(200, _udid_show(query), "text/html")
         else:
             self._json(404, {"error": "not found"})
 
     def do_POST(self):
+        if self.path.partition("?")[0] == "/udid/callback":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(min(max(length, 0), 1 << 20))
+                text = raw.decode("utf-8", "ignore")
+
+                def attr(key):
+                    m = re.search(rf"<key>{key}</key>\s*<string>([^<]+)</string>",
+                                  text)
+                    return m.group(1).strip() if m else ""
+
+                udid, name = attr("UDID"), attr("DEVICE_NAME")
+                if not re.fullmatch(r"[0-9A-Fa-f-]{25,40}", udid or ""):
+                    udid, name = "", ""
+                target = "/udid/show?" + urllib.parse.urlencode(
+                    {"u": udid, "n": name})
+                # 设备 POST 后靠 301 跳回 Safari 显示页。
+                self.send_response(301)
+                self.send_header("Location", target)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+            except Exception as exc:  # noqa: BLE001
+                log("udid callback failed:", type(exc).__name__)
+                self._json(502, {"error": "udid callback failed"})
+            return
         if "/v1/spider/invoke" not in self.path:
             self._json(404, {"error": "not found"})
             return
