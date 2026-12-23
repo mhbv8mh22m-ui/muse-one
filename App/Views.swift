@@ -1486,6 +1486,7 @@ struct NowView: View {
 /// 点源名进完整海报墙。
 struct SourcesView: View {
     @EnvironmentObject private var store: Store
+    @State private var showingAddSubscription = false
 
     var body: some View {
         NavigationStack {
@@ -1600,11 +1601,19 @@ struct SourcesView: View {
             .cinemaBackground()
             .navigationTitle("点播源")
             .toolbar {
+                Button {
+                    showingAddSubscription = true
+                } label: {
+                    Label("添加订阅", systemImage: "plus")
+                }
                 NavigationLink {
                     SourceManagementView()
                 } label: {
                     Label("管理", systemImage: "slider.horizontal.3")
                 }
+            }
+            .sheet(isPresented: $showingAddSubscription) {
+                AddSubscriptionView()
             }
         }
     }

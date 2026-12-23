@@ -821,3 +821,73 @@ struct BatchToggleView: View {
         #endif
     }
 }
+
+// MARK: - 添加订阅（点播源页右上 +）
+
+struct AddSubscriptionView: View {
+    @EnvironmentObject private var store: Store
+    @Environment(\.dismiss) private var dismiss
+    @State private var url = ""
+    @State private var busy = false
+    @State private var message: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("订阅地址（单仓 / 多仓 JSON）") {
+                    TextField("https://…", text: $url)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.URL)
+                        #endif
+                    Button(busy ? "添加中…" : "添加订阅") {
+                        Task { await add() }
+                    }
+                    .disabled(busy || url.trimmingCharacters(
+                        in: .whitespaces).isEmpty)
+                }
+                Section {
+                    Button("从已导入订阅拉取直播列表") {
+                        busy = true
+                        Task {
+                            let count = await store.importSubscriptionLives()
+                            busy = false
+                            message = count > 0
+                                ? "已拉取 \(count) 个直播列表。"
+                                : "订阅里没有可用的直播列表。"
+                        }
+                    }
+                    .disabled(busy || store.subscriptions.isEmpty)
+                    if let message {
+                        Text(message)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .navigationTitle("添加订阅")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                Button("关闭") { dismiss() }
+            }
+        }
+    }
+
+    private func add() async {
+        busy = true
+        defer { busy = false }
+        do {
+            let warehouses = try await store.importSubscription(
+                urlString: url.trimmingCharacters(in: .whitespaces))
+            message = warehouses > 1
+                ? "多仓导入成功，共展开 \(warehouses) 个仓库。"
+                : "订阅导入成功。"
+            url = ""
+        } catch {
+            message = "导入失败：\(error.localizedDescription)"
+        }
+    }
+}
