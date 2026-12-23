@@ -1419,4 +1419,21 @@ extension MuseTests {
         XCTAssertEqual(TrailerLookup.normalized("Dune: Part Two"),
                        "duneparttwo")
     }
+
+    func testProfileAvatarKinds() {
+        // 个人头像：系统默认、符号类解析、昵称兜底。
+        XCTAssertEqual(ProfileAvatar.symbol(for: ProfileAvatar.systemKind),
+                       "person.fill")
+        XCTAssertEqual(ProfileAvatar.symbol(for: "symbol:film.fill"),
+                       "film.fill")
+        XCTAssertEqual(ProfileAvatar.symbol(for: "symbol:"),
+                       "person.fill")
+        XCTAssertEqual(ProfileAvatar.symbol(for: "unknown"), "person.fill")
+        XCTAssertEqual(ProfileAvatar.displayName(""), "我的片库")
+        XCTAssertEqual(ProfileAvatar.displayName("  "), "我的片库")
+        XCTAssertEqual(ProfileAvatar.displayName(" 刘杰 "), "刘杰")
+        XCTAssertTrue(ProfileAvatar.builtInOptions.contains {
+            $0.kind == ProfileAvatar.whaleKind
+        })
+    }
 }

@@ -1,6 +1,14 @@
 import AVFoundation
 import AVKit
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
+#if !os(tvOS)
+import PhotosUI
+#endif
 
 // MARK: - Shared bits
 // MARK: - Cinema theme
@@ -2750,6 +2758,85 @@ struct LazyDestinationView<Content: View>: View {
     var body: some View { build() }
 }
 
+/// 个人资料头像：系统内置（符号/鲸鱼/Muse）或相册自定义。
+/// 自定义图只存本机 Documents，不云同步、不上传。
+enum ProfileAvatar {
+    static let nameKey = "profileName"
+    static let kindKey = "profileAvatarKind"
+    static let systemKind = "system"
+    static let whaleKind = "whale"
+    static let museKind = "muse"
+    static let customKind = "custom"
+
+    struct Option {
+        let kind: String
+        let label: String
+    }
+
+    static let builtInOptions: [Option] = [
+        Option(kind: systemKind, label: "系统"),
+        Option(kind: whaleKind, label: "鲸鱼"),
+        Option(kind: museKind, label: "Muse"),
+        Option(kind: "symbol:play.fill", label: "播放"),
+        Option(kind: "symbol:film.fill", label: "电影"),
+        Option(kind: "symbol:star.fill", label: "星星"),
+        Option(kind: "symbol:moon.fill", label: "月亮"),
+        Option(kind: "symbol:music.note", label: "音乐"),
+    ]
+
+    /// 符号类 kind 形如 "symbol:film.fill"；其余（系统/未知）
+    /// 回到系统默认 person.fill。
+    static func symbol(for kind: String) -> String {
+        let prefix = "symbol:"
+        guard kind.hasPrefix(prefix) else { return "person.fill" }
+        let name = String(kind.dropFirst(prefix.count))
+        return name.isEmpty ? "person.fill" : name
+    }
+
+    static func displayName(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "我的片库" : trimmed
+    }
+
+    static var customFileURL: URL {
+        FileManager.default.urls(for: .documentDirectory,
+                                 in: .userDomainMask)[0]
+            .appendingPathComponent("profile-avatar.jpg")
+    }
+
+    static func loadCustomData() -> Data? {
+        try? Data(contentsOf: customFileURL)
+    }
+
+    static func saveCustomData(_ data: Data) throws {
+        try data.write(to: customFileURL, options: .atomic)
+    }
+
+    static func removeCustom() {
+        try? FileManager.default.removeItem(at: customFileURL)
+    }
+
+    /// 相册原图可能好几 MB，缩到最长边 512 再存，头像够清、
+    /// 每次打开设置解码也快。解不了就返回 nil 用原数据。
+    static func normalizedJPEG(_ data: Data) -> Data? {
+        #if canImport(UIKit)
+        guard let image = UIImage(data: data) else { return nil }
+        let longest = max(image.size.width, image.size.height)
+        guard longest > 512 else { return image.jpegData(compressionQuality: 0.85) }
+        let scale = 512 / longest
+        let target = CGSize(width: image.size.width * scale,
+                            height: image.size.height * scale)
+        let renderer = UIGraphicsImageRenderer(size: target)
+        let resized = renderer.image { _ in
+            image.draw(in: CGRect(origin: .zero, size: target))
+        }
+        return resized.jpegData(compressionQuality: 0.85)
+        #else
+        return nil
+        #endif
+    }
+}
+
 struct SettingsView: View {
     @EnvironmentObject private var store: Store
     @State private var subscriptionURL = ""
@@ -2815,6 +2902,15 @@ struct SettingsView: View {
     @StateObject private var speechPreview = SpeechReply()
     @AppStorage("aiMemory") private var aiMemory = ""
     @AppStorage("openSubtitlesKey") private var openSubtitlesKey = ""
+    // 个人资料：昵称 + 头像（系统内置可选，也可从相册自定义）。
+    @AppStorage(ProfileAvatar.nameKey) private var profileName = ""
+    @AppStorage(ProfileAvatar.kindKey)
+    private var profileAvatarKind = ProfileAvatar.systemKind
+    @State private var customAvatarData: Data? = ProfileAvatar.loadCustomData()
+    @State private var showingProfileEditor = false
+#if !os(tvOS)
+    @State private var profilePhotoItem: PhotosPickerItem?
+#endif
     var body: some View {
         NavigationStack {
             if parentalLock.isLocked {
@@ -2866,6 +2962,7 @@ struct SettingsView: View {
             .navigationTitle("设置")
             .task { await refreshCacheSize() }
             .sheet(isPresented: $showingAddDrive) { AddDriveView().blurredMenuBackground() }
+            .sheet(isPresented: $showingProfileEditor) { profileEditor.blurredMenuBackground() }
             .alert("提示", isPresented: Binding(
                 get: { message != nil },
                 set: { if !$0 { message = nil } }
@@ -2881,46 +2978,262 @@ struct SettingsView: View {
     // MARK: 首页大板块卡片 + 摘要
 
     private var brandHeader: some View {
-        // 鲸鱼底色头卡：深海蓝渐变（与鲸鱼图标/开场同色系）+
-        // 鲸鱼 Logo + 口号，白字保证可读；不再重复「设置」标题。
-        HStack(alignment: .center, spacing: 14) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text("Muse One")
-                    .font(.title2.weight(.black))
-                    .foregroundStyle(.white)
-                Text("光影之间 · 发现好电影")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.82))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                Label(network.statusText, systemImage: "wifi")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.9))
-                    .lineLimit(1)
-                    .padding(.horizontal, 9).padding(.vertical, 4)
-                    .background(.white.opacity(0.16), in: Capsule())
+        // 参考个人资料页结构、原创实现：鲸鱼图片做顶部头图，
+        // 个人头像圆形压在头图下沿正中，昵称在头像下方；
+        // 点头像编辑个人资料（系统头像可选、相册自定义）。
+        // 个别区域可以有颜色——有颜色的就是这张鲸鱼头图，
+        // 其余图标仍无色。不加观看统计（用户明确去掉过）。
+        VStack(spacing: 0) {
+            ZStack(alignment: .topLeading) {
+                Image("Logo")
+                    .resizable().scaledToFill()
+                    .frame(maxWidth: .infinity)
+                    .frame(height: profileBannerHeight, alignment: .top)
+                    .clipped()
+                LinearGradient(
+                    colors: [.black.opacity(0.28), .clear,
+                             .black.opacity(0.30)],
+                    startPoint: .top, endPoint: .bottom)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Muse One")
+                        .font(.title3.weight(.black))
+                        .foregroundStyle(.white)
+                    Text("光影之间 · 发现好电影")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.88))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Label(network.statusText, systemImage: "wifi")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .padding(.horizontal, 9).padding(.vertical, 4)
+                        .background(.black.opacity(0.28), in: Capsule())
+                }
+                .padding(16)
             }
-            Spacer()
-            Image("Logo")
-                .resizable().scaledToFit()
-                .frame(width: 86, height: 86)
-                .clipShape(RoundedRectangle(cornerRadius: 20))
-                .overlay(RoundedRectangle(cornerRadius: 20)
-                    .strokeBorder(.white.opacity(0.25), lineWidth: 1))
-                .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
+            .frame(height: profileBannerHeight)
+            .clipShape(RoundedRectangle(cornerRadius: 24))
+            .overlay(RoundedRectangle(cornerRadius: 24)
+                .strokeBorder(.white.opacity(0.14), lineWidth: 1))
+            .shadow(color: Color(red: 0.02, green: 0.16, blue: 0.30)
+                .opacity(0.35), radius: 14, y: 6)
+
+            Button { showingProfileEditor = true } label: {
+                profileAvatar(size: profileAvatarSize)
+            }
+            .buttonStyle(.droplet)
+            .padding(.top, -profileAvatarSize / 2)
+            .accessibilityLabel("个人资料，点按编辑头像和昵称")
+
+            Text(ProfileAvatar.displayName(profileName))
+                .font(.title3.weight(.black))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .padding(.top, 8)
+            Text("轻点头像编辑个人资料")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.top, 2)
+                .padding(.bottom, 2)
         }
-        .padding(18)
-        .background(
-            LinearGradient(
-                colors: [Color(red: 0.02, green: 0.10, blue: 0.22),
-                         Color(red: 0.03, green: 0.23, blue: 0.38),
-                         Color(red: 0.05, green: 0.36, blue: 0.44)],
-                startPoint: .topLeading, endPoint: .bottomTrailing),
-            in: RoundedRectangle(cornerRadius: 24))
-        .overlay(RoundedRectangle(cornerRadius: 24)
-            .strokeBorder(.white.opacity(0.14), lineWidth: 1))
-        .shadow(color: Color(red: 0.02, green: 0.16, blue: 0.30)
-            .opacity(0.35), radius: 14, y: 6)
+    }
+
+    private var profileBannerHeight: CGFloat {
+        #if os(tvOS)
+        return 250
+        #else
+        return 205
+        #endif
+    }
+
+    private var profileAvatarSize: CGFloat {
+        #if os(tvOS)
+        return 140
+        #else
+        return 104
+        #endif
+    }
+
+    /// 个人头像：自定义相册图 / 鲸鱼 / Muse / 系统符号，
+    /// 统一圆形白描边，压在鲸鱼头图上也清楚。
+    @ViewBuilder
+    private func profileAvatar(size: CGFloat) -> some View {
+        Group {
+            if profileAvatarKind == ProfileAvatar.customKind,
+               let customAvatarData,
+               let image = customAvatarImage(customAvatarData) {
+                image.resizable().scaledToFill()
+            } else if profileAvatarKind == ProfileAvatar.whaleKind {
+                Image("Logo").resizable().scaledToFill()
+            } else if profileAvatarKind == ProfileAvatar.museKind {
+                Image("Avatar").resizable().scaledToFill()
+            } else {
+                ZStack {
+                    Circle().fill(LinearGradient(
+                        colors: [Color(white: 0.88), Color(white: 0.72)],
+                        startPoint: .top, endPoint: .bottom))
+                    Image(systemName: ProfileAvatar.symbol(
+                        for: profileAvatarKind))
+                        .font(.system(size: size * 0.46, weight: .semibold))
+                        .foregroundStyle(Color(white: 0.12))
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .overlay(Circle().strokeBorder(.white, lineWidth: 4))
+        .shadow(color: .black.opacity(0.28), radius: 10, y: 4)
+    }
+
+    private func customAvatarImage(_ data: Data) -> Image? {
+        #if canImport(UIKit)
+        if let image = UIImage(data: data) { return Image(uiImage: image) }
+        #elseif canImport(AppKit)
+        if let image = NSImage(data: data) { return Image(nsImage: image) }
+        #endif
+        return nil
+    }
+
+    // MARK: 个人资料编辑（昵称 + 系统头像 + 相册自定义）
+
+    private var profileEditor: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 18) {
+                    profileAvatar(size: 110)
+                        .padding(.top, 6)
+                    TextField("昵称", text: $profileName)
+                        .font(.title3.weight(.semibold))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 14).padding(.vertical, 12)
+                        .background(Color.black.opacity(0.04),
+                                    in: RoundedRectangle(cornerRadius: 12))
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("系统头像")
+                            .font(.headline.weight(.bold))
+                        LazyVGrid(
+                            columns: [GridItem(.adaptive(minimum: 68),
+                                               spacing: 14)],
+                            spacing: 14) {
+                            ForEach(ProfileAvatar.builtInOptions,
+                                    id: \.kind) { option in
+                                Button {
+                                    profileAvatarKind = option.kind
+                                } label: {
+                                    VStack(spacing: 6) {
+                                        profileAvatarPreview(
+                                            kind: option.kind, size: 60)
+                                            .overlay(
+                                                Circle().strokeBorder(
+                                                    Color.primary,
+                                                    lineWidth:
+                                                        profileAvatarKind
+                                                        == option.kind
+                                                        ? 3 : 0))
+                                        Text(option.label)
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(.primary)
+                                    }
+                                }
+                                .buttonStyle(.droplet)
+                                .accessibilityLabel(
+                                    "头像\(option.label)"
+                                    + (profileAvatarKind == option.kind
+                                       ? "，已选中" : ""))
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+                    .glassCard()
+                    #if !os(tvOS)
+                    PhotosPicker(selection: $profilePhotoItem,
+                                 matching: .images) {
+                        Label("从相册选择头像", systemImage: "photo")
+                            .font(.headline.weight(.bold))
+                            .foregroundStyle(.primary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                    }
+                    .buttonStyle(.droplet)
+                    .glassCard()
+                    .onChange(of: profilePhotoItem) { _, item in
+                        guard let item else { return }
+                        Task {
+                            do {
+                                if let data = try await item
+                                    .loadTransferable(type: Data.self) {
+                                    await MainActor.run {
+                                        applyCustomAvatar(data)
+                                    }
+                                }
+                            } catch {
+                                // 读不到相册图就保持当前头像，不报错。
+                            }
+                        }
+                    }
+                    #endif
+                    if profileAvatarKind == ProfileAvatar.customKind {
+                        Button(role: .destructive) {
+                            ProfileAvatar.removeCustom()
+                            customAvatarData = nil
+                            profileAvatarKind = ProfileAvatar.systemKind
+                        } label: {
+                            Text("移除自定义头像")
+                                .font(.headline.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                        }
+                        .buttonStyle(.droplet)
+                    }
+                    Text("头像和昵称只存在这台设备上。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+            }
+            .cinemaBackground()
+            .navigationTitle("个人资料")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { showingProfileEditor = false }
+                        .fontWeight(.bold)
+                }
+            }
+        }
+    }
+
+    /// 编辑页里每个系统头像的预览（不看当前选中项）。
+    @ViewBuilder
+    private func profileAvatarPreview(kind: String,
+                                      size: CGFloat) -> some View {
+        Group {
+            if kind == ProfileAvatar.whaleKind {
+                Image("Logo").resizable().scaledToFill()
+            } else if kind == ProfileAvatar.museKind {
+                Image("Avatar").resizable().scaledToFill()
+            } else {
+                ZStack {
+                    Circle().fill(LinearGradient(
+                        colors: [Color(white: 0.88), Color(white: 0.72)],
+                        startPoint: .top, endPoint: .bottom))
+                    Image(systemName: ProfileAvatar.symbol(for: kind))
+                        .font(.system(size: size * 0.46, weight: .semibold))
+                        .foregroundStyle(Color(white: 0.12))
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+    }
+
+    private func applyCustomAvatar(_ data: Data) {
+        let processed = ProfileAvatar.normalizedJPEG(data) ?? data
+        try? ProfileAvatar.saveCustomData(processed)
+        customAvatarData = processed
+        profileAvatarKind = ProfileAvatar.customKind
     }
 
     /// 清单式分组：一张卡里多行，行间细分隔线（参考视频结构）。
