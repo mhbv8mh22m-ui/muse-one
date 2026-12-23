@@ -312,12 +312,26 @@ struct VodItem: Codable, Identifiable, Hashable {
     }
 }
 
+/// M3U 回放（catchup）声明：源在 #EXTINF 里写的
+/// catchup / catchup-source / catchup-days。没有声明的源
+/// 不等于一定不能回放（见 LiveCatchupBuilder 的尝试模式），
+/// 但只有声明了才算源明确支持。
+struct LiveCatchup: Codable, Hashable {
+    /// default / append / shift / flussonic / xtream / vod 等。
+    var type: String
+    /// 回放地址模板（含 {utc}/{duration} 等占位符），可空。
+    var source: String?
+    /// 可回看天数（catchup-days），可空。
+    var days: Double?
+}
+
 struct LiveChannel: Codable, Identifiable, Hashable {
     var name: String
     var group: String
     var urlString: String
     var logo: String?
     var tvgId: String?
+    var catchup: LiveCatchup? = nil
 
     var id: String { group + "|" + name + "|" + urlString }
 }

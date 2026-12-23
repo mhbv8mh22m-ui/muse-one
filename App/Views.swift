@@ -3230,6 +3230,17 @@ struct LiveView: View {
                     Spacer()
                 }
                 Spacer()
+                if entry.supportsCatchup {
+                    HStack {
+                        Label("回放", systemImage: "clock.arrow.circlepath")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(Color.black.opacity(0.55),
+                                        in: Capsule())
+                        Spacer()
+                    }
+                }
             }
             .padding(7)
         }

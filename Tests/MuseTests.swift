@@ -962,6 +962,78 @@ extension MuseTests {
         XCTAssertEqual(txtEntries[0].lineCount, 2)
     }
 
+    func testLiveCatchupParsingAndURL() {
+        // M3U 回放声明解析：类型/模板/天数，catchup 不能误中
+        // catchup-source；没声明的台 catchup 为 nil。
+        let m3u = """
+        #EXTM3U x-tvg-url="https://epg.example/x.xml"
+        #EXTINF:-1 tvg-id="cctv1" group-title="央视" catchup="default" catchup-days="7" catchup-source="https://cdn.example/replay?utc={utc}&duration={duration}",CCTV-1
+        https://cdn.example/cctv1.m3u8
+        #EXTINF:-1 tvg-id="hn" group-title="卫视",湖南卫视
+        https://cdn.example/hn.m3u8
+        """
+        let channels = PlaylistParser.parseM3U(m3u)
+        XCTAssertEqual(channels.count, 2)
+        XCTAssertEqual(channels[0].catchup?.type, "default")
+        XCTAssertEqual(channels[0].catchup?.days, 7)
+        XCTAssertNil(channels[1].catchup)
+        let entries = LiveLineup.entries(from: channels)
+        XCTAssertTrue(entries.first { $0.name == "CCTV-1" }?
+            .supportsCatchup ?? false)
+        XCTAssertFalse(entries.first { $0.name == "湖南卫视" }?
+            .supportsCatchup ?? true)
+
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let start = now.addingTimeInterval(-3600)
+        // 模板展开 {utc}/{duration}。
+        XCTAssertEqual(
+            LiveCatchupBuilder.url(
+                stream: "https://cdn.example/cctv1.m3u8",
+                catchup: channels[0].catchup!,
+                start: start, end: now, now: now),
+            "https://cdn.example/replay?utc=\(Int(start.timeIntervalSince1970))&duration=3600")
+        // append 型后缀拼到直播地址后；playseek 日期模板展开。
+        XCTAssertEqual(
+            LiveCatchupBuilder.url(
+                stream: "https://cdn.example/a.m3u8?token=1",
+                catchup: LiveCatchup(
+                    type: "append",
+                    source: "&playseek={yyyyMMddHHmmss}",
+                    days: nil),
+                start: start, end: now, now: now)?.hasPrefix(
+                    "https://cdn.example/a.m3u8?token=1&playseek=20"),
+            true)
+        // flussonic 无模板拼法。
+        XCTAssertEqual(
+            LiveCatchupBuilder.url(
+                stream: "https://cdn.example/index.m3u8",
+                catchup: LiveCatchup(type: "flussonic",
+                                     source: nil, days: 3),
+                start: start, end: now, now: now),
+            "https://cdn.example/index-\(Int(start.timeIntervalSince1970))-3600.m3u8")
+        // 没声明的尝试地址带 playseek 参数。
+        XCTAssertTrue(LiveCatchupBuilder.attemptURL(
+            stream: "https://cdn.example/hn.m3u8",
+            start: start, end: now, now: now)
+            .contains("?playseek="))
+        // 节目单往期节目：只留已开始的，最新在前。
+        let programs = [
+            EPGProgram(channel: "cctv1", title: "早间新闻",
+                       start: now.addingTimeInterval(-7200),
+                       stop: now.addingTimeInterval(-3600)),
+            EPGProgram(channel: "cctv1", title: "午间新闻",
+                       start: now.addingTimeInterval(-1800),
+                       stop: now.addingTimeInterval(1800)),
+            EPGProgram(channel: "cctv1", title: "晚间新闻",
+                       start: now.addingTimeInterval(3600),
+                       stop: now.addingTimeInterval(7200)),
+        ]
+        XCTAssertEqual(
+            EPGParser.pastPrograms(programs, channelIDs: ["cctv1"],
+                                   now: now).map(\.title),
+            ["午间新闻", "早间新闻"])
+    }
+
     func testLiveSourceSelection() {
         let a = PlaylistRecord(name: "源A", urlString: "https://a.example/x.m3u",
                                channels: [LiveChannel(

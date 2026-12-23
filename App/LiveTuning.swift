@@ -19,15 +19,25 @@ struct LiveChannelEntry: Identifiable, Hashable {
     var lines: [String]
     var logo: String?
     var tvgId: String?
+    /// 与 lines 一一对应的回放声明（没声明的线路为 nil）。
+    var lineCatchups: [LiveCatchup?] = []
 
     var id: String { group + "|" + name }
     var lineCount: Int { lines.count }
+
+    /// 任一线路声明了回放就算这个台支持回放。
+    var supportsCatchup: Bool { lineCatchups.contains { $0 != nil } }
+
+    func catchup(forLine index: Int) -> LiveCatchup? {
+        lineCatchups.indices.contains(index) ? lineCatchups[index] : nil
+    }
 
     /// 收藏等旧接口仍用单条 LiveChannel（取第一条线路）。
     var asChannel: LiveChannel {
         LiveChannel(name: name, group: group,
                     urlString: lines.first ?? "",
-                    logo: logo, tvgId: tvgId)
+                    logo: logo, tvgId: tvgId,
+                    catchup: catchup(forLine: 0))
     }
 }
 
@@ -43,7 +53,17 @@ enum LiveLineup {
             guard !name.isEmpty, !url.isEmpty else { continue }
             let key = group + "|" + name
             if var entry = merged[key] {
-                if !entry.lines.contains(url) { entry.lines.append(url) }
+                if let existing = entry.lines.firstIndex(of: url) {
+                    // 同一条线路重复出现：补上先前缺的回放声明。
+                    if entry.catchup(forLine: existing) == nil,
+                       channel.catchup != nil,
+                       entry.lineCatchups.indices.contains(existing) {
+                        entry.lineCatchups[existing] = channel.catchup
+                    }
+                } else {
+                    entry.lines.append(url)
+                    entry.lineCatchups.append(channel.catchup)
+                }
                 if entry.logo == nil { entry.logo = channel.logo }
                 if entry.tvgId == nil { entry.tvgId = channel.tvgId }
                 merged[key] = entry
@@ -51,7 +71,9 @@ enum LiveLineup {
                 order.append(key)
                 merged[key] = LiveChannelEntry(
                     number: 0, name: name, group: group,
-                    lines: [url], logo: channel.logo, tvgId: channel.tvgId)
+                    lines: [url], logo: channel.logo,
+                    tvgId: channel.tvgId,
+                    lineCatchups: [channel.catchup])
             }
         }
         // 与直播列表同样的顺序：分组名排序，组内保持导入顺序。
@@ -195,6 +217,9 @@ final class LivePlaybackController: ObservableObject {
     @Published private(set) var channelIndex: Int
     @Published private(set) var lineIndex = 0
     @Published var banner = ""
+    /// 正在回放的一段；nil = 看直播。回放时直播播放器
+    /// 被换掉（不双开声音），点「回到直播」切回来。
+    @Published private(set) var replay: LiveReplayPlayback?
 
     private var triedLines: Set<Int> = [0]
     private var stallTimes: [Date] = []
@@ -222,12 +247,24 @@ final class LivePlaybackController: ObservableObject {
     /// 换台/换线后播放器重建的标识；旧播放器的迟到回调靠它过滤。
     var generation: String { "\(channelIndex)-\(lineIndex)" }
 
+    func startReplay(title: String, urlString: String) {
+        replay = LiveReplayPlayback(title: title, urlString: urlString)
+        banner = "回放中，点「回到直播」看实时画面"
+    }
+
+    func stopReplay() {
+        guard replay != nil else { return }
+        replay = nil
+        banner = current.map { "\($0.number) · \($0.name)" } ?? ""
+    }
+
     @discardableResult
     func tune(number: Int) -> Bool {
         guard let entry = LiveLineup.entry(number: number, in: entries)
         else { return false }
         channelIndex = entry.number - 1
         lineIndex = 0
+        replay = nil
         resetLineState()
         banner = "\(entry.number) · \(entry.name)"
         return true
@@ -244,6 +281,7 @@ final class LivePlaybackController: ObservableObject {
         guard let current, current.lines.indices.contains(index),
               index != lineIndex else { return }
         lineIndex = index
+        replay = nil
         resetLineState()
         banner = "已切到线路 \(index + 1)"
     }
@@ -326,8 +364,10 @@ final class LivePlaybackController: ObservableObject {
 
 struct LivePlayerView: View {
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var store: Store
     @StateObject private var controller: LivePlaybackController
     @State private var showPad = false
+    @State private var showReplay = false
     @State private var padInitialDigits = ""
 
     init(entries: [LiveChannelEntry], startIndex: Int) {
@@ -353,6 +393,21 @@ struct LivePlayerView: View {
             }
             .blurredMenuBackground()
         }
+        .sheet(isPresented: $showReplay) {
+            if let entry = controller.current {
+                LiveReplaySheet(
+                    channelName: entry.name,
+                    streamURLString: controller.currentURLString,
+                    catchup: entry.catchup(
+                        forLine: controller.lineIndex),
+                    programs: EPGParser.pastPrograms(
+                        store.epgPrograms,
+                        channelIDs: [entry.tvgId ?? "", entry.name])
+                ) { title, url in
+                    controller.startReplay(title: title, urlString: url)
+                }
+            }
+        }
         .task(id: controller.banner) {
             guard !controller.banner.isEmpty else { return }
             let shown = controller.banner
@@ -374,17 +429,16 @@ struct LivePlayerView: View {
 
     private func player(_ entry: LiveChannelEntry) -> some View {
         let generation = controller.generation
-        return PlayerView(
-            title: "\(entry.number) · \(entry.name)",
-            urlString: controller.currentURLString,
-            isLive: true,
-            onLiveStall: { controller.handleStall(generation: generation) },
-            onLiveFailure: {
-                controller.handleFailure(generation: generation)
-            },
-            onLiveChannelStep: { controller.stepChannel($0) }
-        )
-        .id(generation)
+        return Group {
+            if let replay = controller.replay {
+                PlayerView(title: replay.title,
+                           urlString: replay.urlString,
+                           isLive: false)
+                    .id("replay-" + replay.urlString)
+            } else {
+                livePlayer(entry, generation: generation)
+            }
+        }
         .overlay(alignment: .topTrailing) {
             channelBadge(entry).allowsHitTesting(false)
         }
@@ -412,8 +466,25 @@ struct LivePlayerView: View {
         }
     }
 
+    private func livePlayer(_ entry: LiveChannelEntry,
+                            generation: String) -> some View {
+        PlayerView(
+            title: "\(entry.number) · \(entry.name)",
+            urlString: controller.currentURLString,
+            isLive: true,
+            onLiveStall: { controller.handleStall(generation: generation) },
+            onLiveFailure: {
+                controller.handleFailure(generation: generation)
+            },
+            onLiveChannelStep: { controller.stepChannel($0) }
+        )
+        .id(generation)
+    }
+
     private func channelBadge(_ entry: LiveChannelEntry) -> some View {
-        Text(entry.lineCount > 1
+        Text(controller.replay != nil
+             ? "\(entry.number) 台 · 回放中"
+             : entry.lineCount > 1
              ? "\(entry.number) 台 · 线路 \(controller.lineIndex + 1)/\(entry.lineCount)"
              : "\(entry.number) 台")
             .font(.caption.bold())
@@ -442,6 +513,8 @@ struct LivePlayerView: View {
     }
 
     private func controls(_ entry: LiveChannelEntry) -> some View {
+        // 按钮变多（回放/回到直播），横向可滑不挤出屏幕。
+        ScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: 10) {
             controlButton("上一台", systemImage: "chevron.up") {
                 controller.stepChannel(-1)
@@ -452,6 +525,15 @@ struct LivePlayerView: View {
             controlButton("数字换台", systemImage: "number.square") {
                 padInitialDigits = ""
                 showPad = true
+            }
+            if controller.replay != nil {
+                controlButton("回到直播", systemImage: "dot.radiowaves.left.and.right") {
+                    controller.stopReplay()
+                }
+            } else {
+                controlButton("回放", systemImage: "clock.arrow.circlepath") {
+                    showReplay = true
+                }
             }
             if entry.lineCount > 1 {
                 Menu {
@@ -479,6 +561,7 @@ struct LivePlayerView: View {
             }
         }
         .padding(14)
+        }
         #if os(tvOS)
         .focusSection()
         #endif

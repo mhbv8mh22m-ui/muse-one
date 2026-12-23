@@ -619,29 +619,76 @@ enum PlaylistParser {
         var pendingGroup = "直播"
         var pendingLogo: String?
         var pendingTvgId: String?
+        var pendingCatchup: LiveCatchup?
+        // #EXTM3U 头上写的 catchup 是全表默认，单台没写时用它。
+        var headerCatchup: LiveCatchup?
 
         for rawLine in text.components(separatedBy: .newlines) {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
-            if line.hasPrefix("#EXTINF") {
+            if line.hasPrefix("#EXTM3U") {
+                headerCatchup = catchup(in: line) ?? headerCatchup
+            } else if line.hasPrefix("#EXTINF") {
                 pendingGroup = attribute("group-title", in: line) ?? "直播"
                 pendingLogo = attribute("tvg-logo", in: line)
                 pendingTvgId = attribute("tvg-id", in: line)
-                pendingName = line.components(separatedBy: ",").last?
-                    .trimmingCharacters(in: .whitespaces)
+                pendingCatchup = catchup(in: line)
+                // 台名在最后一个属性引号后的逗号之后；
+                // catchup-source 模板里可能带逗号，不能简单
+                // 按逗号切最后一截。
+                if let quote = line.range(of: "\",",
+                                          options: .backwards) {
+                    pendingName = String(line[quote.upperBound...])
+                        .trimmingCharacters(in: .whitespaces)
+                } else {
+                    pendingName = line.components(separatedBy: ",").last?
+                        .trimmingCharacters(in: .whitespaces)
+                }
             } else if line.hasPrefix("http"), let name = pendingName, !name.isEmpty {
                 channels.append(LiveChannel(
                     name: name, group: pendingGroup,
-                    urlString: line, logo: pendingLogo, tvgId: pendingTvgId
+                    urlString: line, logo: pendingLogo,
+                    tvgId: pendingTvgId,
+                    catchup: pendingCatchup ?? headerCatchup
                 ))
                 pendingName = nil
                 pendingLogo = nil
+                pendingTvgId = nil
+                pendingCatchup = nil
             }
         }
         return channels
     }
 
+    /// 解析 #EXTINF / #EXTM3U 里的回放声明：
+    /// catchup="default|append|shift|flussonic|xtream|vod"、
+    /// catchup-source="模板"、catchup-days="7"（也有写
+    /// catchup-time 小时数）、tvg-rec="1"。
+    /// 只写了模板/天数没写类型时按 default 处理。
+    static func catchup(in line: String) -> LiveCatchup? {
+        let type = attribute("catchup", in: line)?
+            .trimmingCharacters(in: .whitespaces).lowercased()
+        let source = attribute("catchup-source", in: line)
+        var days = attribute("catchup-days", in: line).flatMap(Double.init)
+        if days == nil,
+           let hours = attribute("catchup-time", in: line)
+               .flatMap(Double.init), hours > 0 {
+            days = hours / 24
+        }
+        let recorded = attribute("tvg-rec", in: line)
+        let hasRec = recorded != nil && recorded != "0"
+        guard type != nil || source != nil || days != nil || hasRec
+        else { return nil }
+        return LiveCatchup(type: type ?? "default",
+                           source: source, days: days)
+    }
+
     private static func attribute(_ name: String, in line: String) -> String? {
-        guard let start = line.range(of: "\(name)=\"") else { return nil }
+        // 属性名前带空格精确匹配：找 catchup 时不能误中
+        // catchup-source / catchup-days。
+        let needle = " \(name)=\""
+        let range = line.range(of: needle)
+            ?? line.range(of: "\(name)=\"")
+        guard let start = range else { return nil }
         let rest = line[start.upperBound...]
         guard let end = rest.firstIndex(of: "\"") else { return nil }
         let value = String(rest[..<end])
