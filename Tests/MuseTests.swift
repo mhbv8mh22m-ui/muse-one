@@ -1272,4 +1272,26 @@ extension MuseTests {
         store.hiddenSiteKeys = []
         store.disabledWarehouseURLs = []
     }
+
+    func testTMDBCategories() {
+        // 全部/电影/剧集走 trending，题材走 discover 按 genre。
+        XCTAssertTrue(DiscoverFeed.tmdbURL(
+            category: "all", key: "k", page: 2)
+            .contains("/trending/all/week?"))
+        XCTAssertTrue(DiscoverFeed.tmdbURL(
+            category: "movie", key: "k", page: 1)
+            .contains("/trending/movie/week?"))
+        XCTAssertTrue(DiscoverFeed.tmdbURL(
+            category: "tv", key: "k", page: 1)
+            .contains("/trending/tv/week?"))
+        let action = DiscoverFeed.tmdbURL(
+            category: "28", key: "k", page: 3)
+        XCTAssertTrue(action.contains("/discover/movie?"))
+        XCTAssertTrue(action.contains("with_genres=28"))
+        XCTAssertTrue(action.contains("page=3"))
+        XCTAssertEqual(DiscoverFeed.tmdbCategoryLabel("28"), "动作")
+        XCTAssertEqual(DiscoverFeed.tmdbCategoryLabel("tv"), "剧集")
+        XCTAssertEqual(Set(DiscoverFeed.tmdbCategories.map(\.id)).count,
+                       DiscoverFeed.tmdbCategories.count)
+    }
 }
