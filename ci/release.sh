@@ -573,13 +573,39 @@ for scheme_dest in $SCHEME_LIST; do
       [ -f "$xcent" ] && echo "$scheme entitlements: $(grep -oE '<key>[^<]+</key>' "$xcent" | tr '\n' ' ')"
     done
   fi
-  # Nested-code signing: iOS archive is automatic-signed; tvOS archive is
-  # unsigned and cloud export must sign nested frameworks. Do NOT ad-hoc
-  # re-sign them here (that broke the distribution signature chain).
-  # inspect_ipa below still hard-fails if any nested code in the
-  # manual-fallback IPA is not Apple Distribution signed.
+  # Nested-code signing (strong kernel mpv on tvOS): the tvOS archive is
+  # unsigned (no registered Apple TV device for a development profile),
+  # and cloud export re-signs nested code that already carries a
+  # signature but does NOT sign unsigned nested frameworks -- MPVKit
+  # ships ~28 nested frameworks, some unsigned (e.g. nettle), and
+  # validation then rejects the upload ("nettle is not properly
+  # signed", run #22). Proven fix (run #25, build 351 VALID): ad-hoc
+  # sign every nested framework/dylib in the archive first, deepest
+  # first; exportArchive then re-signs them all with the cloud-managed
+  # distribution identity. The old worry that ad-hoc pre-signing broke
+  # TestFlight install was disproven: even a minimal one-page build
+  # (571) refused to install, i.e. the blocker was the TestFlight
+  # account side, not the signature chain. iOS needs none of this: its
+  # archive is automatic-signed and the Ad Hoc manual export re-signs.
   if [ -n "$APP_PATH" ] && [ -d "$APP_PATH/Frameworks" ]; then
-    echo "::notice::$scheme archive nested frameworks: $(find "$APP_PATH/Frameworks" -maxdepth 1 \( -name '*.framework' -o -name '*.dylib' \) | wc -l | tr -d ' ') ($ARCHIVE_LABEL)"
+    NESTED_COUNT=$(find "$APP_PATH/Frameworks" -maxdepth 1 \( -name '*.framework' -o -name '*.dylib' \) | wc -l | tr -d ' ')
+    echo "::notice::$scheme archive nested frameworks: $NESTED_COUNT ($ARCHIVE_LABEL)"
+    if [ "$scheme" = "Muse-tvOS" ]; then
+      SIGNED_NESTED=0; UNSIGNED_NESTED=""
+      while IFS= read -r -d '' nested; do
+        if codesign --force --sign - --timestamp=none "$nested" >/dev/null 2>&1 \
+           && codesign -dv "$nested" >/dev/null 2>&1; then
+          SIGNED_NESTED=$((SIGNED_NESTED + 1))
+        else
+          UNSIGNED_NESTED="$UNSIGNED_NESTED ${nested##*/}"
+        fi
+      done < <(find "$APP_PATH/Frameworks" -depth \( -name '*.framework' -o -name '*.dylib' \) -print0 2>/dev/null)
+      echo "::notice::$scheme nested code ad-hoc pre-signed for cloud export re-signing: $SIGNED_NESTED signed, failed=[${UNSIGNED_NESTED:-none}]"
+      if [ -n "$UNSIGNED_NESTED" ]; then
+        echo "::error::$scheme nested code could not be pre-signed:$UNSIGNED_NESTED; cloud export would not sign it and validation would reject the upload"
+        exit 65
+      fi
+    fi
   fi
   # Ad Hoc mode: iOS archive is done; skip TestFlight export/upload so a
   # TestFlight-side account problem cannot block the direct-install link.
@@ -766,7 +792,10 @@ PLIST
     echo "::error::$scheme export reported upload success but exited nonzero; not falling back (build may have landed)"
     exit 65
   fi
-  if ! grep -qiE "provisioning|signing certificate|no certificate|entitlement" "/tmp/$scheme-export.log"; then
+  # "not properly signed" = nested-code validation rejection (strong
+  # kernel frameworks): nothing was uploaded, manual export re-signs
+  # nested code with the distribution identity, so fall back for that too.
+  if ! grep -qiE "provisioning|signing certificate|no certificate|entitlement|not properly signed|code signing" "/tmp/$scheme-export.log"; then
     echo "::error::$scheme cloud destination=upload export failed (not a signing-stage error); not falling back to manual/altool"
     grep -iE "error:|ITMS|validation|upload" "/tmp/$scheme-export.log" | grep -viE "dSYM|Upload Symbols" | tail -8 | while IFS= read -r line; do echo "::error::$scheme export: $line"; done
     exit 65
