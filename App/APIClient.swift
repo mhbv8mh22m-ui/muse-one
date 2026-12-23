@@ -207,7 +207,7 @@ enum APIClient {
     }
 
     static func categories(site: Site) async throws -> [VodCategory] {
-        if site.isJSPlugin {
+        if site.isPlugin {
             let json = try await PluginEngine.call(
                 site: site, function: "home", args: [true]
             )
@@ -226,7 +226,7 @@ enum APIClient {
     static func catalog(
         site: Site, categoryId: String?, page: Int
     ) async throws -> [VodItem] {
-        if site.isJSPlugin {
+        if site.isPlugin {
             if categoryId == nil, page == 1 {
                 let json = try await PluginEngine.call(
                     site: site, function: "home", args: [true]
@@ -252,7 +252,7 @@ enum APIClient {
     }
 
     static func search(site: Site, keyword: String) async throws -> [VodItem] {
-        if site.isJSPlugin {
+        if site.isPlugin {
             let json = try await PluginEngine.call(
                 site: site, function: "search", args: [keyword, false, 1]
             )
@@ -266,7 +266,7 @@ enum APIClient {
     }
 
     static func detail(site: Site, vodId: String) async throws -> VodItem? {
-        if site.isJSPlugin {
+        if site.isPlugin {
             let json = try await PluginEngine.call(
                 site: site, function: "detail", args: [vodId]
             )
@@ -299,7 +299,7 @@ extension APIClient {
     static func resolvePlay(
         site: Site?, flag: String, episodeURL: String
     ) async throws -> PlayResult {
-        guard let site, site.isJSPlugin else {
+        guard let site, site.isPlugin else {
             return PlayResult(url: episodeURL, headers: [:], needsSniffing: false)
         }
         let json = try await PluginEngine.call(

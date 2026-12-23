@@ -114,7 +114,7 @@ enum SiteKind: String {
         case .xmlCMS: return "XML 源"
         case .jsPlugin: return "JS 插件源"
         case .pythonPlugin: return "Python 插件 · 暂不支持"
-        case .jarPlugin: return "JAR 插件 · 暂不支持"
+        case .jarPlugin: return "JAR 插件源"
         case .unknown: return "未知类型 · 暂不支持"
         }
     }
@@ -149,7 +149,10 @@ struct Site: Codable, Identifiable, Hashable {
 
     var isJSONCMS: Bool { kind == .jsonCMS }
     var isJSPlugin: Bool { kind == .jsPlugin }
-    var isSupported: Bool { isJSONCMS || isJSPlugin || kind == .xmlCMS }
+    var isJarPlugin: Bool { kind == .jarPlugin }
+    /// JS 与 JAR 插件都走 PluginEngine 的统一调用层。
+    var isPlugin: Bool { isJSPlugin || isJarPlugin }
+    var isSupported: Bool { isJSONCMS || isPlugin || kind == .xmlCMS }
 
     enum CodingKeys: String, CodingKey {
         case key, name, type, api, searchable, quickSearch, ext, jar

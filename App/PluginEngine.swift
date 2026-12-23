@@ -10,6 +10,7 @@ enum PluginError: LocalizedError {
     case jsException(String, String)
     case timeout(String)
     case unsupportedKind(SiteKind, String)
+    case jarUnsupported(String, String)
 
     var errorDescription: String? {
         switch self {
@@ -26,12 +27,17 @@ enum PluginError: LocalizedError {
         case .unsupportedKind(let kind, let site):
             switch kind {
             case .jarPlugin:
-                return "「\(site)」是 JAR（Android DEX）插件，iOS 上需要 DEX 运行时，暂不支持"
+                return "「\(site)」的 JAR 插件暂不支持"
             case .pythonPlugin:
                 return "「\(site)」是 Python 插件，需要内嵌 CPython，暂不支持"
             default:
                 return "「\(site)」的来源类型暂不支持"
             }
+        case .jarUnsupported(let site, let className):
+            return "「\(site)」是专有 JAR 插件（csp_\(className)），"
+                + "iOS 不能直接跑 Android 代码。"
+                + "去「设置 → 插件源」填 JAR 网关地址后就能用；"
+                + "XBPQ 规则类和 App 接口类不用网关、直接可用。"
         }
     }
 }
@@ -59,6 +65,10 @@ enum PluginEngine {
     /// Call a spider function and return its result as a JSON string
     /// (spiders may return either a JSON string or an object).
     static func call(site: Site, function: String, args: [Any]) async throws -> String {
+        if site.isJarPlugin {
+            return try await JarPluginEngine.call(
+                site: site, function: function, args: args)
+        }
         guard site.isJSPlugin else {
             throw PluginError.unsupportedKind(site.kind, site.name)
         }

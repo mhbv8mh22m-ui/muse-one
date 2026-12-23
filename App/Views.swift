@@ -2230,6 +2230,10 @@ struct SettingsView: View {
     @AppStorage("playbackRate") private var playbackRate: Double = 1.0
     @AppStorage("companionMode") private var companionMode = true
     @AppStorage("aiVoiceReply") private var aiVoiceReply = false
+    @AppStorage("aiVoiceStyle") private var aiVoiceStyle = "natural"
+    @AppStorage("jarGatewayURL") private var jarGatewayURL = ""
+    @AppStorage("jarGatewayToken") private var jarGatewayToken = ""
+    @StateObject private var speechPreview = SpeechReply()
     @AppStorage("aiMemory") private var aiMemory = ""
     @AppStorage("companionWhisper") private var companionWhisper = true
     @AppStorage("openSubtitlesKey") private var openSubtitlesKey = ""
@@ -2702,6 +2706,10 @@ struct SettingsView: View {
 
     private var pluginCard: some View {
         card("插件源") {
+            TextField("JAR 网关地址（可选）", text: $jarGatewayURL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            SecureField("网关 Token（可选）", text: $jarGatewayToken)
             amberButton("添加内置示例 JS 插件", disabled: false) {
                 store.addSamplePlugin()
                 message = "已添加「示例 JS 插件」，回到「现在观看」的来源列表里打开它，可以验证插件管线。"
@@ -3309,6 +3317,30 @@ struct SettingsView: View {
             Toggle(isOn: $aiVoiceReply) {
                 Label("语音回复", systemImage: "speaker.wave.2")
             }.tint(Theme.amber)
+            Picker(selection: $aiVoiceStyle) {
+                ForEach(VoiceStyle.allCases) { style in
+                    Text(style.label).tag(style.rawValue)
+                }
+            } label: {
+                Label("语气", systemImage: "waveform.path")
+            }
+            .pickerStyle(.segmented)
+            Button {
+                speechPreview.speak(
+                    "刘杰，我在呢。今晚想看点轻松的，还是来部刺激的？")
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "play.circle")
+                        .foregroundStyle(Theme.amber).frame(width: 26)
+                    Text("试听").fontWeight(.semibold)
+                    Spacer()
+                    Text(EmotionalSpeech.shared.voiceDescription)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.droplet)
             Divider().opacity(0.3)
             Toggle(isOn: $wake.enabled) {
                 Label("喊名字唤醒", systemImage: "waveform")

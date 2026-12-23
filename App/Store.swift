@@ -81,8 +81,15 @@ final class Store: ObservableObject {
 
     private func rebuildSiteCache() {
         var seen = Set<String>()
-        cachedSites = subscriptions.flatMap(\.sites)
-            .filter { seen.insert($0.key).inserted }
+        cachedSites = subscriptions.flatMap { record in
+            record.sites.map { site in
+                var copy = site
+                if copy.jar == nil {
+                    copy.jar = JarPluginEngine.cleanJarURL(record.spider)
+                }
+                return copy
+            }
+        }.filter { seen.insert($0.key).inserted }
         cachedSupported = cachedSites.filter(\.isSupported)
     }
 

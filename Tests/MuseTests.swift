@@ -1047,3 +1047,107 @@ extension MuseTests {
         XCTAssertNil(entry.progressPercentText)
     }
 }
+
+extension MuseTests {
+    func testSpeechProsodyEmotionAndPauses() {
+        let plan = SpeechProsodyPlanner.plan(
+            "太好了，找到了！今晚想看这部吗？别担心，慢慢来。")
+        XCTAssertEqual(plan.count, 3)
+        XCTAssertEqual(plan[0].emotion, .excited)
+        XCTAssertEqual(plan[1].emotion, .question)
+        XCTAssertEqual(plan[2].emotion, .comfort)
+        // 感叹句比安慰句快、音调高；句间有换气停顿。
+        XCTAssertGreaterThan(plan[0].rate, plan[2].rate)
+        XCTAssertGreaterThan(plan[0].pitch, plan[2].pitch)
+        XCTAssertGreaterThan(plan[1].delayBefore, 0)
+        XCTAssertGreaterThan(plan[2].delayBefore, plan[1].delayBefore)
+    }
+
+    func testSpeechNormalizeForReading() {
+        let text = SpeechProsodyPlanner.normalize(
+            "**《庆余年》** S02E03 好评 92% 😀 [详情](https://example.com)")
+        XCTAssertFalse(text.contains("*"))
+        XCTAssertFalse(text.contains("http"))
+        XCTAssertTrue(text.contains("第2季第3集"))
+        XCTAssertTrue(text.contains("百分之92"))
+    }
+
+    func testSpeechStylesDiffer() {
+        let gentle = SpeechProsodyPlanner.plan("我在呢。", style: .gentle)
+        let lively = SpeechProsodyPlanner.plan("我在呢。", style: .lively)
+        XCTAssertLessThan(gentle[0].rate, lively[0].rate)
+        XCTAssertLessThan(gentle[0].pitch, lively[0].pitch)
+    }
+}
+
+extension MuseTests {
+    func testJarSiteKindAndCleanURL() {
+        let site = Site(key: "k", name: "源", type: 3, api: "csp_XBPQ",
+                        ext: "{}", jar: "https://example.com/a.jar;md5;abc")
+        XCTAssertTrue(site.isJarPlugin)
+        XCTAssertTrue(site.isPlugin)
+        XCTAssertTrue(site.isSupported)
+        XCTAssertEqual(JarPluginEngine.cleanJarURL(site.jar),
+                       "https://example.com/a.jar")
+    }
+
+    func testXBPQCategoriesAndURL() {
+        let rule = ["分类": "电影$1#剧集$2",
+                    "分类url": "https://example.com/vod/{cateId}-{catePg}.html"]
+        let categories = XBPQRuleEngine.parseCategories(rule)
+        XCTAssertEqual(categories.map(\.name), ["电影", "剧集"])
+        XCTAssertEqual(
+            XBPQRuleEngine.categoryURL(rule: rule, categoryId: "2", page: 3),
+            "https://example.com/vod/2-3.html")
+        let haikuo = ["分类": "电影&剧集", "分类值": "10&20"]
+        XCTAssertEqual(XBPQRuleEngine.parseCategories(haikuo).map(\.id),
+                       ["10", "20"])
+    }
+
+    func testXBPQCutAndBlocks() {
+        let html = """
+        <div class="item"><a href="/vod/1.html" title="片一">\
+        <img data-original="/p1.jpg"><span class="pic-text">HD</span></a></div>
+        <div class="item"><a href="/vod/2.html" title="片二">\
+        <img data-original="/p2.jpg"></a></div>
+        """
+        let rule = ["数组": "class=\"item\"&&</div>",
+                    "标题": "title=\"&&\"", "链接": "href=\"&&\"",
+                    "图片": "data-original=\"&&\""]
+        let items = XBPQRuleEngine.extractItems(
+            html: html, rule: rule,
+            pageURL: "https://example.com/list.html",
+            context: "电影", search: false)
+        XCTAssertEqual(items.count, 2)
+        XCTAssertEqual(items[0]["vod_name"] as? String, "片一")
+        XCTAssertEqual(items[0]["vod_id"] as? String,
+                       "https://example.com/vod/1.html")
+        XCTAssertEqual(items[0]["vod_pic"] as? String,
+                       "https://example.com/p1.jpg")
+    }
+
+    func testXBPQEpisodesAndSniff() {
+        let html = """
+        <a href="/play/1-1.html">第1集</a><a href="/play/1-2.html">第2集</a>
+        """
+        let episodes = XBPQRuleEngine.extractEpisodes(
+            html, rule: [:], pageURL: "https://example.com/vod/1.html")
+        XCTAssertEqual(episodes.count, 2)
+        XCTAssertTrue(episodes[0].hasPrefix("第1集$https://"))
+        XCTAssertEqual(
+            XBPQRuleEngine.sniffMediaURL(
+                #"{"url":"https:\/\/cdn.example.com\/a.m3u8"}"#),
+            "https://cdn.example.com/a.m3u8")
+    }
+
+    func testAppAPIBaseNormalize() {
+        XCTAssertEqual(
+            JarPluginEngine.normalizeAppBase("https://example.com/api.php/app/"),
+            "https://example.com/api.php/app/video")
+        let site = Site(key: "k", name: "源", type: 3, api: "csp_AppYs",
+                        ext: "https://example.com/api.php/app/")
+        XCTAssertEqual(JarPluginEngine.appAPIBase(site: site,
+                                                  className: "AppYs"),
+                       "https://example.com/api.php/app/video")
+    }
+}
