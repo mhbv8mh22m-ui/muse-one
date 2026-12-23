@@ -9,7 +9,11 @@ h1{font-size:34px;margin:0 0 8px}.sub{color:#9fc3d8;margin:0 0 36px;font-size:17
 a.btn{display:block;background:#0a84ff;color:#fff;text-decoration:none;font-size:22px;font-weight:700;padding:20px;border-radius:20px}
 .note{color:#7d9db0;font-size:14px;line-height:1.7;margin-top:28px}
 </style></head><body><div class="card">
-<h1>Muse One</h1><p class="sub">1.1 · 构建 1191</p>
-<a class="btn" href="itms-services://?action=download-manifest&url=https%3A%2F%2Fgithub.com%2Fmhbv8mh22m-ui%2Fmuse-one%2Freleases%2Fdownload%2Fadhoc-1191%2Fmanifest.plist">点这里安装</a>
+<h1>Muse One</h1><p class="sub" id="sub">1.1</p>
+<a class="btn" id="btn" href="#">点这里安装</a>
 <p class="note">点完回桌面看图标，装好点图标打开。<br>必须用 Safari 打开这一页。</p>
-</div></body></html>
+</div><script>
+var b=new URLSearchParams(location.search).get('b')||'1191';
+document.getElementById('sub').textContent='1.1 · 构建 '+b;
+document.getElementById('btn').href='itms-services://?action=download-manifest&url='+encodeURIComponent('https://github.com/mhbv8mh22m-ui/muse-one/releases/download/adhoc-'+b+'/manifest.plist');
+</script></body></html>
