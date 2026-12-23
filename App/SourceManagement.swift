@@ -1,0 +1,823 @@
+import SwiftUI
+
+/// 源管理（点播源页右上「管理」）：分组、隐藏/显示、
+/// 检测、搜索顺序、订阅顺序、插件变量、DoH、自动更新、
+/// 移除订阅、批量开关。图标无色，和全应用一致。
+struct SourceManagementView: View {
+    @EnvironmentObject private var store: Store
+    @State private var updating = false
+    @State private var updateMessage: String?
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(spacing: 10) {
+                manageLink("新建分组", "folder",
+                           detail: store.siteGroups.isEmpty
+                               ? "给来源建自己的分组"
+                               : "\(store.siteGroups.count) 个分组") {
+                    SiteGroupsView()
+                }
+                manageLink("隐藏或显示源", "eye.slash",
+                           detail: "已隐藏 \(store.hiddenSiteKeys.count) 个") {
+                    HideSitesView()
+                }
+                manageLink("检测源", "checkmark.circle",
+                           detail: "找出失效的源") {
+                    DetectSitesView()
+                }
+                manageLink("自定义搜索顺序", "arrow.up.arrow.down",
+                           detail: store.customSearchOrder ? "开" : "关") {
+                    SearchOrderView()
+                }
+                manageLink("调整订阅顺序", "list.number",
+                           detail: "重复时靠前的优先") {
+                    SubscriptionOrderView()
+                }
+                manageLink("插件源变量", "key",
+                           detail: store.pluginVariables.isEmpty
+                               ? "提供给插件源的 Cookie 和登录信息"
+                               : "\(store.pluginVariables.count) 个变量") {
+                    PluginVariablesView()
+                }
+                manageLink("DNS over HTTPS", "globe",
+                           detail: store.dohEnabled ? "开" : "关") {
+                    DoHView()
+                }
+                autoUpdateRow
+                manageLink("移除订阅", "trash",
+                           detail: "一次移除多个") {
+                    RemoveSubscriptionsView()
+                }
+                manageLink("批量开关订阅", "square.grid.2x2",
+                           detail: "一次开关多个") {
+                    BatchToggleView()
+                }
+                if let updateMessage {
+                    Text(updateMessage)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 4)
+                }
+            }
+            .padding()
+        }
+        .cinemaBackground()
+        .navigationTitle("管理")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+
+    private var autoUpdateRow: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "arrow.triangle.2.circlepath")
+                .font(.title3)
+                .foregroundStyle(Theme.amber)
+                .frame(width: 34)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("自动更新订阅").font(.headline)
+                    .foregroundStyle(Color.primary)
+                Text(autoUpdateLabel)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Menu {
+                ForEach([(0, "关"), (6, "每 6 小时"),
+                         (24, "每天"), (168, "每周")], id: \.0) { hours, label in
+                    Button {
+                        store.autoUpdateHours = hours
+                    } label: {
+                        if store.autoUpdateHours == hours {
+                            Label(label, systemImage: "checkmark")
+                        } else {
+                            Text(label)
+                        }
+                    }
+                }
+                Divider()
+                Button(updating ? "更新中…" : "立即更新全部") {
+                    updating = true
+                    Task {
+                        let count = await store.refreshAllSubscriptions()
+                        updating = false
+                        updateMessage = "已更新 \(count) 个仓，失败的保留旧数据。"
+                    }
+                }
+                .disabled(updating)
+            } label: {
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption.bold())
+                    .foregroundStyle(.secondary)
+                    .frame(width: 36, height: 36)
+                    .contentShape(Rectangle())
+            }
+        }
+        .padding(.vertical, 14)
+        .padding(.horizontal, 16)
+        .glassCard(cornerRadius: 16)
+    }
+
+    private var autoUpdateLabel: String {
+        switch store.autoUpdateHours {
+        case 0: return "关"
+        case 6: return "每 6 小时"
+        case 24: return "每天"
+        case 168: return "每周"
+        default: return "每 \(store.autoUpdateHours) 小时"
+        }
+    }
+
+    private func manageLink<Destination: View>(
+        _ title: String, _ icon: String, detail: String,
+        @ViewBuilder destination: @escaping () -> Destination
+    ) -> some View {
+        NavigationLink {
+            destination()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.title3)
+                    .foregroundStyle(Theme.amber)
+                    .frame(width: 34)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.headline)
+                        .foregroundStyle(Color.primary)
+                    Text(detail)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.bold())
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 14)
+            .padding(.horizontal, 16)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.droplet)
+        .glassCard(cornerRadius: 16)
+    }
+}
+
+/// 通用源行（管理各子页共用）。
+private func manageSiteRow(_ site: Site, warehouse: String?) -> some View {
+    VStack(alignment: .leading, spacing: 2) {
+        Text(site.name).font(.body).lineLimit(1)
+        Text([warehouse, site.kind.label]
+            .compactMap { $0 }.joined(separator: " · "))
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+    }
+}
+
+// MARK: - 分组
+
+struct SiteGroupsView: View {
+    @EnvironmentObject private var store: Store
+    @State private var newName = ""
+    @State private var showingNew = false
+
+    var body: some View {
+        List {
+            if store.siteGroups.isEmpty {
+                Text("还没有分组，点右上新建。")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(store.siteGroups) { group in
+                NavigationLink {
+                    GroupDetailView(groupID: group.id)
+                } label: {
+                    HStack {
+                        Image(systemName: "folder")
+                            .foregroundStyle(Theme.amber)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(group.name)
+                            Text("\(store.sites(in: group).count) 个源")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .onDelete { offsets in
+                for index in offsets {
+                    store.deleteGroup(store.siteGroups[index])
+                }
+            }
+        }
+        .navigationTitle("分组")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .toolbar {
+            Button {
+                showingNew = true
+            } label: {
+                Label("新建分组", systemImage: "plus")
+            }
+        }
+        .alert("新建分组", isPresented: $showingNew) {
+            TextField("分组名", text: $newName)
+            Button("取消", role: .cancel) { newName = "" }
+            Button("创建") {
+                let name = newName.trimmingCharacters(in: .whitespaces)
+                if !name.isEmpty { store.createGroup(name: name) }
+                newName = ""
+            }
+        }
+    }
+}
+
+struct GroupDetailView: View {
+    @EnvironmentObject private var store: Store
+    let groupID: UUID
+    @State private var editingMembers = false
+
+    private var group: SiteGroup? {
+        store.siteGroups.first { $0.id == groupID }
+    }
+
+    var body: some View {
+        Group {
+            if let group {
+                let sites = store.sites(in: group)
+                if sites.isEmpty {
+                    EmptyHint(title: "分组里还没有源",
+                              message: "点右上「编辑」把源加进来。")
+                } else {
+                    List(sites) { site in
+                        NavigationLink {
+                            CatalogView(site: site)
+                        } label: {
+                            manageSiteRow(
+                                site,
+                                warehouse: store.warehouseName(
+                                    forSiteKey: site.key))
+                        }
+                    }
+                }
+            } else {
+                EmptyHint(title: "分组已删除", message: "返回上一页。")
+            }
+        }
+        .navigationTitle(group?.name ?? "分组")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .toolbar {
+            Button("编辑") { editingMembers = true }
+        }
+        .sheet(isPresented: $editingMembers) {
+            if let group {
+                GroupMembersView(group: group)
+            }
+        }
+    }
+}
+
+private struct GroupMembersView: View {
+    @EnvironmentObject private var store: Store
+    @Environment(\.dismiss) private var dismiss
+    let group: SiteGroup
+    @State private var selected: Set<String> = []
+    @State private var query = ""
+
+    private var sites: [Site] {
+        let all = store.rawAllSites
+        guard !query.isEmpty else { return all }
+        return all.filter { $0.name.localizedCaseInsensitiveContains(query) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List(sites) { site in
+                Button {
+                    if selected.contains(site.key) {
+                        selected.remove(site.key)
+                    } else {
+                        selected.insert(site.key)
+                    }
+                } label: {
+                    HStack {
+                        Image(systemName: selected.contains(site.key)
+                              ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(Theme.amber)
+                        manageSiteRow(
+                            site,
+                            warehouse: store.warehouseName(
+                                forSiteKey: site.key))
+                        Spacer()
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            .searchable(text: $query, prompt: "搜索源")
+            .navigationTitle("选择源")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                Button("取消") { dismiss() }
+                Button("完成（\(selected.count)）") {
+                    // 保持原分组顺序，新加的排后面。
+                    let kept = group.siteKeys.filter { selected.contains($0) }
+                    let added = store.rawAllSites.map(\.key).filter {
+                        selected.contains($0) && !kept.contains($0)
+                    }
+                    store.setGroupSites(group, keys: kept + added)
+                    dismiss()
+                }
+            }
+            .onAppear { selected = Set(group.siteKeys) }
+        }
+    }
+}
+
+// MARK: - 隐藏或显示源
+
+struct HideSitesView: View {
+    @EnvironmentObject private var store: Store
+    @State private var query = ""
+
+    private var sites: [Site] {
+        let all = store.rawAllSites
+        guard !query.isEmpty else { return all }
+        return all.filter { $0.name.localizedCaseInsensitiveContains(query) }
+    }
+
+    var body: some View {
+        List {
+            Section {
+                Text("隐藏的源不会出现在点播源和搜索里，已隐藏 \(store.hiddenSiteKeys.count) 个。")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                if !store.hiddenSiteKeys.isEmpty {
+                    Button("全部显示") { store.hiddenSiteKeys = [] }
+                }
+            }
+            ForEach(sites) { site in
+                HStack {
+                    manageSiteRow(
+                        site,
+                        warehouse: store.warehouseName(forSiteKey: site.key))
+                    Spacer()
+                    Button {
+                        store.setHidden(!store.isHidden(site: site),
+                                        site: site)
+                    } label: {
+                        Image(systemName: store.isHidden(site: site)
+                              ? "eye.slash.fill" : "eye")
+                            .foregroundStyle(store.isHidden(site: site)
+                                             ? Color.secondary : Theme.amber)
+                            .frame(width: 40, height: 36)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .opacity(store.isHidden(site: site) ? 0.45 : 1)
+            }
+        }
+        .searchable(text: $query, prompt: "搜索源")
+        .navigationTitle("隐藏或显示源")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+}
+
+// MARK: - 检测源
+
+struct DetectSitesView: View {
+    @EnvironmentObject private var store: Store
+    @State private var results: [String: Int?] = [:]
+    @State private var checking = false
+    @State private var done = 0
+
+    private var sites: [Site] { store.rawAllSites.filter(\.isSupported) }
+    private var failed: [Site] {
+        sites.filter { results[$0.key] != nil && results[$0.key]! == nil }
+    }
+
+    var body: some View {
+        List {
+            Section {
+                Button(checking
+                       ? "检测中… \(done)/\(sites.count)"
+                       : "开始检测（\(sites.count) 个可用源）") {
+                    Task { await detect() }
+                }
+                .disabled(checking || sites.isEmpty)
+                if !checking, !results.isEmpty {
+                    Text("可用 \(results.values.compactMap { $0 }.count) 个 · 失效 \(failed.count) 个")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    if !failed.isEmpty {
+                        Button("隐藏全部失效源") {
+                            for site in failed {
+                                store.setHidden(true, site: site)
+                            }
+                        }
+                    }
+                }
+            }
+            ForEach(sites) { site in
+                HStack {
+                    manageSiteRow(
+                        site,
+                        warehouse: store.warehouseName(forSiteKey: site.key))
+                    Spacer()
+                    if let result = results[site.key] {
+                        if let ms = result {
+                            Text("\(ms) ms")
+                                .font(.subheadline.bold())
+                                .foregroundStyle(Theme.amber)
+                        } else {
+                            Text("失效")
+                                .font(.subheadline.bold())
+                                .foregroundStyle(.red)
+                        }
+                    } else if checking {
+                        ProgressView()
+                    }
+                }
+            }
+        }
+        .navigationTitle("检测源")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+
+    private func detect() async {
+        checking = true
+        results = [:]
+        done = 0
+        // 并发上限 8：几百个源一起打会把网络和源站都打爆。
+        let all = sites
+        let useDoH = store.dohEnabled
+        let dohServer = store.dohServer
+        var index = 0
+        await withTaskGroup(of: (String, Int?).self) { group in
+            func enqueue() {
+                guard index < all.count else { return }
+                let site = all[index]
+                index += 1
+                group.addTask {
+                    let start = Date()
+                    do {
+                        // 开了 DoH 先经加密 DNS 解析源站域名，
+                        // 解析不到直接判失效（域名污染/源站没了）。
+                        if useDoH,
+                           let host = URL(string: site.api)?.host {
+                            let ips = try await DoHResolver.resolve(
+                                host: host, server: dohServer)
+                            if ips.isEmpty { return (site.key, nil) }
+                        }
+                        _ = try await APIClient.catalog(
+                            site: site, categoryId: nil, page: 1)
+                        return (site.key,
+                                Int(Date().timeIntervalSince(start) * 1000))
+                    } catch {
+                        return (site.key, nil)
+                    }
+                }
+            }
+            for _ in 0..<min(8, all.count) { enqueue() }
+            for await (key, ms) in group {
+                results[key] = ms
+                done += 1
+                enqueue()
+            }
+        }
+        checking = false
+    }
+}
+
+// MARK: - 自定义搜索顺序
+
+struct SearchOrderView: View {
+    @EnvironmentObject private var store: Store
+
+    var body: some View {
+        List {
+            Section {
+                Toggle("自定义搜索顺序", isOn: $store.customSearchOrder)
+                Text("开着时搜索先搜排在前面的源（置顶源仍然最先）。拖动右侧把手调整。")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(store.searchOrderSites) { site in
+                manageSiteRow(
+                    site,
+                    warehouse: store.warehouseName(forSiteKey: site.key))
+            }
+            .onMove { store.moveSearchOrder(fromOffsets: $0, toOffset: $1) }
+        }
+        #if os(iOS)
+        .environment(\.editMode, .constant(.active))
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .navigationTitle("自定义搜索顺序")
+    }
+}
+
+// MARK: - 调整订阅顺序
+
+struct SubscriptionOrderView: View {
+    @EnvironmentObject private var store: Store
+
+    var body: some View {
+        List {
+            Section {
+                Text("同一个源在多个仓里都有时，靠前的仓优先。拖动右侧把手调整。")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(store.subscriptions) { record in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(record.name).lineLimit(1)
+                    Text("\(record.sites.count) 个源")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .onMove { store.moveSubscriptions(fromOffsets: $0, toOffset: $1) }
+        }
+        #if os(iOS)
+        .environment(\.editMode, .constant(.active))
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .navigationTitle("调整订阅顺序")
+    }
+}
+
+// MARK: - 插件源变量
+
+struct PluginVariablesView: View {
+    @EnvironmentObject private var store: Store
+    @State private var newKey = ""
+    @State private var newValue = ""
+
+    private var keys: [String] { store.pluginVariables.keys.sorted() }
+
+    var body: some View {
+        List {
+            Section {
+                Text("提供给插件源的 Cookie 和登录信息：插件读取同名变量时自动带上。只存本机。")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            Section("已保存") {
+                if keys.isEmpty {
+                    Text("还没有变量").foregroundStyle(.secondary)
+                }
+                ForEach(keys, id: \.self) { key in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(key).font(.body)
+                        Text(store.pluginVariables[key] ?? "")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .onDelete { offsets in
+                    for index in offsets {
+                        store.pluginVariables.removeValue(forKey: keys[index])
+                    }
+                }
+            }
+            Section("添加 / 修改") {
+                TextField("变量名（如 cookie）", text: $newKey)
+                    .autocorrectionDisabled()
+                TextField("变量值", text: $newValue)
+                    .autocorrectionDisabled()
+                Button("保存变量") {
+                    let key = newKey.trimmingCharacters(in: .whitespaces)
+                    guard !key.isEmpty else { return }
+                    store.pluginVariables[key] = newValue
+                    newKey = ""
+                    newValue = ""
+                }
+                .disabled(newKey.trimmingCharacters(
+                    in: .whitespaces).isEmpty)
+            }
+        }
+        .navigationTitle("插件源变量")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+}
+
+// MARK: - DNS over HTTPS
+
+struct DoHView: View {
+    @EnvironmentObject private var store: Store
+    @State private var testResult: String?
+    @State private var testing = false
+
+    private let presets = [
+        "https://dns.alidns.com/dns-query",
+        "https://doh.pub/dns-query",
+        "https://cloudflare-dns.com/dns-query",
+        "https://dns.google/resolve",
+    ]
+
+    var body: some View {
+        List {
+            Section {
+                Toggle("DNS over HTTPS", isOn: $store.dohEnabled)
+                Text("开启后源检测先经加密 DNS 解析源站域名，域名被污染时更容易判断源是否真失效。视频播放走系统解析，不受影响。")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            Section("解析服务器") {
+                ForEach(presets, id: \.self) { server in
+                    Button {
+                        store.dohServer = server
+                    } label: {
+                        HStack {
+                            Text(server).font(.subheadline).lineLimit(1)
+                            Spacer()
+                            if store.dohServer == server {
+                                Image(systemName: "checkmark")
+                                    .foregroundStyle(Theme.amber)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                TextField("自定义 DoH 地址", text: $store.dohServer)
+                    .autocorrectionDisabled()
+                    .font(.subheadline)
+            }
+            Section {
+                Button(testing ? "测试中…" : "测试解析") {
+                    Task { await test() }
+                }
+                .disabled(testing)
+                if let testResult {
+                    Text(testResult)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .navigationTitle("DNS over HTTPS")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+
+    private func test() async {
+        testing = true
+        defer { testing = false }
+        let host = store.subscriptions.first
+            .flatMap { URL(string: $0.urlString)?.host } ?? "example.com"
+        do {
+            let ips = try await DoHResolver.resolve(
+                host: host, server: store.dohServer)
+            testResult = ips.isEmpty
+                ? "\(host) 没解析到地址，换个服务器试试。"
+                : "\(host) → \(ips.joined(separator: ", "))"
+        } catch {
+            testResult = "解析失败：\(error.localizedDescription)"
+        }
+    }
+}
+
+/// DoH JSON 接口解析（阿里/腾讯/Cloudflare/Google 通用格式）。
+enum DoHResolver {
+    static func resolve(host: String, server: String) async throws -> [String] {
+        var components = URLComponents(string: server)
+        components?.queryItems = [
+            URLQueryItem(name: "name", value: host),
+            URLQueryItem(name: "type", value: "A"),
+        ]
+        guard let url = components?.url else {
+            throw PlayerError.badURL(server)
+        }
+        var request = URLRequest(url: url)
+        request.setValue("application/dns-json",
+                         forHTTPHeaderField: "Accept")
+        request.timeoutInterval = 10
+        let (data, _) = try await SharedHTTP.session.data(for: request)
+        let json = try JSONSerialization.jsonObject(with: data)
+            as? [String: Any]
+        let answers = json?["Answer"] as? [[String: Any]] ?? []
+        return answers.compactMap { $0["data"] as? String }
+    }
+}
+
+// MARK: - 移除订阅 / 批量开关
+
+struct RemoveSubscriptionsView: View {
+    @EnvironmentObject private var store: Store
+    @State private var selected: Set<UUID> = []
+    @State private var confirming = false
+
+    var body: some View {
+        List {
+            Section {
+                Text("勾选要移除的仓，仓里的源会一起移除，之后可以重新导入。")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(store.subscriptions) { record in
+                Button {
+                    if selected.contains(record.id) {
+                        selected.remove(record.id)
+                    } else {
+                        selected.insert(record.id)
+                    }
+                } label: {
+                    HStack {
+                        Image(systemName: selected.contains(record.id)
+                              ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(selected.contains(record.id)
+                                             ? Color.red : Theme.amber)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(record.name).lineLimit(1)
+                                .foregroundStyle(Color.primary)
+                            Text("\(record.sites.count) 个源")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            if !selected.isEmpty {
+                Section {
+                    Button("移除选中的 \(selected.count) 个仓",
+                           role: .destructive) {
+                        confirming = true
+                    }
+                }
+            }
+        }
+        .navigationTitle("移除订阅")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .confirmationDialog("移除选中的仓？",
+                            isPresented: $confirming,
+                            titleVisibility: .visible) {
+            Button("移除", role: .destructive) {
+                store.removeWarehouses(ids: selected)
+                selected = []
+            }
+            Button("取消", role: .cancel) {}
+        }
+    }
+}
+
+struct BatchToggleView: View {
+    @EnvironmentObject private var store: Store
+
+    var body: some View {
+        List {
+            Section {
+                Text("关掉的仓不出现在点播源和搜索里，数据保留，随时可开回。")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                HStack {
+                    Button("全部开启") {
+                        store.disabledWarehouseURLs = []
+                    }
+                    Spacer()
+                    Button("全部关闭") {
+                        store.disabledWarehouseURLs =
+                            store.subscriptions.map(\.urlString)
+                    }
+                }
+            }
+            ForEach(store.subscriptions) { record in
+                Toggle(isOn: Binding(
+                    get: { store.isEnabled(warehouse: record) },
+                    set: { store.setEnabled($0, warehouse: record) }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(record.name).lineLimit(1)
+                        Text("\(record.sites.count) 个源")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .navigationTitle("批量开关订阅")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+}

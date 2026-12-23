@@ -224,6 +224,14 @@ struct SubscriptionRecord: Codable, Identifiable {
     var spider: String?
 }
 
+/// 用户自建的源分组（源管理 → 新建分组）：只存源 key，
+/// 源本身仍在各自的仓里，刷新订阅不丢分组。
+struct SiteGroup: Codable, Identifiable {
+    var id: UUID = UUID()
+    var name: String
+    var siteKeys: [String] = []
+}
+
 struct PlaylistRecord: Codable, Identifiable {
     var id: UUID = UUID()
     var name: String

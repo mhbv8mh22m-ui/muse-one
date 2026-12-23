@@ -1209,4 +1209,52 @@ extension MuseTests {
         store.pinnedSiteKeys = []
         store.subscriptions = []
     }
+
+    func testSourceManagement() {
+        let store = Store()
+        let a = Site(key: "mg-a", name: "甲", type: 1, api: "https://a.example.com/")
+        let b = Site(key: "mg-b", name: "乙", type: 1, api: "https://b.example.com/")
+        let c = Site(key: "mg-c", name: "丙", type: 1, api: "https://c.example.com/")
+        let w1 = SubscriptionRecord(name: "仓一", urlString: "https://w1.example.com/x.json",
+                                    sites: [a, b], lives: [])
+        let w2 = SubscriptionRecord(name: "仓二", urlString: "https://w2.example.com/x.json",
+                                    sites: [c], lives: [])
+        store.hiddenSiteKeys = []
+        store.disabledWarehouseURLs = []
+        store.siteGroups = []
+        store.customSearchOrder = false
+        store.searchOrderKeys = []
+        store.pinnedSiteKeys = []
+        store.subscriptions = [w1, w2]
+        // 隐藏源：allSites 不出现，rawAllSites 还在，可恢复。
+        store.setHidden(true, site: b)
+        XCTAssertEqual(store.allSites.map(\.key), ["mg-a", "mg-c"])
+        XCTAssertEqual(store.rawAllSites.map(\.key), ["mg-a", "mg-b", "mg-c"])
+        store.setHidden(false, site: b)
+        // 关仓：整仓源不参与，开回恢复。
+        store.setEnabled(false, warehouse: w2)
+        XCTAssertEqual(store.allSites.map(\.key), ["mg-a", "mg-b"])
+        store.setEnabled(true, warehouse: w2)
+        // 分组：只存 key，隐藏的源不显示在分组里。
+        let group = store.createGroup(name: "常用")
+        store.setGroupSites(group, keys: ["mg-c", "mg-a", "mg-gone"])
+        XCTAssertEqual(store.sites(in: store.siteGroups[0]).map(\.key),
+                       ["mg-c", "mg-a"])
+        // 自定义搜索顺序：排前的先搜。
+        store.searchOrderKeys = ["mg-c", "mg-a", "mg-b"]
+        store.customSearchOrder = true
+        XCTAssertEqual(store.supportedSites.map(\.key),
+                       ["mg-c", "mg-a", "mg-b"])
+        store.moveSearchOrder(fromOffsets: IndexSet(integer: 2), toOffset: 0)
+        XCTAssertEqual(store.searchOrderKeys, ["mg-b", "mg-c", "mg-a"])
+        // 批量移除。
+        store.removeWarehouses(ids: [w1.id])
+        XCTAssertEqual(store.subscriptions.map(\.name), ["仓二"])
+        store.subscriptions = []
+        store.siteGroups = []
+        store.customSearchOrder = false
+        store.searchOrderKeys = []
+        store.hiddenSiteKeys = []
+        store.disabledWarehouseURLs = []
+    }
 }

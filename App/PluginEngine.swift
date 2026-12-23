@@ -497,8 +497,17 @@ enum HostBridge {
         }
         ctx.setObject(aesBlock, forKeyedSubscript: "__aes" as NSString)
 
+        // 插件源变量（源管理里填的 Cookie/登录信息）：插件
+        // 自己存过的值优先，没有时用用户填的变量兜底。
+        let variables = (try? JSONDecoder().decode(
+            [String: String].self,
+            from: UserDefaults.standard.data(forKey: "pluginVariables")
+                ?? Data())) ?? [:]
+        ctx.setObject(variables as NSDictionary,
+                      forKeyedSubscript: "museVariables" as NSString)
         let localGet: @convention(block) (String) -> String = { key in
-            UserDefaults.standard.string(forKey: "spider.\(siteKey).\(key)") ?? ""
+            UserDefaults.standard.string(forKey: "spider.\(siteKey).\(key)")
+                ?? variables[key] ?? ""
         }
         ctx.setObject(localGet, forKeyedSubscript: "__localGet" as NSString)
 

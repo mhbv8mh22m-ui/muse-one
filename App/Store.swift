@@ -25,6 +25,40 @@ final class Store: ObservableObject {
     @Published var pinnedWarehouseURLs: [String] = [] {
         didSet { save(pinnedWarehouseURLs, key: "pinnedWarehouseURLs") }
     }
+    // MARK: 源管理（隐藏/分组/顺序/开关/变量/DoH/自动更新）
+    /// 隐藏的源（site key）：源页、搜索都不出现，管理里可恢复。
+    @Published var hiddenSiteKeys: [String] = [] {
+        didSet { save(hiddenSiteKeys, key: "hiddenSiteKeys"); rebuildSiteCache() }
+    }
+    /// 关掉的仓（订阅 URL）：整仓源不参与显示与搜索。
+    @Published var disabledWarehouseURLs: [String] = [] {
+        didSet { save(disabledWarehouseURLs, key: "disabledWarehouseURLs"); rebuildSiteCache() }
+    }
+    @Published var siteGroups: [SiteGroup] = [] {
+        didSet { save(siteGroups, key: "siteGroups") }
+    }
+    /// 自定义搜索顺序开关 + 顺序（site key，先搜排前）。
+    @Published var customSearchOrder = false {
+        didSet { save(customSearchOrder, key: "customSearchOrder"); rebuildSiteCache() }
+    }
+    @Published var searchOrderKeys: [String] = [] {
+        didSet { save(searchOrderKeys, key: "searchOrderKeys"); rebuildSiteCache() }
+    }
+    /// 插件源变量（Cookie/登录信息等）：JS 插件经
+    /// localStorage 读取同名 key 时兜底返回，见 PluginEngine。
+    @Published var pluginVariables: [String: String] = [:] {
+        didSet { save(pluginVariables, key: "pluginVariables") }
+    }
+    @Published var dohEnabled = false {
+        didSet { save(dohEnabled, key: "dohEnabled") }
+    }
+    @Published var dohServer = "https://dns.alidns.com/dns-query" {
+        didSet { save(dohServer, key: "dohServer") }
+    }
+    /// 自动更新订阅间隔（小时，0 = 关）。
+    @Published var autoUpdateHours = 0 {
+        didSet { save(autoUpdateHours, key: "autoUpdateHours") }
+    }
     @Published var drives: [DriveRecord] = [] { didSet { save(drives, key: "drives") } }
     @Published var mediaServers: [MediaServerRecord] = [] { didSet { save(mediaServers, key: "mediaServers") } }
     @Published var epgPrograms: [EPGProgram] = []
@@ -45,6 +79,16 @@ final class Store: ObservableObject {
         history = load([HistoryEntry].self, key: "history") ?? []
         pinnedSiteKeys = load([String].self, key: "pinnedSiteKeys") ?? []
         pinnedWarehouseURLs = load([String].self, key: "pinnedWarehouseURLs") ?? []
+        hiddenSiteKeys = load([String].self, key: "hiddenSiteKeys") ?? []
+        disabledWarehouseURLs = load([String].self, key: "disabledWarehouseURLs") ?? []
+        siteGroups = load([SiteGroup].self, key: "siteGroups") ?? []
+        customSearchOrder = load(Bool.self, key: "customSearchOrder") ?? false
+        searchOrderKeys = load([String].self, key: "searchOrderKeys") ?? []
+        pluginVariables = load([String: String].self, key: "pluginVariables") ?? [:]
+        dohEnabled = load(Bool.self, key: "dohEnabled") ?? false
+        dohServer = load(String.self, key: "dohServer")
+            ?? "https://dns.alidns.com/dns-query"
+        autoUpdateHours = load(Int.self, key: "autoUpdateHours") ?? 0
         drives = load([DriveRecord].self, key: "drives") ?? []
         mediaServers = load([MediaServerRecord].self, key: "mediaServers") ?? []
         loading = false
@@ -90,9 +134,11 @@ final class Store: ObservableObject {
     var supportedSites: [Site] { cachedSupported }
     var allChannels: [LiveChannel] { cachedChannels }
 
-    private func rebuildSiteCache() {
+    /// 全部源（含隐藏的、关掉的仓里的）：源管理页用，
+    /// 普通界面走 allSites（已过滤）。
+    var rawAllSites: [Site] {
         var seen = Set<String>()
-        cachedSites = subscriptions.flatMap { record in
+        return subscriptions.flatMap { record in
             record.sites.map { site in
                 var copy = site
                 if copy.jar == nil {
@@ -101,14 +147,41 @@ final class Store: ObservableObject {
                 return copy
             }
         }.filter { seen.insert($0.key).inserted }
-        // 置顶源排最前（搜索也先搜置顶源），其余保持订阅顺序。
-        if !pinnedSiteKeys.isEmpty {
-            let rank = Dictionary(uniqueKeysWithValues:
-                pinnedSiteKeys.enumerated().map { ($0.element, $0.offset) })
+    }
+
+    private func rebuildSiteCache() {
+        let hidden = Set(hiddenSiteKeys)
+        let disabled = Set(disabledWarehouseURLs)
+        var seen = Set<String>()
+        cachedSites = subscriptions
+            .filter { !disabled.contains($0.urlString) }
+            .flatMap { record in
+                record.sites.map { site in
+                    var copy = site
+                    if copy.jar == nil {
+                        copy.jar = JarPluginEngine.cleanJarURL(record.spider)
+                    }
+                    return copy
+                }
+            }
+            .filter { !hidden.contains($0.key) }
+            .filter { seen.insert($0.key).inserted }
+        // 排序：置顶源最前；开了自定义搜索顺序时其余按
+        // 用户排的顺序（搜索先搜排前的），没排过的保持订阅顺序。
+        let pinRank = Dictionary(uniqueKeysWithValues:
+            pinnedSiteKeys.enumerated().map { ($0.element, $0.offset) })
+        let orderRank = customSearchOrder
+            ? Dictionary(uniqueKeysWithValues:
+                searchOrderKeys.enumerated().map { ($0.element, $0.offset) })
+            : [:]
+        if !pinRank.isEmpty || !orderRank.isEmpty {
             cachedSites = cachedSites.enumerated().sorted { a, b in
-                let ra = rank[a.element.key] ?? Int.max
-                let rb = rank[b.element.key] ?? Int.max
-                return ra != rb ? ra < rb : a.offset < b.offset
+                let pa = pinRank[a.element.key] ?? Int.max
+                let pb = pinRank[b.element.key] ?? Int.max
+                if pa != pb { return pa < pb }
+                let oa = orderRank[a.element.key] ?? Int.max
+                let ob = orderRank[b.element.key] ?? Int.max
+                return oa != ob ? oa < ob : a.offset < b.offset
             }.map(\.element)
         }
         cachedSupported = cachedSites.filter(\.isSupported)
@@ -299,6 +372,7 @@ final class Store: ObservableObject {
     func removeWarehouse(_ record: SubscriptionRecord) {
         subscriptions.removeAll { $0.id == record.id }
         pinnedWarehouseURLs.removeAll { $0 == record.urlString }
+        disabledWarehouseURLs.removeAll { $0 == record.urlString }
         let remaining = Set(allSites.map(\.key))
         pinnedSiteKeys.removeAll { !remaining.contains($0) }
     }
@@ -313,6 +387,112 @@ final class Store: ObservableObject {
             let rb = rank[b.element.urlString] ?? Int.max
             return ra != rb ? ra < rb : a.offset < b.offset
         }.map(\.element)
+    }
+
+    // MARK: 源管理操作
+
+    func isHidden(site: Site) -> Bool { hiddenSiteKeys.contains(site.key) }
+
+    func setHidden(_ hidden: Bool, site: Site) {
+        if hidden {
+            if !hiddenSiteKeys.contains(site.key) {
+                hiddenSiteKeys.append(site.key)
+            }
+        } else {
+            hiddenSiteKeys.removeAll { $0 == site.key }
+        }
+    }
+
+    func isEnabled(warehouse record: SubscriptionRecord) -> Bool {
+        !disabledWarehouseURLs.contains(record.urlString)
+    }
+
+    func setEnabled(_ enabled: Bool, warehouse record: SubscriptionRecord) {
+        if enabled {
+            disabledWarehouseURLs.removeAll { $0 == record.urlString }
+        } else if !disabledWarehouseURLs.contains(record.urlString) {
+            disabledWarehouseURLs.append(record.urlString)
+        }
+    }
+
+    /// 批量移除订阅（源管理 → 移除订阅）。
+    func removeWarehouses(ids: Set<UUID>) {
+        for record in subscriptions where ids.contains(record.id) {
+            removeWarehouse(record)
+        }
+    }
+
+    /// 调整订阅顺序：重复源靠前的仓优先（去重保留先出现的）。
+    func moveSubscriptions(fromOffsets: IndexSet, toOffset: Int) {
+        subscriptions.move(fromOffsets: fromOffsets, toOffset: toOffset)
+    }
+
+    @discardableResult
+    func createGroup(name: String) -> SiteGroup {
+        let group = SiteGroup(name: name)
+        siteGroups.append(group)
+        return group
+    }
+
+    func deleteGroup(_ group: SiteGroup) {
+        siteGroups.removeAll { $0.id == group.id }
+    }
+
+    func setGroupSites(_ group: SiteGroup, keys: [String]) {
+        guard let index = siteGroups.firstIndex(where: { $0.id == group.id })
+        else { return }
+        siteGroups[index].siteKeys = keys
+    }
+
+    /// 分组里的源（仍在订阅里、没被隐藏的，按分组内顺序）。
+    func sites(in group: SiteGroup) -> [Site] {
+        let byKey = Dictionary(allSites.map { ($0.key, $0) },
+                               uniquingKeysWith: { first, _ in first })
+        return group.siteKeys.compactMap { byKey[$0] }
+    }
+
+    /// 搜索顺序列表：已排的在前，其余可搜索源补在后面。
+    var searchOrderSites: [Site] {
+        let supported = rawAllSites.filter(\.isSupported)
+        let byKey = Dictionary(supported.map { ($0.key, $0) },
+                               uniquingKeysWith: { first, _ in first })
+        let ordered = searchOrderKeys.compactMap { byKey[$0] }
+        let rest = supported.filter { !searchOrderKeys.contains($0.key) }
+        return ordered + rest
+    }
+
+    func moveSearchOrder(fromOffsets: IndexSet, toOffset: Int) {
+        var keys = searchOrderSites.map(\.key)
+        keys.move(fromOffsets: fromOffsets, toOffset: toOffset)
+        searchOrderKeys = keys
+    }
+
+    /// 重新拉取全部订阅（自动更新/手动刷新）：失败的仓
+    /// 保留旧数据，返回成功更新的仓数。
+    @discardableResult
+    func refreshAllSubscriptions() async -> Int {
+        var updated = 0
+        for record in subscriptions
+        where record.urlString.hasPrefix("http") {
+            if (try? await importSubscription(
+                urlString: record.urlString)) != nil {
+                updated += 1
+            }
+        }
+        UserDefaults.standard.set(Date(), forKey: "lastSubscriptionUpdate")
+        return updated
+    }
+
+    /// 启动时调用：开了自动更新且到间隔了才刷新。
+    func autoUpdateIfNeeded() {
+        guard autoUpdateHours > 0, !subscriptions.isEmpty else { return }
+        let last = UserDefaults.standard.object(
+            forKey: "lastSubscriptionUpdate") as? Date
+        if let last,
+           Date().timeIntervalSince(last) < Double(autoUpdateHours) * 3600 {
+            return
+        }
+        Task { await refreshAllSubscriptions() }
     }
 
     // MARK: Favorites & history

@@ -1470,6 +1470,9 @@ struct NowView: View {
         if !record.lives.isEmpty {
             parts.append("含直播")
         }
+        if !store.isEnabled(warehouse: record) {
+            parts.append("已关闭")
+        }
         return parts.joined(separator: " · ")
     }
 }
@@ -1514,6 +1517,48 @@ struct SourcesView: View {
                                     .foregroundStyle(.secondary)
                                     .padding(.horizontal, 4)
                             }
+                            if !store.siteGroups.isEmpty {
+                                sourceSectionTitle(
+                                    "分组",
+                                    detail: "\(store.siteGroups.count) 个")
+                                    .padding(.top, 8)
+                                ForEach(store.siteGroups) { group in
+                                    NavigationLink {
+                                        GroupDetailView(groupID: group.id)
+                                    } label: {
+                                        HStack(spacing: 12) {
+                                            Image(systemName: "folder.fill")
+                                                .font(.title3)
+                                                .foregroundStyle(Theme.amber)
+                                                .frame(width: 34)
+                                            VStack(alignment: .leading,
+                                                   spacing: 3) {
+                                                Text(group.name)
+                                                    .font(.headline)
+                                                    .foregroundStyle(Color.primary)
+                                                    .lineLimit(1)
+                                                Text("\(store.sites(in: group).count) 个源")
+                                                    .font(.subheadline)
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                            .frame(maxWidth: .infinity,
+                                                   alignment: .leading)
+                                            Image(systemName: "chevron.right")
+                                                .font(.caption.bold())
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        .padding(.vertical, 14)
+                                        .padding(.horizontal, 16)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.droplet)
+                                    .glassCard(cornerRadius: 16)
+                                }
+                                sourceSectionTitle(
+                                    "仓库",
+                                    detail: "共 \(store.subscriptions.count) 个仓")
+                                    .padding(.top, 8)
+                            }
                             ForEach(store.subscriptionsPinnedFirst) { record in
                               WarehouseSwipeRow(
                                 pinned: store.isPinned(warehouse: record),
@@ -1554,6 +1599,13 @@ struct SourcesView: View {
             }
             .cinemaBackground()
             .navigationTitle("点播源")
+            .toolbar {
+                NavigationLink {
+                    SourceManagementView()
+                } label: {
+                    Label("管理", systemImage: "slider.horizontal.3")
+                }
+            }
         }
     }
 
@@ -1606,6 +1658,9 @@ struct SourcesView: View {
         }
         if !record.lives.isEmpty {
             parts.append("含直播")
+        }
+        if !store.isEnabled(warehouse: record) {
+            parts.append("已关闭")
         }
         return parts.joined(separator: " · ")
     }

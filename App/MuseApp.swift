@@ -63,6 +63,7 @@ struct MuseApp: App {
         guard showSplash else { return }
         withAnimation(.easeOut(duration: 0.5)) { showSplash = false }
         if wake.enabled { wake.start() }
+        store.autoUpdateIfNeeded()
         #if !os(tvOS)
         // 开场后错峰预热各页签：第一次点底栏不用现建页面+
         // 现加载。节奏放缓（先等 1.2 秒、每页间隔 0.8 秒，
