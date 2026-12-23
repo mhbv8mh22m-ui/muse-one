@@ -78,7 +78,7 @@ struct PlayerView: View {
     @AppStorage("companionMode") private var companion = true
     @AppStorage("companionWhisper") private var companionWhisper = true
     // 画质增强从设置移到播放控件「更多」里，边看边调；
-    // 与设置共用同一批 key，改完下次播放生效（见 moreSheet）。
+    // 与设置共用同一批 key，改完下次播放生效（见 morePanelOverlay）。
     @AppStorage(AVPlaybackPreferences.hdrToneMappingKey)
     private var hdrToneMapping = "auto"
     @AppStorage(AVPlaybackPreferences.hdrEnhancementKey)
@@ -139,7 +139,7 @@ struct PlayerView: View {
     @State private var selectedLegibleName = ""
     // tvOS 底部控制条：显示/自动隐藏 + 焦点落点
     @State private var showSubtitleSheet = false
-    @State private var showMoreSheet = false
+    @State private var showMorePanel = false
     // iOS 播放控件层：点按显隐、4 秒自动收、锁定防误触、
     // 拖进度条时暂停自动收起。
     @State private var showControls = true
@@ -205,6 +205,10 @@ struct PlayerView: View {
             #endif
             .toolbar { playerToolbar }
             #endif
+            // 「更多」原地玻璃浮层：压在画面上滑入，不跳转、
+            // 不弹 sheet，视频继续播（用户 2026-12-23）。
+            // 必须排在控件层之后，否则点按层会吃掉浮层点按。
+            .overlay { morePanelOverlay }
             .alert("加载弹幕", isPresented: $showDanmakuPrompt) {
                 TextField("弹幕地址（XML / JSON）", text: $danmakuURL)
                 Button("加载") { Task { await loadDanmaku() } }
@@ -233,9 +237,6 @@ struct PlayerView: View {
             }
             .sheet(isPresented: $showSubtitleSheet) {
                 subtitleSheet.blurredMenuBackground()
-            }
-            .sheet(isPresented: $showMoreSheet) {
-                moreSheet.blurredMenuBackground()
             }
             .sheet(isPresented: $showKernelInfo) {
                 kernelPickerSheet.blurredMenuBackground()
@@ -1525,7 +1526,7 @@ struct PlayerView: View {
                 onAspect: { cycleAspectMode(); pokeTVControls() },
                 onSubtitles: { showSubtitleSheet = true },
                 onAudio: { showAudioTrackSheet = true },
-                onMore: { showMoreSheet = true })
+                onMore: { openMorePanel() })
             .transition(.move(edge: .bottom)
                 .combined(with: .opacity))
         } else if !isLive, durationSeconds > 0 {
@@ -1819,153 +1820,293 @@ struct PlayerView: View {
         }
     }
 
-    /// 更多面板：弹幕、陪看、播放核、上下集、直播换台。
-    private var moreSheet: some View {
-        NavigationStack {
-            List {
-                Button {
-                    showMoreSheet = false
-                    DispatchQueue.main.asyncAfter(
-                        deadline: .now() + 0.45) {
-                        showDanmakuPrompt = true
-                    }
-                } label: {
-                    Label(danmaku.isEmpty ? "加载弹幕" : "弹幕已加载",
-                          systemImage: danmaku.isEmpty
-                              ? "text.bubble" : "text.bubble.fill")
-                }
-                Button {
-                    withAnimation { companion.toggle() }
-                    if !companion { whisperText = "" }
-                    syncPresence()
-                    showMoreSheet = false
-                } label: {
-                    Label(companion ? "退出陪看" : "叫 Muse 陪看",
-                          systemImage: "person.crop.circle")
-                }
-                Button {
-                    showMoreSheet = false
-                    DispatchQueue.main.asyncAfter(
-                        deadline: .now() + 0.45) {
-                        showKernelInfo = true
-                    }
-                } label: {
-                    Label("播放核：\(kernelDecision.badgeText)",
-                          systemImage: "bolt.fill")
-                }
-                if onPrevious != nil {
-                    Button {
-                        showMoreSheet = false
-                        onPrevious?()
-                    } label: {
-                        Label("上一集",
-                              systemImage: "backward.end.fill")
-                    }
-                }
-                if onEnded != nil, !isLive {
-                    Button {
-                        showMoreSheet = false
-                        onEnded?()
-                    } label: {
-                        Label("下一集",
-                              systemImage: "forward.end.fill")
-                    }
-                }
-                if isLive {
-                    Button {
-                        showMoreSheet = false
-                        onLiveChannelStep?(-1)
-                    } label: {
-                        Label("上一频道", systemImage: "chevron.up")
-                    }
-                    Button {
-                        showMoreSheet = false
-                        onLiveChannelStep?(1)
-                    } label: {
-                        Label("下一频道", systemImage: "chevron.down")
-                    }
-                }
-                // 以下功能从设置移到播放控件：边看边调，
-                // 不用退出播放去设置里找。
-                if !isLive {
-                    Section("片头片尾") {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text("跳过片头")
-                                Spacer()
-                                Text(skipIntro > 0
-                                     ? "前 \(Int(skipIntro)) 秒" : "关")
-                                    .foregroundStyle(.secondary)
-                            }
-                            #if os(tvOS)
-                            TVStepper(value: $skipIntro,
-                                      range: 0...180, step: 5)
-                            #else
-                            Slider(value: $skipIntro,
-                                   in: 0...180, step: 5)
-                            #endif
-                        }
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text("跳过片尾")
-                                Spacer()
-                                Text(skipOutro > 0
-                                     ? "提前 \(Int(skipOutro)) 秒连播"
-                                     : "关")
-                                    .foregroundStyle(.secondary)
-                            }
-                            #if os(tvOS)
-                            TVStepper(value: $skipOutro,
-                                      range: 0...180, step: 5)
-                            #else
-                            Slider(value: $skipOutro,
-                                   in: 0...180, step: 5)
-                            #endif
-                        }
-                    }
-                }
-                Section("画质增强 · 下次播放生效") {
-                    Picker("HDR 动态映射", selection: $hdrToneMapping) {
-                        Text("自动").tag("auto")
-                        Text("开").tag("on")
-                        Text("关").tag("off")
-                    }
-                    Picker("HDR 增强层", selection: $hdrEnhancement) {
-                        Text("自动").tag("auto")
-                        Text("开").tag("on")
-                        Text("关").tag("off")
-                    }
-                    Picker("音频首选语言",
-                           selection: $preferredAudioLanguage) {
-                        Text("媒体默认").tag("default")
-                        Text("中文").tag("zh")
-                        Text("粤语").tag("yue")
-                        Text("英文").tag("en")
-                        Text("日文").tag("ja")
-                        Text("韩文").tag("ko")
-                    }
-                    Toggle("SDR 转 HDR（Beta）", isOn: Binding(
-                        get: { sdrToHDRBeta },
-                        set: { sdrToHDRBeta = $0
-                               if $0 { hdrToSDRBeta = false } }))
-                    Toggle("HDR 转 SDR（Beta）", isOn: Binding(
-                        get: { hdrToSDRBeta },
-                        set: { hdrToSDRBeta = $0
-                               if $0 { sdrToHDRBeta = false } }))
-                    Toggle("视频补帧", isOn: $frameInterpolation)
-                }
-                Section("陪看") {
-                    Toggle("陪看悄悄话", isOn: $companionWhisper)
+    // MARK: - 更多原地玻璃浮层
+    //
+    // 点「更多」不再跳转/弹 sheet：右侧滑入一块液态玻璃
+    // 浮层压在画面上，视频继续播；点浮层外或 × 关闭，
+    // 电视版按遥控 Menu 键关闭。
+
+    private func openMorePanel() {
+        // 浮层开着时控件不自动收起，免得底下先消失。
+        controlsHideTask?.cancel()
+        #if os(tvOS)
+        tvControlsHideTask?.cancel()
+        #endif
+        withAnimation(.spring(response: 0.32,
+                              dampingFraction: 0.86)) {
+            showMorePanel = true
+        }
+    }
+
+    private func closeMorePanel() {
+        withAnimation(.spring(response: 0.32,
+                              dampingFraction: 0.86)) {
+            showMorePanel = false
+        }
+        #if os(iOS)
+        pokeControls()
+        #elseif os(tvOS)
+        pokeTVControls()
+        #endif
+    }
+
+    @ViewBuilder
+    private var morePanelOverlay: some View {
+        if showMorePanel {
+            GeometryReader { geo in
+                ZStack(alignment: .trailing) {
+                    // 轻压暗画面突出浮层；点外面关闭。
+                    Color.black.opacity(0.32)
+                        .ignoresSafeArea()
+                        .onTapGesture { closeMorePanel() }
+                    morePanelCard(
+                        width: min(360, max(280,
+                                            geo.size.width * 0.42)),
+                        maxHeight: max(240, geo.size.height - 32))
+                        .padding(.trailing, 14)
+                        .padding(.vertical, 16)
+                        .transition(.move(edge: .trailing)
+                            .combined(with: .opacity))
                 }
             }
-            .scrollContentBackground(.hidden)
-            .navigationTitle("更多")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { showMoreSheet = false }
+            .transition(.opacity)
+            #if os(tvOS) || os(macOS)
+            .onExitCommand { closeMorePanel() }
+            #endif
+        }
+    }
+
+    private func morePanelCard(width: CGFloat,
+                               maxHeight: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text("更多")
+                    .font(.headline)
+                Spacer()
+                Button { closeMorePanel() } label: {
+                    Image(systemName: "xmark")
+                        .font(.subheadline.weight(.bold))
+                        .frame(width: 32, height: 32)
+                        .background(Color.white.opacity(0.16),
+                                    in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("关闭更多")
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            Divider().overlay(Color.white.opacity(0.18))
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    morePanelActions
+                    if !isLive { morePanelSkip }
+                    morePanelQuality
+                    VStack(alignment: .leading, spacing: 10) {
+                        moreSectionTitle("陪看")
+                        Toggle("陪看悄悄话", isOn: $companionWhisper)
+                            .tint(.gray)
+                    }
+                }
+                .padding(16)
+            }
+        }
+        .frame(width: width)
+        .frame(maxHeight: maxHeight)
+        .foregroundStyle(.white)
+        // 玻璃浮层：strong 深色档保可读，底下视频透出来；
+        // 再压一层淡淡黑底，亮画面上白字也不糊。
+        .background(Color.black.opacity(0.28),
+                    in: RoundedRectangle(cornerRadius: 26,
+                                         style: .continuous))
+        .liquidGlass(cornerRadius: 26, strong: true, onDark: true)
+        .shadow(color: .black.opacity(0.45), radius: 24, y: 10)
+    }
+
+    private func moreSectionTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.caption.weight(.bold))
+            .foregroundStyle(.white.opacity(0.55))
+    }
+
+    private func moreRow(_ title: String, _ icon: String,
+                         action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: icon)
+                    .frame(width: 26)
+                Text(title)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.white.opacity(0.45))
+            }
+            .padding(.vertical, 9)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// 弹幕、陪看、播放核、上下集、直播换台。
+    private var morePanelActions: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            moreRow(danmaku.isEmpty ? "加载弹幕" : "弹幕已加载",
+                    danmaku.isEmpty
+                        ? "text.bubble" : "text.bubble.fill") {
+                closeMorePanel()
+                DispatchQueue.main.asyncAfter(
+                    deadline: .now() + 0.2) {
+                    showDanmakuPrompt = true
+                }
+            }
+            moreRow(companion ? "退出陪看" : "叫 Muse 陪看",
+                    "person.crop.circle") {
+                withAnimation { companion.toggle() }
+                if !companion { whisperText = "" }
+                syncPresence()
+                closeMorePanel()
+            }
+            moreRow("播放核：\(kernelDecision.badgeText)",
+                    "bolt.fill") {
+                closeMorePanel()
+                DispatchQueue.main.asyncAfter(
+                    deadline: .now() + 0.2) {
+                    showKernelInfo = true
+                }
+            }
+            if onPrevious != nil {
+                moreRow("上一集", "backward.end.fill") {
+                    closeMorePanel()
+                    onPrevious?()
+                }
+            }
+            if onEnded != nil, !isLive {
+                moreRow("下一集", "forward.end.fill") {
+                    closeMorePanel()
+                    onEnded?()
+                }
+            }
+            if isLive {
+                moreRow("上一频道", "chevron.up") {
+                    closeMorePanel()
+                    onLiveChannelStep?(-1)
+                }
+                moreRow("下一频道", "chevron.down") {
+                    closeMorePanel()
+                    onLiveChannelStep?(1)
                 }
             }
         }
+    }
+
+    // 以下功能从设置移到播放控件：边看边调，
+    // 不用退出播放去设置里找。
+    private var morePanelSkip: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            moreSectionTitle("片头片尾")
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("跳过片头")
+                    Spacer()
+                    Text(skipIntro > 0
+                         ? "前 \(Int(skipIntro)) 秒" : "关")
+                        .foregroundStyle(.white.opacity(0.6))
+                }
+                #if os(tvOS)
+                TVStepper(value: $skipIntro,
+                          range: 0...180, step: 5)
+                #else
+                Slider(value: $skipIntro, in: 0...180, step: 5)
+                    .tint(.white)
+                #endif
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("跳过片尾")
+                    Spacer()
+                    Text(skipOutro > 0
+                         ? "提前 \(Int(skipOutro)) 秒连播" : "关")
+                        .foregroundStyle(.white.opacity(0.6))
+                }
+                #if os(tvOS)
+                TVStepper(value: $skipOutro,
+                          range: 0...180, step: 5)
+                #else
+                Slider(value: $skipOutro, in: 0...180, step: 5)
+                    .tint(.white)
+                #endif
+            }
+        }
+    }
+
+    private var morePanelQuality: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            moreSectionTitle("画质增强 · 下次播放生效")
+            moreMenuRow("HDR 动态映射", selection: $hdrToneMapping,
+                        options: [("auto", "自动"), ("on", "开"),
+                                  ("off", "关")])
+            moreMenuRow("HDR 增强层", selection: $hdrEnhancement,
+                        options: [("auto", "自动"), ("on", "开"),
+                                  ("off", "关")])
+            moreMenuRow("音频首选语言",
+                        selection: $preferredAudioLanguage,
+                        options: [("default", "媒体默认"),
+                                  ("zh", "中文"), ("yue", "粤语"),
+                                  ("en", "英文"), ("ja", "日文"),
+                                  ("ko", "韩文")])
+            Toggle("SDR 转 HDR（Beta）", isOn: Binding(
+                get: { sdrToHDRBeta },
+                set: { sdrToHDRBeta = $0
+                       if $0 { hdrToSDRBeta = false } }))
+                .tint(.gray)
+            Toggle("HDR 转 SDR（Beta）", isOn: Binding(
+                get: { hdrToSDRBeta },
+                set: { hdrToSDRBeta = $0
+                       if $0 { sdrToHDRBeta = false } }))
+                .tint(.gray)
+            Toggle("视频补帧", isOn: $frameInterpolation)
+                .tint(.gray)
+        }
+    }
+
+    /// 浮层里的选项行：右边小胶囊显示当前值，点开选。
+    private func moreMenuRow(
+        _ title: String, selection: Binding<String>,
+        options: [(String, String)]) -> some View {
+        HStack(spacing: 10) {
+            Text(title)
+            Spacer()
+            Menu {
+                ForEach(options.indices, id: \.self) { index in
+                    Button {
+                        selection.wrappedValue = options[index].0
+                    } label: {
+                        if selection.wrappedValue == options[index].0 {
+                            Label(options[index].1,
+                                  systemImage: "checkmark")
+                        } else {
+                            Text(options[index].1)
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(options.first {
+                        $0.0 == selection.wrappedValue
+                    }?.1 ?? selection.wrappedValue)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.caption2.weight(.bold))
+                }
+                .font(.subheadline)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Color.white.opacity(0.16),
+                            in: Capsule())
+                .contentShape(Capsule())
+            }
+        }
+        .padding(.vertical, 2)
     }
 
     private func stop() {
@@ -2213,7 +2354,7 @@ extension PlayerView {
                     showAudioTrackSheet = true
                 }
                 controlButton("更多", "ellipsis.circle") {
-                    showMoreSheet = true
+                    openMorePanel()
                 }
                 Spacer(minLength: 0)
                 // 放大键：圆钮里直接写当前模式，点一下循环
