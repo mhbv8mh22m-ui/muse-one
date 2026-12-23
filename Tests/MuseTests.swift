@@ -1990,6 +1990,31 @@ extension MuseTests {
             base: 2, cardScale: 1.6, isPad: true), 3)
     }
 
+    func testPadSidebarPinAndSimplify() {
+        // 置顶展开宽、简化图标轨窄，内容让位同步收放。
+        XCTAssertEqual(PadLayout.sidebarWidth(pinned: true), 152)
+        XCTAssertEqual(PadLayout.sidebarWidth(pinned: false), 76)
+        XCTAssertLessThan(PadLayout.contentLeadingInset(pinned: false),
+                          PadLayout.contentLeadingInset(pinned: true))
+        // 长按置顶的页签排最前，后置顶的更靠前；设置不参与。
+        let tabs: [AppTab] = [.now, .sources, .discover, .settings]
+        XCTAssertEqual(
+            PadSidebarOrder.ordered(tabs, pinnedRaw: "discover,now"),
+            [.discover, .now, .sources])
+        XCTAssertEqual(
+            PadSidebarOrder.ordered(tabs, pinnedRaw: "settings,gone,now"),
+            [.now, .sources, .discover])
+        XCTAssertEqual(
+            PadSidebarOrder.toggling(.discover, pinnedRaw: "now"),
+            "discover,now")
+        XCTAssertEqual(
+            PadSidebarOrder.toggling(.now, pinnedRaw: "discover,now"),
+            "discover")
+        XCTAssertEqual(
+            PadSidebarOrder.toggling(.settings, pinnedRaw: "now"),
+            "now")
+    }
+
     func testCineBrowseTopTen() {
         // Top 10：保序取前十、同名去重、不足不凑数。
         let items = (1...14).map {

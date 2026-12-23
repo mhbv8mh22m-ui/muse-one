@@ -37,6 +37,9 @@ struct MuseApp: App {
     /// 当前窗口宽度：iPad 大屏用左侧导航轨，分屏小窗回底栏。
     @State private var windowWidth: CGFloat =
         PadLayout.isPad ? 1024 : 0
+    /// iPad 侧栏置顶展开/简化图标轨（与 PadSidebar 同键，
+    /// 内容让位随之收放）。
+    @AppStorage(PadLayout.pinnedKey) private var padSidebarPinned = true
 
     /// 是否用 iPad 大屏外壳（侧栏 + 内容让位）；播放全屏时撤掉。
     private var usePadShell: Bool {
@@ -155,7 +158,10 @@ struct MuseApp: App {
                     .safeAreaPadding(.bottom, bottomBarClearance)
                     .safeAreaPadding(
                         .leading,
-                        usePadShell ? PadLayout.contentLeadingInset : 0)
+                        usePadShell
+                            ? PadLayout.contentLeadingInset(
+                                pinned: padSidebarPinned)
+                            : 0)
                     #if !os(macOS)
                     .toolbar(.hidden, for: .tabBar)
                     #endif
