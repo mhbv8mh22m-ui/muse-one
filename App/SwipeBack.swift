@@ -44,7 +44,7 @@ extension UINavigationController {
 /// 挂在根视图背景里：遍历窗口里所有 UINavigationController
 /// （每个底栏标签一个栈、以及 sheet 里弹出的栈），逐个打开滑动返回。
 /// 标签页是懒创建的、sheet 也是后来弹出的，所以出现后延迟重试几次，
-/// 并每秒巡检一次，新出现的栈很快也会被启用。遍历很轻量。
+/// 并每 4 秒巡检一次，新出现的栈很快也会被启用。遍历很轻量。
 private final class SwipeBackInstallerViewController: UIViewController {
     private var timer: Timer?
 
@@ -57,7 +57,7 @@ private final class SwipeBackInstallerViewController: UIViewController {
             }
         }
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 4.0, repeats: true) { [weak self] _ in
             self?.enableAll()
         }
     }

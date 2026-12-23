@@ -157,8 +157,8 @@ private struct DropletPressLabel<Label: View>: View {
     var body: some View {
         label()
             // Droplet squash: spread sideways, flatten, settle down.
-            .scaleEffect(x: isPressed ? 1.07 : 1,
-                         y: isPressed ? 0.90 : 1,
+            .scaleEffect(x: isPressed ? 1.04 : 1,
+                         y: isPressed ? 0.94 : 1,
                          anchor: .bottom)
             .offset(y: isPressed ? 2 : 0)
             .brightness(isPressed ? 0.08 : 0)
@@ -187,7 +187,6 @@ private struct DropletPressLabel<Label: View>: View {
                                     endRadius: rippleDiameter(geo.size) / 2))
                                 .frame(width: rippleDiameter(geo.size),
                                        height: rippleDiameter(geo.size) * 0.62)
-                                .blur(radius: 3)
                                 .transition(.opacity)
                         }
                     }
@@ -197,7 +196,7 @@ private struct DropletPressLabel<Label: View>: View {
               }
             }
             // Low damping = jelly wobble as the droplet rebounds.
-            .animation(.spring(response: 0.34, dampingFraction: 0.42),
+            .animation(.spring(response: 0.18, dampingFraction: 0.72),
                        value: isPressed)
             .onChange(of: isPressed) { _, pressed in
                 guard pressed, !reduceMotion else { return }
@@ -205,7 +204,7 @@ private struct DropletPressLabel<Label: View>: View {
                 nextRipple += 1
                 ripples.append(id)
                 Task {
-                    try? await Task.sleep(for: .milliseconds(700))
+                    try? await Task.sleep(for: .milliseconds(420))
                     ripples.removeAll { $0 == id }
                 }
             }
@@ -227,7 +226,7 @@ private struct DropletRipple: View {
     var body: some View {
         ZStack {
             ring(delay: 0)
-            ring(delay: 0.14)
+            ring(delay: 0.08)
         }
         .onAppear { expanded = true }
     }
@@ -244,7 +243,7 @@ private struct DropletRipple: View {
             .frame(width: diameter, height: diameter * 0.62)
             .scaleEffect(expanded ? 1.45 : 0.35)
             .opacity(expanded ? 0 : 0.9)
-            .animation(.easeOut(duration: 0.62).delay(delay),
+            .animation(.easeOut(duration: 0.4).delay(delay),
                        value: expanded)
     }
 }

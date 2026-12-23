@@ -63,10 +63,14 @@ struct MuseApp: App {
         if wake.enabled { wake.start() }
         #if !os(tvOS)
         // 开场后错峰预热各页签：第一次点底栏不用现建页面+
-        // 现加载，点哪页哪页已经在了（真机反馈底栏反应慢）。
+        // 现加载。节奏放缓（先等 1.2 秒、每页间隔 0.8 秒，
+        // 助手页最重不预热）：预热太密会连续建重页面+拉海报，
+        // 反而把刚打开时的按键拖卡（真机反馈按键延迟）。
         Task { @MainActor in
-            for tab in tabs where !visitedTabs.contains(tab) {
-                try? await Task.sleep(for: .milliseconds(450))
+            try? await Task.sleep(for: .milliseconds(1200))
+            for tab in tabs
+            where tab != .assistant && !visitedTabs.contains(tab) {
+                try? await Task.sleep(for: .milliseconds(800))
                 visitedTabs.insert(tab)
             }
         }
@@ -233,8 +237,11 @@ struct GlassTabBar: View {
                             .contentShape(Rectangle())
                     }
                     // 底栏要跟手：不用水滴果冻动画（真机反馈反应慢），
-                    // 按下立刻切页，选中胶囊就是反馈。
+                    // 手指按下立刻切页（不等抬起），选中胶囊就是反馈。
                     .buttonStyle(.plain)
+                    .pressToSelect {
+                        if selection != tab { selection = tab }
+                    }
                 }
             }
         }
@@ -268,6 +275,32 @@ struct GlassTabBar: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .pressToSelect {
+            if selection != .assistant { selection = .assistant }
+        }
     }
 
+}
+
+
+/// 按下即触发（不等手指抬起）：底栏切页用，消除 Button
+/// 松手才响应的那一下延迟感。tvOS 遥控选择仍走 Button 本身。
+private struct PressToSelect: ViewModifier {
+    let action: () -> Void
+
+    func body(content: Content) -> some View {
+        #if os(tvOS)
+        content
+        #else
+        content.simultaneousGesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in action() })
+        #endif
+    }
+}
+
+extension View {
+    func pressToSelect(_ action: @escaping () -> Void) -> some View {
+        modifier(PressToSelect(action: action))
+    }
 }
