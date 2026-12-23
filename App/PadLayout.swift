@@ -50,24 +50,9 @@ struct PadAmbientBackground: View {
     var body: some View {
         ZStack {
             Theme.background
-            Circle()
-                .fill(Color(red: 0.10, green: 0.45, blue: 0.75)
-                    .opacity(Theme.isLight ? 0.13 : 0.22))
-                .frame(width: 520, height: 520)
-                .blur(radius: 130)
-                .offset(x: -420, y: -340)
-            Circle()
-                .fill(Color(red: 0.15, green: 0.75, blue: 0.70)
-                    .opacity(Theme.isLight ? 0.10 : 0.16))
-                .frame(width: 460, height: 460)
-                .blur(radius: 130)
-                .offset(x: 460, y: 320)
-            Circle()
-                .fill(Color(red: 0.95, green: 0.55, blue: 0.65)
-                    .opacity(Theme.isLight ? 0.07 : 0.10))
-                .frame(width: 380, height: 380)
-                .blur(radius: 130)
-                .offset(x: 380, y: -360)
+            // 动态背景：深海光团缓慢漂移呼吸，侧栏玻璃
+            // 折射的是活的光，不是死图。
+            DynamicAmbientBlobs()
         }
         .ignoresSafeArea()
     }

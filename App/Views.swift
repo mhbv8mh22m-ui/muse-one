@@ -892,6 +892,15 @@ struct NowView: View {
                         continueRow
                     }
 
+                    // 今晚推荐：有历史时也直接给一排玻璃卡，
+                    // 不用点进助手才知道今晚看什么。
+                    if tonightPicks.count > 1 {
+                        sectionTitle("今晚推荐")
+                        TonightRecommendationRow(picks: tonightPicks) { item in
+                            tonightDestination(item)
+                        }
+                    }
+
                     if store.subscriptions.isEmpty && store.playlists.isEmpty {
                         EmptyHint(
                             title: "还没有订阅",
@@ -1049,7 +1058,14 @@ struct NowView: View {
     /// 全屏氛围色随海报：海报主色从顶部漫开整页，
     /// 换一部片整页换一种光，浅色落回近白保可读。
     private var ambienceBackground: some View {
-        AmbienceSpillBackground(ambience: ambience)
+        ZStack {
+            AmbienceSpillBackground(ambience: ambience)
+            // 动态背景：氛围光团缓慢漂移，整页是活的
+            DynamicAmbientBlobs(
+                colors: [ambience.scaled(1.4).color, Theme.amber,
+                         Color(red: 0.15, green: 0.75, blue: 0.70)],
+                opacityScale: 0.8)
+        }
     }
 
     /// 顶部沉浸式大海报：历史大海报轮播（点按续播当前这部），
@@ -1352,6 +1368,10 @@ struct NowView: View {
         }
     }
 
+    /// 继续观看大卡尺寸：iPad 上再大一号，宽幅海报更舒展。
+    private var continueCardWidth: CGFloat { PadLayout.isPad ? 348 : 252 }
+    private var continueCardHeight: CGFloat { PadLayout.isPad ? 196 : 142 }
+
     private func continueCard(_ entry: HistoryEntry) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             ZStack(alignment: .bottomLeading) {
@@ -1371,7 +1391,7 @@ struct NowView: View {
                             .foregroundStyle(.white.opacity(0.85))
                     }
                 }
-                .frame(width: 252, height: 142)
+                .frame(width: continueCardWidth, height: continueCardHeight)
                 .clipped()
                 LinearGradient(colors: [.clear, .black.opacity(0.65)],
                                startPoint: .center, endPoint: .bottom)
@@ -1389,7 +1409,7 @@ struct NowView: View {
                     .padding(.bottom, 8)
                 }
             }
-            .frame(width: 252, height: 142)
+            .frame(width: continueCardWidth, height: continueCardHeight)
             .clipShape(RoundedRectangle(cornerRadius: 16))
             .overlay(alignment: .topLeading) {
                 Button {
@@ -1423,7 +1443,7 @@ struct NowView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
-        .frame(width: 252, alignment: .leading)
+        .frame(width: continueCardWidth, alignment: .leading)
         .posterReveal(seed: entry.item.title)
     }
 
