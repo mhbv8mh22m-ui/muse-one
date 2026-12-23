@@ -13,6 +13,8 @@ struct DiscoverItem: Identifiable {
 struct DiscoverView: View {
     @EnvironmentObject private var store: Store
     @AppStorage("tmdbKey") private var tmdbKey = ""
+    /// TMDB 分类（全部/电影/剧集/各题材），记住上次选的。
+    @AppStorage("tmdbCategory") private var tmdbCategory = "all"
     @State private var source = "douban"
     @State private var items: [DiscoverItem] = []
     @State private var loading = false
@@ -163,7 +165,8 @@ struct DiscoverView: View {
                                                         .foregroundStyle(.white)
                                                 }
                                                 Text(source == "douban"
-                                                     ? "豆瓣热门" : "TMDB 趋势")
+                                                     ? "豆瓣热门"
+                                                     : "TMDB · \(DiscoverFeed.tmdbCategoryLabel(tmdbCategory))")
                                                     .foregroundStyle(
                                                         .white.opacity(0.85))
                                             }
@@ -284,7 +287,7 @@ struct DiscoverView: View {
                     }
                 }
             }
-            .task(id: source) { await load() }
+            .task(id: source + "|" + tmdbCategory) { await load() }
             .task(id: heroItem?.poster) {
                 palette = await PosterPalette.load(
                     urlString: heroItem?.poster)
@@ -382,6 +385,25 @@ struct DiscoverView: View {
                                 }
                             }
                         }
+                        // TMDB 分类：全部/电影/剧集 + 题材，
+                        // 点哪类就切到 TMDB 看哪类海报。
+                        Section("TMDB 分类") {
+                            ForEach(DiscoverFeed.tmdbCategories,
+                                    id: \.id) { category in
+                                Button {
+                                    tmdbCategory = category.id
+                                    source = "tmdb"
+                                } label: {
+                                    if source == "tmdb"
+                                        && tmdbCategory == category.id {
+                                        Label(category.label,
+                                              systemImage: "checkmark")
+                                    } else {
+                                        Text(category.label)
+                                    }
+                                }
+                            }
+                        }
                         Section("海报布局") {
                             ForEach([("grid2", "大海报"),
                                      ("grid3", "三列"),
@@ -431,6 +453,7 @@ struct DiscoverView: View {
     private func load() async {
         loading = true
         error = nil
+        heroIndex = 0
         page = 1
         hasMore = true
         defer { loading = false }
@@ -484,7 +507,8 @@ struct DiscoverView: View {
         guard !tmdbKey.isEmpty else {
             throw PlayerError.message("先在「设置 → 订阅源与网盘」填入你的 TMDB API 密钥。")
         }
-        let url = "https://api.themoviedb.org/3/trending/all/week?api_key=\(tmdbKey)&language=zh-CN&page=\(page)"
+        let url = DiscoverFeed.tmdbURL(category: tmdbCategory,
+                                       key: tmdbKey, page: page)
         let data = try await APIClient.fetchData(url)
         struct Response: Decodable {
             struct Result: Decodable {
@@ -496,8 +520,10 @@ struct DiscoverView: View {
                 var releaseDate: String?
                 var firstAirDate: String?
                 var overview: String?
+                var mediaType: String?
                 enum CodingKeys: String, CodingKey {
                     case id, title, name, overview
+                    case mediaType = "media_type"
                     case posterPath = "poster_path"
                     case voteAverage = "vote_average"
                     case releaseDate = "release_date"
@@ -512,16 +538,18 @@ struct DiscoverView: View {
             }
         }
         let decoded = try JSONDecoder().decode(Response.self, from: data)
-        let mapped = decoded.results.map {
+        let mapped = decoded.results
+            .filter { $0.posterPath != nil }
+            .map {
             DiscoverItem(
-                id: "\($0.id)",
+                id: "\($0.mediaType ?? "tmdb")-\($0.id)",
                 title: $0.title ?? $0.name ?? "未命名",
                 poster: $0.posterPath.map { "https://image.tmdb.org/t/p/w500\($0)" },
                 rating: $0.voteAverage.map { String(format: "%.1f", $0) },
                 year: String(($0.releaseDate ?? $0.firstAirDate ?? "").prefix(4)),
                 overview: $0.overview
             )
-        }
+            }
         return (mapped, page < (decoded.totalPages ?? page))
     }
 }
@@ -529,6 +557,58 @@ struct DiscoverView: View {
 
 /// 豆瓣热门（免配置）：发现页与助手推荐共用同一份数据。
 enum DiscoverFeed {
+    /// TMDB 分类：全部趋势/电影/剧集走 trending，
+    /// 题材走 discover/movie 按热度排（genre id 为
+    /// TMDB 电影题材编号）。
+    struct TMDBCategory {
+        var id: String
+        var label: String
+    }
+
+    static let tmdbCategories: [TMDBCategory] = [
+        .init(id: "all", label: "全部趋势"),
+        .init(id: "movie", label: "电影"),
+        .init(id: "tv", label: "剧集"),
+        .init(id: "28", label: "动作"),
+        .init(id: "35", label: "喜剧"),
+        .init(id: "18", label: "剧情"),
+        .init(id: "10749", label: "爱情"),
+        .init(id: "878", label: "科幻"),
+        .init(id: "14", label: "奇幻"),
+        .init(id: "53", label: "惊悚"),
+        .init(id: "27", label: "恐怖"),
+        .init(id: "80", label: "犯罪"),
+        .init(id: "9648", label: "悬疑"),
+        .init(id: "16", label: "动画"),
+        .init(id: "10751", label: "家庭"),
+        .init(id: "10752", label: "战争"),
+        .init(id: "99", label: "纪录片"),
+    ]
+
+    static func tmdbCategoryLabel(_ id: String) -> String {
+        tmdbCategories.first { $0.id == id }?.label ?? "趋势"
+    }
+
+    static func tmdbURL(category: String, key: String,
+                        page: Int) -> String {
+        let base = "https://api.themoviedb.org/3"
+        let common = "api_key=\(key)&language=zh-CN&page=\(page)"
+        switch category {
+        case "all":
+            return "\(base)/trending/all/week?\(common)"
+        case "movie":
+            return "\(base)/trending/movie/week?\(common)"
+        case "tv":
+            return "\(base)/trending/tv/week?\(common)"
+        default:
+            // 题材：按热度排，票数太少的冷门片不进墙
+            return "\(base)/discover/movie?\(common)"
+                + "&with_genres=\(category)"
+                + "&sort_by=popularity.desc"
+                + "&include_adult=false&vote_count.gte=50"
+        }
+    }
+
     static func doubanHot(pageStart: Int = 0, pageLimit: Int = 30)
         async throws -> [DiscoverItem] {
         let url = "https://movie.douban.com/j/search_subjects?type=movie&tag=%E7%83%AD%E9%97%A8&sort=recommend&page_limit=\(pageLimit)&page_start=\(pageStart)"
