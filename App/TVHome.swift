@@ -268,7 +268,7 @@ struct TVRootView: View {
                         ? Theme.amber.opacity(0.55) : .clear,
                         radius: 18, y: 6)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.droplet)
             .focused($searchFocused)
             .animation(.spring(response: 0.28, dampingFraction: 0.8),
                        value: searchFocused)
@@ -379,7 +379,7 @@ struct TVRootView: View {
                        selected: section == item,
                        expanded: railExpanded)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.droplet)
         .focused($railFocus, equals: item)
         .padding(.horizontal, 14)
         .accessibilityLabel(item.title)
@@ -417,7 +417,7 @@ struct TVRootView: View {
                         in: RoundedRectangle(cornerRadius: 16))
             .scaleEffect(pinFocused ? 1.05 : 1)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.droplet)
         .focused($pinFocused)
         .padding(.horizontal, 14)
         .animation(.spring(response: 0.28, dampingFraction: 0.8),
@@ -508,7 +508,7 @@ struct TVPosterLink: View {
             PosterCard(item: media.posterItem)
                 .frame(width: width)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.droplet)
         .modifier(TVFocusBinding(binding: focusBinding, id: media.id))
     }
 }
@@ -718,7 +718,7 @@ struct TVHomePage: View {
                                     }
                                     .frame(width: 205, alignment: .leading)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.droplet)
                             }
                         }
                         .padding(.horizontal, 52)
@@ -880,7 +880,7 @@ struct TVHero: View {
                             playFocused ? 0.75 : 0.35),
                                 radius: playFocused ? 24 : 12, y: 6)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.droplet)
                     .focused($playFocused)
                     .animation(.spring(response: 0.28,
                                        dampingFraction: 0.8),
@@ -907,7 +907,7 @@ struct TVHero: View {
                             Color.white.opacity(0.35), lineWidth: 1))
                         .scaleEffect(detailFocused ? 1.08 : 1)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.droplet)
                     .focused($detailFocused)
                     .animation(.spring(response: 0.28,
                                        dampingFraction: 0.8),
@@ -1194,7 +1194,7 @@ struct TVChip: View {
                         ? Color.white.opacity(0.45) : .clear,
                         radius: focused ? 16 : 0, y: 5)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.droplet)
         .animation(.spring(response: 0.28, dampingFraction: 0.8),
                    value: focused)
     }
@@ -1347,7 +1347,7 @@ struct TVHistoryPage: View {
                                     }
                                 }
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.droplet)
                             .contextMenu {
                                 Button(role: .destructive) {
                                     store.removeHistory(entry)
@@ -1555,7 +1555,7 @@ struct TVDetailView: View {
                                                 radius: playFocused
                                                     ? 24 : 12, y: 6)
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(.droplet)
                                     .focused($playFocused)
                                     .animation(.spring(
                                         response: 0.28,
@@ -1591,7 +1591,7 @@ struct TVDetailView: View {
                                     .scaleEffect(favoriteFocused
                                                  ? 1.08 : 1)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.droplet)
                                 .focused($favoriteFocused)
                                 .animation(.spring(response: 0.28,
                                                    dampingFraction: 0.8),
@@ -1749,7 +1749,7 @@ struct TVPlayerControlBar: View {
                         text: isPlaying ? "暂停" : "播放",
                         prominent: true)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.droplet)
                 .focused(focus, equals: .play)
                 controlButton(.forward, icon: "goforward.10",
                               label: "快进 10 秒") { onSeek(10) }
@@ -1801,7 +1801,7 @@ struct TVPlayerControlBar: View {
         Button(action: action) {
             TVControlLabel(icon: icon, text: label)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.droplet)
         .focused(focus, equals: target)
         .accessibilityLabel(label)
     }

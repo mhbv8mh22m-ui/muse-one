@@ -176,22 +176,24 @@ struct PlayerView: View {
                 SubtitleSearchView(initialQuery: title) { picked in
                     cues = picked
                 }
+                .blurredMenuBackground()
             }
             .sheet(isPresented: $showCompanionChat) {
                 AIChatView()
                     .environmentObject(store)
+                    .blurredMenuBackground()
             }
             .sheet(isPresented: $showAudioTrackSheet) {
-                audioTrackSheet
+                audioTrackSheet.blurredMenuBackground()
             }
             .sheet(isPresented: $showSubtitleSheet) {
-                subtitleSheet
+                subtitleSheet.blurredMenuBackground()
             }
             .sheet(isPresented: $showMoreSheet) {
-                moreSheet
+                moreSheet.blurredMenuBackground()
             }
             .sheet(isPresented: $showKernelInfo) {
-                kernelPickerSheet
+                kernelPickerSheet.blurredMenuBackground()
             }
             .onReceive(Timer.publish(every: 1, on: .main, in: .common)
                 .autoconnect()) { _ in
@@ -441,7 +443,7 @@ struct PlayerView: View {
                         .frame(width: 40, height: 40)
                         .background(.black.opacity(0.45), in: Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.droplet)
                 .accessibilityLabel("返回")
                 Text(title)
                     .font(.headline)
@@ -457,7 +459,7 @@ struct PlayerView: View {
                         .frame(width: 40, height: 40)
                         .background(.black.opacity(0.45), in: Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.droplet)
                 .accessibilityLabel("退出全屏")
             }
             .padding(.horizontal, 14)
@@ -505,7 +507,7 @@ struct PlayerView: View {
             .overlay(Capsule().strokeBorder(Theme.amber.opacity(0.7),
                                             lineWidth: 1.2))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.droplet)
         .padding(.horizontal, 12)
         #if os(iOS)
         // 全屏时顶部有返回/标题浮层，徽章下移避开。
@@ -739,6 +741,7 @@ struct PlayerView: View {
     private var audioTrackSheet: some View {
         NavigationStack {
             List {
+            .scrollContentBackground(.hidden)
                 if useExternalKernel {
                     if vlcAudioTracks.count < 2 {
                         Text(vlcAudioTracks.isEmpty
@@ -830,7 +833,7 @@ struct PlayerView: View {
                             .scaleEffect(companionEmotion == .tense
                                          ? 1.08 : 1.0)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.droplet)
                     .accessibilityLabel(
                         "\(assistantName) 陪看中，\(companionEmotion.label)，点开聊天")
 
@@ -847,7 +850,7 @@ struct PlayerView: View {
                             .overlay(Circle().strokeBorder(
                                 Color.white.opacity(0.5)))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.droplet)
                     .offset(x: 6, y: -6)
                     .accessibilityLabel("退出陪看")
                 }
@@ -880,7 +883,7 @@ struct PlayerView: View {
                         Theme.amber.opacity(0.5)))
                     .opacity(0.55)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.droplet)
             .padding(14)
             .accessibilityLabel("叫\(assistantName)回来陪看")
         }
@@ -1502,6 +1505,7 @@ struct PlayerView: View {
     private var subtitleSheet: some View {
         NavigationStack {
             List {
+            .scrollContentBackground(.hidden)
                 Button {
                     showSubtitleSheet = false
                     DispatchQueue.main.asyncAfter(
@@ -1601,6 +1605,7 @@ struct PlayerView: View {
     private var moreSheet: some View {
         NavigationStack {
             List {
+            .scrollContentBackground(.hidden)
                 Button {
                     showMoreSheet = false
                     DispatchQueue.main.asyncAfter(
@@ -1727,7 +1732,7 @@ extension PlayerView {
                                 .background(.black.opacity(0.45),
                                             in: Circle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.droplet)
                         .accessibilityLabel("解锁控件")
                         Spacer()
                     }
@@ -1757,7 +1762,7 @@ extension PlayerView {
                                 .background(.black.opacity(0.45),
                                             in: Circle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.droplet)
                         .accessibilityLabel("锁定控件")
                         Spacer()
                     }
@@ -1797,7 +1802,7 @@ extension PlayerView {
                     .frame(width: 58, height: 58)
                     .background(.black.opacity(0.45), in: Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.droplet)
             .accessibilityLabel("快退 10 秒")
             Button { togglePlayPause() } label: {
                 Image(systemName: isPlaying ? "pause.fill" : "play.fill")
@@ -1808,7 +1813,7 @@ extension PlayerView {
                     .overlay(Circle().strokeBorder(
                         Theme.amber.opacity(0.8), lineWidth: 1.5))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.droplet)
             .accessibilityLabel(isPlaying ? "暂停" : "播放")
             Button { seekRelative(10); pokeControls() } label: {
                 Image(systemName: "goforward.10")
@@ -1817,7 +1822,7 @@ extension PlayerView {
                     .frame(width: 58, height: 58)
                     .background(.black.opacity(0.45), in: Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.droplet)
             .accessibilityLabel("快进 10 秒")
         }
         .shadow(color: .black.opacity(0.5), radius: 8)
@@ -1909,7 +1914,7 @@ extension PlayerView {
                         .frame(width: 40, height: 40)
                         .background(.black.opacity(0.45), in: Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.droplet)
                 .accessibilityLabel(isFullscreen ? "退出全屏" : "全屏")
             }
         }
@@ -1942,7 +1947,7 @@ extension PlayerView {
         } label: {
             controlLabel(title, icon)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.droplet)
     }
 
     private func timeText(_ seconds: Double) -> String {
@@ -2033,6 +2038,7 @@ extension PlayerView {
     var kernelPickerSheet: some View {
         NavigationStack {
             List {
+            .scrollContentBackground(.hidden)
                 Section("播放内核") {
                     ForEach(kernelOptions, id: \.value) { option in
                         Button {
@@ -2059,7 +2065,7 @@ extension PlayerView {
                             }
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.droplet)
                     }
                 }
                 Section {

@@ -248,7 +248,7 @@ struct AIChatView: View {
                             } label: {
                                 PosterCard(item: item).frame(width: 142)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.droplet)
                         }
                     }
                     .padding(.leading, 36)
@@ -264,7 +264,7 @@ struct AIChatView: View {
                             } label: {
                                 HotPickCard(pick: pick).frame(width: 142)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.droplet)
                         }
                     }
                     .padding(.leading, 36)

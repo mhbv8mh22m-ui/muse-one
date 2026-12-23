@@ -185,7 +185,7 @@ struct KidsModeView: View {
                 firstPIN = pin
                 return true
             }
-            .cinemaBackground()
+            .blurredMenuBackground()
         }
     }
 }

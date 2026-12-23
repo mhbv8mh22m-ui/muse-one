@@ -337,7 +337,7 @@ struct MediaServersView: View {
                 }
             }
         }
-        .sheet(isPresented: $showingAdd) { AddMediaServerView() }
+        .sheet(isPresented: $showingAdd) { AddMediaServerView().blurredMenuBackground() }
     }
 }
 
@@ -458,14 +458,14 @@ struct MediaBrowseView: View {
                                 NavigationLink {
                                     MediaBrowseView(server: server, parent: item)
                                 } label: { card(item) }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.droplet)
                             } else {
                                 NavigationLink {
                                     PlayerView(
                                         title: item.title,
                                         urlString: MediaServerClient.playURL(server, item: item))
                                 } label: { card(item) }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.droplet)
                             }
                         }
                     }

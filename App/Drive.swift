@@ -281,7 +281,7 @@ struct DriveListView: View {
                             .overlay(RoundedRectangle(cornerRadius: 16)
                                 .strokeBorder(Color.black.opacity(0.05)))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.droplet)
                         .contextMenu {
                             Button(role: .destructive) {
                                 store.drives.removeAll { $0.id == drive.id }
@@ -305,10 +305,10 @@ struct DriveListView: View {
                 }
             }
             .sheet(isPresented: $showingAdd) {
-                AddDriveView()
+                AddDriveView().blurredMenuBackground()
             }
             .sheet(isPresented: $showingQRLogin) {
-                NavigationStack { QRDriveLoginView() }
+                NavigationStack { QRDriveLoginView() }.blurredMenuBackground()
             }
         }
     }

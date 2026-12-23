@@ -350,6 +350,7 @@ struct LivePlayerView: View {
             ) { number in
                 controller.tune(number: number)
             }
+            .blurredMenuBackground()
         }
         .task(id: controller.banner) {
             guard !controller.banner.isEmpty else { return }
@@ -594,7 +595,7 @@ struct LiveNumberPadView: View {
             .overlay(RoundedRectangle(cornerRadius: 16)
                 .strokeBorder(Theme.amber.opacity(0.45), lineWidth: 1.2))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.droplet)
     }
 
     private func tap(_ digit: Int) {

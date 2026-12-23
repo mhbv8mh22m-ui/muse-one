@@ -38,8 +38,10 @@ struct LiquidGlassModifier<S: Shape>: ViewModifier {
 
     @available(iOS 26.0, tvOS 26.0, macOS 26.0, *)
     private var systemGlass: Glass {
-        var glass = Glass.regular
-        if let tint { glass = glass.tint(tint.opacity(strong ? 0.45 : 0.28)) }
+        // 无色水滴：普通档用 clear 清透玻璃（控制中心同款），
+        // strong 档（底栏）regular 保可读；tint 一律不带颜色。
+        var glass = strong ? Glass.regular : Glass.clear
+        _ = tint
         if interactive { glass = glass.interactive() }
         return glass
     }
@@ -68,9 +70,12 @@ struct LiquidGlassModifier<S: Shape>: ViewModifier {
             .background(material, in: shape)
             .background(wash, in: shape)
             .background {
-                if let tint {
-                    shape.fill(tint.opacity(strong ? 0.20 : 0.12))
-                }
+                // 水滴内芯：中心微亮、边缘渐透，像一颗清水珠。
+                shape.fill(RadialGradient(
+                    colors: [.white.opacity(strong ? 0.20 : 0.30),
+                             .white.opacity(0.04), .clear],
+                    center: UnitPoint(x: 0.5, y: 0.38),
+                    startRadius: 2, endRadius: 160))
             }
             // 镜面高光描边：顶部最亮、两侧渐隐、底部微反光，
             // 这是液态玻璃「边缘聚光」的关键一笔。
@@ -80,11 +85,11 @@ struct LiquidGlassModifier<S: Shape>: ViewModifier {
                         colors: [
                             .white.opacity(Theme.isLight && !onDark ? 0.95 : 0.65),
                             .white.opacity(0.18),
-                            Theme.amber.opacity(0.28),
+                            .white.opacity(0.55),
                             .white.opacity(Theme.isLight && !onDark ? 0.45 : 0.30),
                         ],
                         startPoint: .top, endPoint: .bottom),
-                    lineWidth: 1)
+                    lineWidth: 1.2)
             }
             // 顶部内高光：像光打在玻璃上沿的一层薄亮面。
             .overlay {
@@ -98,7 +103,14 @@ struct LiquidGlassModifier<S: Shape>: ViewModifier {
             }
             .shadow(color: .black.opacity(Theme.isLight && !onDark ? 0.10 : 0.38),
                     radius: strong ? 20 : 14, y: 7)
-            .shadow(color: Theme.amber.opacity(0.10), radius: 22, y: 4)
+            // 底部折射亮线：水滴下沿聚光。
+            .overlay {
+                shape.stroke(LinearGradient(
+                    colors: [.clear, .white.opacity(0.35)],
+                    startPoint: .center, endPoint: .bottom),
+                    lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
     }
 }
 
@@ -144,5 +156,18 @@ extension View {
         liquidGlass(in: Circle(), tint: tint,
                     interactive: interactive, strong: strong,
                     onDark: onDark)
+    }
+}
+
+extension View {
+    /// 菜单/弹窗背景虚化：毛玻璃透出后面的海报/视频，
+    /// 不用实底（用户 2026-12-23）。系统 Menu 本就虚化，
+    /// 这里覆盖所有 sheet 式菜单。
+    func blurredMenuBackground() -> some View {
+        #if os(tvOS)
+        return AnyView(self.presentationBackground(.ultraThinMaterial))
+        #else
+        return AnyView(self.presentationBackground(.ultraThinMaterial))
+        #endif
     }
 }

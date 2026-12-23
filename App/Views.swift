@@ -6,27 +6,15 @@ import SwiftUI
 // MARK: - Cinema theme
 
 enum Theme {
-    /// Accent color chosen in Settings (amber/blue/purple/green/pink).
-    static var accentName: String {
-        UserDefaults.standard.string(forKey: "accentColor") ?? "amber"
-    }
+    /// 全应用图标无色：黑白灰（用户 2026-12-23 定版，参考
+    /// 控制中心清透玻璃）。amber 保留旧名供全站引用，实际
+    /// 是自适应黑/白；海报与视频本身的颜色不受影响。
+    static var accentName: String { "mono" }
     static var amber: Color {
-        switch accentName {
-        case "blue": return Color(red: 0.30, green: 0.65, blue: 1.0)
-        case "purple": return Color(red: 0.72, green: 0.45, blue: 1.0)
-        case "green": return Color(red: 0.35, green: 0.90, blue: 0.55)
-        case "pink": return Color(red: 1.0, green: 0.45, blue: 0.65)
-        default: return Color(red: 1.0, green: 0.72, blue: 0.25)
-        }
+        isLight ? Color(white: 0.12) : Color(white: 0.94)
     }
     static var amberDeep: Color {
-        switch accentName {
-        case "blue": return Color(red: 0.10, green: 0.35, blue: 0.95)
-        case "purple": return Color(red: 0.45, green: 0.20, blue: 0.90)
-        case "green": return Color(red: 0.05, green: 0.65, blue: 0.35)
-        case "pink": return Color(red: 0.90, green: 0.20, blue: 0.45)
-        default: return Color(red: 0.95, green: 0.45, blue: 0.10)
-        }
+        isLight ? Color(white: 0.38) : Color(white: 0.62)
     }
     /// 2.0 基调：白底简约（默认）；深色影院仍可在设置里选。
     /// tvOS 例外：客厅暗光大屏走深色影院（白底刺眼、海报
@@ -50,14 +38,15 @@ enum Theme {
             )
         }
         return LinearGradient(
-            colors: [Color(red: 0.10, green: 0.08, blue: 0.06),
-                     Color(red: 0.04, green: 0.04, blue: 0.05),
+            colors: [Color(white: 0.10),
+                     Color(white: 0.045),
                      Color.black],
             startPoint: .topLeading, endPoint: .bottomTrailing
         )
     }
+    /// 主按钮渐变：深灰→黑（白字/白图标两种底都清楚）。
     static var amberGradient: LinearGradient {
-        LinearGradient(colors: [amber, amberDeep],
+        LinearGradient(colors: [Color(white: 0.32), Color(white: 0.05)],
                        startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 }
@@ -103,13 +92,13 @@ extension View {
                 // 冷/暖氛围色，玻璃卡片压上去才有通透层次，
                 // 浓度压得很低，不抢海报、不伤可读。
                 Circle()
-                    .fill(Color(red: 0.45, green: 0.65, blue: 1.0)
+                    .fill(Color(white: 0.55)
                         .opacity(Theme.isLight ? 0.10 : 0.14))
                     .frame(width: 320, height: 320)
                     .blur(radius: 100)
                     .offset(x: 150, y: -180)
                 Circle()
-                    .fill(Color(red: 1.0, green: 0.55, blue: 0.65)
+                    .fill(Color(white: 0.75)
                         .opacity(Theme.isLight ? 0.08 : 0.12))
                     .frame(width: 280, height: 280)
                     .blur(radius: 100)
@@ -173,14 +162,14 @@ private struct DropletPressLabel<Label: View>: View {
                          anchor: .bottom)
             .offset(y: isPressed ? 2 : 0)
             .brightness(isPressed ? 0.08 : 0)
-            // tvOS 遥控焦点：自定义按钮样式没有系统焦点高亮，
-            // 这里统一放大 + 琥珀光晕，沙发上看得清焦点在哪。
+            // tvOS 焦点：放大 + 白色光晕。
             .scaleEffect(focused && !isPressed ? 1.05 : 1)
             .shadow(color: focused ? Theme.amber.opacity(0.75) : .clear,
                     radius: focused ? 18 : 0, y: 6)
             .animation(.spring(response: 0.28, dampingFraction: 0.8),
                        value: focused)
             .overlay {
+              if isPressed || !ripples.isEmpty {
                 GeometryReader { geo in
                     ZStack {
                         ForEach(ripples, id: \.self) { _ in
@@ -191,7 +180,7 @@ private struct DropletPressLabel<Label: View>: View {
                             Ellipse()
                                 .fill(RadialGradient(
                                     colors: [.white.opacity(0.55),
-                                             Theme.amber.opacity(0.18),
+                                             .white.opacity(0.18),
                                              .clear],
                                     center: .center,
                                     startRadius: 1,
@@ -205,6 +194,7 @@ private struct DropletPressLabel<Label: View>: View {
                     .frame(width: geo.size.width, height: geo.size.height)
                 }
                 .allowsHitTesting(false)
+              }
             }
             // Low damping = jelly wobble as the droplet rebounds.
             .animation(.spring(response: 0.34, dampingFraction: 0.42),
@@ -246,8 +236,8 @@ private struct DropletRipple: View {
         Ellipse()
             .strokeBorder(
                 LinearGradient(colors: [.white.opacity(0.9),
-                                        Theme.amber.opacity(0.85),
-                                        Theme.amberDeep.opacity(0.4)],
+                                        Color(white: 0.75).opacity(0.85),
+                                        Color(white: 0.45).opacity(0.4)],
                                startPoint: .topLeading,
                                endPoint: .bottomTrailing),
                 lineWidth: expanded ? 1 : 3)
@@ -795,7 +785,7 @@ struct NowView: View {
                                 } label: {
                                     PosterCard(item: item)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.droplet)
                             }
                         }
                         .padding(.horizontal, 6)
@@ -813,7 +803,7 @@ struct NowView: View {
                                 } label: {
                                     PosterCard(item: item)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.droplet)
                                 .onAppear {
                                     // 预取后面两屏海报，滚动到时已在缓存
                                     let next = catalogCandidates
@@ -858,7 +848,7 @@ struct NowView: View {
                                     .overlay(RoundedRectangle(cornerRadius: 16)
                                         .strokeBorder(Color.black.opacity(0.05)))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.droplet)
                             }
                         }
                         .padding(.horizontal, 6)
@@ -928,7 +918,7 @@ struct NowView: View {
                     actionTitle: "继续",
                     progress: entry.progressFraction)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.droplet)
         } else if let pick = featured {
             NavigationLink {
                 tonightDestination(pick.item)
@@ -939,7 +929,7 @@ struct NowView: View {
                     subtitle: TonightPick.reasonText(pick),
                     actionTitle: "今晚看这个")
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.droplet)
         } else {
             // 还没订阅也没有历史：暖色大海报占位，不留大字区
             ZStack(alignment: .bottomLeading) {
@@ -1376,7 +1366,7 @@ struct SourcesView: View {
                                 } label: {
                                     warehouseRow(record)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.droplet)
                             }
                         }
                         .padding()
@@ -1453,7 +1443,7 @@ struct WarehouseSourcesView: View {
                             } label: {
                                 siteRow(site)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.droplet)
                         }
                     }
                     .padding()
@@ -1537,7 +1527,7 @@ struct CatalogView: View {
                             } label: {
                                 PosterCard(item: item)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.droplet)
                             .onAppear {
                                 // 接近墙底自动续载，不用手动点
                                 if index >= items.count - 6, hasMore,
@@ -1933,7 +1923,7 @@ struct SearchView: View {
                                 } label: {
                                     PosterCard(item: item)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.droplet)
                             }
                         }
                         .padding(.horizontal, 6)
@@ -2099,6 +2089,7 @@ struct LiveView: View {
                     tunedEntry = entry
                     return true
                 }
+                .blurredMenuBackground()
             }
             .navigationDestination(item: $tunedEntry) { entry in
                 LivePlayerView(entries: entries,
@@ -2129,7 +2120,7 @@ struct FavoritesView: View {
                                         } label: {
                                             PosterCard(item: item)
                                         }
-                                        .buttonStyle(.plain)
+                                        .buttonStyle(.droplet)
                                     }
                                 }
                                 .padding(.horizontal)
@@ -2293,7 +2284,7 @@ struct SettingsView: View {
             .cinemaBackground()
             .navigationTitle("设置")
             .task { await refreshCacheSize() }
-            .sheet(isPresented: $showingAddDrive) { AddDriveView() }
+            .sheet(isPresented: $showingAddDrive) { AddDriveView().blurredMenuBackground() }
             .alert("提示", isPresented: Binding(
                 get: { message != nil },
                 set: { if !$0 { message = nil } }
@@ -2651,7 +2642,7 @@ struct SettingsView: View {
                         } label: {
                             Image(systemName: "trash")
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.droplet)
                     }
                 }
             }
@@ -2689,7 +2680,7 @@ struct SettingsView: View {
                     } label: {
                         Image(systemName: "trash")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.droplet)
                 }
             }
         }
@@ -2721,7 +2712,7 @@ struct SettingsView: View {
                     Spacer()
                     if let ms = result.ms {
                         Text("\(ms) ms")
-                            .foregroundStyle(ms < 800 ? .green : (ms < 2000 ? Theme.amber : .red))
+                            .foregroundStyle(Theme.amber)
                             .font(.subheadline.bold())
                     } else {
                         Text("失败").foregroundStyle(.red).font(.subheadline.bold())
@@ -2792,7 +2783,7 @@ struct SettingsView: View {
                     } label: {
                         Image(systemName: "trash")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.droplet)
                 }
             }
         }
@@ -2833,22 +2824,6 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.menu)
                 .tint(Theme.amber)
-            }
-            HStack {
-                Text("主题色")
-                Spacer()
-                ForEach([("amber", Color.orange), ("blue", Color.blue),
-                         ("purple", Color.purple), ("green", Color.green),
-                         ("pink", Color.pink)], id: \.0) { name, color in
-                    Button {
-                        accentColor = name
-                    } label: {
-                        Circle().fill(color).frame(width: 26, height: 26)
-                            .overlay(Circle().strokeBorder(
-                                .white, lineWidth: accentColor == name ? 2.5 : 0))
-                    }
-                    .buttonStyle(.droplet)
-                }
             }
             HStack {
                 Text("界面风格")
@@ -3627,7 +3602,7 @@ struct PlaybackHistoryView: View {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.droplet)
                 .accessibilityLabel("清空搜索")
             }
         }
@@ -3889,6 +3864,7 @@ struct TabBarItem: View {
         VStack(spacing: 1) {
             Image(systemName: tab.icon)
                 .font(.system(size: 18, weight: .semibold))
+                .symbolEffect(.bounce, value: selected)
                 .frame(height: 21)
             Text(tab.title)
                 .font(.system(size: 10, weight: .semibold))

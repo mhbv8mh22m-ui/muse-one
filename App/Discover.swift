@@ -189,7 +189,7 @@ struct DiscoverView: View {
                                         .padding(.bottom, 26)
                                     }
                                   }
-                                  .buttonStyle(.plain)
+                                  .buttonStyle(.droplet)
                                   .accessibilityLabel("\(item.title)，点开搜索片源")
                                     .tag(index)
                                 }
@@ -230,7 +230,7 @@ struct DiscoverView: View {
                                 .padding(8)
                                 .glassCard()
                               }
-                              .buttonStyle(.plain)
+                              .buttonStyle(.droplet)
                                 .posterReveal(seed: item.title)
                                 .onAppear { autoLoadIfNearEnd(index) }
                             }
@@ -249,7 +249,7 @@ struct DiscoverView: View {
                                 } label: {
                                     DiscoverCard(item: item)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.droplet)
                                 .accessibilityLabel("\(item.title)，点开搜索片源")
                                     .onAppear { autoLoadIfNearEnd(index) }
                             }
@@ -430,7 +430,7 @@ struct DiscoverView: View {
                             } label: {
                                 DiscoverCard(item: item)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.droplet)
                             .accessibilityLabel("\(item.title)，点开搜索片源")
                         }
                     }
@@ -473,7 +473,7 @@ struct DiscoverView: View {
                                       : Color.black.opacity(0.18))
                                 .frame(width: 7, height: 7)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.droplet)
                     }
                 }
 
