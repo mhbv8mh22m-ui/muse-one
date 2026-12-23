@@ -1235,6 +1235,17 @@ struct NowView: View {
                     .padding(.vertical, 11)
                     .background(Theme.amberGradient, in: Capsule())
                     .shadow(color: Theme.amber.opacity(0.45), radius: 12)
+                    // 次按钮玻璃胶囊：影院式双按钮，整图可点
+                    HStack(spacing: 7) {
+                        Image(systemName: "info.circle")
+                        Text("更多").fontWeight(.semibold)
+                    }
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 11)
+                    .liquidGlassCapsule(onDark: true)
+                    .allowsHitTesting(false)
                 }
             }
             .padding(.horizontal, 16)
@@ -1366,6 +1377,7 @@ struct NowView: View {
             .padding(.horizontal, 10)
             .padding(.bottom, 4)
         }
+        .cinePeekFade()
     }
 
     /// 继续观看大卡尺寸：iPad 上再大一号，宽幅海报更舒展。
@@ -1527,14 +1539,10 @@ struct NowView: View {
     }
 
     private func sectionTitle(_ text: String) -> some View {
-        HStack(spacing: 8) {
-            RoundedRectangle(cornerRadius: 3)
-                .fill(Theme.amberGradient)
-                .frame(width: 5, height: 22)
-            Text(text).font(.headline.weight(.black))
-        }
-        .padding(.horizontal, 10)
-        .padding(.top, 6)
+        // 影院式行标题：粗标题 + 箭头，和发现页横排同一语言
+        CineRowHeader(title: text)
+            .padding(.horizontal, 10)
+            .padding(.top, 6)
     }
 
 }

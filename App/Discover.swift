@@ -321,6 +321,12 @@ struct DiscoverView: View {
                                                 .multilineTextAlignment(wall.heroTextAlignment)
                                                 .lineLimit(2)
                                                 .padding(.horizontal, 24)
+                                            // 影院式双按钮：找片源 + 更多，
+                                            // 整张头图可点，进搜索找源
+                                            CineHeroActions(
+                                                primaryTitle: "找片源",
+                                                secondaryTitle: "更多")
+                                                .padding(.top, 4)
                                         }
                                         .frame(maxWidth: .infinity,
                                                alignment: wall.heroAlignmentValue)
@@ -764,12 +770,17 @@ struct DiscoverView: View {
     /// 上下滑换类，左右滑看这一类。
     private var categoryRows: some View {
         LazyVStack(alignment: .leading, spacing: wall.rowSpacing) {
+            // 今日热门 Top 10 大数字榜打头，再接分类横排
+            if CineBrowse.topTen(sortedItems).count >= 5 {
+                CineTop10Row(items: CineBrowse.topTen(sortedItems),
+                             scale: wall.cardScale) { item in
+                    SearchView(initialKeyword: item.title)
+                        .environmentObject(store)
+                }
+            }
             ForEach(rows) { row in
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(row.label)
-                        .font(.title3.bold())
-                        .frame(maxWidth: .infinity,
-                               alignment: wall.titleAlignmentValue)
+                    CineRowHeader(title: row.label)
                         .padding(.horizontal, wall.wallPadding)
                     ScrollView(.horizontal, showsIndicators: false) {
                         LazyHStack(spacing: wall.cardSpacing) {
@@ -789,6 +800,7 @@ struct DiscoverView: View {
                         .padding(.horizontal, wall.wallPadding)
                         .padding(.vertical, 4)
                     }
+                    .cinePeekFade()
                 }
             }
         }

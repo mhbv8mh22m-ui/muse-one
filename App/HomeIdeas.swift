@@ -84,6 +84,7 @@ struct TonightRecommendationRow<Destination: View>: View {
             .padding(.horizontal, 10)
             .padding(.bottom, 4)
         }
+        .cinePeekFade()
     }
 
     private func card(_ pick: AssistantPick) -> some View {

@@ -1990,6 +1990,23 @@ extension MuseTests {
             base: 2, cardScale: 1.6, isPad: true), 3)
     }
 
+    func testCineBrowseTopTen() {
+        // Top 10：保序取前十、同名去重、不足不凑数。
+        let items = (1...14).map {
+            DiscoverItem(id: "\($0)", title: "片\($0)",
+                         poster: nil, rating: nil, year: nil,
+                         overview: nil)
+        }
+        XCTAssertEqual(CineBrowse.topTen(items).map(\.title),
+                       (1...10).map { "片\($0)" })
+        var dup = items
+        dup.insert(items[0], at: 1)
+        XCTAssertEqual(CineBrowse.topTen(dup).count, 10)
+        XCTAssertEqual(CineBrowse.topTen(dup)[1].title, "片2")
+        XCTAssertEqual(CineBrowse.topTen(Array(items.prefix(3))).count, 3)
+        XCTAssertTrue(CineBrowse.topTen([]).isEmpty)
+    }
+
     func testAudioRouteSpeakerDefault() {
         // 没耳机、只剩听筒：默认扬声器（否则声音极小）。
         XCTAssertTrue(AudioRoute.shouldDefaultToSpeaker(
