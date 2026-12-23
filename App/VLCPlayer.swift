@@ -165,15 +165,26 @@ struct VLCPlayerView: UIViewRepresentable {
                 format: "%d:%d",
                 Int(bounds.width.rounded()),
                 Int(bounds.height.rounded()))
+            // VLCKit 4 的 Swift 接口没有 videoCropGeometry，
+            // 放大改用 scaleFactor：相对「适应」再放大到铺满。
             switch mode {
             case .fit:
-                player.videoCropGeometry = nil
                 player.videoAspectRatio = nil
+                player.scaleFactor = 0
             case .fill:
                 player.videoAspectRatio = nil
-                player.videoCropGeometry = ratio
+                let video = player.videoSize
+                if video.width > 1, video.height > 1 {
+                    let fit = min(bounds.width / video.width,
+                                  bounds.height / video.height)
+                    let fill = max(bounds.width / video.width,
+                                   bounds.height / video.height)
+                    player.scaleFactor = Float(fill / fit)
+                } else {
+                    player.scaleFactor = 0
+                }
             case .stretch:
-                player.videoCropGeometry = nil
+                player.scaleFactor = 0
                 player.videoAspectRatio = ratio
             }
         }

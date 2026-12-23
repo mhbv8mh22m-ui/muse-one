@@ -246,29 +246,10 @@ struct DiscoverView: View {
             .first { $0.id == id }?.label ?? "热门"
     }
 
-    var body: some View {
-        NavigationStack {
-            ZStack(alignment: .top) {
-              // 海报还没出来时垫一层暖色底，透明大字不浮在白底上
-              if sortedItems.isEmpty {
-                  Theme.amberGradient
-                      .frame(height: 340)
-                      #if os(iOS)
-                      .ignoresSafeArea(.container, edges: .top)
-                      #endif
-              }
-              Group {
-                if loading {
-                    ScrollView {
-                        PosterWallSkeleton(label: "海报加载中…")
-                            .padding(.top, 120)
-                    }
-                } else if let error {
-                    EmptyHint(title: "加载失败", message: error)
-                        .padding(.top, 120)
-                } else {
-                    ScrollView {
-                      LazyVStack(spacing: 0) {
+
+    // 拆小 body，防 SwiftUI 表达式 type-check 超时（Release #14）。
+    @ViewBuilder
+    private var heroCarousel: some View {
                         if !sortedItems.isEmpty {
                             TabView(selection: $heroIndex) {
                                 ForEach(Array(sortedItems.prefix(wall.heroCount).enumerated()),
@@ -394,6 +375,10 @@ struct DiscoverView: View {
                                 }
                             }
                         }
+    }
+
+    @ViewBuilder
+    private var posterLayout: some View {
                       if layout == "rows" {
                         categoryRows
                       } else if layout == "list" {
@@ -451,6 +436,33 @@ struct DiscoverView: View {
                         .padding(.top, 2)
                         .padding(.bottom, 6)
                       }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack(alignment: .top) {
+              // 海报还没出来时垫一层暖色底，透明大字不浮在白底上
+              if sortedItems.isEmpty {
+                  Theme.amberGradient
+                      .frame(height: 340)
+                      #if os(iOS)
+                      .ignoresSafeArea(.container, edges: .top)
+                      #endif
+              }
+              Group {
+                if loading {
+                    ScrollView {
+                        PosterWallSkeleton(label: "海报加载中…")
+                            .padding(.top, 120)
+                    }
+                } else if let error {
+                    EmptyHint(title: "加载失败", message: error)
+                        .padding(.top, 120)
+                } else {
+                    ScrollView {
+                      LazyVStack(spacing: 0) {
+                        heroCarousel
+                      posterLayout
                       if loadingMore {
                         PosterWallSkeleton(label: "海报加载中…",
                                            compact: true)

@@ -441,9 +441,9 @@ final class EmotionalSpeech: NSObject, ObservableObject {
         default: break
         }
         if voice.name.localizedCaseInsensitiveContains("siri") { value += 15 }
-        // 搞怪音色和他自己的个人声音都不适合当助手。
-        if voice.traits.contains(.isNoveltyVoice) { value -= 60 }
-        if voice.traits.contains(.isPersonalVoice) { value -= 60 }
+        // 搞怪音色不适合当助手（traits 在部署目标上不可用，按名字粗筛）。
+        let lowered = voice.name.lowercased()
+        if lowered.contains("novelty") || lowered.contains("personal") { value -= 60 }
         return value
     }
 
