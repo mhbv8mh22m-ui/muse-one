@@ -3454,6 +3454,11 @@ struct SettingsView: View {
     @State private var aiInterfaceDraft = "chat"
     @State private var aiDraftLoaded = false
     @State private var testingConnection = false
+    // 测试/保存结果直接显示在按钮下方：结果原先只靠设置首页的
+    // alert，人在「助手与更新」子页时弹窗不出现，看起来像没反应。
+    @State private var aiTestStatus: String?
+    @State private var aiTestSucceeded: Bool?
+    @State private var aiSaveStatus: String?
     @State private var confirmingRemoveKey = false
     @FocusState private var aiFieldFocused: Bool
     @AppStorage("playbackKernel") private var kernel = "auto"
@@ -5169,6 +5174,21 @@ struct SettingsView: View {
             }
             .buttonStyle(.droplet)
             .disabled(testingConnection)
+            if let aiTestStatus {
+                Label(aiTestStatus,
+                      systemImage: testingConnection
+                          ? "hourglass"
+                          : (aiTestSucceeded == true
+                             ? "checkmark.circle.fill"
+                             : "exclamationmark.triangle.fill"))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(testingConnection
+                                     ? Color.secondary
+                                     : (aiTestSucceeded == true
+                                        ? Color.green : Color.red))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel(aiTestStatus)
+            }
             if !aiKey.isEmpty || !aiKeyDraft.isEmpty {
                 Divider().opacity(0.3)
                 Button(role: .destructive) {
@@ -5266,6 +5286,12 @@ struct SettingsView: View {
                        : "已保存，助手会用上面的连接和模型。")))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+            if let aiSaveStatus {
+                Label(aiSaveStatus, systemImage: "checkmark.circle.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.green)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -5364,6 +5390,11 @@ struct SettingsView: View {
         aiKeyDraft = key
         aiModelDraft = model
         aiFieldFocused = false
+        aiSaveStatus = aiMethodDraft == "local"
+            ? "已保存，助手只用本地能力。"
+            : (key.isEmpty
+               ? "已保存，还没填密钥。"
+               : "已保存，助手会用「\(model)」。")
         message = aiMethodDraft == "local"
             ? "已保存。助手只用本地能力，搜片、推荐、陪看照常。"
             : (key.isEmpty
@@ -5379,36 +5410,49 @@ struct SettingsView: View {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let model = aiModelDraft
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        func fail(_ text: String) {
+            aiTestSucceeded = false
+            aiTestStatus = text
+            message = text
+        }
         guard aiMethodDraft != "local" else {
-            message = "现在是本地能力，不用测连接。"
+            fail("现在是本地能力，不用测连接。")
             return
         }
-        guard !key.isEmpty else {
-            message = "先填 API 密钥，再测连接。"
+        // 草稿为空但已保存过密钥时用已保存的测（SecureField
+        // 不回显，草稿可能没带上），不误报没填。
+        let effectiveKey = key.isEmpty ? aiKey : key
+        guard !effectiveKey.isEmpty else {
+            fail("先填 API 密钥，再测连接。")
             return
         }
         guard AIConnection.isValidServer(server) else {
-            message = "服务器地址不对，要填完整的 http:// 或 https:// 地址。"
+            fail("服务器地址不对，要填完整的 http:// 或 https:// 地址。")
             return
         }
         guard !model.isEmpty else {
-            message = "模型还没填。"
+            fail("模型还没填。")
             return
         }
+        aiFieldFocused = false
         testingConnection = true
+        aiTestSucceeded = nil
+        aiTestStatus = "正在测试连接…"
         let endpoint = AIConnection.endpoint(
             server: server, interfaceKind: aiInterfaceDraft)
         let kind = aiInterfaceDraft
-        Task {
+        Task { @MainActor in
             do {
                 try await AIConnection.testConnection(
-                    endpoint: endpoint, apiKey: key,
+                    endpoint: endpoint, apiKey: effectiveKey,
                     interfaceKind: kind, model: model)
                 testingConnection = false
+                aiTestSucceeded = true
+                aiTestStatus = "连接成功，「\(model)」能用。"
                 message = "连接成功，「\(model)」能用。记得点「确定保存」。"
             } catch {
                 testingConnection = false
-                message = "连接失败：\(error.localizedDescription)。检查密钥、模型名和接口类型。"
+                fail("连接失败：\(error.localizedDescription)")
             }
         }
     }

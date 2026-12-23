@@ -119,9 +119,10 @@ enum AIConnection {
                         interfaceKind: String, model: String,
                         system: String,
                         messages: [[String: String]],
-                        stream: Bool) -> URLRequest? {
+                        stream: Bool,
+                        timeout: TimeInterval = 60) -> URLRequest? {
         guard let url = URL(string: endpoint) else { return nil }
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = "POST"
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -151,22 +152,35 @@ enum AIConnection {
     /// 非流式补全（测试连接、字幕翻译共用）。失败抛带状态码的错误。
     static func complete(endpoint: String, apiKey: String,
                          interfaceKind: String, model: String,
-                         system: String, user: String) async throws -> String {
+                         system: String, user: String,
+                         timeout: TimeInterval = 60) async throws -> String {
         guard let request = request(
             endpoint: endpoint, apiKey: apiKey,
             interfaceKind: interfaceKind, model: model,
             system: system,
             messages: [["role": "user", "content": user]],
-            stream: false) else {
+            stream: false, timeout: timeout) else {
             throw NSError(domain: "AIConnection", code: -1, userInfo: [
                 NSLocalizedDescriptionKey: "服务器地址不对"])
         }
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await URLSession.shared.data(for: request)
+        } catch let error as URLError where error.code == .timedOut {
+            throw NSError(domain: "AIConnection", code: -3, userInfo: [
+                NSLocalizedDescriptionKey:
+                    "等了 \(Int(timeout)) 秒没回音，网络或服务器太慢，再试一次。"])
+        } catch let error as URLError {
+            throw NSError(domain: "AIConnection", code: error.code.rawValue,
+                          userInfo: [NSLocalizedDescriptionKey:
+                              "连不上服务器（\(error.localizedDescription)），检查网络和服务器地址。"])
+        }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else {
             throw NSError(domain: "AIConnection", code: status, userInfo: [
                 NSLocalizedDescriptionKey:
-                    "服务器回了 \(status)\(errorDetail(data))"])
+                    statusMessage(status, detail: errorDetail(data))])
         }
         if let text = parseCompletion(data, interfaceKind: interfaceKind),
            !text.isEmpty {
@@ -179,10 +193,27 @@ enum AIConnection {
     static func testConnection(endpoint: String, apiKey: String,
                                interfaceKind: String,
                                model: String) async throws {
+        // 测试只等 20 秒：原先没超时，服务器不回音时界面
+        // 一直转圈、看起来像点了没反应。
         _ = try await complete(
             endpoint: endpoint, apiKey: apiKey,
             interfaceKind: interfaceKind, model: model,
-            system: "", user: "ping")
+            system: "", user: "ping", timeout: 20)
+    }
+
+    /// 状态码说人话：401 密钥、402 余额、404 模型/地址最常见。
+    static func statusMessage(_ status: Int, detail: String) -> String {
+        let hint: String
+        switch status {
+        case 400: hint = "请求被拒，模型名或接口类型可能不对"
+        case 401, 403: hint = "密钥不对或没权限，重新复制一遍密钥"
+        case 402: hint = "账号余额不足，先去服务商充值"
+        case 404: hint = "找不到这个模型或地址，检查模型名和服务器"
+        case 429: hint = "请求太频繁或额度用完，稍后再试"
+        case 500...599: hint = "服务商那边出问题，稍后再试"
+        default: hint = "检查密钥、模型名和接口类型"
+        }
+        return "服务器回了 \(status)：\(hint)\(detail)"
     }
 
     private static func errorDetail(_ data: Data) -> String {

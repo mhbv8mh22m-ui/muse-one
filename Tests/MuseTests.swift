@@ -548,6 +548,25 @@ extension MuseTests {
         XCTAssertEqual(AIConnection.streamDelta(responsesDelta), "好")
         XCTAssertNil(AIConnection.streamDelta(Data("{}".utf8)))
     }
+
+    func testAIConnectionStatusMessage() {
+        // 测试连接失败要说清原因，不只甩状态码。
+        XCTAssertTrue(AIConnection.statusMessage(401, detail: "")
+            .contains("密钥"))
+        XCTAssertTrue(AIConnection.statusMessage(402, detail: "")
+            .contains("余额"))
+        XCTAssertTrue(AIConnection.statusMessage(404, detail: "")
+            .contains("模型"))
+        XCTAssertTrue(AIConnection.statusMessage(500, detail: "：oops")
+            .contains("oops"))
+        // 测试请求带超时，不会无限转圈。
+        let request = AIConnection.request(
+            endpoint: "https://api.deepseek.com/chat/completions",
+            apiKey: "k", interfaceKind: "chat", model: "deepseek-chat",
+            system: "", messages: [["role": "user", "content": "ping"]],
+            stream: false, timeout: 20)
+        XCTAssertEqual(request?.timeoutInterval, 20)
+    }
 }
 
 extension MuseTests {
