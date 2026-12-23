@@ -1168,6 +1168,17 @@ extension MuseTests {
         XCTAssertFalse(store.isPinned(site: a))
         XCTAssertEqual(store.pinnedFirst([a, b, c]).map(\.key),
                        ["pin-c", "pin-a", "pin-b"])
+        // 源页顶部海报墙只露置顶源：按置顶先后，订阅里
+        // 已不存在的置顶 key 自动过滤。
+        store.subscriptions = [SubscriptionRecord(
+            name: "仓", urlString: "https://w.example.com/x.json",
+            sites: [a, b, c], lives: [])]
+        store.togglePin(site: b)
+        store.pinnedSiteKeys.append("pin-gone")
+        XCTAssertEqual(store.pinnedSites.map(\.key),
+                       ["pin-b", "pin-c"])
+        XCTAssertEqual(store.warehouseName(forSiteKey: "pin-b"), "仓")
+        store.subscriptions = []
         store.pinnedSiteKeys = []
         let w1 = SubscriptionRecord(name: "仓一", urlString: "https://w1.example.com/x.json",
                                     sites: [], lives: [])

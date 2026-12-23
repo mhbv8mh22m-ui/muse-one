@@ -265,6 +265,23 @@ final class Store: ObservableObject {
         }.map(\.element)
     }
 
+    /// 已置顶且仍在订阅里的源（按置顶先后，后置顶的排更前）。
+    /// 源页顶部只露出这些源并展开海报墙，其余源仍收在仓里，
+    /// 界面不乱；置顶源被删/订阅刷新没了的自动不显示。
+    var pinnedSites: [Site] {
+        guard !pinnedSiteKeys.isEmpty else { return [] }
+        let byKey = Dictionary(allSites.map { ($0.key, $0) },
+                               uniquingKeysWith: { first, _ in first })
+        return pinnedSiteKeys.compactMap { byKey[$0] }
+    }
+
+    /// 源所在的仓名（置顶源海报墙副标题用，知道源从哪个仓来）。
+    func warehouseName(forSiteKey key: String) -> String? {
+        subscriptions.first {
+            $0.sites.contains { $0.key == key }
+        }?.name
+    }
+
     func isPinned(warehouse record: SubscriptionRecord) -> Bool {
         pinnedWarehouseURLs.contains(record.urlString)
     }

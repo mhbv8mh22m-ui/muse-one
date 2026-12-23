@@ -1342,8 +1342,11 @@ struct NowView: View {
 
 // MARK: - Sources (点播源)
 
-/// 源页三级：先看仓（订阅仓库），点开看这个仓包含的源，
-/// 再点源进海报墙（CatalogView 分类 + 海报墙）。
+/// 源页：界面只显示仓，不把几十个源全摊开（太乱）；点仓
+/// 看这个仓包含的源，再点源进海报墙（CatalogView）。
+/// 唯一例外是置顶源：置顶了就直接露在源页顶部并展开
+/// 海报墙，一眼知道这个源里都有什么视频，海报点开进详情，
+/// 点源名进完整海报墙。
 struct SourcesView: View {
     @EnvironmentObject private var store: Store
 
@@ -1355,11 +1358,28 @@ struct SourcesView: View {
                               message: "先在「设置」导入 TVBox 订阅，仓库会出现在这里。")
                 } else {
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("共 \(store.subscriptions.count) 个仓 · \(store.allSites.count) 个源")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 4)
+                        LazyVStack(alignment: .leading, spacing: 10) {
+                            if !store.pinnedSites.isEmpty {
+                                sourceSectionTitle(
+                                    "置顶源",
+                                    detail: "\(store.pinnedSites.count) 个")
+                                ForEach(store.pinnedSites) { site in
+                                    PinnedSitePosterWall(
+                                        site: site,
+                                        warehouseName: store
+                                            .warehouseName(
+                                                forSiteKey: site.key))
+                                }
+                                sourceSectionTitle(
+                                    "仓库",
+                                    detail: "共 \(store.subscriptions.count) 个仓 · \(store.allSites.count) 个源")
+                                    .padding(.top, 8)
+                            } else {
+                                Text("共 \(store.subscriptions.count) 个仓 · \(store.allSites.count) 个源")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 4)
+                            }
                             ForEach(store.subscriptionsPinnedFirst) { record in
                                 HStack(spacing: 0) {
                                     NavigationLink {
@@ -1392,6 +1412,18 @@ struct SourcesView: View {
             .cinemaBackground()
             .navigationTitle("点播源")
         }
+    }
+
+    private func sourceSectionTitle(_ title: String,
+                                    detail: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title).font(.title3.weight(.bold))
+            Text(detail)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Spacer()
+        }
+        .padding(.horizontal, 4)
     }
 
     private func warehouseRow(_ record: SubscriptionRecord)
@@ -1447,10 +1479,201 @@ func pinButton(pinned: Bool, action: @escaping () -> Void) -> some View {
     .accessibilityLabel(pinned ? "取消置顶" : "置顶")
 }
 
-/// 一个仓包含的源：点源进海报墙，置顶源排最前。
+/// 置顶源海报墙预览缓存：同一源在源页/仓内页来回切不重复
+/// 拉首页片单，10 分钟内复用；点「重试」强制刷新。
+@MainActor
+private final class PinnedPosterCache {
+    static let shared = PinnedPosterCache()
+    private var entries: [String: (date: Date, items: [VodItem])] = [:]
+
+    func items(forSiteKey key: String) -> [VodItem]? {
+        guard let entry = entries[key],
+              Date().timeIntervalSince(entry.date) < 600
+        else { return nil }
+        return entry.items
+    }
+
+    func store(_ items: [VodItem], forSiteKey key: String) {
+        entries[key] = (Date(), items)
+    }
+}
+
+/// 置顶源卡片：源名 + 横滑海报墙，让人一眼知道这个源里
+/// 都有什么视频。海报点开进详情，点源名/「全部」进完整
+/// 海报墙（分类 + 续载），图钉取消置顶后卡片收起。
+struct PinnedSitePosterWall: View {
+    @EnvironmentObject private var store: Store
+    let site: Site
+    var warehouseName: String?
+    @State private var items: [VodItem] = []
+    @State private var loading = false
+    @State private var error: String?
+    @State private var reloadToken = 0
+
+    private var posterWidth: CGFloat {
+        #if os(tvOS)
+        190
+        #else
+        118
+        #endif
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 0) {
+                NavigationLink {
+                    CatalogView(site: site)
+                } label: {
+                    header
+                }
+                .buttonStyle(.droplet)
+                pinButton(pinned: store.isPinned(site: site)) {
+                    store.togglePin(site: site)
+                }
+            }
+            posterStrip
+        }
+        .padding(14)
+        .glassCard(cornerRadius: 16)
+        .task(id: "\(site.key)-\(reloadToken)") {
+            await load(force: reloadToken > 0)
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "pin.fill")
+                .foregroundStyle(Theme.amber)
+                .frame(width: 30)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(site.name)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .foregroundStyle(Color.primary)
+                Text(subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer()
+            Text("全部")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Image(systemName: "chevron.right")
+                .font(.caption.bold())
+                .foregroundStyle(.secondary)
+        }
+        .contentShape(Rectangle())
+    }
+
+    private var subtitle: String {
+        [warehouseName, site.kind.label]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
+    }
+
+    @ViewBuilder
+    private var posterStrip: some View {
+        if !items.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 8) {
+                    ForEach(items) { item in
+                        NavigationLink {
+                            DetailView(item: item)
+                        } label: {
+                            PosterCard(item: item)
+                                .frame(width: posterWidth,
+                                       height: posterWidth * 1.5)
+                        }
+                        .buttonStyle(.droplet)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        } else if loading {
+            HStack(spacing: 8) {
+                ForEach(0..<4, id: \.self) { _ in
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(Color.black.opacity(0.06))
+                        .overlay {
+                            Image(systemName: "film")
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(width: posterWidth,
+                               height: posterWidth * 1.5)
+                }
+                Spacer(minLength: 0)
+            }
+            .accessibilityLabel("海报加载中")
+        } else if let error {
+            HStack(spacing: 10) {
+                Image(systemName: "film")
+                    .foregroundStyle(.secondary)
+                Text(error)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                Spacer()
+                Button("重试") { reloadToken += 1 }
+                    .font(.subheadline.weight(.semibold))
+                    .buttonStyle(.droplet)
+            }
+            .padding(.vertical, 8)
+        } else {
+            Text(site.isSupported
+                 ? "这个源暂时没返回海报，点源名进去看看。"
+                 : "这个源暂不支持，换个源置顶吧。")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .padding(.vertical, 8)
+        }
+    }
+
+    private func load(force: Bool) async {
+        guard site.isSupported else { return }
+        if !force, let cached = PinnedPosterCache.shared
+            .items(forSiteKey: site.key) {
+            items = cached
+            return
+        }
+        loading = true
+        error = nil
+        defer { loading = false }
+        do {
+            let fetched = try await APIClient.catalog(
+                site: site, categoryId: nil, page: 1)
+            var seen = Set<String>()
+            let preview = fetched
+                .filter { seen.insert($0.id).inserted }
+                .prefix(12)
+            items = Array(preview)
+            PinnedPosterCache.shared.store(items, forSiteKey: site.key)
+        } catch is CancellationError {
+            return
+        } catch {
+            if items.isEmpty {
+                self.error = "海报没加载出来，点源名进去看看。"
+            }
+        }
+    }
+}
+
+/// 一个仓包含的源：置顶源展开海报墙排最前（一眼知道源里
+/// 有什么），其余源保持普通行，点源进完整海报墙。
 struct WarehouseSourcesView: View {
     @EnvironmentObject private var store: Store
     let record: SubscriptionRecord
+
+    /// 本仓的置顶源（取 store 里的版本，带仓的默认 JAR）。
+    private var pinnedSites: [Site] {
+        let keys = Set(record.sites.map(\.key))
+        return store.pinnedSites.filter { keys.contains($0.key) }
+    }
+
+    private var otherSites: [Site] {
+        record.sites.filter { !store.isPinned(site: $0) }
+    }
 
     var body: some View {
         Group {
@@ -1461,12 +1684,16 @@ struct WarehouseSourcesView: View {
                               : "这个仓只有直播，去「直播」页看。")
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 10) {
+                    LazyVStack(alignment: .leading, spacing: 10) {
                         Text("包含 \(record.sites.count) 个源，点源看海报墙")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 4)
-                        ForEach(store.pinnedFirst(record.sites)) { site in
+                        ForEach(pinnedSites) { site in
+                            PinnedSitePosterWall(
+                                site: site, warehouseName: record.name)
+                        }
+                        ForEach(otherSites) { site in
                             HStack(spacing: 0) {
                                 NavigationLink {
                                     CatalogView(site: site)
