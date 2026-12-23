@@ -1298,6 +1298,18 @@ extension MuseTests {
         XCTAssertTrue(site.isSupported)
         XCTAssertEqual(JarPluginEngine.cleanJarURL(site.jar),
                        "https://example.com/a.jar")
+        // 顶层 spider 相对路径必须按订阅地址拼完整，
+        // 否则发给网关是 ./jar/spider.jar，网关回 502。
+        XCTAssertEqual(
+            JarPluginEngine.resolvedJarURL(
+                "./jar/spider.jar;md5;abc",
+                against: "https://example.com/box/dianshi.json"),
+            "https://example.com/box/jar/spider.jar")
+        XCTAssertEqual(
+            JarPluginEngine.resolvedJarURL(
+                "https://cdn.example.com/s.jar;md5;abc",
+                against: "https://example.com/box/dianshi.json"),
+            "https://cdn.example.com/s.jar")
     }
 
     func testXBPQCategoriesAndURL() {

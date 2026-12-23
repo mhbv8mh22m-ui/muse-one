@@ -178,7 +178,8 @@ final class Store: ObservableObject {
             record.sites.map { site in
                 var copy = site
                 if copy.jar == nil {
-                    copy.jar = JarPluginEngine.cleanJarURL(record.spider)
+                    copy.jar = JarPluginEngine.resolvedJarURL(
+                        record.spider, against: record.urlString)
                 }
                 return copy
             }
@@ -195,7 +196,8 @@ final class Store: ObservableObject {
                 record.sites.map { site in
                     var copy = site
                     if copy.jar == nil {
-                        copy.jar = JarPluginEngine.cleanJarURL(record.spider)
+                        copy.jar = JarPluginEngine.resolvedJarURL(
+                        record.spider, against: record.urlString)
                     }
                     return copy
                 }

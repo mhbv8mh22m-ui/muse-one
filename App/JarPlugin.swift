@@ -50,6 +50,18 @@ enum JarPluginEngine {
         return trimmed.isEmpty ? nil : trimmed
     }
 
+    /// 顶层 spider 常写相对路径（./jar/spider.jar;md5;…），
+    /// 必须按订阅地址拼成完整 URL 再发网关，否则网关判地址不合法回 502。
+    static func resolvedJarURL(_ raw: String?,
+                               against base: String?) -> String? {
+        guard let cleaned = cleanJarURL(raw) else { return nil }
+        if cleaned.hasPrefix("http") { return cleaned }
+        guard let base, let baseURL = URL(string: base),
+              let resolved = URL(string: cleaned, relativeTo: baseURL)
+        else { return cleaned }
+        return resolved.absoluteString
+    }
+
     /// ext 可能是规则 JSON、规则文件 URL、或采集接口 URL。
     static func loadRule(site: Site) async throws -> [String: String] {
         guard let ext = site.ext?.trimmingCharacters(in: .whitespaces),
@@ -238,8 +250,18 @@ enum JarPluginEngine {
         let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse,
            !(200..<300).contains(http.statusCode) {
+            // 网关错误体里有具体原因（地址不合法/缺垫片等），
+            // 显示出来，别只报一个 HTTP 码让人猜是源还是插件问题。
+            var detail = ""
+            if let object = try? JSONSerialization.jsonObject(with: data),
+               let dict = object as? [String: Any],
+               let message = dict["error"] as? String
+                   ?? dict["message"] as? String,
+               !message.isEmpty {
+                detail = "：\(message)"
+            }
             throw PluginError.scriptFetch(
-                "插件网关返回 HTTP \(http.statusCode)")
+                "插件网关返回 HTTP \(http.statusCode)\(detail)")
         }
         let text = String(data: data, encoding: .utf8) ?? ""
         // 网关可直接回 CMS JSON，也可包一层 {result|data|error}。
