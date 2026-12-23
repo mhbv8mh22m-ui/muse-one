@@ -842,31 +842,62 @@ struct NowView: View {
                         }
                     }
 
-                    if !store.allSites.isEmpty {
-                        sectionTitle("来源")
+                    // 只显示仓，不把仓里的源全摊开（太乱）；
+                    // 点仓进去才看这个仓包含的源。
+                    if !store.subscriptions.isEmpty {
+                        sectionTitle("仓库")
                         VStack(spacing: 10) {
-                            ForEach(store.allSites) { site in
-                                NavigationLink {
-                                    CatalogView(site: site)
-                                } label: {
-                                    HStack {
-                                        Text(site.name)
-                                        Spacer()
-                                        Text(site.kind.label)
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                        Image(systemName: "chevron.right")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
+                            ForEach(store.subscriptionsPinnedFirst) { record in
+                                HStack(spacing: 0) {
+                                    NavigationLink {
+                                        WarehouseSourcesView(record: record)
+                                    } label: {
+                                        HStack(spacing: 12) {
+                                            Image(systemName: "archivebox.fill")
+                                                .font(.title3)
+                                                .foregroundStyle(Theme.amber)
+                                                .frame(width: 34)
+                                            VStack(alignment: .leading,
+                                                   spacing: 3) {
+                                                Text(record.name)
+                                                    .font(.headline)
+                                                    .lineLimit(1)
+                                                    .foregroundStyle(Color.primary)
+                                                Text(warehouseSummary(record))
+                                                    .font(.subheadline)
+                                                    .foregroundStyle(.secondary)
+                                                    .lineLimit(1)
+                                            }
+                                            Spacer()
+                                            Image(systemName: "chevron.right")
+                                                .font(.caption.bold())
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        .padding(.vertical, 14)
+                                        .padding(.leading, 16)
+                                        .contentShape(Rectangle())
                                     }
-                                    .padding(.vertical, 14)
-                                    .padding(.horizontal, 16)
-                                    .background(Color.black.opacity(0.04),
-                                                in: RoundedRectangle(cornerRadius: 16))
-                                    .overlay(RoundedRectangle(cornerRadius: 16)
-                                        .strokeBorder(Color.black.opacity(0.05)))
+                                    .buttonStyle(.droplet)
+                                    pinButton(pinned: store.isPinned(
+                                        warehouse: record)) {
+                                        store.togglePin(warehouse: record)
+                                    }
                                 }
-                                .buttonStyle(.droplet)
+                                .background(Color.black.opacity(0.04),
+                                            in: RoundedRectangle(cornerRadius: 16))
+                                .overlay(RoundedRectangle(cornerRadius: 16)
+                                    .strokeBorder(Color.black.opacity(0.05)))
+                                .contextMenu {
+                                    Button {
+                                        store.togglePin(warehouse: record)
+                                    } label: {
+                                        Label(store.isPinned(warehouse: record)
+                                              ? "取消置顶" : "置顶",
+                                              systemImage: store.isPinned(
+                                                warehouse: record)
+                                              ? "pin.slash" : "pin")
+                                    }
+                                }
                             }
                         }
                         .padding(.horizontal, 6)
@@ -1416,6 +1447,19 @@ struct NowView: View {
         }
         .padding(.horizontal, 10)
         .padding(.top, 6)
+    }
+
+    /// 仓行副标题：几个源 / 几个可用 / 含直播。
+    private func warehouseSummary(_ record: SubscriptionRecord) -> String {
+        let supported = record.sites.filter(\.isSupported).count
+        var parts = ["\(record.sites.count) 个源"]
+        if supported != record.sites.count {
+            parts.append("\(supported) 个可用")
+        }
+        if !record.lives.isEmpty {
+            parts.append("含直播")
+        }
+        return parts.joined(separator: " · ")
     }
 }
 
