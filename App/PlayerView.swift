@@ -52,6 +52,20 @@ struct PlayerView: View {
     @State private var showDanmakuPrompt = false
     @AppStorage("companionMode") private var companion = true
     @AppStorage("companionWhisper") private var companionWhisper = true
+    // 画质增强从设置移到播放控件「更多」里，边看边调；
+    // 与设置共用同一批 key，改完下次播放生效（见 moreSheet）。
+    @AppStorage(AVPlaybackPreferences.hdrToneMappingKey)
+    private var hdrToneMapping = "auto"
+    @AppStorage(AVPlaybackPreferences.hdrEnhancementKey)
+    private var hdrEnhancement = "auto"
+    @AppStorage(AVPlaybackPreferences.preferredAudioLanguageKey)
+    private var preferredAudioLanguage = "default"
+    @AppStorage(AVPlaybackPreferences.sdrToHDRBetaKey)
+    private var sdrToHDRBeta = false
+    @AppStorage(AVPlaybackPreferences.hdrToSDRBetaKey)
+    private var hdrToSDRBeta = false
+    @AppStorage(AVPlaybackPreferences.frameInterpolationKey)
+    private var frameInterpolation = false
     @AppStorage(AssistantIdentity.nameKey) private var assistantName = "Muse One"
     @ObservedObject private var presence = MusePresence.shared
     @ObservedObject private var commandCenter = PlayerCommandCenter.shared
@@ -1668,6 +1682,78 @@ struct PlayerView: View {
                     } label: {
                         Label("下一频道", systemImage: "chevron.down")
                     }
+                }
+                // 以下功能从设置移到播放控件：边看边调，
+                // 不用退出播放去设置里找。
+                if !isLive {
+                    Section("片头片尾") {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("跳过片头")
+                                Spacer()
+                                Text(skipIntro > 0
+                                     ? "前 \(Int(skipIntro)) 秒" : "关")
+                                    .foregroundStyle(.secondary)
+                            }
+                            #if os(tvOS)
+                            TVStepper(value: $skipIntro,
+                                      range: 0...180, step: 5)
+                            #else
+                            Slider(value: $skipIntro,
+                                   in: 0...180, step: 5)
+                            #endif
+                        }
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("跳过片尾")
+                                Spacer()
+                                Text(skipOutro > 0
+                                     ? "提前 \(Int(skipOutro)) 秒连播"
+                                     : "关")
+                                    .foregroundStyle(.secondary)
+                            }
+                            #if os(tvOS)
+                            TVStepper(value: $skipOutro,
+                                      range: 0...180, step: 5)
+                            #else
+                            Slider(value: $skipOutro,
+                                   in: 0...180, step: 5)
+                            #endif
+                        }
+                    }
+                }
+                Section("画质增强 · 下次播放生效") {
+                    Picker("HDR 动态映射", selection: $hdrToneMapping) {
+                        Text("自动").tag("auto")
+                        Text("开").tag("on")
+                        Text("关").tag("off")
+                    }
+                    Picker("HDR 增强层", selection: $hdrEnhancement) {
+                        Text("自动").tag("auto")
+                        Text("开").tag("on")
+                        Text("关").tag("off")
+                    }
+                    Picker("音频首选语言",
+                           selection: $preferredAudioLanguage) {
+                        Text("媒体默认").tag("default")
+                        Text("中文").tag("zh")
+                        Text("粤语").tag("yue")
+                        Text("英文").tag("en")
+                        Text("日文").tag("ja")
+                        Text("韩文").tag("ko")
+                    }
+                    Toggle("SDR 转 HDR（Beta）", isOn: Binding(
+                        get: { sdrToHDRBeta },
+                        set: { sdrToHDRBeta = $0
+                               if $0 { hdrToSDRBeta = false } }))
+                    Toggle("HDR 转 SDR（Beta）", isOn: Binding(
+                        get: { hdrToSDRBeta },
+                        set: { hdrToSDRBeta = $0
+                               if $0 { sdrToHDRBeta = false } }))
+                    Toggle("视频补帧", isOn: $frameInterpolation)
+                }
+                Section("陪看") {
+                    Toggle("陪看悄悄话", isOn: $companionWhisper)
                 }
             }
             .scrollContentBackground(.hidden)

@@ -2545,8 +2545,6 @@ struct SettingsView: View {
     @State private var speedResults: [(name: String, ms: Int?)] = []
     @State private var testing = false
     @State private var showingAddDrive = false
-    @AppStorage("skipIntroSeconds") private var skipIntro: Double = 0
-    @AppStorage("skipOutroSeconds") private var skipOutro: Double = 0
     @AppStorage("aiEndpoint") private var aiEndpoint = AIModelPreset.recommended.endpoint
     @AppStorage("aiKey") private var aiKey = ""
     @AppStorage("aiModel") private var aiModel = AIModelPreset.recommended.model
@@ -2584,21 +2582,7 @@ struct SettingsView: View {
     @AppStorage("jarGatewayToken") private var jarGatewayToken = ""
     @StateObject private var speechPreview = SpeechReply()
     @AppStorage("aiMemory") private var aiMemory = ""
-    @AppStorage("companionWhisper") private var companionWhisper = true
     @AppStorage("openSubtitlesKey") private var openSubtitlesKey = ""
-    @AppStorage(AVPlaybackPreferences.hdrToneMappingKey)
-    private var hdrToneMapping = "auto"
-    @AppStorage(AVPlaybackPreferences.hdrEnhancementKey)
-    private var hdrEnhancement = "auto"
-    @AppStorage(AVPlaybackPreferences.preferredAudioLanguageKey)
-    private var preferredAudioLanguage = "default"
-    @AppStorage(AVPlaybackPreferences.sdrToHDRBetaKey)
-    private var sdrToHDRBeta = false
-    @AppStorage(AVPlaybackPreferences.hdrToSDRBetaKey)
-    private var hdrToSDRBeta = false
-    @AppStorage(AVPlaybackPreferences.frameInterpolationKey)
-    private var frameInterpolation = false
-
     var body: some View {
         NavigationStack {
             if parentalLock.isLocked {
@@ -2806,8 +2790,6 @@ struct SettingsView: View {
     private var avPage: some View {
         subpage("声音与视频") {
             playbackCard
-            skipCard
-            hdrCard
             subtitleCard
             companionCard
         }
@@ -3215,8 +3197,11 @@ struct SettingsView: View {
         card("底部栏") {
             ForEach(AppTab.allCases) { tab in
                 Toggle(isOn: Binding(
-                    get: { visibleTabs.split(separator: ",").contains(Substring(tab.rawValue)) },
+                    // 「设置」常驻不可关：关掉就进不来设置再打开。
+                    get: { tab == .settings
+                        || visibleTabs.split(separator: ",").contains(Substring(tab.rawValue)) },
                     set: { on in
+                        guard tab != .settings else { return }
                         var current = visibleTabs.split(separator: ",").map(String.init)
                         if on {
                             if !current.contains(tab.rawValue) { current.append(tab.rawValue) }
@@ -3229,6 +3214,7 @@ struct SettingsView: View {
                     Label(tab.title, systemImage: tab.icon)
                 }
                 .tint(Theme.amber)
+                .disabled(tab == .settings)
             }
         }
     }
@@ -3289,110 +3275,6 @@ struct SettingsView: View {
         }
     }
 
-    private var skipCard: some View {
-        card("片头片尾") {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("跳过片头")
-                    Spacer()
-                    Text(skipIntro > 0 ? "前 \(Int(skipIntro)) 秒" : "关")
-                        .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(Theme.amber)
-                }
-                #if os(tvOS)
-                TVStepper(value: $skipIntro, range: 0...180, step: 5)
-                #else
-                Slider(value: $skipIntro, in: 0...180, step: 5)
-                    .tint(Theme.amber)
-                #endif
-                HStack {
-                    Text("跳过片尾")
-                    Spacer()
-                    Text(skipOutro > 0 ? "提前 \(Int(skipOutro)) 秒连播" : "关")
-                        .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(Theme.amber)
-                }
-                #if os(tvOS)
-                TVStepper(value: $skipOutro, range: 0...180, step: 5)
-                #else
-                Slider(value: $skipOutro, in: 0...180, step: 5)
-                    .tint(Theme.amber)
-                #endif
-            }
-        }
-    }
-
-    /// 画质增强六项合在一张卡里：HDR 动态映射 / HDR 增强层 /
-    /// 音频首选语言 / SDR 转 HDR / HDR 转 SDR / 视频补帧。
-    private var hdrCard: some View {
-        card("画质增强 · HDR 与动态范围") {
-            avPickerRow(
-                "HDR 动态映射",
-                "按画面明暗逐帧调整亮度映射，让高光和暗部尽量不糊成一片。关掉后不再应用逐帧 HDR 元数据。",
-                selection: $hdrToneMapping,
-                options: [("auto", "自动"), ("on", "开"), ("off", "关")])
-            Divider().opacity(0.3)
-            avPickerRow(
-                "HDR 增强层",
-                "使用片源自带的动态元数据增强层（如有）提升峰值亮度表现；关掉后限制峰值，画面更柔和。",
-                selection: $hdrEnhancement,
-                options: [("auto", "自动"), ("on", "开"), ("off", "关")])
-            Divider().opacity(0.3)
-            avPickerRow(
-                "音频首选语言",
-                "多音轨片源开始播放时自动选这一语言；没有对应音轨时用媒体默认。播放中手动切换音轨不受影响。系统与 VLC 内核都生效，下次播放时应用。",
-                selection: $preferredAudioLanguage,
-                options: [("default", "媒体默认"), ("zh", "中文"),
-                          ("yue", "粤语"), ("en", "英文"),
-                          ("ja", "日文"), ("ko", "韩文")])
-            Divider().opacity(0.3)
-            avToggleRow(
-                "SDR 转 HDR（Beta）",
-                "把普通动态范围画面按高动态范围方式呈现，并轻微提亮增艳。文件型片源做色彩转换，流媒体走系统兼容方式；不会凭空增加真实细节。与下面一项互斥。",
-                isOn: Binding(
-                    get: { sdrToHDRBeta },
-                    set: { sdrToHDRBeta = $0; if $0 { hdrToSDRBeta = false } }))
-            Divider().opacity(0.3)
-            avToggleRow(
-                "HDR 转 SDR（Beta）",
-                "把 HDR 画面压到普通动态范围，适合屏幕发灰、过曝或想省电时。文件型片源做色彩转换，流媒体走系统兼容方式。与上面一项互斥。",
-                isOn: Binding(
-                    get: { hdrToSDRBeta },
-                    set: { hdrToSDRBeta = $0; if $0 { sdrToHDRBeta = false } }))
-            Divider().opacity(0.3)
-            avToggleRow(
-                "视频补帧",
-                "系统播放器没有真正的插帧接口；开启后请求屏幕以高刷新率呈现（支持的设备，如 ProMotion），动作更跟手，但不会生成中间帧。下次播放时生效。",
-                isOn: $frameInterpolation)
-        }
-    }
-
-    private func avPickerRow(_ title: String, _ detail: String,
-                             selection: Binding<String>,
-                             options: [(String, String)]) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(title)
-                Spacer()
-                Picker("", selection: selection) {
-                    ForEach(options, id: \.0) { value, label in
-                        Text(label).tag(value)
-                    }
-                }
-                .pickerStyle(.menu)
-                .tint(Theme.amber)
-            }
-        }
-    }
-
-    private func avToggleRow(_ title: String, _ detail: String,
-                             isOn: Binding<Bool>) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Toggle(isOn: isOn) { Text(title) }
-                .tint(Theme.amber)
-        }
-    }
-
     private var subtitleCard: some View {
         card("字幕与音轨") {
             SecureField("OpenSubtitles API Key", text: $openSubtitlesKey)
@@ -3407,9 +3289,6 @@ struct SettingsView: View {
         card("陪看") {
             Toggle(isOn: $companionMode) {
                 Label("\(assistantName) 陪看", systemImage: "eyes")
-            }.tint(Theme.amber)
-            Toggle(isOn: $companionWhisper) {
-                Label("陪看悄悄话", systemImage: "text.bubble")
             }.tint(Theme.amber)
         }
     }
