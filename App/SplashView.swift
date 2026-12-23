@@ -18,9 +18,12 @@ struct SplashView: View {
     /// 播完或播放失败时回调，父级据此淡出进入主界面。
     var onFinish: () -> Void = {}
 
-    /// Apple TV / Mac get the 1920x1080 full-screen cut; iPhone/iPad
-    /// get the 720x1280 vertical cut (feathered blur extension
-    /// top/bottom so the wide ONE letters stay whole).
+    /// Apple TV / Mac get the 1920x1080 full-screen cut (H.264,
+    /// ~5.2 Mbps); iPhone/iPad get the 1080x1920 vertical HEVC cut
+    /// rebuilt from the 1080p master (feathered blur extension
+    /// top/bottom so the wide ONE letters stay whole). The old
+    /// 720x1280 / 0.74 Mbps phone cut looked soft stretched over
+    /// a modern iPhone screen (2026-12-23 clarity pass).
     static var splashURL: URL? {
         #if os(tvOS) || os(macOS)
         if let tv = Bundle.main.url(forResource: "splash-tv", withExtension: "mp4") {
