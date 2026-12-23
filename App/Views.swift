@@ -5786,17 +5786,17 @@ struct TabBarItem: View {
                 base: tab.icon,
                 color: iconColor ?? Color.primary.opacity(
                     selected || focused ? 1 : 0.92),
-                size: 17)
+                size: 20)
                 .symbolEffect(.bounce, value: selected)
-                .frame(height: 23)
+                .frame(height: 26)
             Text(tab.title)
-                .font(.system(size: 10, weight: .semibold))
+                .font(.system(size: 11, weight: .semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
         }
         .foregroundStyle(Color.primary.opacity(selected || focused ? 1 : 0.92))
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
         .background {
             if focused {
                 Capsule()
@@ -5843,22 +5843,22 @@ struct AssistantTabLabel: View {
                                      .clear, Color.primary.opacity(0.55)],
                             center: .center),
                         lineWidth: focused ? 3 : 2)
-                    .frame(width: 25, height: 25)
+                    .frame(width: 28, height: 28)
                     .rotationEffect(.degrees(spin ? 360 : 0))
                 AvatarVideoView()
-                    .frame(width: 21, height: 21)
+                    .frame(width: 24, height: 24)
                     .clipShape(Circle())
                     .shadow(color: Color.primary.opacity(0.25),
                             radius: breathe ? 8 : 4)
             }
-            .frame(height: 21)
+            .frame(height: 26)
             Text("助手")
-                .font(.system(size: 10, weight: .semibold))
+                .font(.system(size: 11, weight: .semibold))
                 .lineLimit(1)
                 .foregroundStyle(Color.primary.opacity(
                     focused || selected ? 1 : 0.92))
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
         #if os(tvOS)
         .scaleEffect(focused ? 1.16 : 1)
         .animation(.spring(response: 0.25, dampingFraction: 0.8),

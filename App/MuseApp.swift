@@ -52,13 +52,13 @@ struct MuseApp: App {
     /// input can clear the floating glass bar (taller now that
     /// tab labels are a size larger) instead of hiding under it.
     private var bottomBarClearance: CGFloat {
-        // 底栏再缩小（图标 18 + 10pt 标签），实际高约 48；
-        // 56 留足不藏最后一行又不浪费屏。tvOS 焦点放大后更高，多留一点。
+        // 底栏稍微放大（图标 20 + 11pt 标签），实际高约 58；
+        // 68 留足不藏最后一行又不浪费屏。tvOS 焦点放大后更高，多留一点。
         #if os(tvOS)
         return 110
         #else
         if playerActive { return 0 }
-        return tabBarHidden ? 14 : 56
+        return tabBarHidden ? 14 : 68
         #endif
     }
 
@@ -250,42 +250,112 @@ struct MuseApp: App {
 }
 
 
-/// Custom glass bottom bar: Muse's animated avatar sits raised in the
-/// center (breathing + rotating glow ring), other tabs flank it.
+/// 底栏布局规则（纯逻辑，单测覆盖）：一屏最多露 5 个图标，
+/// 超过 5 个的先藏在侧边，左右来回拖动才出现。
+enum BottomTabBarLayout {
+    static let visibleCount = 5
+
+    static func isScrollable(tabCount: Int) -> Bool {
+        tabCount > visibleCount
+    }
+
+    /// 选中项不在当前露出的 5 个里时，第一个露出图标应挪到哪：
+    /// 选中在左边就把它挪到最左，在右边就让它落在最右一格；
+    /// 已露出则原地不动（点可见图标不跳位）。
+    static func firstIndexToReveal(selectedIndex: Int,
+                                   currentFirstIndex: Int,
+                                   tabCount: Int) -> Int {
+        guard isScrollable(tabCount: tabCount) else { return 0 }
+        let maxFirst = tabCount - visibleCount
+        let first = min(max(currentFirstIndex, 0), maxFirst)
+        if selectedIndex < first { return max(selectedIndex, 0) }
+        if selectedIndex >= first + visibleCount {
+            return min(selectedIndex - visibleCount + 1, maxFirst)
+        }
+        return first
+    }
+}
+
+/// Custom glass bottom bar. 图标不超过 5 个时一排均分；
+/// 超过 5 个时只露 5 个，其余藏在侧边，左右拖动底栏
+/// 来回滑才出现（边缘渐隐 + 小箭头提示那边还有）。
 struct GlassTabBar: View {
     let tabs: [AppTab]
     @Binding var selection: AppTab
     @State private var breathe = false
     @State private var spin = false
+    /// 当前露出的第一个图标（拖动时随滚动更新）。
+    @State private var firstVisible: AppTab?
+
+    private var scrollable: Bool {
+        BottomTabBarLayout.isScrollable(tabCount: tabs.count)
+    }
+
+    private var firstIndex: Int {
+        guard let firstVisible,
+              let index = tabs.firstIndex(of: firstVisible)
+        else { return 0 }
+        return index
+    }
+
+    private var canDragBack: Bool { scrollable && firstIndex > 0 }
+    private var canDragForward: Bool {
+        scrollable
+            && firstIndex + BottomTabBarLayout.visibleCount < tabs.count
+    }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 0) {
-            ForEach(tabs) { tab in
-                if tab == .assistant {
-                    assistantButton
-                        .frame(maxWidth: .infinity)
-                } else {
-                    Button {
-                        selection = tab
-                    } label: {
-                        TabBarItem(tab: tab, selected: selection == tab)
-                            .contentShape(Rectangle())
+        Group {
+            if scrollable {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .center, spacing: 0) {
+                        ForEach(tabs) { tab in
+                            tabButton(tab)
+                                // 每格正好占可见宽的 1/5：
+                                // 第 6 个起完整藏在侧边，拖动才露。
+                                .containerRelativeFrame(
+                                    .horizontal,
+                                    count: BottomTabBarLayout.visibleCount,
+                                    spacing: 0)
+                                .id(tab)
+                        }
                     }
-                    // 底栏要跟手：不用水滴果冻动画（真机反馈反应慢），
-                    // 手指按下立刻切页（不等抬起），选中胶囊就是反馈。
-                    .buttonStyle(.plain)
-                    .pressToSelect {
-                        if selection != tab { selection = tab }
+                    .scrollTargetLayout()
+                }
+                // 拖动按图标格吸附，松手不会停在半个图标上。
+                .scrollTargetBehavior(.viewAligned)
+                .scrollPosition(id: $firstVisible, anchor: .leading)
+                .scrollBounceBehavior(.basedOnSize)
+            } else {
+                HStack(alignment: .center, spacing: 0) {
+                    ForEach(tabs) { tab in
+                        tabButton(tab)
                     }
                 }
             }
         }
         .padding(.horizontal, 6)
-        .padding(.top, 3)
-        .padding(.bottom, 3)
+        .padding(.top, 4)
+        .padding(.bottom, 4)
+        .clipShape(RoundedRectangle(cornerRadius: 28,
+                                    style: .continuous))
         // 液态玻璃底栏：strong 档底色更实，标签清楚可读，
         // 边缘聚光+通透层次跟 iOS 26/27 系统底栏一致。
-        .liquidGlass(cornerRadius: 24, interactive: true, strong: true)
+        .liquidGlass(cornerRadius: 28, interactive: true, strong: true)
+        .overlay {
+            // 哪边还藏着图标，哪边边缘渐隐 + 小箭头；
+            // 拖到头那边的提示自动消失。不挡点按/拖动。
+            if scrollable {
+                HStack(spacing: 0) {
+                    if canDragBack { edgeHint(forward: false) }
+                    Spacer(minLength: 0)
+                    if canDragForward { edgeHint(forward: true) }
+                }
+                .allowsHitTesting(false)
+                .animation(.easeInOut(duration: 0.2),
+                           value: firstVisible)
+            }
+        }
         .padding(.horizontal, 14)
         .padding(.bottom, 4)
         // tvOS：底栏是一个焦点区，遥控下键稳定落到这里。
@@ -297,21 +367,116 @@ struct GlassTabBar: View {
         .onAppear {
             breathe = true
             spin = false
+            revealSelection(animated: false)
+        }
+        .onChange(of: selection) { _, _ in
+            revealSelection(animated: true)
+        }
+        .onChange(of: tabs) { _, _ in
+            revealSelection(animated: false)
+        }
+    }
+
+    /// 选中项被藏在侧边时（比如从别处切过去），
+    /// 把底栏滑到能看见它；已露出则不动。
+    private func revealSelection(animated: Bool) {
+        guard scrollable,
+              let selectedIndex = tabs.firstIndex(of: selection)
+        else { return }
+        let target = BottomTabBarLayout.firstIndexToReveal(
+            selectedIndex: selectedIndex,
+            currentFirstIndex: firstIndex,
+            tabCount: tabs.count)
+        guard target != firstIndex || firstVisible == nil else { return }
+        if animated {
+            withAnimation(.spring(response: 0.35,
+                                  dampingFraction: 0.85)) {
+                firstVisible = tabs[target]
+            }
+        } else {
+            firstVisible = tabs[target]
+        }
+    }
+
+    private func edgeHint(forward: Bool) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .fill(LinearGradient(
+                    colors: forward
+                        ? [.clear,
+                           (Theme.isLight ? Color.white : Color.black)
+                               .opacity(0.55)]
+                        : [(Theme.isLight ? Color.white : Color.black)
+                               .opacity(0.55),
+                           .clear],
+                    startPoint: .leading, endPoint: .trailing))
+            Image(systemName: forward ? "chevron.right" : "chevron.left")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(Color.primary.opacity(0.45))
+                .offset(x: forward ? 4 : -4)
+        }
+        .frame(width: 22)
+        .frame(maxHeight: .infinity)
+        .transition(.opacity)
+    }
+
+    @ViewBuilder
+    private func tabButton(_ tab: AppTab) -> some View {
+        if tab == .assistant {
+            assistantButton
+        } else if scrollable {
+            // 可拖动时不用按下即切：手指一落就切页的话，
+            // 想拖底栏看藏起来的图标会先误切到按住的那个。
+            // 走普通 Button，点按松手才切，拖动只滚动不切页。
+            Button {
+                selection = tab
+            } label: {
+                TabBarItem(tab: tab, selected: selection == tab)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        } else {
+            Button {
+                selection = tab
+            } label: {
+                TabBarItem(tab: tab, selected: selection == tab)
+                    .contentShape(Rectangle())
+            }
+            // 底栏要跟手：不用水滴果冻动画（真机反馈反应慢），
+            // 手指按下立刻切页（不等抬起），选中胶囊就是反馈。
+            .buttonStyle(.plain)
+            .pressToSelect {
+                if selection != tab { selection = tab }
+            }
         }
     }
 
     private var assistantButton: some View {
-        Button {
-            selection = .assistant
-        } label: {
-            AssistantTabLabel(selected: selection == .assistant,
-                              breathe: breathe, spin: spin)
-                .frame(maxWidth: .infinity)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .pressToSelect {
-            if selection != .assistant { selection = .assistant }
+        Group {
+            if scrollable {
+                Button {
+                    selection = .assistant
+                } label: {
+                    AssistantTabLabel(selected: selection == .assistant,
+                                      breathe: breathe, spin: spin)
+                        .frame(maxWidth: .infinity)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } else {
+                Button {
+                    selection = .assistant
+                } label: {
+                    AssistantTabLabel(selected: selection == .assistant,
+                                      breathe: breathe, spin: spin)
+                        .frame(maxWidth: .infinity)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .pressToSelect {
+                    if selection != .assistant { selection = .assistant }
+                }
+            }
         }
     }
 

@@ -1822,4 +1822,29 @@ extension MuseTests {
         XCTAssertEqual(Set(WebDAVPreset.all.map(\.id)).count,
                        WebDAVPreset.all.count)
     }
+
+    func testBottomTabBarDragReveal() {
+        // 不超过 5 个不拖动；超过 5 个藏侧边、拖动才露。
+        XCTAssertFalse(BottomTabBarLayout.isScrollable(tabCount: 4))
+        XCTAssertFalse(BottomTabBarLayout.isScrollable(tabCount: 5))
+        XCTAssertTrue(BottomTabBarLayout.isScrollable(tabCount: 6))
+        XCTAssertTrue(BottomTabBarLayout.isScrollable(tabCount: 10))
+        // 已露出的选中项不跳位。
+        XCTAssertEqual(BottomTabBarLayout.firstIndexToReveal(
+            selectedIndex: 3, currentFirstIndex: 0, tabCount: 8), 0)
+        XCTAssertEqual(BottomTabBarLayout.firstIndexToReveal(
+            selectedIndex: 6, currentFirstIndex: 3, tabCount: 8), 3)
+        // 藏在右边：滑到它落在最右一格；藏在左边：滑到它在最左。
+        XCTAssertEqual(BottomTabBarLayout.firstIndexToReveal(
+            selectedIndex: 7, currentFirstIndex: 0, tabCount: 8), 3)
+        XCTAssertEqual(BottomTabBarLayout.firstIndexToReveal(
+            selectedIndex: 5, currentFirstIndex: 0, tabCount: 8), 1)
+        XCTAssertEqual(BottomTabBarLayout.firstIndexToReveal(
+            selectedIndex: 0, currentFirstIndex: 3, tabCount: 8), 0)
+        XCTAssertEqual(BottomTabBarLayout.firstIndexToReveal(
+            selectedIndex: 2, currentFirstIndex: 3, tabCount: 8), 2)
+        // 不可拖时永远从头露。
+        XCTAssertEqual(BottomTabBarLayout.firstIndexToReveal(
+            selectedIndex: 4, currentFirstIndex: 2, tabCount: 5), 0)
+    }
 }
