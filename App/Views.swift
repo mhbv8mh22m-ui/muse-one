@@ -6091,9 +6091,55 @@ struct AssistantCornerButton: View {
 
 /// One bottom-bar item with an obvious tvOS focus state (zoom + amber
 /// capsule), distinct from the merely-selected state.
+/// 底栏选中水滴：浅蓝胶囊带顶部高光，像一滴水托住图标；
+/// 切换时靠 matchedGeometry 从旧格滑到新格，途中拉长变形，
+/// 落位回弹（视频里系统底栏那种动态）。
+struct TabDropletPill: View {
+    var pressed = false
+
+    var body: some View {
+        Capsule()
+            .fill(LinearGradient(
+                colors: Theme.isLight
+                    ? [Color.blue.opacity(0.17),
+                       Color.blue.opacity(0.09)]
+                    : [Color.blue.opacity(0.34),
+                       Color.blue.opacity(0.20)],
+                startPoint: .top, endPoint: .bottom))
+            .overlay {
+                // 水滴顶部反光 + 边缘亮线。
+                Capsule()
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [Color.white.opacity(
+                                        Theme.isLight ? 0.75 : 0.45),
+                                     Color.blue.opacity(0.28)],
+                            startPoint: .top, endPoint: .bottom),
+                        lineWidth: 1)
+                Ellipse()
+                    .fill(Color.white.opacity(
+                        Theme.isLight ? 0.5 : 0.22))
+                    .frame(height: 10)
+                    .blur(radius: 4)
+                    .padding(.horizontal, 14)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .padding(.top, 3)
+            }
+            .shadow(color: Color.blue.opacity(0.20),
+                    radius: 6, y: 2)
+            // 按下压扁、松手回弹，水滴感。
+            .scaleEffect(x: pressed ? 1.07 : 1,
+                         y: pressed ? 0.90 : 1)
+            .padding(.horizontal, 4)
+    }
+}
+
 struct TabBarItem: View {
     let tab: AppTab
     let selected: Bool
+    /// 底栏水滴滑动的命名空间；不传则水滴原地出现。
+    var droplet: Namespace.ID? = nil
+    var pressed = false
     @Environment(\.isFocused) private var focused
     @AppStorage(AppearanceCustom.iconColorsKey)
     private var iconColorOverrides = ""
@@ -6105,12 +6151,16 @@ struct TabBarItem: View {
             isLight: Theme.isLight)
     }
 
+    /// 选中变蓝（用户逐个选过色的图标尊重他的选择）。
+    private var selectedColor: Color { iconColor ?? .blue }
+
     var body: some View {
         VStack(spacing: 1) {
             StyledIcon(
                 base: tab.icon,
-                color: iconColor ?? Color.primary.opacity(
-                    selected || focused ? 1 : 0.92),
+                color: selected ? selectedColor
+                    : iconColor ?? Color.primary.opacity(
+                        focused ? 1 : 0.92),
                 size: 20)
                 .symbolEffect(.bounce, value: selected)
                 .frame(height: 26)
@@ -6118,8 +6168,10 @@ struct TabBarItem: View {
                 .font(.system(size: 11, weight: .semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
+                .foregroundStyle(selected ? selectedColor
+                    : Color.primary.opacity(focused ? 1 : 0.92))
         }
-        .foregroundStyle(Color.primary.opacity(selected || focused ? 1 : 0.92))
+        .scaleEffect(pressed ? 0.90 : 1)
         .frame(maxWidth: .infinity)
         .padding(.vertical, 6)
         .background {
@@ -6130,12 +6182,13 @@ struct TabBarItem: View {
                         Color.primary.opacity(0.55), lineWidth: 1.6))
                     .padding(.horizontal, 4)
             } else if selected {
-                Capsule()
-                    .fill((iconColor ?? Color.primary).opacity(0.12))
-                    .overlay(Capsule().strokeBorder(
-                        (iconColor ?? Color.primary).opacity(0.16),
-                        lineWidth: 1))
-                    .padding(.horizontal, 4)
+                if let droplet {
+                    TabDropletPill(pressed: pressed)
+                        .matchedGeometryEffect(id: "tabDroplet",
+                                               in: droplet)
+                } else {
+                    TabDropletPill(pressed: pressed)
+                }
             }
         }
         #if os(tvOS)
@@ -6153,6 +6206,8 @@ struct AssistantTabLabel: View {
     let selected: Bool
     let breathe: Bool
     let spin: Bool
+    var droplet: Namespace.ID? = nil
+    var pressed = false
     @Environment(\.isFocused) private var focused
 
     var body: some View {
@@ -6180,10 +6235,22 @@ struct AssistantTabLabel: View {
             Text("助手")
                 .font(.system(size: 11, weight: .semibold))
                 .lineLimit(1)
-                .foregroundStyle(Color.primary.opacity(
-                    focused || selected ? 1 : 0.92))
+                .foregroundStyle(selected ? Color.blue
+                    : Color.primary.opacity(focused ? 1 : 0.92))
         }
+        .scaleEffect(pressed ? 0.90 : 1)
         .padding(.vertical, 6)
+        .background {
+            if selected, !focused {
+                if let droplet {
+                    TabDropletPill(pressed: pressed)
+                        .matchedGeometryEffect(id: "tabDroplet",
+                                               in: droplet)
+                } else {
+                    TabDropletPill(pressed: pressed)
+                }
+            }
+        }
         #if os(tvOS)
         .scaleEffect(focused ? 1.16 : 1)
         .animation(.spring(response: 0.25, dampingFraction: 0.8),

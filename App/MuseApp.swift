@@ -284,6 +284,10 @@ struct GlassTabBar: View {
     @Binding var selection: AppTab
     @State private var breathe = false
     @State private var spin = false
+    /// 选中水滴滑动命名空间 + 当前按住的格（压扁回弹）。
+    @Namespace private var dropletNS
+    @State private var pressedTab: AppTab?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 当前露出的第一个图标（拖动时随滚动更新）。
     @State private var firstVisible: AppTab?
 
@@ -334,6 +338,11 @@ struct GlassTabBar: View {
                 }
             }
         }
+        // 点哪格水滴滑到哪格：弹簧带一点过冲，途中拉长，
+        // 落位回弹；图标文字同时变蓝。减少动态效果时直切。
+        .animation(reduceMotion ? nil
+                   : .spring(response: 0.42, dampingFraction: 0.68),
+                   value: selection)
         .padding(.horizontal, 6)
         .padding(.top, 4)
         .padding(.bottom, 4)
@@ -431,7 +440,9 @@ struct GlassTabBar: View {
             Button {
                 selection = tab
             } label: {
-                TabBarItem(tab: tab, selected: selection == tab)
+                TabBarItem(tab: tab, selected: selection == tab,
+                           droplet: dropletNS,
+                           pressed: pressedTab == tab)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -439,15 +450,18 @@ struct GlassTabBar: View {
             Button {
                 selection = tab
             } label: {
-                TabBarItem(tab: tab, selected: selection == tab)
+                TabBarItem(tab: tab, selected: selection == tab,
+                           droplet: dropletNS,
+                           pressed: pressedTab == tab)
                     .contentShape(Rectangle())
             }
-            // 底栏要跟手：不用水滴果冻动画（真机反馈反应慢），
-            // 手指按下立刻切页（不等抬起），选中胶囊就是反馈。
+            // 底栏要跟手：手指按下立刻切页（不等抬起），
+            // 水滴同时滑过来，不等动画播完才切。
             .buttonStyle(.plain)
             .pressToSelect {
                 if selection != tab { selection = tab }
             }
+            .dropletPress(tab, pressed: $pressedTab)
         }
     }
 
@@ -458,7 +472,9 @@ struct GlassTabBar: View {
                     selection = .assistant
                 } label: {
                     AssistantTabLabel(selected: selection == .assistant,
-                                      breathe: breathe, spin: spin)
+                                      breathe: breathe, spin: spin,
+                                      droplet: dropletNS,
+                                      pressed: pressedTab == .assistant)
                         .frame(maxWidth: .infinity)
                         .contentShape(Rectangle())
                 }
@@ -468,7 +484,9 @@ struct GlassTabBar: View {
                     selection = .assistant
                 } label: {
                     AssistantTabLabel(selected: selection == .assistant,
-                                      breathe: breathe, spin: spin)
+                                      breathe: breathe, spin: spin,
+                                      droplet: dropletNS,
+                                      pressed: pressedTab == .assistant)
                         .frame(maxWidth: .infinity)
                         .contentShape(Rectangle())
                 }
@@ -476,6 +494,7 @@ struct GlassTabBar: View {
                 .pressToSelect {
                     if selection != .assistant { selection = .assistant }
                 }
+                .dropletPress(.assistant, pressed: $pressedTab)
             }
         }
     }
@@ -502,5 +521,40 @@ private struct PressToSelect: ViewModifier {
 extension View {
     func pressToSelect(_ action: @escaping () -> Void) -> some View {
         modifier(PressToSelect(action: action))
+    }
+
+    /// 底栏水滴按压：按住压扁、松手回弹。只记按压状态，
+    /// 切页仍由 pressToSelect 按下即切，不拖慢响应。
+    func dropletPress(_ tab: AppTab,
+                      pressed: Binding<AppTab?>) -> some View {
+        modifier(DropletPress(tab: tab, pressedTab: pressed))
+    }
+}
+
+private struct DropletPress: ViewModifier {
+    let tab: AppTab
+    @Binding var pressedTab: AppTab?
+
+    func body(content: Content) -> some View {
+        #if os(tvOS)
+        content
+        #else
+        content.simultaneousGesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in
+                    if pressedTab != tab {
+                        withAnimation(.spring(response: 0.25,
+                                              dampingFraction: 0.7)) {
+                            pressedTab = tab
+                        }
+                    }
+                }
+                .onEnded { _ in
+                    withAnimation(.spring(response: 0.38,
+                                          dampingFraction: 0.5)) {
+                        if pressedTab == tab { pressedTab = nil }
+                    }
+                })
+        #endif
     }
 }
