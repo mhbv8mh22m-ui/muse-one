@@ -1150,4 +1150,34 @@ extension MuseTests {
                                                   className: "AppYs"),
                        "https://example.com/api.php/app/video")
     }
+
+    @MainActor
+    func testPinSitesAndWarehouses() {
+        let store = Store()
+        let a = Site(key: "pin-a", name: "甲", type: 1, api: "https://a.example.com/")
+        let b = Site(key: "pin-b", name: "乙", type: 1, api: "https://b.example.com/")
+        let c = Site(key: "pin-c", name: "丙", type: 1, api: "https://c.example.com/")
+        store.pinnedSiteKeys = []
+        store.togglePin(site: c)
+        store.togglePin(site: a)
+        XCTAssertTrue(store.isPinned(site: a))
+        // 后置顶的排更前，其余保持原顺序。
+        XCTAssertEqual(store.pinnedFirst([a, b, c]).map(\.key),
+                       ["pin-a", "pin-c", "pin-b"])
+        store.togglePin(site: a)
+        XCTAssertFalse(store.isPinned(site: a))
+        XCTAssertEqual(store.pinnedFirst([a, b, c]).map(\.key),
+                       ["pin-c", "pin-a", "pin-b"])
+        store.pinnedSiteKeys = []
+        let w1 = SubscriptionRecord(name: "仓一", urlString: "https://w1.example.com/x.json",
+                                    sites: [], lives: [])
+        let w2 = SubscriptionRecord(name: "仓二", urlString: "https://w2.example.com/x.json",
+                                    sites: [], lives: [])
+        store.subscriptions = [w1, w2]
+        store.pinnedWarehouseURLs = []
+        store.togglePin(warehouse: w2)
+        XCTAssertEqual(store.subscriptionsPinnedFirst.map(\.name), ["仓二", "仓一"])
+        store.pinnedWarehouseURLs = []
+        store.subscriptions = []
+    }
 }

@@ -1360,13 +1360,29 @@ struct SourcesView: View {
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                                 .padding(.horizontal, 4)
-                            ForEach(store.subscriptions) { record in
-                                NavigationLink {
-                                    WarehouseSourcesView(record: record)
-                                } label: {
-                                    warehouseRow(record)
+                            ForEach(store.subscriptionsPinnedFirst) { record in
+                                HStack(spacing: 0) {
+                                    NavigationLink {
+                                        WarehouseSourcesView(record: record)
+                                    } label: {
+                                        warehouseRow(record)
+                                    }
+                                    .buttonStyle(.droplet)
+                                    pinButton(pinned: store.isPinned(warehouse: record)) {
+                                        store.togglePin(warehouse: record)
+                                    }
                                 }
-                                .buttonStyle(.droplet)
+                                .glassCard(cornerRadius: 16)
+                                .contextMenu {
+                                    Button {
+                                        store.togglePin(warehouse: record)
+                                    } label: {
+                                        Label(store.isPinned(warehouse: record)
+                                              ? "取消置顶" : "置顶",
+                                              systemImage: store.isPinned(warehouse: record)
+                                              ? "pin.slash" : "pin")
+                                    }
+                                }
                             }
                         }
                         .padding()
@@ -1401,8 +1417,7 @@ struct SourcesView: View {
                 .foregroundStyle(.secondary)
         }
         .padding(.vertical, 14)
-        .padding(.horizontal, 16)
-        .glassCard(cornerRadius: 16)
+        .padding(.leading, 16)
         .contentShape(Rectangle())
     }
 
@@ -1419,8 +1434,22 @@ struct SourcesView: View {
     }
 }
 
-/// 一个仓包含的源：点源进海报墙。
+/// 置顶图钉按钮（仓/源行右侧，点按置顶/取消，长按行也有菜单）。
+func pinButton(pinned: Bool, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+        Image(systemName: pinned ? "pin.fill" : "pin")
+            .font(.body)
+            .foregroundStyle(pinned ? Color.primary : Color.secondary)
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(pinned ? "取消置顶" : "置顶")
+}
+
+/// 一个仓包含的源：点源进海报墙，置顶源排最前。
 struct WarehouseSourcesView: View {
+    @EnvironmentObject private var store: Store
     let record: SubscriptionRecord
 
     var body: some View {
@@ -1437,13 +1466,29 @@ struct WarehouseSourcesView: View {
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 4)
-                        ForEach(record.sites) { site in
-                            NavigationLink {
-                                CatalogView(site: site)
-                            } label: {
-                                siteRow(site)
+                        ForEach(store.pinnedFirst(record.sites)) { site in
+                            HStack(spacing: 0) {
+                                NavigationLink {
+                                    CatalogView(site: site)
+                                } label: {
+                                    siteRow(site)
+                                }
+                                .buttonStyle(.droplet)
+                                pinButton(pinned: store.isPinned(site: site)) {
+                                    store.togglePin(site: site)
+                                }
                             }
-                            .buttonStyle(.droplet)
+                            .glassCard(cornerRadius: 16)
+                            .contextMenu {
+                                Button {
+                                    store.togglePin(site: site)
+                                } label: {
+                                    Label(store.isPinned(site: site)
+                                          ? "取消置顶" : "置顶",
+                                          systemImage: store.isPinned(site: site)
+                                          ? "pin.slash" : "pin")
+                                }
+                            }
                         }
                     }
                     .padding()
@@ -1479,8 +1524,7 @@ struct WarehouseSourcesView: View {
                 .foregroundStyle(.secondary)
         }
         .padding(.vertical, 14)
-        .padding(.horizontal, 16)
-        .glassCard(cornerRadius: 16)
+        .padding(.leading, 16)
         .contentShape(Rectangle())
     }
 }

@@ -16,6 +16,15 @@ final class Store: ObservableObject {
     @Published var history: [HistoryEntry] = [] {
         didSet { scheduleHistorySave() }
     }
+    /// 置顶的源（site key，有序：后置顶的排更前）与置顶的仓
+    /// （订阅 URL，刷新/重导入不变）。源页、仓列表、搜索源序都
+    /// 置顶优先。
+    @Published var pinnedSiteKeys: [String] = [] {
+        didSet { save(pinnedSiteKeys, key: "pinnedSiteKeys"); rebuildSiteCache() }
+    }
+    @Published var pinnedWarehouseURLs: [String] = [] {
+        didSet { save(pinnedWarehouseURLs, key: "pinnedWarehouseURLs") }
+    }
     @Published var drives: [DriveRecord] = [] { didSet { save(drives, key: "drives") } }
     @Published var mediaServers: [MediaServerRecord] = [] { didSet { save(mediaServers, key: "mediaServers") } }
     @Published var epgPrograms: [EPGProgram] = []
@@ -34,6 +43,8 @@ final class Store: ObservableObject {
         favorites = load([VodItem].self, key: "favorites") ?? []
         favoriteChannels = load([LiveChannel].self, key: "favoriteChannels") ?? []
         history = load([HistoryEntry].self, key: "history") ?? []
+        pinnedSiteKeys = load([String].self, key: "pinnedSiteKeys") ?? []
+        pinnedWarehouseURLs = load([String].self, key: "pinnedWarehouseURLs") ?? []
         drives = load([DriveRecord].self, key: "drives") ?? []
         mediaServers = load([MediaServerRecord].self, key: "mediaServers") ?? []
         loading = false
@@ -90,6 +101,16 @@ final class Store: ObservableObject {
                 return copy
             }
         }.filter { seen.insert($0.key).inserted }
+        // 置顶源排最前（搜索也先搜置顶源），其余保持订阅顺序。
+        if !pinnedSiteKeys.isEmpty {
+            let rank = Dictionary(uniqueKeysWithValues:
+                pinnedSiteKeys.enumerated().map { ($0.element, $0.offset) })
+            cachedSites = cachedSites.enumerated().sorted { a, b in
+                let ra = rank[a.element.key] ?? Int.max
+                let rb = rank[b.element.key] ?? Int.max
+                return ra != rb ? ra < rb : a.offset < b.offset
+            }.map(\.element)
+        }
         cachedSupported = cachedSites.filter(\.isSupported)
     }
 
@@ -218,6 +239,54 @@ final class Store: ObservableObject {
             }
         }
         return imported
+    }
+
+    // MARK: Pinning （源/仓置顶）
+
+    func isPinned(site: Site) -> Bool { pinnedSiteKeys.contains(site.key) }
+
+    func togglePin(site: Site) {
+        if let index = pinnedSiteKeys.firstIndex(of: site.key) {
+            pinnedSiteKeys.remove(at: index)
+        } else {
+            pinnedSiteKeys.insert(site.key, at: 0)
+        }
+    }
+
+    /// 置顶源在前（按置顶先后），其余保持原顺序。
+    func pinnedFirst(_ sites: [Site]) -> [Site] {
+        guard !pinnedSiteKeys.isEmpty else { return sites }
+        let rank = Dictionary(uniqueKeysWithValues:
+            pinnedSiteKeys.enumerated().map { ($0.element, $0.offset) })
+        return sites.enumerated().sorted { a, b in
+            let ra = rank[a.element.key] ?? Int.max
+            let rb = rank[b.element.key] ?? Int.max
+            return ra != rb ? ra < rb : a.offset < b.offset
+        }.map(\.element)
+    }
+
+    func isPinned(warehouse record: SubscriptionRecord) -> Bool {
+        pinnedWarehouseURLs.contains(record.urlString)
+    }
+
+    func togglePin(warehouse record: SubscriptionRecord) {
+        if let index = pinnedWarehouseURLs.firstIndex(of: record.urlString) {
+            pinnedWarehouseURLs.remove(at: index)
+        } else {
+            pinnedWarehouseURLs.insert(record.urlString, at: 0)
+        }
+    }
+
+    /// 置顶仓在前，其余保持导入顺序。
+    var subscriptionsPinnedFirst: [SubscriptionRecord] {
+        guard !pinnedWarehouseURLs.isEmpty else { return subscriptions }
+        let rank = Dictionary(uniqueKeysWithValues:
+            pinnedWarehouseURLs.enumerated().map { ($0.element, $0.offset) })
+        return subscriptions.enumerated().sorted { a, b in
+            let ra = rank[a.element.urlString] ?? Int.max
+            let rb = rank[b.element.urlString] ?? Int.max
+            return ra != rb ? ra < rb : a.offset < b.offset
+        }.map(\.element)
     }
 
     // MARK: Favorites & history
