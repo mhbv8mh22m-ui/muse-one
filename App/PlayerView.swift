@@ -2,6 +2,9 @@ import AVKit
 import CoreImage
 import CoreMedia
 import SwiftUI
+#if os(iOS) || os(tvOS)
+import UIKit
+#endif
 
 struct PlayerView: View {
     let title: String
@@ -31,6 +34,13 @@ struct PlayerView: View {
     /// iOS 全屏：进播放页默认自动横屏全屏，点右上角按钮
     /// 可退出到竖屏（导航栏/菜单回来），再点重新全屏。
     @State private var isFullscreen = true
+    /// 锁竖屏兜底：横屏请求被系统拒绝、窗口仍竖屏时，
+    /// 把整个播放界面手动旋转 90° 铺满（见
+    /// ManualLandscapeRotation）。非 iOS 恒为 false。
+    @State private var manualLandscape = false
+    @State private var manualRotationDegrees: Double = 90
+    @State private var windowSize: CGSize = .zero
+    @State private var orientationCheckTask: Task<Void, Never>?
     /// 直播换台会重建 PlayerView；用序号防旧页消失时误恢复
     /// 竖屏/底栏（新页出现会递增，旧页的延迟恢复自动作废）。
     @MainActor private static var appearanceSeq = 0
@@ -171,6 +181,31 @@ struct PlayerView: View {
     }
 
     var body: some View {
+        GeometryReader { geo in
+            playerBody
+                .frame(
+                    width: manualLandscape
+                        ? geo.size.height : geo.size.width,
+                    height: manualLandscape
+                        ? geo.size.width : geo.size.height)
+                .rotationEffect(.degrees(
+                    manualLandscape ? manualRotationDegrees : 0))
+                .position(x: geo.size.width / 2,
+                          y: geo.size.height / 2)
+                .onAppear { windowSize = geo.size }
+                .onChange(of: geo.size) { _, size in
+                    windowSize = size
+                    // 窗口真转成横屏了（没锁/解锁）：撤掉
+                    // 手动旋转，避免转两次。
+                    if size.width > size.height {
+                        manualLandscape = false
+                    }
+                }
+        }
+        .ignoresSafeArea()
+    }
+
+    private var playerBody: some View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             #if !os(iOS)
@@ -292,6 +327,21 @@ struct PlayerView: View {
                 }
             }
             #endif
+            #if os(iOS)
+            .onReceive(NotificationCenter.default.publisher(
+                for: UIDevice.orientationDidChangeNotification)) { _ in
+                // 手动横屏中用户换了横握方向：画面跟着翻正。
+                guard manualLandscape else { return }
+                let raw = UIDevice.current.orientation.rawValue
+                if raw == 3 || raw == 4 {
+                    withAnimation(.easeInOut(duration: 0.3)) {
+                        manualRotationDegrees =
+                            ManualLandscapeRotation.rotationDegrees(
+                                deviceOrientationRawValue: raw)
+                    }
+                }
+            }
+            #endif
             .onReceive(NotificationCenter.default.publisher(
                 for: .AVPlayerItemPlaybackStalled)) { _ in
                 handleStall()
@@ -310,7 +360,12 @@ struct PlayerView: View {
                 Self.appearanceSeq += 1
                 UserDefaults.standard.set(
                     true, forKey: "musePlayerActive")
-                if isFullscreen { PlayerOrientation.setLandscape() }
+                if isFullscreen {
+                    PlayerOrientation.setLandscape()
+                    scheduleManualLandscapeCheck()
+                }
+                UIDevice.current
+                    .beginGeneratingDeviceOrientationNotifications()
                 #endif
                 // 三核统一设播放音频类别：VLC/强核此前没设，
                 // 会继承唤醒监听的扬声器路由，戴耳机也外放。
@@ -328,6 +383,10 @@ struct PlayerView: View {
             }
             .onDisappear {
                 #if os(iOS)
+                orientationCheckTask?.cancel()
+                manualLandscape = false
+                UIDevice.current
+                    .endGeneratingDeviceOrientationNotifications()
                 // 退出播放恢复竖屏与底栏；延迟一拍，直播换台
                 // 重建新页时旧页不误恢复（序号变了就作废）。
                 let seq = Self.appearanceSeq
@@ -567,8 +626,41 @@ struct PlayerView: View {
         isFullscreen = fullscreen
         if fullscreen {
             PlayerOrientation.setLandscape()
+            scheduleManualLandscapeCheck()
         } else {
+            orientationCheckTask?.cancel()
+            withAnimation(.easeInOut(duration: 0.3)) {
+                manualLandscape = false
+            }
             PlayerOrientation.setPortrait()
+        }
+    }
+
+    /// 请求横屏后等系统转完再检查：窗口还是竖屏说明
+    /// 竖屏锁定把请求拒了，改手动旋转整个播放界面。
+    /// 中途再请求一次，防只是系统转得慢。
+    private func scheduleManualLandscapeCheck() {
+        orientationCheckTask?.cancel()
+        orientationCheckTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled, isFullscreen,
+                  !manualLandscape else { return }
+            if windowSize.height > windowSize.width {
+                PlayerOrientation.setLandscape()
+            }
+            try? await Task.sleep(for: .milliseconds(550))
+            guard !Task.isCancelled, isFullscreen else { return }
+            guard ManualLandscapeRotation.shouldRotate(
+                isFullscreen: isFullscreen,
+                windowWidth: windowSize.width,
+                windowHeight: windowSize.height) else { return }
+            manualRotationDegrees =
+                ManualLandscapeRotation.rotationDegrees(
+                    deviceOrientationRawValue:
+                        UIDevice.current.orientation.rawValue)
+            withAnimation(.easeInOut(duration: 0.35)) {
+                manualLandscape = true
+            }
         }
     }
     #endif
