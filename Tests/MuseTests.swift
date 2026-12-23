@@ -1420,6 +1420,21 @@ extension MuseTests {
                        "duneparttwo")
     }
 
+    func testSourceCardPaletteStable() {
+        // 同一源每次取色一致，落在色板范围内。
+        for key in ["a", "蜗牛", "csp_Demo", ""] {
+            let index = SourceCardPalette.index(forKey: key)
+            XCTAssertEqual(index, SourceCardPalette.index(forKey: key))
+            XCTAssertTrue((0..<SourceCardPalette.gradients.count)
+                .contains(index))
+        }
+        // 不同源尽量分散取色，不全挤一个颜色。
+        let used = Set((0..<40).map {
+            SourceCardPalette.index(forKey: "site-\($0)")
+        })
+        XCTAssertGreaterThan(used.count, 3)
+    }
+
     func testProfileAvatarKinds() {
         // 个人头像：系统默认、符号类解析、昵称兜底。
         XCTAssertEqual(ProfileAvatar.symbol(for: ProfileAvatar.systemKind),

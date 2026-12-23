@@ -1975,8 +1975,247 @@ struct PinnedSitePosterWall: View {
     }
 }
 
+/// 源背景图加载：拿源自己首页的第一张海报当卡片背景，
+/// 和置顶源海报墙共用同一份 10 分钟缓存，互相预热。
+/// 同时最多拉 4 个源，滚过一屏不会一起压上去；
+/// 拉失败的源 10 分钟内不再重试，卡片用渐变兜底。
+actor SourceCoverLoader {
+    static let shared = SourceCoverLoader()
+    private var running = 0
+    private let limit = 4
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var failedAt: [String: Date] = [:]
+
+    func coverURL(for site: Site) async -> URL? {
+        guard site.isSupported else { return nil }
+        if let cached = await PinnedPosterCache.shared
+            .items(forSiteKey: site.key) {
+            return Self.firstPic(in: cached)
+        }
+        if let failed = failedAt[site.key],
+           Date().timeIntervalSince(failed) < 600 {
+            return nil
+        }
+        await acquire()
+        if Task.isCancelled {
+            release()
+            return nil
+        }
+        do {
+            let fetched = try await APIClient.catalog(
+                site: site, categoryId: nil, page: 1)
+            var seen = Set<String>()
+            let preview = fetched
+                .filter { seen.insert($0.id).inserted }
+                .prefix(12)
+            let items = Array(preview)
+            await PinnedPosterCache.shared.store(
+                items, forSiteKey: site.key)
+            release()
+            return Self.firstPic(in: items)
+        } catch {
+            failedAt[site.key] = Date()
+            release()
+            return nil
+        }
+    }
+
+    private static func firstPic(in items: [VodItem]) -> URL? {
+        for item in items {
+            if let pic = item.pic, !pic.isEmpty,
+               let url = URL(string: pic) {
+                return url
+            }
+        }
+        return nil
+    }
+
+    private func acquire() async {
+        if running < limit {
+            running += 1
+            return
+        }
+        await withCheckedContinuation { waiters.append($0) }
+        running += 1
+    }
+
+    private func release() {
+        running -= 1
+        if !waiters.isEmpty {
+            waiters.removeFirst().resume()
+        }
+    }
+}
+
+/// 源卡片背景的深海渐变色板：和鲸鱼开场同色系，
+/// 按源名稳定取色，海报没拉到时也不空白。
+enum SourceCardPalette {
+    static let gradients: [(Color, Color)] = [
+        (Color(red: 0.03, green: 0.13, blue: 0.26),
+         Color(red: 0.05, green: 0.28, blue: 0.45)),   // 鲸鱼深海蓝
+        (Color(red: 0.02, green: 0.20, blue: 0.24),
+         Color(red: 0.04, green: 0.38, blue: 0.42)),   // 深海青
+        (Color(red: 0.10, green: 0.10, blue: 0.30),
+         Color(red: 0.22, green: 0.20, blue: 0.48)),   // 靛蓝
+        (Color(red: 0.16, green: 0.10, blue: 0.28),
+         Color(red: 0.34, green: 0.20, blue: 0.44)),   // 暮紫
+        (Color(red: 0.04, green: 0.20, blue: 0.14),
+         Color(red: 0.10, green: 0.38, blue: 0.26)),   // 深林绿
+        (Color(red: 0.26, green: 0.10, blue: 0.12),
+         Color(red: 0.45, green: 0.20, blue: 0.20)),   // 暗红
+        (Color(red: 0.24, green: 0.16, blue: 0.06),
+         Color(red: 0.46, green: 0.32, blue: 0.12)),   // 暗金棕
+        (Color(red: 0.06, green: 0.16, blue: 0.30),
+         Color(red: 0.10, green: 0.34, blue: 0.52)),   // 海洋蓝
+    ]
+
+    static func index(forKey key: String) -> Int {
+        let sum = key.unicodeScalars.reduce(0) { $0 + Int($1.value) }
+        return sum % gradients.count
+    }
+
+    static func gradient(forKey key: String) -> LinearGradient {
+        let pair = gradients[index(forKey: key)]
+        return LinearGradient(colors: [pair.0, pair.1],
+                              startPoint: .topLeading,
+                              endPoint: .bottomTrailing)
+    }
+}
+
+/// 源背景图卡：宽幅卡片，背景是这个源自己的海报，
+/// 源名白字压左下，右上图钉置顶。点卡进完整海报墙。
+/// 海报没拉到时是深海渐变 + 鲸鱼水印，不空白。
+struct SourceBackgroundCard: View {
+    @EnvironmentObject private var store: Store
+    let site: Site
+    @State private var coverURL: URL?
+    #if os(tvOS)
+    @Environment(\.isFocused) private var isFocused
+    #endif
+
+    var body: some View {
+        NavigationLink {
+            CatalogView(site: site)
+        } label: {
+            card
+        }
+        .buttonStyle(.droplet)
+        .overlay(alignment: .topTrailing) { pinOverlay }
+        .contextMenu {
+            Button {
+                store.togglePin(site: site)
+            } label: {
+                Label(store.isPinned(site: site) ? "取消置顶" : "置顶",
+                      systemImage: store.isPinned(site: site)
+                      ? "pin.slash" : "pin")
+            }
+        }
+        .task(id: site.key) {
+            // 稍等一下再拉：快速滑动时划过的卡不白拉。
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            guard !Task.isCancelled else { return }
+            coverURL = await SourceCoverLoader.shared
+                .coverURL(for: site)
+        }
+    }
+
+    private var card: some View {
+        ZStack(alignment: .bottomLeading) {
+            background
+            // 底部压暗，白字在任何海报上都看得清。
+            LinearGradient(
+                colors: [.clear, .black.opacity(0.62)],
+                startPoint: .center, endPoint: .bottom)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(site.name)
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .shadow(color: .black.opacity(0.55),
+                            radius: 3, y: 1)
+                Text(site.kind.label)
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.85))
+                    .lineLimit(1)
+                    .shadow(color: .black.opacity(0.55),
+                            radius: 3, y: 1)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .aspectRatio(1.75, contentMode: .fit)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(.white.opacity(0.14), lineWidth: 1)
+        }
+        .opacity(site.isSupported ? 1 : 0.55)
+        #if os(tvOS)
+        .scaleEffect(isFocused ? 1.05 : 1)
+        .overlay {
+            RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(.white,
+                              lineWidth: isFocused ? 3 : 0)
+        }
+        .animation(.easeOut(duration: 0.18), value: isFocused)
+        #endif
+        .contentShape(RoundedRectangle(cornerRadius: 14))
+    }
+
+    @ViewBuilder
+    private var background: some View {
+        ZStack {
+            SourceCardPalette.gradient(forKey: site.key)
+            if coverURL == nil {
+                // 鲸鱼水印：个别区域有颜色，底色是鲸鱼深海。
+                Image("Logo")
+                    .resizable()
+                    .scaledToFill()
+                    .opacity(0.18)
+            }
+            if let coverURL {
+                CachedPosterImage(url: coverURL, maxPixel: 640) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Color.clear
+                }
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.35), value: coverURL)
+    }
+
+    private var pinOverlay: some View {
+        Button {
+            store.togglePin(site: site)
+        } label: {
+            Image(systemName: store.isPinned(site: site)
+                  ? "pin.fill" : "pin")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white)
+                .frame(width: 30, height: 30)
+                .background(.black.opacity(0.32), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .padding(8)
+        .accessibilityLabel(store.isPinned(site: site)
+                            ? "取消置顶" : "置顶")
+    }
+}
+
+/// 源背景图卡网格列：手机两列宽卡，电视四列左右，
+/// 和参考的卡片墙一个感觉。
+var sourceCardColumns: [GridItem] {
+    #if os(tvOS)
+    [GridItem(.adaptive(minimum: 300), spacing: 18)]
+    #else
+    [GridItem(.adaptive(minimum: 160), spacing: 10)]
+    #endif
+}
+
 /// 一个仓包含的源：置顶源展开海报墙排最前（一眼知道源里
-/// 有什么），其余源保持普通行，点源进完整海报墙。
+/// 有什么），其余源是背景图卡网格，点源进完整海报墙。
 struct WarehouseSourcesView: View {
     @EnvironmentObject private var store: Store
     let record: SubscriptionRecord
@@ -2009,28 +2248,10 @@ struct WarehouseSourcesView: View {
                             PinnedSitePosterWall(
                                 site: site, warehouseName: record.name)
                         }
-                        ForEach(otherSites) { site in
-                            HStack(spacing: 0) {
-                                NavigationLink {
-                                    CatalogView(site: site)
-                                } label: {
-                                    siteRow(site)
-                                }
-                                .buttonStyle(.droplet)
-                                pinButton(pinned: store.isPinned(site: site)) {
-                                    store.togglePin(site: site)
-                                }
-                            }
-                            .glassCard(cornerRadius: 16)
-                            .contextMenu {
-                                Button {
-                                    store.togglePin(site: site)
-                                } label: {
-                                    Label(store.isPinned(site: site)
-                                          ? "取消置顶" : "置顶",
-                                          systemImage: store.isPinned(site: site)
-                                          ? "pin.slash" : "pin")
-                                }
+                        LazyVGrid(columns: sourceCardColumns,
+                                  spacing: 10) {
+                            ForEach(otherSites) { site in
+                                SourceBackgroundCard(site: site)
                             }
                         }
                     }
@@ -2045,31 +2266,6 @@ struct WarehouseSourcesView: View {
         #endif
     }
 
-    private func siteRow(_ site: Site) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: "antenna.radiowaves.left.and.right")
-                .foregroundStyle(site.isSupported
-                                 ? Theme.amber : Color.secondary)
-                .frame(width: 30)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(site.name)
-                    .font(.headline)
-                    .lineLimit(1)
-                    .foregroundStyle(site.isSupported
-                                     ? Color.primary : Color.secondary)
-                Text(site.kind.label)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            Image(systemName: "chevron.right")
-                .font(.caption.bold())
-                .foregroundStyle(.secondary)
-        }
-        .padding(.vertical, 14)
-        .padding(.leading, 16)
-        .contentShape(Rectangle())
-    }
 }
 
 // MARK: - Catalog (one source)

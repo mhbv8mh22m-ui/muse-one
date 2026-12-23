@@ -250,15 +250,14 @@ struct GroupDetailView: View {
                     EmptyHint(title: "分组里还没有源",
                               message: "点右上「编辑」把源加进来。")
                 } else {
-                    List(sites) { site in
-                        NavigationLink {
-                            CatalogView(site: site)
-                        } label: {
-                            manageSiteRow(
-                                site,
-                                warehouse: store.warehouseName(
-                                    forSiteKey: site.key))
+                    ScrollView {
+                        LazyVGrid(columns: sourceCardColumns,
+                                  spacing: 10) {
+                            ForEach(sites) { site in
+                                SourceBackgroundCard(site: site)
+                            }
                         }
+                        .padding()
                     }
                 }
             } else {
