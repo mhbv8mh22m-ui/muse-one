@@ -2309,26 +2309,15 @@ struct SettingsView: View {
     // MARK: 首页大板块卡片 + 摘要
 
     private var brandHeader: some View {
-        // 设置首页（Rex 式清爽结构感觉、原创实现）：大 ONE +
-        // 探头 Muse + 一行主字，下面 7 大板块大卡片进副页。
-        HStack(alignment: .center, spacing: 14) {
-            ZStack(alignment: .topTrailing) {
-                Text("ONE")
-                    .font(.system(size: 40, weight: .black,
-                                  design: .rounded))
-                    .foregroundStyle(.primary)
-                    .kerning(1)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                AvatarVideoView(fixedMood: MuseMood.idle.rawValue)
-                    .frame(width: 30, height: 30)
-                    .clipShape(Circle())
-                    .overlay(Circle().strokeBorder(
-                        Color.primary.opacity(0.25), lineWidth: 2.5))
-                    .shadow(color: Color.primary.opacity(0.18), radius: 8)
-                    .offset(x: 14, y: -10)
-                    .rotationEffect(.degrees(8))
-            }
+        // 设置首页：小 Muse 头像 + 一行口号，下面 7 大板块
+        // 大卡片进副页。不再放 ONE 大字（真机反馈去掉）。
+        HStack(alignment: .center, spacing: 10) {
+            AvatarVideoView(fixedMood: MuseMood.idle.rawValue)
+                .frame(width: 30, height: 30)
+                .clipShape(Circle())
+                .overlay(Circle().strokeBorder(
+                    Color.primary.opacity(0.25), lineWidth: 2))
+                .shadow(color: Color.primary.opacity(0.18), radius: 6)
             // 只保留系统导航栏一个「设置」大标题，这里不再重复；
             // 图标/标识不带颜色，口号用次级灰、单行不折。
             Text("光影之间 · 发现好电影")
