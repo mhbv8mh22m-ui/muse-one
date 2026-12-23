@@ -6,7 +6,6 @@ import SwiftUI
 struct MuseApp: App {
     @StateObject private var store = Store()
     @AppStorage("appearanceV2") private var appearance = "light"
-    @AppStorage("accentColor") private var accentColor = "amber"
     @AppStorage("visibleTabs") private var visibleTabs = AppTab.defaultTabs
     @State private var selection: AppTab = .now
     /// 只实例化打开过的页签：冷启动不再把搜索/发现/网盘/
@@ -47,7 +46,10 @@ struct MuseApp: App {
     private var tabs: [AppTab] {
         let selected = visibleTabs.split(separator: ",")
             .compactMap { AppTab(rawValue: String($0)) }
-        let base = selected.isEmpty ? [.now, .discover, .settings, .assistant] : selected
+        var base = selected.isEmpty ? [.now, .discover, .settings, .assistant] : selected
+        // 「设置」常驻：关掉它就再也进不了设置把它打开回来，
+        // 旧存档里若已被关掉，这里自动补回。
+        if !base.contains(.settings) { base.append(.settings) }
         // 儿童模式上锁时隐藏源/搜索/直播/网盘/媒体库入口；
         // 设置保留但整页被 PIN 挡住（见 SettingsView）。
         guard ParentalLock.shared.isLocked else { return base }
@@ -87,7 +89,11 @@ struct MuseApp: App {
             TVRootView()
             .environmentObject(store)
             .tint(Theme.amber)
-            .id(accentColor + appearance)
+            // 不要用 .id(appearance) 强制重建整棵树：改外观/
+            // 底栏时身份一变，NavigationStack 状态全丢，
+            // 正看着的设置副页会被弹回首页（真机反馈
+            // 「界面与交互里点按键老跳出」）。@AppStorage
+            // 变化本身就会让 body 重算、主题色随之刷新。
             .preferredColorScheme(.dark)
             #else
             TabView(selection: $selection) {
@@ -167,7 +173,9 @@ struct MuseApp: App {
             .background(SwipeBackEnabler())
             .environmentObject(store)
             .tint(Theme.amber)
-            .id(accentColor + appearance + visibleTabs)
+            // 同 tvOS：不用 .id(appearance + visibleTabs) 重建，
+            // 否则在「界面与交互」里改外观/拨底栏开关，
+            // 导航栈被销毁、页面自动跳回设置首页。
             .preferredColorScheme(
                 appearance == "light" ? .light
                     : appearance == "auto" ? nil : .dark)
