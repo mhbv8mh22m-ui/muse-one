@@ -743,7 +743,6 @@ struct PlayerView: View {
     private var audioTrackSheet: some View {
         NavigationStack {
             List {
-            .scrollContentBackground(.hidden)
                 if useExternalKernel {
                     if vlcAudioTracks.count < 2 {
                         Text(vlcAudioTracks.isEmpty
@@ -790,6 +789,7 @@ struct PlayerView: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
             .navigationTitle("音轨")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -1507,7 +1507,6 @@ struct PlayerView: View {
     private var subtitleSheet: some View {
         NavigationStack {
             List {
-            .scrollContentBackground(.hidden)
                 Button {
                     showSubtitleSheet = false
                     DispatchQueue.main.asyncAfter(
@@ -1594,6 +1593,7 @@ struct PlayerView: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
             .navigationTitle("字幕")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -1607,7 +1607,6 @@ struct PlayerView: View {
     private var moreSheet: some View {
         NavigationStack {
             List {
-            .scrollContentBackground(.hidden)
                 Button {
                     showMoreSheet = false
                     DispatchQueue.main.asyncAfter(
@@ -1671,6 +1670,7 @@ struct PlayerView: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
             .navigationTitle("更多")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -2043,7 +2043,6 @@ extension PlayerView {
     var kernelPickerSheet: some View {
         NavigationStack {
             List {
-            .scrollContentBackground(.hidden)
                 Section("播放内核") {
                     ForEach(kernelOptions, id: \.value) { option in
                         Button {
@@ -2111,6 +2110,7 @@ extension PlayerView {
                     Text("换核从当前进度接着播。自动会按格式选：HLS/MP4 用 AVPlayer，怪格式用 VLC，ASS 特效字幕和杜比视界用 mpv。")
                 }
             }
+            .scrollContentBackground(.hidden)
             .navigationTitle("播放内核")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
