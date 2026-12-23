@@ -543,14 +543,21 @@ struct PlaybackBufferPolicy: Equatable {
     var waitsToMinimizeStalling: Bool
 
     static func policy(isLive: Bool) -> PlaybackBufferPolicy {
-        // 起播优先：不等攒够缓冲就先出画（waits=false），
-        // 点播预缓冲 20 秒抗抖动、直播 4 秒保低延迟；
+        // 起播优先：不等攒够缓冲就先出画（waits=false）；
+        // 预缓冲秒数用户可在设置 → 数据与缓存里调
+        // （点播默认 30 秒抗抖动、直播默认 6 秒保低延迟）；
         // 卡顿自救仍由 StallAdvisor 降码率兜底。
-        isLive
-            ? .init(forwardBufferSeconds: 4, vlcCacheMillis: 1000,
-                    waitsToMinimizeStalling: false)
-            : .init(forwardBufferSeconds: 20, vlcCacheMillis: 2000,
-                    waitsToMinimizeStalling: false)
+        let seconds = isLive ? CacheSettings.liveSeconds
+                             : CacheSettings.playbackSeconds
+        return .init(forwardBufferSeconds: seconds,
+                     vlcCacheMillis: vlcMillis(forSeconds: seconds),
+                     waitsToMinimizeStalling: false)
+    }
+
+    /// VLC network-caching 毫秒：随设定秒数缩放，夹在 1–10 秒，
+    /// 太大起播和拖动都会明显变慢。
+    static func vlcMillis(forSeconds seconds: Double) -> Int {
+        min(max(Int(seconds * 100), 1000), 10000)
     }
 }
 

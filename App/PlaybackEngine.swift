@@ -238,15 +238,16 @@ enum StallEscalation {
 // MARK: 缓冲策略（随卡顿加深）
 
 extension PlaybackBufferPolicy {
-    /// 卡顿后加大预缓冲抗抖动；直播保持小缓存保延迟。
+    /// 以用户设定的缓存秒数为基数（设置 → 数据与缓存），
+    /// 卡顿后自动加大到 1.5 倍抗抖动；直播仍比点播小保延迟。
     static func policy(isLive: Bool, stallLevel: Int) -> PlaybackBufferPolicy {
-        if isLive {
-            return .init(forwardBufferSeconds: stallLevel > 0 ? 10 : 6,
-                         vlcCacheMillis: stallLevel > 0 ? 3000 : 1500,
-                         waitsToMinimizeStalling: true)
-        }
-        return .init(forwardBufferSeconds: stallLevel > 0 ? 45 : 30,
-                     vlcCacheMillis: stallLevel > 0 ? 6000 : 3000,
+        let base = isLive ? CacheSettings.liveSeconds
+                          : CacheSettings.playbackSeconds
+        let seconds = stallLevel > 0
+            ? min(base * 1.5, isLive ? 45 : 270)
+            : base
+        return .init(forwardBufferSeconds: seconds,
+                     vlcCacheMillis: vlcMillis(forSeconds: seconds),
                      waitsToMinimizeStalling: true)
     }
 }

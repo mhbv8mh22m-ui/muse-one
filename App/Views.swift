@@ -2790,6 +2790,12 @@ struct SettingsView: View {
     @AppStorage("trailerAutoplay") private var trailerAutoplay = true
     @AppStorage("visibleTabs") private var visibleTabs = AppTab.defaultTabs
     @ObservedObject private var network = NetworkMonitor.shared
+    @AppStorage(CacheSettings.limitKey)
+    private var cacheLimitMB = CacheSettings.defaultLimitMB
+    @AppStorage(CacheSettings.playbackKey)
+    private var playbackCacheSeconds = CacheSettings.defaultPlaybackSeconds
+    @AppStorage(CacheSettings.liveKey)
+    private var liveCacheSeconds = CacheSettings.defaultLiveSeconds
     @State private var cacheSizeText = "计算中…"
     @State private var clearingCache = false
     @State private var confirmingClearCache = false
@@ -3585,6 +3591,29 @@ struct SettingsView: View {
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
+            HStack {
+                Text("缓存上限")
+                Spacer()
+                Picker("", selection: $cacheLimitMB) {
+                    ForEach(CacheSettings.limitPresetsMB, id: \.self) { mb in
+                        Text(mb >= 1024 ? "\(mb / 1024) GB" : "\(mb) MB")
+                            .tag(mb)
+                    }
+                }
+                .pickerStyle(.menu)
+                .tint(Theme.amber)
+            }
+            .onChange(of: cacheLimitMB) { _, _ in
+                CacheSettings.applyLimit()
+                Task { await refreshCacheSize() }
+            }
+            cacheSecondsRow("播放缓存", seconds: $playbackCacheSeconds,
+                            range: 5...180, step: 5)
+            cacheSecondsRow("直播缓存", seconds: $liveCacheSeconds,
+                            range: 2...30, step: 1)
+            Text("播放/直播缓存下次播放生效，卡顿时自动加大。")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
             Button(role: .destructive) {
                 confirmingClearCache = true
             } label: {
@@ -3615,6 +3644,28 @@ struct SettingsView: View {
             Button("取消", role: .cancel) {}
         } message: {
             Text("当前缓存约 \(cacheSizeText)，清除后图片会重新加载。")
+        }
+    }
+
+    /// 缓存秒数滑杆（tvOS 遥控用 −/+ 步进）。
+    private func cacheSecondsRow(_ title: String,
+                                 seconds: Binding<Double>,
+                                 range: ClosedRange<Double>,
+                                 step: Double) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(title)
+                Spacer()
+                Text("\(Int(seconds.wrappedValue)) 秒")
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(Theme.amber)
+            }
+            #if os(tvOS)
+            TVStepper(value: seconds, range: range, step: step)
+            #else
+            Slider(value: seconds, in: range, step: step)
+                .tint(Theme.amber)
+            #endif
         }
     }
 

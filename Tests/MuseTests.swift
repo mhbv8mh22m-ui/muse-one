@@ -573,6 +573,23 @@ extension MuseTests {
             urlString: "https://x.test/a.m3u8?token=1"))
     }
 
+    func testCacheSettingsClamp() {
+        // 缓存可调：上限/秒数都夹在合理范围，档位含默认值。
+        XCTAssertEqual(CacheSettings.clampedLimitMB(1), 32)
+        XCTAssertEqual(CacheSettings.clampedLimitMB(99999), 4096)
+        XCTAssertEqual(CacheSettings.clampedLimitMB(256), 256)
+        XCTAssertTrue(CacheSettings.limitPresetsMB
+            .contains(CacheSettings.defaultLimitMB))
+        XCTAssertEqual(CacheSettings.clampedPlaybackSeconds(1), 5)
+        XCTAssertEqual(CacheSettings.clampedPlaybackSeconds(999), 180)
+        XCTAssertEqual(CacheSettings.clampedLiveSeconds(0), 2)
+        XCTAssertEqual(CacheSettings.clampedLiveSeconds(99), 30)
+        // VLC 毫秒随秒数缩放并封顶。
+        XCTAssertEqual(PlaybackBufferPolicy.vlcMillis(forSeconds: 30), 3000)
+        XCTAssertEqual(PlaybackBufferPolicy.vlcMillis(forSeconds: 6), 1000)
+        XCTAssertEqual(PlaybackBufferPolicy.vlcMillis(forSeconds: 180), 10000)
+    }
+
     func testTwoBufferStallAndPreload() {
         XCTAssertGreaterThan(
             PlaybackBufferPolicy.policy(isLive: false)

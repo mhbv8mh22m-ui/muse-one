@@ -51,6 +51,63 @@ final class NetworkMonitor: ObservableObject {
     }
 }
 
+// MARK: - 缓存可调（上限 + 播放缓冲）
+
+/// 设置 → 数据与缓存里可调的三项，全部本机持久化：
+/// - 磁盘缓存上限：海报/HTTP 缓存最多占多少，超了系统自动淘汰旧的；
+/// - 播放缓存：点播预缓冲秒数（越大越抗卡、起播/拖动后等待越久）；
+/// - 直播缓存：直播预缓冲秒数（越大越稳、延迟越高）。
+/// 卡顿时会在设定值基础上自动再加大（见 PlaybackBufferPolicy）。
+enum CacheSettings {
+    static let limitKey = "cacheLimitMB"
+    static let playbackKey = "playbackCacheSeconds"
+    static let liveKey = "liveCacheSeconds"
+
+    static let defaultLimitMB = 256
+    static let defaultPlaybackSeconds = 30.0
+    static let defaultLiveSeconds = 6.0
+
+    /// 缓存上限档位（MB），设置里点选。
+    static let limitPresetsMB = [64, 128, 256, 512, 1024, 2048]
+
+    static func clampedLimitMB(_ mb: Int) -> Int {
+        min(max(mb, 32), 4096)
+    }
+    static func clampedPlaybackSeconds(_ s: Double) -> Double {
+        min(max(s, 5), 180)
+    }
+    static func clampedLiveSeconds(_ s: Double) -> Double {
+        min(max(s, 2), 30)
+    }
+
+    static var limitMB: Int {
+        let raw = UserDefaults.standard.object(forKey: limitKey) as? Int
+        return clampedLimitMB(raw ?? defaultLimitMB)
+    }
+    static var playbackSeconds: Double {
+        let raw = UserDefaults.standard.object(forKey: playbackKey) as? Double
+        return clampedPlaybackSeconds(raw ?? defaultPlaybackSeconds)
+    }
+    static var liveSeconds: Double {
+        let raw = UserDefaults.standard.object(forKey: liveKey) as? Double
+        return clampedLiveSeconds(raw ?? defaultLiveSeconds)
+    }
+
+    /// 海报内存缓存随上限缩放：上限的 1/4，夹在 16–128MB。
+    static var posterMemoryMB: Int {
+        min(max(limitMB / 4, 16), 128)
+    }
+
+    /// 改完上限立即生效：调整 URLCache 容量（调小会自动淘汰超量部分）
+    /// 与海报内存缓存，不用重启。
+    static func applyLimit() {
+        SharedHTTP.cache.diskCapacity = limitMB * 1024 * 1024
+        SharedHTTP.cache.memoryCapacity =
+            min(max(limitMB / 8, 8), 64) * 1024 * 1024
+        PosterImageLoader.setMemoryLimitMB(posterMemoryMB)
+    }
+}
+
 // MARK: - Cache size & clearing
 
 /// Measures and clears on-disk caches: image / HTTP responses (URLCache),

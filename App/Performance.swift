@@ -11,8 +11,9 @@ import SwiftUI
 /// 缓存也攒不下来，是搜索与海报慢的主因之一。
 enum SharedHTTP {
     static let cache = URLCache(
-        memoryCapacity: 32 * 1024 * 1024,
-        diskCapacity: 256 * 1024 * 1024,
+        memoryCapacity: min(max(CacheSettings.limitMB / 8, 8), 64)
+            * 1024 * 1024,
+        diskCapacity: CacheSettings.limitMB * 1024 * 1024,
         diskPath: "muse-http-cache")
 
     static let session: URLSession = {
@@ -43,10 +44,16 @@ enum PosterImageLoader {
     /// NSCache 自动回收；滚动回看命中缓存零网络零解码。
     private static let memoryCache: NSCache<NSString, CGImageBox> = {
         let cache = NSCache<NSString, CGImageBox>()
-        cache.totalCostLimit = 64 * 1024 * 1024
+        cache.totalCostLimit = CacheSettings.posterMemoryMB * 1024 * 1024
         cache.countLimit = 400
         return cache
     }()
+
+    /// 设置里改缓存上限时同步调整海报内存缓存（见 CacheSettings）。
+    static func setMemoryLimitMB(_ mb: Int) {
+        memoryCache.totalCostLimit = mb * 1024 * 1024
+        memoryCache.countLimit = max(100, mb * 6)
+    }
 
     private actor Inflight {
         static let shared = Inflight()

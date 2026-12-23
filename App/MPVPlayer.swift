@@ -172,9 +172,10 @@ struct MPVPlayerView: UIViewRepresentable {
             setOption("keep-open", "no")
             // 缓冲：直播小缓存保延迟，点播大缓存抗抖动；
             // 卡顿后 stallLevel 抬高缓存（与 VLC 核同一策略）。
-            let cacheSeconds = isLive
-                ? (stallLevel > 0 ? 10 : 4)
-                : (stallLevel > 0 ? 60 : 30)
+            // 与系统/VLC 核同一策略：用户设定秒数，卡顿自动加大。
+            let cacheSeconds = Int(PlaybackBufferPolicy
+                .policy(isLive: isLive, stallLevel: stallLevel)
+                .forwardBufferSeconds)
             setOption("cache", "yes")
             setOption("cache-secs", String(cacheSeconds))
             setOption("demuxer-readahead-secs", String(cacheSeconds))
