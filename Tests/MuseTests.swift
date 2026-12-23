@@ -1357,6 +1357,34 @@ extension MuseTests {
         })
     }
 
+    func testPosterWallCustomization() {
+        var settings = PosterWallSettings()
+        settings.cardScale = 1.3
+        settings.itemsPerRow = 12
+        settings.hidden = ["douban:tv-jp"]
+        settings.renamed = ["douban:movie-hot": "我爱看的"]
+        settings.custom = [PosterWallCustomCategory(
+            id: "custom-1", name: "港剧", source: "douban",
+            kind: "doubanTV", value: "港剧")]
+        settings.order = ["douban:custom-1", "douban:movie-hot"]
+        let douban = settings.categories(source: "douban")
+        XCTAssertEqual(douban.first?.id, "custom-1")
+        XCTAssertEqual(douban[1].label, "我爱看的")
+        XCTAssertFalse(douban.contains { $0.id == "tv-jp" })
+        XCTAssertTrue(settings.categories(
+            source: "douban", includeHidden: true)
+            .contains { $0.id == "tv-jp" })
+        // JSON 往返不丢设置
+        XCTAssertEqual(PosterWallSettings.decode(settings.json),
+                       settings)
+        XCTAssertEqual(PosterWallSettings.decode("坏数据"),
+                       PosterWallSettings())
+        // TMDB 关键词自定义分类走 search
+        XCTAssertTrue(DiscoverFeed.tmdbURL(
+            category: "keyword:周星驰", key: "k", page: 1)
+            .contains("/search/multi?"))
+    }
+
     func testTrailerPick() {
         // 预告选择：官方 Trailer 最优先，只认 YouTube。
         let videos = [
