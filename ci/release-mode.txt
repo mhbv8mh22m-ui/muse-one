@@ -4,8 +4,8 @@
 #              TestFlight account-side problem cannot block direct install.
 #   testflight TestFlight upload + ASC group wait (Ad Hoc export still
 #              runs afterwards unless TF_ADHOC=0).
-# Current: adhoc (TestFlight install is blocked account-side; direct
-# install to the registered iPhone is the deliverable).
-# Change to "testflight" (and push) to switch back. tvOS is unaffected:
-# tvOS-only runs always use TestFlight.
-adhoc
+# Current: testflight (Apple TV has no direct install; tvOS goes
+# through TestFlight, with external public-link submission enabled
+# by default for tvOS runs to bypass the internal tester binding).
+# Change back to "adhoc" for iPhone direct-install runs.
+testflight
