@@ -97,7 +97,6 @@ final class WakeWordListener: ObservableObject {
     private var phase: Phase = .wake
     private var commandTranscript = ""
     private var commandDeadline: Task<Void, Never>?
-    private let synthesizer = AVSpeechSynthesizer()
 
     private enum Phase { case wake, command }
 
@@ -230,12 +229,14 @@ final class WakeWordListener: ObservableObject {
     private func respondAndListen() {
         stopEngine()
         MusePresence.shared.chatSpeaking()
-        let utterance = AVSpeechUtterance(
-            string: "我在，刘杰。想看什么，或者要我做什么？")
-        utterance.voice = AVSpeechSynthesisVoice(language: "zh-CN")
-        utterance.rate = 0.52
-        utterance.pitchMultiplier = 1.05
-        synthesizer.speak(utterance)
+        // 回应别每次一字不差，像真人随口应声；走情感语音引擎。
+        let greetings = [
+            "嗯，我在呢，刘杰。想看什么？",
+            "来啦。说吧，想看什么，或者要我做什么？",
+            "我在。怎么啦，刘杰？",
+            "听着呢。今晚想看点什么？",
+        ]
+        EmotionalSpeech.shared.speak(greetings.randomElement() ?? greetings[0])
         // 等回应说完再开麦，避免把自己的声音听成指令。
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(2.2))
