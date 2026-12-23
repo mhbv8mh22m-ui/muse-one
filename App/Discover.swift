@@ -183,7 +183,7 @@ struct DiscoverView: View {
         #elseif os(macOS)
         base = 420
         #else
-        base = 560
+        base = PadLayout.isPad ? 480 : 560
         #endif
         return base * CGFloat(0.8 + 0.2 * wall.cardScale)
     }
@@ -232,10 +232,11 @@ struct DiscoverView: View {
             minimum: 230 * wall.cardScale),
             spacing: wall.cardSpacing)]
         #else
-        // 卡片越大列数越少、越小列数越多。
+        // 卡片越大列数越少、越小列数越多；iPad 每档多两列。
         let base = layout == "grid2" ? 2 : (layout == "grid4" ? 4 : 3)
-        let count = min(6, max(1, Int(
-            (Double(base) / wall.cardScale).rounded())))
+        let count = PadLayout.discoverColumns(
+            base: base, cardScale: wall.cardScale,
+            isPad: PadLayout.isPad)
         return Array(repeating: GridItem(
             .flexible(), spacing: wall.cardSpacing), count: count)
         #endif

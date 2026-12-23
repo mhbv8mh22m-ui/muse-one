@@ -34,6 +34,15 @@ struct MuseApp: App {
     /// 底栏滚动隐藏（真机反馈底栏太大）：下滑浏览时收起，
     /// 上滑或点底部小把手唤回。
     @State private var tabBarHidden = false
+    /// 当前窗口宽度：iPad 大屏用左侧导航轨，分屏小窗回底栏。
+    @State private var windowWidth: CGFloat =
+        PadLayout.isPad ? 1024 : 0
+
+    /// 是否用 iPad 大屏外壳（侧栏 + 内容让位）；播放全屏时撤掉。
+    private var usePadShell: Bool {
+        !playerActive && PadLayout.useShell(
+            isPad: PadLayout.isPad, width: windowWidth)
+    }
     /// 播放页在前台时隐藏底栏并去掉底部留白，画面真全屏
     /// （PlayerView 出现/消失时写入）。
     @AppStorage("musePlayerActive") private var playerActive = false
@@ -58,6 +67,7 @@ struct MuseApp: App {
         return 110
         #else
         if playerActive { return 0 }
+        if usePadShell { return 18 }
         return tabBarHidden ? 14 : 68
         #endif
     }
@@ -118,6 +128,9 @@ struct MuseApp: App {
             // 变化本身就会让 body 重算、主题色随之刷新。
             .preferredColorScheme(.dark)
             #else
+            if usePadShell {
+                PadAmbientBackground()
+            }
             TabView(selection: $selection) {
                 ForEach(tabs) { tab in
                     Group {
@@ -140,14 +153,37 @@ struct MuseApp: App {
                         }
                     }
                     .safeAreaPadding(.bottom, bottomBarClearance)
+                    .safeAreaPadding(
+                        .leading,
+                        usePadShell ? PadLayout.contentLeadingInset : 0)
                     #if !os(macOS)
                     .toolbar(.hidden, for: .tabBar)
                     #endif
                     .tag(tab)
                 }
             }
+            .overlay(alignment: .leading) {
+                if usePadShell {
+                    PadSidebar(tabs: tabs, selection: $selection) {
+                        if AIConnection.assistantEnabled {
+                            showAssistant = true
+                        }
+                    }
+                    .transition(.move(edge: .leading)
+                        .combined(with: .opacity))
+                }
+            }
+            .background {
+                GeometryReader { geo in
+                    Color.clear
+                        .onAppear { windowWidth = geo.size.width }
+                        .onChange(of: geo.size.width) { _, w in
+                            windowWidth = w
+                        }
+                }
+            }
             .overlay(alignment: .bottom) {
-                if playerActive {
+                if playerActive || usePadShell {
                     // 播放全屏：底栏和把手都不出现，不挡画面。
                     EmptyView()
                 } else if tabBarHidden {
@@ -177,7 +213,8 @@ struct MuseApp: App {
                 DragGesture(minimumDistance: 28)
                     .onChanged { value in
                         let dy = value.translation.height
-                        guard abs(dy) > abs(value.translation.width)
+                        guard !usePadShell,
+                              abs(dy) > abs(value.translation.width)
                         else { return }
                         if dy < -28, !tabBarHidden {
                             withAnimation(.spring(response: 0.35,

@@ -337,7 +337,10 @@ private var posterColumns: [GridItem] {
     #if os(tvOS)
     [GridItem(.adaptive(minimum: 230), spacing: 18)]
     #else
-    [GridItem(.adaptive(minimum: 150), spacing: 6)]
+    // iPad：海报大一号、间距留呼吸，不再手机三列硬放大。
+    PadLayout.isPad
+        ? [GridItem(.adaptive(minimum: 172), spacing: 14)]
+        : [GridItem(.adaptive(minimum: 150), spacing: 6)]
     #endif
 }
 
@@ -813,7 +816,8 @@ struct NowView: View {
         return 460
         #else
         // 沉浸大图占满上部大半屏，氛围色漫到整页。
-        return 580
+        // iPad 横屏屏高有限，收一点让下面内容露头。
+        return PadLayout.isPad ? 500 : 580
         #endif
     }
 
@@ -1436,7 +1440,8 @@ struct NowView: View {
         #if os(tvOS)
         [GridItem(.adaptive(minimum: 230), spacing: 18)]
         #else
-        Array(repeating: GridItem(.flexible(), spacing: 10), count: 3)
+        Array(repeating: GridItem(.flexible(), spacing: 14),
+              count: PadLayout.isPad ? 5 : 3)
         #endif
     }
 
@@ -2316,7 +2321,9 @@ var sourceCardColumns: [GridItem] {
     #if os(tvOS)
     [GridItem(.adaptive(minimum: 300), spacing: 18)]
     #else
-    [GridItem(.adaptive(minimum: 160), spacing: 10)]
+    PadLayout.isPad
+        ? [GridItem(.adaptive(minimum: 248), spacing: 16)]
+        : [GridItem(.adaptive(minimum: 160), spacing: 10)]
     #endif
 }
 
@@ -2927,8 +2934,9 @@ struct LiveView: View {
                             ScrollView {
                                 LazyVGrid(
                                     columns: [GridItem(
-                                        .adaptive(minimum: 158),
-                                        spacing: 12)],
+                                        .adaptive(minimum:
+                                            PadLayout.isPad ? 212 : 158),
+                                        spacing: PadLayout.isPad ? 16 : 12)],
                                     spacing: 14
                                 ) {
                                     ForEach(visible) { entry in
@@ -3557,6 +3565,9 @@ struct SettingsView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
+                // iPad 设置收成居中一列，不横着摊满整屏。
+                .frame(maxWidth: PadLayout.isPad ? 860 : .infinity)
+                .frame(maxWidth: .infinity)
             }
             .cinemaBackground()
             .navigationTitle("设置")
@@ -5700,7 +5711,8 @@ struct PlaybackHistoryView: View {
         #if os(tvOS)
         [GridItem(.adaptive(minimum: 230), spacing: 18)]
         #else
-        Array(repeating: GridItem(.flexible(), spacing: 10), count: 3)
+        Array(repeating: GridItem(.flexible(), spacing: 14),
+              count: PadLayout.isPad ? 5 : 3)
         #endif
     }
 

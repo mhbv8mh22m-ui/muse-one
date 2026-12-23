@@ -1952,6 +1952,25 @@ extension MuseTests {
             selectedIndex: 4, currentFirstIndex: 2, tabCount: 5), 0)
     }
 
+    func testPadLayoutShellAndColumns() {
+        // iPad 大窗用侧栏外壳；分屏小窗/手机回底栏。
+        XCTAssertTrue(PadLayout.useShell(isPad: true, width: 1180))
+        XCTAssertTrue(PadLayout.useShell(isPad: true, width: 820))
+        XCTAssertFalse(PadLayout.useShell(isPad: true, width: 500))
+        XCTAssertFalse(PadLayout.useShell(isPad: false, width: 1180))
+        // 发现列数：手机档位不变，iPad 每档多两列、上限 7。
+        XCTAssertEqual(PadLayout.discoverColumns(
+            base: 3, cardScale: 1, isPad: false), 3)
+        XCTAssertEqual(PadLayout.discoverColumns(
+            base: 3, cardScale: 1, isPad: true), 5)
+        XCTAssertEqual(PadLayout.discoverColumns(
+            base: 4, cardScale: 1, isPad: true), 6)
+        XCTAssertEqual(PadLayout.discoverColumns(
+            base: 4, cardScale: 0.6, isPad: true), 7)
+        XCTAssertEqual(PadLayout.discoverColumns(
+            base: 2, cardScale: 1.6, isPad: true), 3)
+    }
+
     func testAudioRouteSpeakerDefault() {
         // 没耳机、只剩听筒：默认扬声器（否则声音极小）。
         XCTAssertTrue(AudioRoute.shouldDefaultToSpeaker(
