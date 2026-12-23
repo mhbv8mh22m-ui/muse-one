@@ -2375,7 +2375,7 @@ struct SettingsView: View {
         let mode = appearance == "light" ? "白底简约"
             : appearance == "auto" ? "跟随系统" : "深色影院"
         let tabs = visibleTabs.split(separator: ",").count
-        return "\(mode) · 玻璃 \(Int(glassIntensity * 100))% · 底部栏 \(tabs) 项 · 大字体"
+        return "\(mode) · 玻璃 \(Int(glassIntensity * 100))% · 底部栏 \(tabs) 项"
     }
 
     private var avSummary: String {
@@ -2440,7 +2440,6 @@ struct SettingsView: View {
         subpage("界面与交互") {
             appearanceCard
             bottomBarCard
-            interactionCard
         }
     }
 
@@ -2873,16 +2872,6 @@ struct SettingsView: View {
                 }
                 .tint(Theme.amber)
             }
-        }
-    }
-
-    private var interactionCard: some View {
-        card("字体与手势") {
-            Label("大字体", systemImage: "textformat.size")
-            Divider().opacity(0.3)
-            Label("左滑边缘返回上一页，不用点返回键", systemImage: "hand.draw")
-            Label("播放页双击左右快退 / 快进", systemImage: "backward.forward")
-            Label("按钮带水滴按压效果", systemImage: "drop")
         }
     }
 
