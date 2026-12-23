@@ -1847,4 +1847,23 @@ extension MuseTests {
         XCTAssertEqual(BottomTabBarLayout.firstIndexToReveal(
             selectedIndex: 4, currentFirstIndex: 2, tabCount: 5), 0)
     }
+
+    func testAudioRouteSpeakerDefault() {
+        // 没耳机、只剩听筒：默认扬声器（否则声音极小）。
+        XCTAssertTrue(AudioRoute.shouldDefaultToSpeaker(
+            outputPortRawValues: ["Receiver"]))
+        // 戴耳机/蓝牙/AirPlay：绝不钉扬声器。
+        for port in ["Headphones", "BluetoothA2DPOutput",
+                     "BluetoothHFP", "USBAudio", "AirPlay"] {
+            XCTAssertFalse(AudioRoute.shouldDefaultToSpeaker(
+                outputPortRawValues: [port]), port)
+            XCTAssertTrue(
+                AudioRoute.externalOutputPortRawValues.contains(port))
+        }
+        // 已是扬声器或无输出：不用再设。
+        XCTAssertFalse(AudioRoute.shouldDefaultToSpeaker(
+            outputPortRawValues: ["Speaker"]))
+        XCTAssertFalse(AudioRoute.shouldDefaultToSpeaker(
+            outputPortRawValues: []))
+    }
 }

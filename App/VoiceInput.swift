@@ -34,7 +34,8 @@ final class VoiceInput: ObservableObject {
         WakeWordListener.shared.suspend()
         #if os(iOS)
         try? AVAudioSession.sharedInstance().setCategory(
-            .record, mode: .measurement, options: .duckOthers)
+            .record, mode: .measurement,
+            options: [.duckOthers, .allowBluetoothHFP])
         try? AVAudioSession.sharedInstance().setActive(true)
         #endif
         let request = SFSpeechAudioBufferRecognitionRequest()
@@ -60,15 +61,15 @@ final class VoiceInput: ObservableObject {
     }
 
     private func stop() {
-        WakeWordListener.shared.resume()
         engine.stop()
         engine.inputNode.removeTap(onBus: 0)
         request?.endAudio()
         task?.cancel()
         listening = false
-        #if os(iOS)
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
-        #endif
+        // 先把路由还给播放（耳机优先）再恢复唤醒监听，
+        // 顺序反了会把唤醒的类别又盖掉。
+        AudioRoute.activatePlayback()
+        WakeWordListener.shared.resume()
     }
 }
 

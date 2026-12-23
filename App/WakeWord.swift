@@ -90,6 +90,7 @@ final class WakeWordListener: ObservableObject {
     }
 
     #if !os(tvOS)
+    private var routeObserver: NSObjectProtocol?
     private var engine: AVAudioEngine?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
@@ -137,10 +138,10 @@ final class WakeWordListener: ObservableObject {
             return
         }
         #if os(iOS)
-        try? AVAudioSession.sharedInstance().setCategory(
-            .playAndRecord, mode: .default,
-            options: [.duckOthers, .defaultToSpeaker])
-        try? AVAudioSession.sharedInstance().setActive(true)
+        // 不要无条件 defaultToSpeaker：戴耳机时那会把视频
+        // 声音也钉在扬声器。没耳机才默认扬声器（见 AudioRoute）。
+        AudioRoute.activatePlayAndRecord()
+        installRouteObserver()
         #endif
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
@@ -271,7 +272,33 @@ final class WakeWordListener: ObservableObject {
         }
     }
 
+    /// 戴上/摘下耳机时重设录音路由：戴上走耳机，
+    /// 摘下回扬声器，不再一直外放。
+    private func installRouteObserver() {
+        #if os(iOS)
+        guard routeObserver == nil else { return }
+        routeObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: nil, queue: .main) { [weak self] note in
+            let reason = (note.userInfo?[
+                AVAudioSessionRouteChangeReasonKey] as? UInt)
+                .flatMap(AVAudioSession.RouteChangeReason.init)
+            guard reason == .newDeviceAvailable
+                    || reason == .oldDeviceUnavailable else { return }
+            Task { @MainActor in
+                guard let self, self.enabled, self.appActive,
+                      !self.suspended, self.engine != nil else { return }
+                self.startRecognition()
+            }
+        }
+        #endif
+    }
+
     private func stopEngine() {
+        if let routeObserver {
+            NotificationCenter.default.removeObserver(routeObserver)
+            self.routeObserver = nil
+        }
         generation += 1
         commandDeadline?.cancel()
         task?.cancel()

@@ -649,8 +649,14 @@ final class EmotionalSpeech: NSObject, ObservableObject {
 
     private func deactivateSession() {
         #if !os(tvOS)
-        try? AVAudioSession.sharedInstance()
-            .setActive(false, options: .notifyOthersOnDeactivation)
+        // 正在放视频时别停用会话（会把视频声音一起掐掉/
+        // 路由打回扬声器），把类别还给播放即可。
+        if UserDefaults.standard.bool(forKey: "musePlayerActive") {
+            AudioRoute.activatePlayback()
+        } else {
+            try? AVAudioSession.sharedInstance()
+                .setActive(false, options: .notifyOthersOnDeactivation)
+        }
         #endif
     }
 

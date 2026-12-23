@@ -278,6 +278,20 @@ struct PlayerView: View {
                 }
                 syncPresence()
             }
+            #if os(iOS) || os(tvOS)
+            .onReceive(NotificationCenter.default.publisher(
+                for: AVAudioSession.routeChangeNotification)) { note in
+                // 戴上/摘下耳机时把播放路由交回系统选，
+                // 免得声音还钉在扬声器（或反过来）。
+                let reason = (note.userInfo?[
+                    AVAudioSessionRouteChangeReasonKey] as? UInt)
+                    .flatMap(AVAudioSession.RouteChangeReason.init)
+                if reason == .newDeviceAvailable
+                    || reason == .oldDeviceUnavailable {
+                    AudioRoute.activatePlayback()
+                }
+            }
+            #endif
             .onReceive(NotificationCenter.default.publisher(
                 for: .AVPlayerItemPlaybackStalled)) { _ in
                 handleStall()
@@ -298,6 +312,9 @@ struct PlayerView: View {
                     true, forKey: "musePlayerActive")
                 if isFullscreen { PlayerOrientation.setLandscape() }
                 #endif
+                // 三核统一设播放音频类别：VLC/强核此前没设，
+                // 会继承唤醒监听的扬声器路由，戴耳机也外放。
+                AudioRoute.activatePlayback()
                 playbackToken = presence.beginPlayback()
                 #if os(iOS)
                 pokeControls()
@@ -1199,11 +1216,7 @@ struct PlayerView: View {
 
     private func start() {
         guard !useExternalKernel, player == nil, let url = URL(string: urlString) else { return }
-        #if os(iOS) || os(tvOS)
-        try? AVAudioSession.sharedInstance()
-            .setCategory(.playback, mode: .moviePlayback)
-        try? AVAudioSession.sharedInstance().setActive(true)
-        #endif
+        AudioRoute.activatePlayback()
         // 下一集预热过的资产直接复用，衔接不用从零加载。
         let asset = NextEpisodeAssetCache.shared.take(urlString: urlString)
             ?? (headers.isEmpty
