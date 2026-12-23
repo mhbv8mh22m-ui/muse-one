@@ -12,6 +12,8 @@ struct MuseApp: App {
     /// 助手等全部页面（及其网络任务）一口气建出来。
     @State private var visitedTabs: Set<AppTab> = [.now]
     @State private var showSplash = true
+    /// 喊名字唤醒时弹出的助手页（助手已不在底栏）。
+    @State private var showAssistant = false
     /// 底栏滚动隐藏（真机反馈底栏太大）：下滑浏览时收起，
     /// 上滑或点底部小把手唤回。
     @State private var tabBarHidden = false
@@ -46,7 +48,9 @@ struct MuseApp: App {
     private var tabs: [AppTab] {
         let selected = visibleTabs.split(separator: ",")
             .compactMap { AppTab(rawValue: String($0)) }
-        var base = selected.isEmpty ? [.now, .discover, .settings, .assistant] : selected
+        var base = selected.isEmpty ? [.now, .discover, .settings] : selected
+        // 助手已移到现在播放/搜索右上角：旧存档底栏里的助手一并撤掉。
+        base.removeAll { $0 == .assistant }
         // 「设置」常驻：关掉它就再也进不了设置把它打开回来，
         // 旧存档里若已被关掉，这里自动补回。
         if !base.contains(.settings) { base.append(.settings) }
@@ -208,8 +212,12 @@ struct MuseApp: App {
               if phase != .active { store.flushPendingSaves() }
           }
           .onChange(of: wake.lastCommand?.seq) { _, _ in
-              // 喊醒后切到助手页执行指令（助手页消费 lastCommand）。
-              if tabs.contains(.assistant) { selection = .assistant }
+              // 喊醒后弹出助手页执行指令（助手页消费 lastCommand；
+              // 助手已移到右上角入口，不再切底栏页签）。
+              showAssistant = true
+          }
+          .sheet(isPresented: $showAssistant) {
+              AIChatView().environmentObject(store)
           }
           .task {
               // 开场期间不启动唤醒监听（麦克风/识别引擎很重），

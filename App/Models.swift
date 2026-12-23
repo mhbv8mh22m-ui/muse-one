@@ -33,8 +33,8 @@ enum AppTab: String, CaseIterable, Identifiable {
         case .assistant: return "sparkles"
         }
     }
-    /// Default bottom bar: 助手 / 发现 / 设置 / 点播源(现在播放含来源) / 现在播放
-    static let defaultTabs = "now,sources,assistant,discover,settings"
+    /// Default bottom bar（助手已移到现在播放/搜索右上角，不进底栏）
+    static let defaultTabs = "now,sources,discover,settings"
 }
 
 

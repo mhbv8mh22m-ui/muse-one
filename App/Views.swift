@@ -1111,21 +1111,11 @@ struct NowView: View {
         .accessibilityLabel("\(badge)，\(item.title)，\(subtitle)")
     }
 
-    /// 头图右上玻璃胶囊工具栏：问 Muse / 换一部 / 播放历史。
-    /// 别人只有工具，Muse 这颗胶囊里住着助手本人。
+    /// 头图右上：换一部 / 播放历史玻璃胶囊 + 最右侧助手本人
+    /// 头像入口（助手不在底栏了，固定在现在播放右上角）。
     private var heroToolbar: some View {
-        HStack(spacing: 4) {
-            NavigationLink {
-                AIChatView().environmentObject(store)
-            } label: {
-                Image(systemName: "sparkles")
-                    .font(.headline)
-                    .foregroundStyle(Theme.amber)
-                    .frame(width: 40, height: 36)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.droplet)
-            .accessibilityLabel("问 Muse")
+        HStack(spacing: 8) {
+          HStack(spacing: 4) {
             if heroEntries.count > 1 || tonightPicks.count > 1 {
                 Button {
                     withAnimation(.easeInOut(duration: 0.45)) {
@@ -1157,10 +1147,12 @@ struct NowView: View {
             }
             .buttonStyle(.droplet)
             .accessibilityLabel("播放历史")
+          }
+          .padding(.horizontal, 6)
+          .padding(.vertical, 3)
+          .liquidGlassCapsule(onDark: true)
+          AssistantCornerButton(onDark: true)
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 3)
-        .liquidGlassCapsule(onDark: true)
         .padding(.top, 54)
         .padding(.trailing, 12)
         .environment(\.colorScheme, .dark)
@@ -2516,6 +2508,12 @@ struct SearchView: View {
             }
             .cinemaBackground()
             .navigationTitle(initialKeyword.isEmpty ? "搜索" : "搜索片源")
+            .toolbar {
+                // 助手固定在搜索右上角（底栏不再放助手）。
+                ToolbarItem(placement: .primaryAction) {
+                    AssistantCornerButton()
+                }
+            }
             .searchable(text: $keyword, prompt: "片名")
             .task {
                 // 带片名进来立刻搜（防抖任务只管 2 字以上，
@@ -3429,7 +3427,7 @@ struct SettingsView: View {
 
     private var bottomBarCard: some View {
         card("底部栏") {
-            ForEach(AppTab.allCases) { tab in
+            ForEach(AppTab.allCases.filter { $0 != .assistant }) { tab in
                 Toggle(isOn: Binding(
                     // 「设置」常驻不可关：关掉就进不来设置再打开。
                     get: { tab == .settings
@@ -4419,6 +4417,37 @@ struct AvatarVideoView: View {
         looper = AVPlayerLooper(player: queue, templateItem: item)
         player = queue
         queue.play()
+    }
+}
+
+
+/// 右上角助手入口：Muse 本人头像（会动）+「助手」，
+/// 现在播放与搜索共用，点开进助手页。底栏不再放助手。
+struct AssistantCornerButton: View {
+    var onDark = false
+    @EnvironmentObject private var store: Store
+
+    var body: some View {
+        NavigationLink {
+            AIChatView().environmentObject(store)
+        } label: {
+            HStack(spacing: 6) {
+                AvatarVideoView()
+                    .frame(width: 28, height: 28)
+                    .clipShape(Circle())
+                    .overlay(Circle().strokeBorder(
+                        Color.primary.opacity(0.35), lineWidth: 1.5))
+                Text("助手")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(onDark ? .white : .primary)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.droplet)
+        .liquidGlassCapsule(strong: true, onDark: onDark)
+        .accessibilityLabel("助手")
     }
 }
 
