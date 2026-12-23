@@ -1304,4 +1304,22 @@ extension MuseTests {
             DiscoverFeed.tmdbCategories.map(\.id).contains($0.id)
         })
     }
+
+    func testTrailerPick() {
+        // 预告选择：官方 Trailer 最优先，只认 YouTube。
+        let videos = [
+            TrailerLookup.Video(key: "teaser", site: "YouTube",
+                                type: "Teaser", official: true, name: nil),
+            TrailerLookup.Video(key: "trailer", site: "YouTube",
+                                type: "Trailer", official: false, name: nil),
+            TrailerLookup.Video(key: "official", site: "YouTube",
+                                type: "Trailer", official: true, name: nil),
+            TrailerLookup.Video(key: "vimeo", site: "Vimeo",
+                                type: "Trailer", official: true, name: nil),
+        ]
+        XCTAssertEqual(TrailerLookup.pickVideo(videos)?.key, "official")
+        XCTAssertNil(TrailerLookup.pickVideo([]))
+        XCTAssertEqual(TrailerLookup.normalized("Dune: Part Two"),
+                       "duneparttwo")
+    }
 }

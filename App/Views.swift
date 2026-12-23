@@ -2246,29 +2246,9 @@ struct DetailView: View {
     private var phoneBody: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                // 详情头图铺满屏幕宽度（2.0 大改，不再是内缩小卡）
-                if let pic = item.pic, let picURL = URL(string: pic) {
-                    CachedPosterImage(url: picURL, maxPixel: 1100) { image in
-                        image.resizable().aspectRatio(4 / 3, contentMode: .fill)
-                    } placeholder: {
-                        Theme.amberGradient.aspectRatio(4 / 3, contentMode: .fill)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .clipped()
-                    .overlay(LinearGradient(
-                        colors: [.clear, .black.opacity(0.55)],
-                        startPoint: .center, endPoint: .bottom))
-                    .overlay(alignment: .bottomLeading) {
-                        Text(item.title)
-                            .font(.largeTitle.weight(.black))
-                            .foregroundStyle(.white)
-                            .lineLimit(2)
-                            .shadow(color: .black.opacity(0.5),
-                                    radius: 6, y: 2)
-                            .padding(14)
-                    }
-                    .posterReveal(seed: item.title)
-                }
+                // 详情头图：海报打底，约 1 秒后自动播放预告
+                // （静音循环，右下喇叭开声），照电视详情页的感觉。
+                TrailerHeroView(item: item)
                 HStack(alignment: .top, spacing: 16) {
                     CachedPosterImage(url: item.pic.flatMap(URL.init(string:))) { image in
                         image.resizable().aspectRatio(2 / 3, contentMode: .fill)
@@ -2793,6 +2773,7 @@ struct SettingsView: View {
     @AppStorage("glassIntensity") private var glassIntensity = 0.5
     @AppStorage("uiStyle") private var uiStyle = "glass"
     @AppStorage("tmdbKey") private var tmdbKey = ""
+    @AppStorage("trailerAutoplay") private var trailerAutoplay = true
     @AppStorage("visibleTabs") private var visibleTabs = AppTab.defaultTabs
     @ObservedObject private var network = NetworkMonitor.shared
     @State private var cacheSizeText = "计算中…"
@@ -3486,6 +3467,9 @@ struct SettingsView: View {
                 .pickerStyle(.menu)
                 .tint(Theme.amber)
             }
+            Toggle(isOn: $trailerAutoplay) {
+                Text("详情自动预告")
+            }.tint(Theme.amber)
             HStack {
                 Text("失败自救")
                 Spacer()
