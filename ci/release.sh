@@ -1460,7 +1460,10 @@ try:
     # TF_EXTERNAL=0 disables. The full public link is NOT printed: this
     # repo is public and Actions annotations are world-readable; copy
     # the link from ASC > TestFlight > external group instead.
-    if os.environ.get('TF_EXTERNAL', '0') == '1':
+    # tvOS runs default to external submission ON: internal install on
+    # Apple TV was refused account-side, and the public link bypasses
+    # the internal tester binding. TF_EXTERNAL=0 still disables.
+    if os.environ.get('TF_EXTERNAL', '1' if 'TV_OS' in PLATFORMS else '0') == '1':
         try:
             ext_name = os.environ.get('TF_EXTERNAL_GROUP', '刘杰')
             try:
@@ -1540,12 +1543,15 @@ try:
                         detail_patch['notes'] = os.environ.get(
                             'TF_REVIEW_NOTES',
                             '无需登录。个人媒体播放器，用户自行导入订阅源；应用不提供媒体内容。')
-                    for env_key, attr in (('TF_REVIEW_FIRST_NAME', 'contactFirstName'),
-                                          ('TF_REVIEW_LAST_NAME', 'contactLastName'),
-                                          ('TF_REVIEW_PHONE', 'contactPhone'),
-                                          ('TF_REVIEW_EMAIL', 'contactEmail')):
-                        if os.environ.get(env_key, '').strip():
-                            detail_patch[attr] = os.environ[env_key].strip()
+                    for env_key, attr, fallback in (
+                            ('TF_REVIEW_FIRST_NAME', 'contactFirstName', '杰'),
+                            ('TF_REVIEW_LAST_NAME', 'contactLastName', '刘'),
+                            ('TF_REVIEW_PHONE', 'contactPhone', ''),
+                            ('TF_REVIEW_EMAIL', 'contactEmail',
+                             'liu12jie345@icloud.com')):
+                        value = os.environ.get(env_key, '').strip() or fallback
+                        if value and not (da.get(attr) or '').strip():
+                            detail_patch[attr] = value
                     api('PATCH', f"/betaAppReviewDetails/{detail['id']}", {'data': {
                         'type': 'betaAppReviewDetails', 'id': detail['id'],
                         'attributes': detail_patch}})
