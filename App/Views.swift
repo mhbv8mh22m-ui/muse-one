@@ -844,73 +844,15 @@ struct NowView: View {
                         }
                     }
 
-                    // 只显示仓，不把仓里的源全摊开（太乱）；
-                    // 点仓进去才看这个仓包含的源。
+                    // 所有仓收进一张「全部订阅源」卡，界面不摊开；
+                    // 点卡进去看仓，再点仓看源。
                     if !store.subscriptions.isEmpty {
-                        sectionTitle("仓库")
-                        VStack(spacing: 10) {
-                            ForEach(store.subscriptionsPinnedFirst) { record in
-                              WarehouseSwipeRow(
-                                pinned: store.isPinned(warehouse: record),
-                                onPin: { store.togglePin(warehouse: record) },
-                                onDelete: {
-                                    withAnimation {
-                                        store.removeWarehouse(record)
-                                    }
-                                }) {
-                                HStack(spacing: 0) {
-                                    NavigationLink {
-                                        WarehouseSourcesView(record: record)
-                                    } label: {
-                                        HStack(spacing: 12) {
-                                            Image(systemName: "archivebox.fill")
-                                                .font(.title3)
-                                                .foregroundStyle(Theme.amber)
-                                                .frame(width: 34)
-                                            VStack(alignment: .leading,
-                                                   spacing: 3) {
-                                                Text(record.name)
-                                                    .font(.headline)
-                                                    .lineLimit(1)
-                                                    .foregroundStyle(Color.primary)
-                                                Text(warehouseSummary(record))
-                                                    .font(.subheadline)
-                                                    .foregroundStyle(.secondary)
-                                                    .lineLimit(1)
-                                            }
-                                            Spacer()
-                                            Image(systemName: "chevron.right")
-                                                .font(.caption.bold())
-                                                .foregroundStyle(.secondary)
-                                        }
-                                        .padding(.vertical, 14)
-                                        .padding(.leading, 16)
-                                        .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.droplet)
-                                    pinButton(pinned: store.isPinned(
-                                        warehouse: record)) {
-                                        store.togglePin(warehouse: record)
-                                    }
-                                }
-                                .background(Color.black.opacity(0.04),
-                                            in: RoundedRectangle(cornerRadius: 16))
-                                .overlay(RoundedRectangle(cornerRadius: 16)
-                                    .strokeBorder(Color.black.opacity(0.05)))
-                                .contextMenu {
-                                    Button {
-                                        store.togglePin(warehouse: record)
-                                    } label: {
-                                        Label(store.isPinned(warehouse: record)
-                                              ? "取消置顶" : "置顶",
-                                              systemImage: store.isPinned(
-                                                warehouse: record)
-                                              ? "pin.slash" : "pin")
-                                    }
-                                }
-                              }
-                            }
+                        NavigationLink {
+                            AllSubscriptionsView()
+                        } label: {
+                            AllSubscriptionsCard()
                         }
+                        .buttonStyle(.droplet)
                         .padding(.horizontal, 6)
                     }
                 }
@@ -1460,30 +1402,14 @@ struct NowView: View {
         .padding(.top, 6)
     }
 
-    /// 仓行副标题：几个源 / 几个可用 / 含直播。
-    private func warehouseSummary(_ record: SubscriptionRecord) -> String {
-        let supported = record.sites.filter(\.isSupported).count
-        var parts = ["\(record.sites.count) 个源"]
-        if supported != record.sites.count {
-            parts.append("\(supported) 个可用")
-        }
-        if !record.lives.isEmpty {
-            parts.append("含直播")
-        }
-        if !store.isEnabled(warehouse: record) {
-            parts.append("已关闭")
-        }
-        return parts.joined(separator: " · ")
-    }
 }
 
 // MARK: - Sources (点播源)
 
-/// 源页：界面只显示仓，不把几十个源全摊开（太乱）；点仓
-/// 看这个仓包含的源，再点源进海报墙（CatalogView）。
-/// 唯一例外是置顶源：置顶了就直接露在源页顶部并展开
-/// 海报墙，一眼知道这个源里都有什么视频，海报点开进详情，
-/// 点源名进完整海报墙。
+/// 源页：界面不摊开仓和源（太乱）。置顶源直接露在顶部并
+/// 展开海报墙，一眼知道源里都有什么视频，海报点开进详情，
+/// 点源名进完整海报墙；所有仓收进一张「全部订阅源」卡，
+/// 点卡看仓，再点仓看源、点源进海报墙（CatalogView）。
 struct SourcesView: View {
     @EnvironmentObject private var store: Store
     @State private var showingAddSubscription = false
@@ -1497,6 +1423,8 @@ struct SourcesView: View {
                 } else {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 10) {
+                            // 置顶源直接露在顶部并展开海报墙，
+                            // 一眼知道源里都有什么视频。
                             if !store.pinnedSites.isEmpty {
                                 sourceSectionTitle(
                                     "置顶源",
@@ -1508,91 +1436,15 @@ struct SourcesView: View {
                                             .warehouseName(
                                                 forSiteKey: site.key))
                                 }
-                                sourceSectionTitle(
-                                    "仓库",
-                                    detail: "共 \(store.subscriptions.count) 个仓 · \(store.allSites.count) 个源")
-                                    .padding(.top, 8)
-                            } else {
-                                Text("共 \(store.subscriptions.count) 个仓 · \(store.allSites.count) 个源")
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 4)
                             }
-                            if !store.siteGroups.isEmpty {
-                                sourceSectionTitle(
-                                    "分组",
-                                    detail: "\(store.siteGroups.count) 个")
-                                    .padding(.top, 8)
-                                ForEach(store.siteGroups) { group in
-                                    NavigationLink {
-                                        GroupDetailView(groupID: group.id)
-                                    } label: {
-                                        HStack(spacing: 12) {
-                                            Image(systemName: "folder.fill")
-                                                .font(.title3)
-                                                .foregroundStyle(Theme.amber)
-                                                .frame(width: 34)
-                                            VStack(alignment: .leading,
-                                                   spacing: 3) {
-                                                Text(group.name)
-                                                    .font(.headline)
-                                                    .foregroundStyle(Color.primary)
-                                                    .lineLimit(1)
-                                                Text("\(store.sites(in: group).count) 个源")
-                                                    .font(.subheadline)
-                                                    .foregroundStyle(.secondary)
-                                            }
-                                            .frame(maxWidth: .infinity,
-                                                   alignment: .leading)
-                                            Image(systemName: "chevron.right")
-                                                .font(.caption.bold())
-                                                .foregroundStyle(.secondary)
-                                        }
-                                        .padding(.vertical, 14)
-                                        .padding(.horizontal, 16)
-                                        .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.droplet)
-                                    .glassCard(cornerRadius: 16)
-                                }
-                                sourceSectionTitle(
-                                    "仓库",
-                                    detail: "共 \(store.subscriptions.count) 个仓")
-                                    .padding(.top, 8)
+                            // 所有仓收进一张卡，不在界面上摊开；
+                            // 点卡进去看仓（分组也收在里面）。
+                            NavigationLink {
+                                AllSubscriptionsView()
+                            } label: {
+                                AllSubscriptionsCard()
                             }
-                            ForEach(store.subscriptionsPinnedFirst) { record in
-                              WarehouseSwipeRow(
-                                pinned: store.isPinned(warehouse: record),
-                                onPin: { store.togglePin(warehouse: record) },
-                                onDelete: {
-                                    withAnimation {
-                                        store.removeWarehouse(record)
-                                    }
-                                }) {
-                                HStack(spacing: 0) {
-                                    NavigationLink {
-                                        WarehouseSourcesView(record: record)
-                                    } label: {
-                                        warehouseRow(record)
-                                    }
-                                    .buttonStyle(.droplet)
-                                    pinButton(pinned: store.isPinned(warehouse: record)) {
-                                        store.togglePin(warehouse: record)
-                                    }
-                                }
-                                .glassCard(cornerRadius: 16)
-                                .contextMenu {
-                                    Button {
-                                        store.togglePin(warehouse: record)
-                                    } label: {
-                                        Label(store.isPinned(warehouse: record)
-                                              ? "取消置顶" : "置顶",
-                                              systemImage: store.isPinned(warehouse: record)
-                                              ? "pin.slash" : "pin")
-                                    }
-                                }
-                              }
-                            }
+                            .buttonStyle(.droplet)
                         }
                         .padding()
                     }
@@ -1628,6 +1480,149 @@ struct SourcesView: View {
             Spacer()
         }
         .padding(.horizontal, 4)
+    }
+
+}
+
+
+/// 「全部订阅源」卡：所有仓收进这一张卡，界面只露这一行；
+/// 点进去才是仓列表。首页和点播源页共用。
+struct AllSubscriptionsCard: View {
+    @EnvironmentObject private var store: Store
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "archivebox.fill")
+                .font(.title3)
+                .foregroundStyle(Theme.amber)
+                .frame(width: 34)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("全部订阅源")
+                    .font(.headline)
+                    .foregroundStyle(Color.primary)
+                    .lineLimit(1)
+                Text("共 \(store.subscriptions.count) 个仓 · \(store.allSites.count) 个源")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: "chevron.right")
+                .font(.caption.bold())
+                .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 14)
+        .padding(.horizontal, 16)
+        .contentShape(Rectangle())
+        .glassCard(cornerRadius: 16)
+    }
+}
+
+/// 全部订阅源：点卡进来才看到所有仓（置顶的排最前，左滑
+/// 置顶/删除），点仓看这个仓包含的源；自建分组也收在这里，
+/// 不占源页界面。
+struct AllSubscriptionsView: View {
+    @EnvironmentObject private var store: Store
+    @State private var showingAddSubscription = false
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 10) {
+                ForEach(store.subscriptionsPinnedFirst) { record in
+                  WarehouseSwipeRow(
+                    pinned: store.isPinned(warehouse: record),
+                    onPin: { store.togglePin(warehouse: record) },
+                    onDelete: {
+                        withAnimation {
+                            store.removeWarehouse(record)
+                        }
+                    }) {
+                    HStack(spacing: 0) {
+                        NavigationLink {
+                            WarehouseSourcesView(record: record)
+                        } label: {
+                            warehouseRow(record)
+                        }
+                        .buttonStyle(.droplet)
+                        pinButton(pinned: store.isPinned(warehouse: record)) {
+                            store.togglePin(warehouse: record)
+                        }
+                    }
+                    .glassCard(cornerRadius: 16)
+                    .contextMenu {
+                        Button {
+                            store.togglePin(warehouse: record)
+                        } label: {
+                            Label(store.isPinned(warehouse: record)
+                                  ? "取消置顶" : "置顶",
+                                  systemImage: store.isPinned(warehouse: record)
+                                  ? "pin.slash" : "pin")
+                        }
+                    }
+                  }
+                }
+                if !store.siteGroups.isEmpty {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("分组").font(.title3.weight(.bold))
+                        Text("\(store.siteGroups.count) 个")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 4)
+                    .padding(.top, 8)
+                    ForEach(store.siteGroups) { group in
+                        NavigationLink {
+                            GroupDetailView(groupID: group.id)
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "folder.fill")
+                                    .font(.title3)
+                                    .foregroundStyle(Theme.amber)
+                                    .frame(width: 34)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(group.name)
+                                        .font(.headline)
+                                        .foregroundStyle(Color.primary)
+                                        .lineLimit(1)
+                                    Text("\(store.sites(in: group).count) 个源")
+                                        .font(.subheadline)
+                                        .foregroundStyle(.secondary)
+                                }
+                                .frame(maxWidth: .infinity,
+                                       alignment: .leading)
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.bold())
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.vertical, 14)
+                            .padding(.horizontal, 16)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.droplet)
+                        .glassCard(cornerRadius: 16)
+                    }
+                }
+            }
+            .padding()
+        }
+        .cinemaBackground()
+        .navigationTitle("全部订阅源")
+        .toolbar {
+            Button {
+                showingAddSubscription = true
+            } label: {
+                Label("添加订阅", systemImage: "plus")
+            }
+            NavigationLink {
+                SourceManagementView()
+            } label: {
+                Label("管理", systemImage: "slider.horizontal.3")
+            }
+        }
+        .sheet(isPresented: $showingAddSubscription) {
+            AddSubscriptionView()
+        }
     }
 
     private func warehouseRow(_ record: SubscriptionRecord)
