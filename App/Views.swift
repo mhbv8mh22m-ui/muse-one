@@ -2471,6 +2471,13 @@ struct SettingsView: View {
     @AppStorage("aiEndpoint") private var aiEndpoint = AIModelPreset.recommended.endpoint
     @AppStorage("aiKey") private var aiKey = ""
     @AppStorage("aiModel") private var aiModel = AIModelPreset.recommended.model
+    // AI 接口先填草稿、点「确定保存」才写入：真机反馈填完地址和
+    // 密钥看不到确定键、不知道有没有生效，所以不再边打边存。
+    @State private var aiEndpointDraft = ""
+    @State private var aiKeyDraft = ""
+    @State private var aiModelDraft = ""
+    @State private var aiDraftLoaded = false
+    @FocusState private var aiFieldFocused: Bool
     @AppStorage("playbackKernel") private var kernel = "auto"
     @AppStorage("mpvSuperResolution") private var superResolution = "standard"
     @AppStorage("appearanceV2") private var appearance = "light"
@@ -3488,12 +3495,13 @@ struct SettingsView: View {
                 }
             }
             // 大模型一键预设：点选自动填地址+模型，只需填自己的 Key。
+            // 预设和输入都先落草稿，点下面「确定保存」才真正生效。
             VStack(alignment: .leading, spacing: 8) {
                 Text("大模型").fontWeight(.bold)
                 ForEach(AIModelPreset.all) { preset in
                     Button {
-                        aiEndpoint = preset.endpoint
-                        aiModel = preset.model
+                        aiEndpointDraft = preset.endpoint
+                        aiModelDraft = preset.model
                     } label: {
                         HStack {
                             Text(preset.name).fontWeight(.semibold)
@@ -3503,7 +3511,8 @@ struct SettingsView: View {
                             }
                             Spacer()
                             if AIModelPreset.matching(
-                                endpoint: aiEndpoint, model: aiModel)?.id
+                                endpoint: aiEndpointDraft,
+                                model: aiModelDraft)?.id
                                 == preset.id {
                                 Image(systemName: "checkmark")
                                     .foregroundStyle(Theme.amber)
@@ -3517,18 +3526,58 @@ struct SettingsView: View {
                     Text("自定义").fontWeight(.semibold)
                     Spacer()
                     if AIModelPreset.matching(
-                        endpoint: aiEndpoint, model: aiModel) == nil {
+                        endpoint: aiEndpointDraft, model: aiModelDraft) == nil {
                         Image(systemName: "checkmark")
                             .foregroundStyle(Theme.amber)
                     }
                 }
             }
-            field("接口地址", text: $aiEndpoint)
-            SecureField("API Key（你自己的）", text: $aiKey)
+            field("接口地址", text: $aiEndpointDraft)
+                .focused($aiFieldFocused)
+                .submitLabel(.done)
+                .onSubmit { saveAIConfig() }
+            SecureField("API Key（你自己的）", text: $aiKeyDraft)
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
+                .focused($aiFieldFocused)
+                .submitLabel(.done)
+                .onSubmit { saveAIConfig() }
                 .padding(.horizontal, 14).padding(.vertical, 11)
                 .background(Color.black.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.black.opacity(0.05)))
-            field("模型", text: $aiModel)
+            field("模型", text: $aiModelDraft)
+                .focused($aiFieldFocused)
+                .submitLabel(.done)
+                .onSubmit { saveAIConfig() }
+            // 确定键：整行大按钮，填完一眼能看到；旁边标明保存状态，
+            // 有改动没保存时明确提示，避免以为填了就生效。
+            Button { saveAIConfig() } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: aiConfigDirty
+                          ? "checkmark.circle.fill" : "checkmark.circle")
+                    Text("确定保存").fontWeight(.bold)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 13)
+                .background(aiConfigDirty
+                            ? Theme.amber
+                            : Color.primary.opacity(0.08),
+                            in: RoundedRectangle(cornerRadius: 12))
+                .foregroundStyle(aiConfigDirty
+                                 ? (Theme.isLight ? Color.white : Color.black)
+                                 : .primary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.droplet)
+            Text(aiConfigDirty
+                 ? "有修改还没保存，点「确定保存」后生效。"
+                 : (aiKey.isEmpty
+                    ? "还没填 Key，填好点「确定保存」。"
+                    : "已保存，助手会用上面的接口和模型。"))
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
             Divider().opacity(0.3)
             VStack(alignment: .leading, spacing: 6) {
                 Text("他记得的偏好")
@@ -3548,6 +3597,59 @@ struct SettingsView: View {
                 }
             }
         }
+        .onAppear {
+            // 首次进这页把已保存的接口填进草稿；之后不覆盖
+            // 正在编辑的内容。
+            if !aiDraftLoaded {
+                aiEndpointDraft = aiEndpoint
+                aiKeyDraft = aiKey
+                aiModelDraft = aiModel
+                aiDraftLoaded = true
+            }
+        }
+    }
+
+    /// 草稿和已保存配置是否不一致（粘贴带的首尾空白不算改动）。
+    private var aiConfigDirty: Bool {
+        aiEndpointDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            != aiEndpoint
+            || aiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            != aiKey
+            || aiModelDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            != aiModel
+    }
+
+    /// 「确定保存」：校验后才写入，收键盘并明确告诉用户已生效。
+    private func saveAIConfig() {
+        let endpoint = aiEndpointDraft
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = aiKeyDraft
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let model = aiModelDraft
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if !key.isEmpty {
+            guard let url = URL(string: endpoint),
+                  let scheme = url.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https",
+                  url.host != nil else {
+                message = "接口地址不对，要填完整的 http:// 或 https:// 地址，改好再点「确定保存」。"
+                return
+            }
+            guard !model.isEmpty else {
+                message = "模型还没填，填好再点「确定保存」。"
+                return
+            }
+        }
+        aiEndpoint = endpoint
+        aiKey = key
+        aiModel = model
+        aiEndpointDraft = endpoint
+        aiKeyDraft = key
+        aiModelDraft = model
+        aiFieldFocused = false
+        message = key.isEmpty
+            ? "已保存。还没填 Key，助手先用本地能力，填好 Key 再点「确定保存」就能大模型闲聊。"
+            : "AI 接口已保存，助手会用「\(model)」跟你聊。"
     }
 
     private var voiceCard: some View {
