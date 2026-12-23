@@ -16,11 +16,16 @@ struct MuseApp: App {
     /// 底栏滚动隐藏（真机反馈底栏太大）：下滑浏览时收起，
     /// 上滑或点底部小把手唤回。
     @State private var tabBarHidden = false
+    /// 播放页在前台时隐藏底栏并去掉底部留白，画面真全屏
+    /// （PlayerView 出现/消失时写入）。
+    @AppStorage("musePlayerActive") private var playerActive = false
     @AppStorage(Onboarding.seenKey) private var hasSeenOnboarding = false
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var wake = WakeWordListener.shared
 
     init() {
+        // 防上次异常退出残留「播放中」标记把底栏藏没了。
+        UserDefaults.standard.set(false, forKey: "musePlayerActive")
         // 音频会话推迟到真正播放时激活（PlayerView.start），
         // 冷启动少一步系统调用，也不抢占其他 App 的音频。
     }
@@ -34,6 +39,7 @@ struct MuseApp: App {
         #if os(tvOS)
         return 110
         #else
+        if playerActive { return 0 }
         return tabBarHidden ? 14 : 56
         #endif
     }
@@ -99,7 +105,10 @@ struct MuseApp: App {
                 }
             }
             .overlay(alignment: .bottom) {
-                if tabBarHidden {
+                if playerActive {
+                    // 播放全屏：底栏和把手都不出现，不挡画面。
+                    EmptyView()
+                } else if tabBarHidden {
                     // 收起后留一个小把手，点它唤回底栏。
                     Capsule()
                         .fill(Theme.amber.opacity(0.85))

@@ -176,6 +176,28 @@ struct PiPPlayerView: UIViewControllerRepresentable {
 }
 #endif
 
+#if os(iOS)
+/// 播放全屏方向控制：进播放页自动横屏全屏，退出恢复竖屏。
+/// 用 UIWindowScene.requestGeometryUpdate（iOS 16+，本应用
+/// 部署目标 iOS 17）；Info.plist 已声明支持横竖四方向。
+enum PlayerOrientation {
+    static func setLandscape() { request(.landscape) }
+    static func setPortrait() { request(.portrait) }
+
+    private static func request(_ orientations: UIInterfaceOrientationMask) {
+        DispatchQueue.main.async {
+            let scenes = UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+            guard let scene = scenes.first(where: {
+                $0.activationState == .foregroundActive
+            }) ?? scenes.first else { return }
+            scene.requestGeometryUpdate(
+                .iOS(interfaceOrientations: orientations)) { _ in }
+        }
+    }
+}
+#endif
+
 // MARK: - Danmaku
 
 struct DanmakuItem: Identifiable {

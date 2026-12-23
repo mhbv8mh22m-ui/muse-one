@@ -27,6 +27,13 @@ struct PlayerView: View {
     var onLiveChannelStep: ((Int) -> Void)?
 
     @EnvironmentObject private var store: Store
+    @Environment(\.dismiss) private var dismiss
+    /// iOS 全屏：进播放页默认自动横屏全屏，点右上角按钮
+    /// 可退出到竖屏（导航栏/菜单回来），再点重新全屏。
+    @State private var isFullscreen = true
+    /// 直播换台会重建 PlayerView；用序号防旧页消失时误恢复
+    /// 竖屏/底栏（新页出现会递增，旧页的延迟恢复自动作废）。
+    @MainActor private static var appearanceSeq = 0
     @State private var player: AVPlayer?
     @AppStorage("playbackRate") private var rate: Double = 1.0
     @AppStorage("skipIntroSeconds") private var skipIntro: Double = 0
@@ -117,6 +124,7 @@ struct PlayerView: View {
 
     var body: some View {
         content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .topLeading) { kernelBadge }
             .overlay(alignment: .top) { stallBannerView }
             #if os(tvOS)
@@ -129,6 +137,15 @@ struct PlayerView: View {
             .navigationTitle(title)
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            // 真全屏：画面铺满整屏（含刘海/底部安全区），
+            // 状态栏与导航栏收起，底栏由 MuseApp 隐藏；
+            // 顶部只留返回/标题/退出全屏浮层（见下）。
+            .background(Color.black.ignoresSafeArea())
+            .ignoresSafeArea()
+            .statusBarHidden(isFullscreen)
+            .toolbar(isFullscreen ? .hidden : .visible,
+                     for: .navigationBar)
+            .overlay(alignment: .top) { fullscreenTopBar }
             #endif
             .toolbar { playerToolbar }
             #endif
@@ -221,6 +238,13 @@ struct PlayerView: View {
                 syncPresence()
             }
             .onAppear {
+                #if os(iOS)
+                // 自动全屏：藏底栏 + 横屏铺满，不用手动转手机。
+                Self.appearanceSeq += 1
+                UserDefaults.standard.set(
+                    true, forKey: "musePlayerActive")
+                if isFullscreen { PlayerOrientation.setLandscape() }
+                #endif
                 playbackToken = presence.beginPlayback()
                 #if os(tvOS)
                 pokeTVControls()
@@ -230,6 +254,18 @@ struct PlayerView: View {
                 maybeWhisper(companionEmotion, force: true)
             }
             .onDisappear {
+                #if os(iOS)
+                // 退出播放恢复竖屏与底栏；延迟一拍，直播换台
+                // 重建新页时旧页不误恢复（序号变了就作废）。
+                let seq = Self.appearanceSeq
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(400))
+                    guard Self.appearanceSeq == seq else { return }
+                    UserDefaults.standard.set(
+                        false, forKey: "musePlayerActive")
+                    PlayerOrientation.setPortrait()
+                }
+                #endif
                 stop()
                 if let playbackToken {
                     presence.playbackEnded(token: playbackToken)
@@ -383,6 +419,54 @@ struct PlayerView: View {
         }
     }
 
+    #if os(iOS)
+    /// 全屏顶部浮层：返回 + 标题 + 退出全屏；竖屏时不显示
+    /// （导航栏回来，工具栏里有「全屏」按钮可再进）。
+    @ViewBuilder
+    private var fullscreenTopBar: some View {
+        if isFullscreen {
+            HStack(spacing: 12) {
+                Button { dismiss() } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 40, height: 40)
+                        .background(.black.opacity(0.45), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("返回")
+                Text(title)
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .shadow(color: .black.opacity(0.6), radius: 4)
+                Spacer()
+                Button { setFullscreen(false) } label: {
+                    Image(systemName:
+                        "arrow.down.right.and.arrow.up.left")
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 40, height: 40)
+                        .background(.black.opacity(0.45), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("退出全屏")
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 10)
+        }
+    }
+
+    private func setFullscreen(_ fullscreen: Bool) {
+        isFullscreen = fullscreen
+        if fullscreen {
+            PlayerOrientation.setLandscape()
+        } else {
+            PlayerOrientation.setPortrait()
+        }
+    }
+    #endif
+
     /// 左上角小徽章：当前核 + 格式，点开看为什么这么选、可换核。
     /// 只留主字，不挡画面。
     private var kernelBadge: some View {
@@ -403,7 +487,13 @@ struct PlayerView: View {
                                             lineWidth: 1.2))
         }
         .buttonStyle(.plain)
-        .padding(12)
+        .padding(.horizontal, 12)
+        #if os(iOS)
+        // 全屏时顶部有返回/标题浮层，徽章下移避开。
+        .padding(.top, isFullscreen ? 60 : 12)
+        #else
+        .padding(.top, 12)
+        #endif
         .accessibilityLabel("播放核：\(kernelDecision.explanation)，点开可换核")
     }
 
@@ -815,6 +905,16 @@ struct PlayerView: View {
 
     @ToolbarContentBuilder
     private var playerToolbar: some ToolbarContent {
+        #if os(iOS)
+        ToolbarItem(placement: .primaryAction) {
+            Button { setFullscreen(true) } label: {
+                Label("全屏",
+                      systemImage: "arrow.up.left.and.arrow.down.right")
+                    .labelStyle(.iconOnly)
+            }
+            .accessibilityLabel("全屏播放")
+        }
+        #endif
         ToolbarItem(placement: .primaryAction) {
             Button {
                 withAnimation { companion.toggle() }
