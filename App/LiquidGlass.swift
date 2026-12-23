@@ -38,9 +38,12 @@ struct LiquidGlassModifier<S: Shape>: ViewModifier {
 
     @available(iOS 26.0, tvOS 26.0, macOS 26.0, *)
     private var systemGlass: Glass {
-        // 无色水滴：普通档用 clear 清透玻璃（控制中心同款），
-        // strong 档（底栏）regular 保可读；tint 一律不带颜色。
-        var glass = strong ? Glass.regular : Glass.clear
+        // 无色水滴：clear 清透玻璃只压在海报/视频等深色画面上；
+        // 白底上 clear 会被系统压成深灰，黑字根本看不清（真机
+        // 反馈），所以浅色底一律 regular 无色玻璃，strong 档
+        // （底栏/卡片）同样 regular 保可读；tint 不带颜色。
+        var glass = (strong || (Theme.isLight && !onDark))
+            ? Glass.regular : Glass.clear
         _ = tint
         if interactive { glass = glass.interactive() }
         return glass

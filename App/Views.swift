@@ -57,7 +57,9 @@ extension View {
     /// 没有玻璃感；现在半透明通透、边缘聚光，背景氛围色能
     /// 透进来，文字靠底色浓度保可读。
     func glassCard(cornerRadius: CGFloat = 22) -> some View {
-        liquidGlass(cornerRadius: cornerRadius)
+        // 卡片承载文字，必须 strong 无色玻璃：白底上清透玻璃
+        // 会变深灰、黑字看不清（真机反馈）。
+        liquidGlass(cornerRadius: cornerRadius, strong: true)
     }
 
     /// 真机反馈整体字体过大（2026-12-22）：不再抬高 Dynamic
@@ -1560,13 +1562,15 @@ struct SourcesView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(record.name)
                     .font(.headline)
+                    .foregroundStyle(Color.primary)
                     .lineLimit(1)
                 Text(warehouseSummary(record, supported: supported))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
-            Spacer()
+            .frame(maxWidth: .infinity, alignment: .leading)
             Image(systemName: "chevron.right")
                 .font(.caption.bold())
                 .foregroundStyle(.secondary)
