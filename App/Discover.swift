@@ -20,7 +20,6 @@ struct DiscoverView: View {
     @AppStorage("discoverLayout") private var layout = "grid3"
     @AppStorage("discoverSort") private var sort = "hot"
     @State private var heroIndex = 0
-    @State private var posterPage = 0
     @State private var page = 1
     @State private var loadingMore = false
     @State private var hasMore = true
@@ -51,14 +50,8 @@ struct DiscoverView: View {
             forTitle: heroItem?.title ?? "发现")).ambience
     }
 
-    /// Large-poster wall pages: 4 posters (2 x 2) per page,
-    /// matching the web demo's paging poster wall.
-    private var posterPages: [[DiscoverItem]] {
-        stride(from: 0, to: sortedItems.count, by: 4).map {
-            Array(sortedItems[$0..<min($0 + 4, sortedItems.count)])
-        }
-    }
-
+    /// 大海报（两列）与三列一样：整页下滑的海报墙，
+    /// 不再左右翻页横滑。
     private var sortedItems: [DiscoverItem] {
         switch sort {
         case "rating":
@@ -201,9 +194,7 @@ struct DiscoverView: View {
                             #endif
                             .frame(height: heroHeight)
                         }
-                      if layout == "grid2" && !sortedItems.isEmpty {
-                        pagedPosterWall
-                      } else if layout == "list" {
+                      if layout == "list" {
                         LazyVStack(spacing: 8) {
                             ForEach(Array(sortedItems.enumerated()),
                                     id: \.element.id) { index, item in
@@ -279,15 +270,6 @@ struct DiscoverView: View {
             // 不要标题栏：「发现」透明大字直接浮在海报墙里
             .toolbar(.hidden, for: .navigationBar)
             #endif
-            .onChange(of: layout) { _, _ in posterPage = 0 }
-            .onChange(of: source) { _, _ in posterPage = 0 }
-            .onChange(of: sort) { _, _ in posterPage = 0 }
-            .onChange(of: posterPage) { _, newPage in
-                // 翻到接近最后一页时自动续载下一批海报
-                if newPage >= posterPages.count - 2 {
-                    Task { await loadMore() }
-                }
-            }
             .task {
                 // 头图自动轮播（轮播感），不用手动滑；
                 // 减少动态效果时不自动换。
@@ -413,89 +395,6 @@ struct DiscoverView: View {
         .padding(.top, 2)
         // 玻璃控件在深色海报上按深色渲染，字才看得清
         .environment(\.colorScheme, .dark)
-    }
-
-    /// Large-poster wall as pages: swipe, tap prev/next, or tap a dot.
-    @ViewBuilder
-    private var pagedPosterWall: some View {
-        VStack(spacing: 10) {
-            TabView(selection: $posterPage) {
-                ForEach(Array(posterPages.enumerated()),
-                        id: \.offset) { pageIndex, pageItems in
-                    LazyVGrid(columns: columns, spacing: 6) {
-                        ForEach(pageItems) { item in
-                            NavigationLink {
-                                SearchView(initialKeyword: item.title)
-                                    .environmentObject(store)
-                            } label: {
-                                DiscoverCard(item: item)
-                            }
-                            .buttonStyle(.droplet)
-                            .accessibilityLabel("\(item.title)，点开搜索片源")
-                        }
-                    }
-                    .padding(.horizontal, 4)
-                    .padding(.top, 6)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity,
-                           alignment: .top)
-                    .tag(pageIndex)
-                }
-            }
-            #if os(macOS)
-            .tabViewStyle(.automatic)
-            #else
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            #endif
-            #if os(tvOS)
-            .frame(height: 780)
-            #else
-            .frame(height: 620)
-            #endif
-
-            HStack(spacing: 14) {
-                Button {
-                    withAnimation { posterPage = max(0, posterPage - 1) }
-                } label: {
-                    Label("上一页", systemImage: "chevron.left")
-                        .font(.subheadline.bold())
-                }
-                .disabled(posterPage <= 0)
-                .opacity(posterPage <= 0 ? 0.35 : 1)
-
-                HStack(spacing: 6) {
-                    ForEach(0..<max(posterPages.count, 1), id: \.self) { index in
-                        Button {
-                            withAnimation { posterPage = index }
-                        } label: {
-                            Circle()
-                                .fill(index == posterPage
-                                      ? Theme.amber
-                                      : Color.black.opacity(0.18))
-                                .frame(width: 7, height: 7)
-                        }
-                        .buttonStyle(.droplet)
-                    }
-                }
-
-                Text("第 \(min(posterPage + 1, max(posterPages.count, 1))) / \(max(posterPages.count, 1)) 页 · 共 \(sortedItems.count) 部")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-
-                Button {
-                    withAnimation {
-                        posterPage = min(max(posterPages.count - 1, 0),
-                                         posterPage + 1)
-                    }
-                } label: {
-                    Label("下一页", systemImage: "chevron.right")
-                        .font(.subheadline.bold())
-                }
-                .disabled(posterPage >= posterPages.count - 1)
-                .opacity(posterPage >= posterPages.count - 1 ? 0.35 : 1)
-            }
-            .foregroundStyle(Theme.amber)
-            .padding(.bottom)
-        }
     }
 
     /// 滚动接近墙底（最后几张海报出现）时自动续载。
