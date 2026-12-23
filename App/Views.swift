@@ -1269,7 +1269,7 @@ struct NowView: View {
           .padding(.horizontal, 6)
           .padding(.vertical, 3)
           .liquidGlassCapsule(onDark: true)
-          AssistantCornerButton(onDark: true)
+          AssistantCornerButton(onDark: true, prominent: true)
         }
         .padding(.top, 54)
         .padding(.trailing, 12)
@@ -5732,37 +5732,104 @@ struct AvatarVideoView: View {
 
 /// 右上角助手入口：Muse 本人头像（会动）+「助手」，
 /// 现在播放与搜索共用，点开进助手页。底栏不再放助手。
+/// 现在播放顶栏用 prominent：本人放大住在顶栏，工作/休息/
+/// 高兴/无奈每 6 秒轮换（视频+小动作+状态字一起变），
+/// 真在思考/找片时切工作；减少动态效果时静止。
 struct AssistantCornerButton: View {
     var onDark = false
+    var prominent = false
     @EnvironmentObject private var store: Store
     @AppStorage(AIConnection.enabledKey) private var assistantEnabled = true
+    @ObservedObject private var presence = MusePresence.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var figureState: AssistantFigureState = .happy
+    @State private var bobbing = false
+
+    private var effectiveState: AssistantFigureState {
+        presence.moodOverride == .working ? .working : figureState
+    }
 
     var body: some View {
         if assistantEnabled {
         NavigationLink {
             AIChatView().environmentObject(store)
         } label: {
-            HStack(spacing: 6) {
-                AvatarVideoView()
-                    .frame(width: 28, height: 28)
-                    .clipShape(Circle())
-                    .overlay(Circle().strokeBorder(
-                        Color.primary.opacity(0.35), lineWidth: 1.5))
-                Text("助手")
-                    .font(.subheadline.weight(.semibold))
+            HStack(spacing: prominent ? 8 : 6) {
+                avatar
+                if prominent {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("助手")
+                            .font(.subheadline.weight(.bold))
+                        Text(effectiveState.label)
+                            .font(.caption2.weight(.semibold))
+                            .opacity(0.82)
+                    }
                     .foregroundStyle(onDark ? .white : .primary)
+                    .lineLimit(1)
+                } else {
+                    Text("助手")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(onDark ? .white : .primary)
+                }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
+            .padding(.horizontal, prominent ? 7 : 8)
+            .padding(.vertical, prominent ? 4 : 5)
             .contentShape(Capsule())
         }
         .buttonStyle(.droplet)
         .liquidGlassCapsule(strong: true, onDark: onDark)
-        .accessibilityLabel("助手")
+        .accessibilityLabel(prominent
+                            ? "助手，\(effectiveState.label)"
+                            : "助手")
+        .task {
+            guard prominent, !reduceMotion else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(6))
+                guard presence.moodOverride != .working else { continue }
+                withAnimation(.spring(response: 0.45,
+                                      dampingFraction: 0.75)) {
+                    figureState = figureState.next
+                }
+            }
+        }
+        .onAppear {
+            guard prominent, !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 1.15)
+                            .repeatForever(autoreverses: true)) {
+                bobbing = true
+            }
+        }
         }
     }
-}
 
+    /// 本人头像：视频本身会动，再叠上下浮动/歪头和状态小标记，
+    /// 顶栏小尺寸也一眼看得出他是活的，不是静态图标。
+    private var avatar: some View {
+        let size: CGFloat = prominent ? 42 : 28
+        return ZStack(alignment: .topTrailing) {
+            AvatarVideoView(fixedMood: prominent
+                            ? effectiveState.mood.rawValue : nil)
+                .frame(width: size, height: size)
+                .clipShape(Circle())
+                .overlay(Circle().strokeBorder(
+                    Color.primary.opacity(0.35), lineWidth: 1.5))
+            if prominent {
+                Image(systemName: effectiveState.icon)
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.black)
+                    .frame(width: 17, height: 17)
+                    .background(.white, in: Circle())
+                    .overlay(Circle().strokeBorder(
+                        Color.black.opacity(0.14), lineWidth: 1))
+                    .offset(x: 3, y: -3)
+            }
+        }
+        .frame(width: size, height: size)
+        .offset(y: prominent && bobbing ? -2 : 1)
+        .rotationEffect(.degrees(prominent && bobbing ? 2.5 : -2.5))
+        .scaleEffect(prominent && bobbing ? 1.04 : 1)
+    }
+}
 
 /// One bottom-bar item with an obvious tvOS focus state (zoom + amber
 /// capsule), distinct from the merely-selected state.
