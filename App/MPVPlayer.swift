@@ -17,6 +17,7 @@ struct MPVPlayerView: UIViewRepresentable {
     var preferredAudioLanguage: String = "default"
     var isLive: Bool = false
     var stallLevel: Int = 0
+    var superResolution: String = "standard"
     var startPositionSeconds: Double = 0
     var restartToken: Int = 0
     var onEnded: (() -> Void)?
@@ -43,7 +44,7 @@ struct MPVPlayerView: UIViewRepresentable {
         context.coordinator.begin(
             urlString: urlString, headers: headers, rate: rate,
             audioLanguage: preferredAudioLanguage, isLive: isLive,
-            stallLevel: stallLevel,
+            stallLevel: stallLevel, superResolution: superResolution,
             startPositionSeconds: startPositionSeconds)
         return view
     }
@@ -52,12 +53,13 @@ struct MPVPlayerView: UIViewRepresentable {
         let coordinator = context.coordinator
         coordinator.syncCallbacks(from: self)
         coordinator.setRate(rate)
+        coordinator.setSuperResolution(superResolution)
         if coordinator.restartToken != restartToken {
             coordinator.restartToken = restartToken
             coordinator.begin(
                 urlString: urlString, headers: headers, rate: rate,
                 audioLanguage: preferredAudioLanguage, isLive: isLive,
-                stallLevel: stallLevel,
+                stallLevel: stallLevel, superResolution: superResolution,
                 startPositionSeconds: startPositionSeconds)
         }
         if let trackCommand, trackCommand.seq != coordinator.lastTrackSeq {
@@ -118,6 +120,8 @@ struct MPVPlayerView: UIViewRepresentable {
         private var lastTimeReport = Date.distantPast
         private var lastStallReport = Date.distantPast
         private var observersInstalled = false
+        private var superResolution = "standard"
+        private var videoWidth: Double = 0
 
         func syncCallbacks(from view: MPVPlayerView) {
             onEnded = view.onEnded
@@ -140,7 +144,10 @@ struct MPVPlayerView: UIViewRepresentable {
 
         func begin(urlString: String, headers: [String: String],
                    rate: Double, audioLanguage: String, isLive: Bool,
-                   stallLevel: Int, startPositionSeconds: Double) {
+                   stallLevel: Int, superResolution: String,
+                   startPositionSeconds: Double) {
+            self.superResolution = superResolution
+            videoWidth = 0
             teardownPlayer()
             hasPlayed = false
             errorReported = false
@@ -159,6 +166,7 @@ struct MPVPlayerView: UIViewRepresentable {
             setOption("hwdec", "videotoolbox")
             setOption("video-rotate", "no")
             setOption("target-colorspace-hint", "yes") // HDR 直通提示
+            applySuperResolutionOptions()
             setOption("subs-match-os-language", "yes")
             setOption("subs-fallback", "yes")
             setOption("keep-open", "no")
@@ -207,6 +215,72 @@ struct MPVPlayerView: UIViewRepresentable {
             installBackgroundObservers()
             setRate(rate)
             command("loadfile", args: [urlString, "replace"])
+        }
+
+        /// SR 超分（libplacebo 高质量放大）：标准档
+        /// EWA Lanczos Soft + Sigmoid 上采样 + 轻去色带，
+        /// 低清/720p 提升最明显；强力档 EWA Lanczos
+        /// Sharp 更锐但更耗电。源已是 2K+ 时强力档自动
+        /// 降为标准档（本就无需放大，避免白烧 GPU）。
+        /// 播放中切换即时生效，不用重播。
+        func setSuperResolution(_ level: String) {
+            guard level != superResolution else { return }
+            superResolution = level
+            applySuperResolutionOptions()
+        }
+
+        private func applySuperResolutionOptions() {
+            var level = superResolution
+            if level == "strong", videoWidth >= 2560 {
+                level = "standard"
+            }
+            let values: [(String, String)]
+            switch level {
+            case "strong":
+                values = [("scale", "ewa_lanczossharp"),
+                          ("cscale", "ewa_lanczossharp"),
+                          ("dscale", "mitchell"),
+                          ("sigmoid-upscaling", "yes"),
+                          ("correct-downscaling", "yes"),
+                          ("linear-downscaling", "yes"),
+                          ("scale-antiring", "0.8"),
+                          ("cscale-antiring", "0.8"),
+                          ("deband", "yes"),
+                          ("deband-iterations", "2"),
+                          ("deband-threshold", "40"),
+                          ("deband-range", "18"),
+                          ("deband-grain", "0")]
+            case "off":
+                values = [("scale", "lanczos"),
+                          ("cscale", "bilinear"),
+                          ("dscale", "mitchell"),
+                          ("sigmoid-upscaling", "no"),
+                          ("correct-downscaling", "no"),
+                          ("linear-downscaling", "no"),
+                          ("scale-antiring", "0"),
+                          ("cscale-antiring", "0"),
+                          ("deband", "no")]
+            default: // standard
+                values = [("scale", "ewa_lanczossoft"),
+                          ("cscale", "ewa_lanczossoft"),
+                          ("dscale", "mitchell"),
+                          ("sigmoid-upscaling", "yes"),
+                          ("correct-downscaling", "yes"),
+                          ("linear-downscaling", "yes"),
+                          ("scale-antiring", "0.6"),
+                          ("cscale-antiring", "0.6"),
+                          ("deband", "yes"),
+                          ("deband-iterations", "1"),
+                          ("deband-threshold", "35"),
+                          ("deband-range", "16"),
+                          ("deband-grain", "0")]
+            }
+            // 初始化前走 option，播放中走 property 即时生效；
+            // 两条都写，未初始化时 property 写会静默失败。
+            for (name, value) in values {
+                setOption(name, value)
+                setPropertyString(name, value)
+            }
         }
 
         func teardown() {
@@ -269,6 +343,8 @@ struct MPVPlayerView: UIViewRepresentable {
                         DispatchQueue.main.async { [weak self] in
                             guard let self else { return }
                             self.hasPlayed = true
+                            self.videoWidth = self.getDouble("width")
+                            self.applySuperResolutionOptions()
                             if self.pendingStartSeconds > 5 {
                                 self.seekAbsolute(
                                     self.pendingStartSeconds)
@@ -483,6 +559,7 @@ struct MPVPlayerView: View {
     var preferredAudioLanguage: String = "default"
     var isLive: Bool = false
     var stallLevel: Int = 0
+    var superResolution: String = "standard"
     var startPositionSeconds: Double = 0
     var restartToken: Int = 0
     var onEnded: (() -> Void)?

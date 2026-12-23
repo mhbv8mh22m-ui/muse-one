@@ -40,6 +40,7 @@ struct PlayerView: View {
     @AppStorage("skipOutroSeconds") private var skipOutro: Double = 0
     @State private var outroTriggered = false
     @AppStorage("playbackKernel") private var kernel = "auto"
+    @AppStorage("mpvSuperResolution") private var superResolution = "standard"
     @State private var timeObserver: Any?
     @State private var cues: [SubtitleCue] = []
     @State private var currentCue = ""
@@ -302,6 +303,7 @@ struct PlayerView: View {
                         AVPlaybackPreferences.preferredAudioLanguage,
                     isLive: isLive,
                     stallLevel: stallLevel,
+                    superResolution: superResolution,
                     startPositionSeconds: resumePosition,
                     restartToken: vlcRestartToken,
                     onEnded: onEnded,
@@ -1785,6 +1787,9 @@ extension PlayerView {
                size.width > 0 {
                 Text("\(Int(size.height))P")
             }
+            if useStrongKernel, superResolution != "off" {
+                Text(superResolution == "strong" ? "SR 强力" : "SR")
+            }
             if isLive { Text("直播") }
         }
         .font(.caption.bold())
@@ -2069,6 +2074,37 @@ extension PlayerView {
                     }
                 }
                 Section {
+                    ForEach(srOptions, id: \.value) { option in
+                        Button {
+                            superResolution = option.value
+                        } label: {
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading,
+                                       spacing: 2) {
+                                    Text(option.name)
+                                        .font(.body.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                    Text(option.summary)
+                                        .font(.subheadline)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if superResolution == option.value {
+                                    Image(systemName: "checkmark")
+                                        .font(.headline.bold())
+                                        .foregroundStyle(Theme.amber)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.droplet)
+                    }
+                } header: {
+                    Text("SR 超分（mpv 强核）")
+                } footer: {
+                    Text("低清和 720p 提升最明显；源已是 2K/4K 时强力档自动降档省电。切换即时生效，不用重播。")
+                }
+                Section {
                     Text(kernelDecision.explanation)
                     Text(PlaybackKernelRegistry.strongKernelNote)
                 } footer: {
@@ -2085,6 +2121,13 @@ extension PlayerView {
         #if os(iOS)
         .presentationDetents([.medium, .large])
         #endif
+    }
+
+    private var srOptions:
+        [(value: String, name: String, summary: String)] {
+        [("off", "关闭", "原始画质，最省电"),
+         ("standard", "标准", "EWA 超分 + 去色带，清晰度和功耗均衡"),
+         ("strong", "强力", "更锐的 EWA 超分，低清片源效果最明显")]
     }
 
     private var kernelOptions:

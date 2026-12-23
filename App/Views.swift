@@ -2201,6 +2201,7 @@ struct SettingsView: View {
     @AppStorage("aiKey") private var aiKey = ""
     @AppStorage("aiModel") private var aiModel = AIModelPreset.recommended.model
     @AppStorage("playbackKernel") private var kernel = "auto"
+    @AppStorage("mpvSuperResolution") private var superResolution = "standard"
     @AppStorage("appearanceV2") private var appearance = "light"
     @AppStorage("accentColor") private var accentColor = "amber"
     @AppStorage("glassIntensity") private var glassIntensity = 0.5
@@ -2899,6 +2900,17 @@ struct SettingsView: View {
                     Text(kernelInfo.summary)
                         .foregroundStyle(.secondary)
                 }
+            }
+            HStack {
+                Text("SR 超分")
+                Spacer()
+                Picker("", selection: $superResolution) {
+                    Text("关闭").tag("off")
+                    Text("标准").tag("standard")
+                    Text("强力").tag("strong")
+                }
+                .pickerStyle(.menu)
+                .tint(Theme.amber)
             }
             HStack {
                 Text("失败自救")
