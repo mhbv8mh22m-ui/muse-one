@@ -32,12 +32,49 @@ enum APIClient {
         guard let url = URL(string: urlString.trimmingCharacters(in: .whitespaces)) else {
             throw PlayerError.badURL(urlString)
         }
-        let (data, response) = try await session.data(from: url)
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            throw PlayerError.http(http.statusCode)
+        // 瞬时网络错误（超时/断连/5xx）自动重试一次：源站普遍不稳，
+        // 一次失败就判死会让大量能用的源看起来失效。
+        var lastError: Error?
+        for attempt in 0..<2 {
+            do {
+                var request = URLRequest(url: url)
+                request.timeoutInterval = 20
+                request.setValue(
+                    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
+                    forHTTPHeaderField: "User-Agent"
+                )
+                request.setValue(
+                    "application/json, text/plain, */*",
+                    forHTTPHeaderField: "Accept"
+                )
+                let (data, response) = try await session.data(for: request)
+                if let http = response as? HTTPURLResponse,
+                   !(200..<300).contains(http.statusCode) {
+                    throw PlayerError.http(http.statusCode)
+                }
+                guard !data.isEmpty else { throw PlayerError.emptyResponse }
+                return data
+            } catch {
+                lastError = error
+                guard attempt == 0, isTransient(error) else { throw error }
+                try? await Task.sleep(nanoseconds: 700_000_000)
+            }
         }
-        guard !data.isEmpty else { throw PlayerError.emptyResponse }
-        return data
+        throw lastError ?? PlayerError.emptyResponse
+    }
+
+    /// 值得重试的瞬时错误：网络抖动与源站 5xx。
+    static func isTransient(_ error: Error) -> Bool {
+        if let urlError = error as? URLError {
+            return [.timedOut, .networkConnectionLost,
+                    .cannotConnectToHost, .dnsLookupFailed,
+                    .resourceUnavailable].contains(urlError.code)
+        }
+        if let playerError = error as? PlayerError,
+           case .http(let code) = playerError {
+            return code >= 500
+        }
+        return false
     }
 
     static func fetchText(_ urlString: String) async throws -> String {
@@ -188,22 +225,51 @@ enum APIClient {
         }
     }
 
+    /// 拼 CMS 请求地址。不少订阅的 api 本身带 ?ac=list 之类参数，
+    /// 直接追加会变成 ac=list&ac=detail，源站取第一个就返回错数据；
+    /// 同名参数先去掉旧的再加新的。
+    static func cmsURL(site: Site, query: [URLQueryItem]) -> URL? {
+        guard var components = URLComponents(string: site.api) else {
+            return nil
+        }
+        let names = Set(query.map(\.name))
+        var items = (components.queryItems ?? [])
+            .filter { !names.contains($0.name) }
+        items.append(contentsOf: query)
+        components.queryItems = items
+        return components.url
+    }
+
     private static func cmsRequest(
         site: Site, query: [URLQueryItem]
     ) async throws -> CMSResponse {
         guard site.isJSONCMS || site.kind == .xmlCMS else { throw PlayerError.unsupportedSite(site.name) }
-        guard var components = URLComponents(string: site.api) else {
+        guard let url = cmsURL(site: site, query: query) else {
             throw PlayerError.badURL(site.api)
         }
-        var items = components.queryItems ?? []
-        items.append(contentsOf: query)
-        components.queryItems = items
-        guard let url = components.url else { throw PlayerError.badURL(site.api) }
         let data = try await fetchData(url.absoluteString)
         if site.kind == .xmlCMS {
             return XMLCMSParser.parse(data)
         }
-        return try JSONDecoder().decode(CMSResponse.self, from: data)
+        return try decodeCMSResponse(data)
+    }
+
+    /// 容错解码：源站常带 BOM、JSONP 包裹或前后垃圾字符，
+    /// 严格解码失败时截取最外层 {…} 再试一次。
+    static func decodeCMSResponse(_ data: Data) throws -> CMSResponse {
+        if let decoded = try? JSONDecoder().decode(CMSResponse.self, from: data) {
+            return decoded
+        }
+        var text = String(data: data, encoding: .utf8)
+            ?? String(data: data, encoding: .gb18030) ?? ""
+        text = text.trimmingCharacters(
+            in: CharacterSet(charactersIn: "\u{FEFF} \t\r\n"))
+        if let start = text.firstIndex(of: "{"),
+           let end = text.lastIndex(of: "}"), start <= end,
+           let slice = String(text[start...end]).data(using: .utf8) {
+            return try JSONDecoder().decode(CMSResponse.self, from: slice)
+        }
+        throw PlayerError.message("服务器返回格式不对")
     }
 
     static func categories(site: Site) async throws -> [VodCategory] {
@@ -228,11 +294,36 @@ enum APIClient {
     ) async throws -> [VodItem] {
         if site.isPlugin {
             if categoryId == nil, page == 1 {
-                let json = try await PluginEngine.call(
+                // 首页没片单的插件很多：home → category("") →
+                // 第一个分类，逐级兜底，别一上来就判源失效。
+                if let json = try? await PluginEngine.call(
                     site: site, function: "home", args: [true]
+                ), let items = try? decodeCMS(json).list
+                    .map({ $0.toVodItem(site: site) }), !items.isEmpty {
+                    return items
+                }
+                if let json = try? await PluginEngine.call(
+                    site: site, function: "category",
+                    args: ["", page, true, [String: String]()]
+                ), let items = try? decodeCMS(json).list
+                    .map({ $0.toVodItem(site: site) }), !items.isEmpty {
+                    return items
+                }
+                if let first = try? await categories(site: site).first {
+                    let json = try await PluginEngine.call(
+                        site: site, function: "category",
+                        args: [first.id, page, true, [String: String]()]
+                    )
+                    return try decodeCMS(json).list
+                        .map { $0.toVodItem(site: site) }
+                }
+                // 三路都没拿到：再走一次 category("") 把真实错误抛出来，
+                // 探活才能报对失败原因。
+                let json = try await PluginEngine.call(
+                    site: site, function: "category",
+                    args: ["", page, true, [String: String]()]
                 )
-                let items = try decodeCMS(json).list.map { $0.toVodItem(site: site) }
-                if !items.isEmpty { return items }
+                return try decodeCMS(json).list.map { $0.toVodItem(site: site) }
             }
             let json = try await PluginEngine.call(
                 site: site, function: "category",
@@ -247,8 +338,35 @@ enum APIClient {
         if let categoryId {
             query.append(URLQueryItem(name: "t", value: categoryId))
         }
-        let response = try await cmsRequest(site: site, query: query)
-        return response.list.map { $0.toVodItem(site: site) }
+        do {
+            let response = try await cmsRequest(site: site, query: query)
+            let items = response.list.map { $0.toVodItem(site: site) }
+            if !items.isEmpty || categoryId != nil || page != 1 {
+                return items
+            }
+            // 有些 CMS 不带 t 就返回空 list：走第一个分类救回来。
+            if let first = try? await categories(site: site).first,
+               let rescued = try? await cmsRequest(site: site, query: [
+                   URLQueryItem(name: "ac", value: "detail"),
+                   URLQueryItem(name: "pg", value: "1"),
+                   URLQueryItem(name: "t", value: first.id)
+               ]) {
+                return rescued.list.map { $0.toVodItem(site: site) }
+            }
+            return items
+        } catch {
+            // 首页接口坏了但分类接口可能还活着，同样兜底一次。
+            if categoryId == nil, page == 1,
+               let first = try? await categories(site: site).first,
+               let rescued = try? await cmsRequest(site: site, query: [
+                   URLQueryItem(name: "ac", value: "detail"),
+                   URLQueryItem(name: "pg", value: "1"),
+                   URLQueryItem(name: "t", value: first.id)
+               ]), !rescued.list.isEmpty {
+                return rescued.list.map { $0.toVodItem(site: site) }
+            }
+            throw error
+        }
     }
 
     static func search(site: Site, keyword: String) async throws -> [VodItem] {
@@ -285,7 +403,7 @@ extension APIClient {
         guard let data = json.data(using: .utf8), !data.isEmpty else {
             return CMSResponse()
         }
-        return try JSONDecoder().decode(CMSResponse.self, from: data)
+        return try decodeCMSResponse(data)
     }
 
     struct PlayResult {
@@ -334,6 +452,146 @@ extension APIClient {
             headers: response.header ?? [:],
             needsSniffing: (response.parse ?? 0) == 1 || (response.jx ?? 0) == 1
         )
+    }
+}
+
+// MARK: - 源探活（测速/检测共用）
+
+/// 统一探活：以前设置里测速把上百个源同时并发打出去，
+/// 插件会话互相挤、源站限流、超时一片，看起来大批失效；
+/// 这里限并发、瞬时失败重试、片单与分类双路验证，
+/// 并把结果分成可用 / 无片单 / 失效（带原因）三类。
+enum SiteProbe {
+    enum Outcome: Equatable {
+        case ok
+        /// 源活着但没返回片单（音乐/直播/弹幕/云盘类源常见），
+        /// 不算失效，不该被一键隐藏误伤。
+        case empty
+        case failed(String)
+    }
+
+    struct Result: Equatable {
+        var outcome: Outcome
+        var ms: Int
+
+        var isFailed: Bool {
+            if case .failed = outcome { return true }
+            return false
+        }
+
+        var failureReason: String? {
+            if case .failed(let reason) = outcome { return reason }
+            return nil
+        }
+    }
+
+    static func probe(site: Site) async -> Result {
+        let start = Date()
+        var outcome = await attempt(site: site)
+        // 超时/连不上这类瞬时失败再试一次，别一次抖动就判死。
+        if case .failed(let reason) = outcome,
+           reason.contains("超时") || reason.contains("连不上")
+            || reason.contains("网络中断") {
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            outcome = await attempt(site: site)
+        }
+        return Result(
+            outcome: outcome,
+            ms: Int(Date().timeIntervalSince(start) * 1000))
+    }
+
+    private static func attempt(site: Site) async -> Outcome {
+        do {
+            let items = try await APIClient.catalog(
+                site: site, categoryId: nil, page: 1)
+            if !items.isEmpty { return .ok }
+        } catch {
+            // 片单失败再看分类：分类能出说明源活着。
+            if let categories = try? await APIClient.categories(site: site),
+               !categories.isEmpty {
+                return .ok
+            }
+            return .failed(reason(for: error, site: site))
+        }
+        if let categories = try? await APIClient.categories(site: site),
+           !categories.isEmpty {
+            return .ok
+        }
+        return .empty
+    }
+
+    /// 批量探活：并发上限 6，逐个回调进度（主线程）。
+    @MainActor
+    static func probeAll(
+        sites: [Site],
+        concurrency: Int = 6,
+        work: @escaping (Site) async -> Result = { site in
+            await SiteProbe.probe(site: site)
+        },
+        onProgress: (Site, Result) -> Void
+    ) async {
+        var index = 0
+        await withTaskGroup(of: (Site, Result).self) { group in
+            func enqueue() {
+                guard index < sites.count else { return }
+                let site = sites[index]
+                index += 1
+                group.addTask { (site, await work(site)) }
+            }
+            for _ in 0..<min(concurrency, sites.count) { enqueue() }
+            for await (site, result) in group {
+                onProgress(site, result)
+                enqueue()
+            }
+        }
+    }
+
+    /// 把底层错误翻成一句人话，检测页直接显示。
+    static func reason(for error: Error, site: Site) -> String {
+        if let playerError = error as? PlayerError {
+            switch playerError {
+            case .http(let code):
+                return code == 403 ? "HTTP 403 被拦截" : "HTTP \(code)"
+            case .badURL: return "地址无效"
+            case .emptyResponse: return "返回为空"
+            case .unsupportedSite: return "类型不支持"
+            default:
+                return String((playerError.errorDescription ?? "失败").prefix(40))
+            }
+        }
+        if let pluginError = error as? PluginError {
+            switch pluginError {
+            case .timeout: return "插件超时"
+            case .jarUnsupported: return "需 JAR 网关"
+            case .scriptFetch(let message):
+                return message.contains("网关")
+                    ? "JAR 网关失败" : "插件脚本加载失败"
+            case .missingFunction: return "插件缺接口"
+            case .unsupportedAsset: return "插件缺内置库"
+            case .jsException(_, let message):
+                return "插件出错：\(String(message.prefix(30)))"
+            case .unsupportedKind: return "类型不支持"
+            }
+        }
+        if let urlError = error as? URLError {
+            switch urlError.code {
+            case .timedOut: return "超时"
+            case .cannotFindHost, .dnsLookupFailed: return "域名解析失败"
+            case .cannotConnectToHost: return "连不上服务器"
+            case .networkConnectionLost: return "网络中断"
+            case .notConnectedToInternet: return "没网络"
+            case .secureConnectionFailed, .serverCertificateUntrusted,
+                 .serverCertificateHasBadDate,
+                 .serverCertificateNotYetValid:
+                return "证书问题"
+            case .unsupportedURL, .badURL: return "地址无效"
+            default: return "网络错误"
+            }
+        }
+        if error is DecodingError { return "返回格式不对" }
+        return String(
+            ((error as? LocalizedError)?.errorDescription ?? "失败")
+                .prefix(40))
     }
 }
 

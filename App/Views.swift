@@ -3040,8 +3040,9 @@ struct SettingsView: View {
     @State private var playlistName = ""
     @State private var busy = false
     @State private var message: String?
-    @State private var speedResults: [(name: String, ms: Int?)] = []
+    @State private var speedResults: [(site: Site, result: SiteProbe.Result)] = []
     @State private var testing = false
+    @State private var speedDone = 0
     @State private var showingAddDrive = false
     @AppStorage("aiEndpoint") private var aiEndpoint = AIModelPreset.recommended.endpoint
     // 密钥只存钥匙串，不再明文存 UserDefaults。
@@ -3812,20 +3813,57 @@ struct SettingsView: View {
 
     private var speedCard: some View {
         card("源测速") {
-            amberButton(testing ? "测速中…" : "测试所有源速度",
-                        disabled: testing || store.supportedSites.isEmpty) {
+            amberButton(
+                testing
+                    ? "测速中… \(speedDone)/\(store.supportedSites.count)"
+                    : "测试所有源速度",
+                disabled: testing || store.supportedSites.isEmpty) {
                 Task { await testSpeed() }
             }
-            ForEach(speedResults, id: \.name) { result in
+            if !testing, !speedResults.isEmpty {
+                let okCount = speedResults.filter {
+                    $0.result.outcome == .ok
+                }.count
+                let emptyCount = speedResults.filter {
+                    $0.result.outcome == .empty
+                }.count
+                let failed = speedResults.filter { $0.result.isFailed }
+                Text("可用 \(okCount) 个 · 无片单 \(emptyCount) 个 · 失效 \(failed.count) 个")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                if !failed.isEmpty {
+                    Button("隐藏全部失效源") {
+                        for entry in failed {
+                            store.setHidden(true, site: entry.site)
+                        }
+                        message = "已隐藏 \(failed.count) 个失效源，可在点播源「管理」里恢复。"
+                    }
+                    .buttonStyle(.droplet)
+                }
+            }
+            ForEach(speedResults, id: \.site.key) { entry in
                 HStack {
-                    Text(result.name).lineLimit(1)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(entry.site.name).lineLimit(1)
+                        if let reason = entry.result.failureReason {
+                            Text(reason)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
                     Spacer()
-                    if let ms = result.ms {
-                        Text("\(ms) ms")
+                    if entry.result.outcome == .ok {
+                        Text("\(entry.result.ms) ms")
                             .foregroundStyle(Theme.amber)
                             .font(.subheadline.bold())
+                    } else if entry.result.outcome == .empty {
+                        Text("无片单")
+                            .foregroundStyle(.secondary)
+                            .font(.subheadline.bold())
                     } else {
-                        Text("失败").foregroundStyle(.red).font(.subheadline.bold())
+                        Text("失效").foregroundStyle(.red)
+                            .font(.subheadline.bold())
                     }
                 }
             }
@@ -3835,23 +3873,20 @@ struct SettingsView: View {
     private func testSpeed() async {
         testing = true
         speedResults = []
-        await withTaskGroup(of: (String, Int?).self) { group in
-            for site in store.supportedSites {
-                group.addTask {
-                    let start = Date()
-                    do {
-                        _ = try await APIClient.catalog(site: site, categoryId: nil, page: 1)
-                        return (site.name, Int(Date().timeIntervalSince(start) * 1000))
-                    } catch {
-                        return (site.name, nil)
-                    }
-                }
-            }
-            for await result in group {
-                speedResults.append(result)
+        speedDone = 0
+        // 限并发探活：以前全部源同时打，超时一片、误判大批失效。
+        await SiteProbe.probeAll(sites: store.supportedSites) { site, result in
+            speedResults.append((site: site, result: result))
+            speedDone += 1
+        }
+        func rank(_ result: SiteProbe.Result) -> Int {
+            switch result.outcome {
+            case .ok: return result.ms
+            case .empty: return Int.max - 1
+            case .failed: return Int.max
             }
         }
-        speedResults.sort { ($0.ms ?? Int.max) < ($1.ms ?? Int.max) }
+        speedResults.sort { rank($0.result) < rank($1.result) }
         testing = false
     }
 

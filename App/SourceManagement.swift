@@ -394,13 +394,16 @@ struct HideSitesView: View {
 
 struct DetectSitesView: View {
     @EnvironmentObject private var store: Store
-    @State private var results: [String: Int?] = [:]
+    @State private var results: [String: SiteProbe.Result] = [:]
     @State private var checking = false
     @State private var done = 0
 
     private var sites: [Site] { store.rawAllSites.filter(\.isSupported) }
     private var failed: [Site] {
-        sites.filter { results[$0.key] != nil && results[$0.key]! == nil }
+        sites.filter { results[$0.key]?.isFailed == true }
+    }
+    private var emptyCount: Int {
+        results.values.filter { $0.outcome == .empty }.count
     }
 
     var body: some View {
@@ -413,7 +416,7 @@ struct DetectSitesView: View {
                 }
                 .disabled(checking || sites.isEmpty)
                 if !checking, !results.isEmpty {
-                    Text("可用 \(results.values.compactMap { $0 }.count) 个 · 失效 \(failed.count) 个")
+                    Text("可用 \(results.values.filter { $0.outcome == .ok }.count) 个 · 无片单 \(emptyCount) 个 · 失效 \(failed.count) 个")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                     if !failed.isEmpty {
@@ -427,15 +430,27 @@ struct DetectSitesView: View {
             }
             ForEach(sites) { site in
                 HStack {
-                    manageSiteRow(
-                        site,
-                        warehouse: store.warehouseName(forSiteKey: site.key))
+                    VStack(alignment: .leading, spacing: 2) {
+                        manageSiteRow(
+                            site,
+                            warehouse: store.warehouseName(forSiteKey: site.key))
+                        if let reason = results[site.key]?.failureReason {
+                            Text(reason)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
                     Spacer()
                     if let result = results[site.key] {
-                        if let ms = result {
-                            Text("\(ms) ms")
+                        if result.outcome == .ok {
+                            Text("\(result.ms) ms")
                                 .font(.subheadline.bold())
                                 .foregroundStyle(Theme.amber)
+                        } else if result.outcome == .empty {
+                            Text("无片单")
+                                .font(.subheadline.bold())
+                                .foregroundStyle(.secondary)
                         } else {
                             Text("失效")
                                 .font(.subheadline.bold())
@@ -457,42 +472,26 @@ struct DetectSitesView: View {
         checking = true
         results = [:]
         done = 0
-        // 并发上限 8：几百个源一起打会把网络和源站都打爆。
+        // 统一探活：限并发 6、瞬时失败重试、片单/分类双路验证，
+        // 结果分可用/无片单/失效（带原因），不再一片误判。
         let all = sites
         let useDoH = store.dohEnabled
         let dohServer = store.dohServer
-        var index = 0
-        await withTaskGroup(of: (String, Int?).self) { group in
-            func enqueue() {
-                guard index < all.count else { return }
-                let site = all[index]
-                index += 1
-                group.addTask {
-                    let start = Date()
-                    do {
-                        // 开了 DoH 先经加密 DNS 解析源站域名，
-                        // 解析不到直接判失效（域名污染/源站没了）。
-                        if useDoH,
-                           let host = URL(string: site.api)?.host {
-                            let ips = try await DoHResolver.resolve(
-                                host: host, server: dohServer)
-                            if ips.isEmpty { return (site.key, nil) }
-                        }
-                        _ = try await APIClient.catalog(
-                            site: site, categoryId: nil, page: 1)
-                        return (site.key,
-                                Int(Date().timeIntervalSince(start) * 1000))
-                    } catch {
-                        return (site.key, nil)
-                    }
+        await SiteProbe.probeAll(sites: all, work: { site in
+            // 开了 DoH 先经加密 DNS 解析源站域名，
+            // 解析不到直接判失效（域名污染/源站没了）。
+            if useDoH, let host = URL(string: site.api)?.host {
+                let ips = try? await DoHResolver.resolve(
+                    host: host, server: dohServer)
+                if ips?.isEmpty != false {
+                    return SiteProbe.Result(
+                        outcome: .failed("域名解析失败"), ms: 0)
                 }
             }
-            for _ in 0..<min(8, all.count) { enqueue() }
-            for await (key, ms) in group {
-                results[key] = ms
-                done += 1
-                enqueue()
-            }
+            return await SiteProbe.probe(site: site)
+        }) { site, result in
+            results[site.key] = result
+            done += 1
         }
         checking = false
     }

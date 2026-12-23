@@ -1467,4 +1467,55 @@ extension MuseTests {
             $0.kind == ProfileAvatar.whaleKind
         })
     }
+
+    func testCMSURLDedupQuery() {
+        // api 自带 ac=list 时不能拼出 ac=list&ac=detail。
+        let site = Site(
+            key: "a", name: "源", type: 1,
+            api: "https://example.com/api.php/provide/vod/?ac=list&from=tvbox")
+        let url = APIClient.cmsURL(site: site, query: [
+            URLQueryItem(name: "ac", value: "detail"),
+            URLQueryItem(name: "pg", value: "1")
+        ])
+        let query = url?.query ?? ""
+        XCTAssertTrue(query.contains("ac=detail"))
+        XCTAssertFalse(query.contains("ac=list"))
+        XCTAssertTrue(query.contains("from=tvbox"))
+        XCTAssertTrue(query.contains("pg=1"))
+    }
+
+    func testDecodeCMSResponseTolerant() throws {
+        // BOM / JSONP 包裹 / 前后垃圾都能解出片单。
+        let body = #"{"list":[{"vod_id":"1","vod_name":"片名"}],"class":[{"type_id":"2","type_name":"电影"}]}"#
+        for wrapped in ["\u{FEFF}" + body,
+                        "callback(" + body + ");",
+                        "  \n" + body + "\n<!-- ok -->"] {
+            let decoded = try APIClient.decodeCMSResponse(
+                Data(wrapped.utf8))
+            XCTAssertEqual(decoded.list.first?.title, "片名")
+            XCTAssertEqual(decoded.categories.first?.typeName, "电影")
+        }
+        XCTAssertThrowsError(
+            try APIClient.decodeCMSResponse(Data("<html>403</html>".utf8)))
+    }
+
+    func testSiteProbeReasonMapping() {
+        let site = Site(key: "a", name: "源", type: 1,
+                        api: "https://example.com/api")
+        XCTAssertEqual(
+            SiteProbe.reason(for: URLError(.timedOut), site: site), "超时")
+        XCTAssertEqual(
+            SiteProbe.reason(for: URLError(.cannotFindHost), site: site),
+            "域名解析失败")
+        XCTAssertEqual(
+            SiteProbe.reason(for: PlayerError.http(403), site: site),
+            "HTTP 403 被拦截")
+        XCTAssertEqual(
+            SiteProbe.reason(
+                for: PluginError.jarUnsupported("源", "Demo"), site: site),
+            "需 JAR 网关")
+        XCTAssertTrue(APIClient.isTransient(URLError(.timedOut)))
+        XCTAssertTrue(APIClient.isTransient(PlayerError.http(503)))
+        XCTAssertFalse(APIClient.isTransient(PlayerError.http(404)))
+    }
 }
