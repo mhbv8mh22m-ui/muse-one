@@ -1696,4 +1696,30 @@ extension MuseTests {
                        "自定义")
         XCTAssertEqual(AppearanceCustom.iconValueName("whale"), "深海蓝")
     }
+
+    func testIconStylesSelectable() {
+        // 六款图标样式，默认原生线条，id 不重复。
+        XCTAssertEqual(AppearanceCustom.iconStyleChoices.count, 6)
+        XCTAssertEqual(
+            Set(AppearanceCustom.iconStyleChoices.map(\.id)).count, 6)
+        XCTAssertEqual(AppearanceCustom.defaultIconStyle, "classic")
+        XCTAssertEqual(AppearanceCustom.iconStyleName("classic"),
+                       "原生线条")
+        XCTAssertEqual(AppearanceCustom.iconStyleName("unknown"),
+                       "原生线条")
+        // 原生/未知样式保持原符号；实心/徽章换实心版，
+        // 没有实心版的保持原样不空白。
+        XCTAssertEqual(AppearanceCustom.symbolName(
+            base: "heart", style: "classic"), "heart")
+        XCTAssertEqual(AppearanceCustom.symbolName(
+            base: "heart", style: "unknown"), "heart")
+        XCTAssertEqual(AppearanceCustom.symbolName(
+            base: "heart", style: "filled"), "heart.fill")
+        XCTAssertEqual(AppearanceCustom.symbolName(
+            base: "gearshape", style: "badge"), "gearshape.fill")
+        XCTAssertEqual(AppearanceCustom.symbolName(
+            base: "sparkles", style: "filled"), "sparkles")
+        XCTAssertEqual(AppearanceCustom.symbolName(
+            base: "heart", style: "droplet"), "heart")
+    }
 }

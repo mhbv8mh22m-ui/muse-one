@@ -20,6 +20,8 @@ struct MuseApp: App {
     private var ambientIntensity = AppearanceCustom.defaultAmbient
     @AppStorage(AppearanceCustom.iconColorsKey)
     private var iconColorOverrides = ""
+    @AppStorage(AppearanceCustom.iconStyleKey)
+    private var iconStyle = AppearanceCustom.defaultIconStyle
     @AppStorage("uiStyle") private var uiStyle = "glass"
     @AppStorage("visibleTabs") private var visibleTabs = AppTab.defaultTabs
     @State private var selection: AppTab = .now

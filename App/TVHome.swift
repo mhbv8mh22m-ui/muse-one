@@ -456,15 +456,17 @@ private struct TVRailItem: View {
                         lineWidth: 2))
                     .frame(width: 34)
             } else {
-                Image(systemName: item.icon)
-                    .font(.title3.weight(.bold))
-                    .foregroundStyle(focused ? Color.black
+                StyledIcon(
+                    base: item.icon,
+                    color: focused ? Color.black
                         : (AppearanceCustom.storedIconColor(
                             slot: "tv.\(item.rawValue)",
                             isLight: false)
                            ?? (selected ? Color.white
-                               : Color.white.opacity(0.72))))
-                    .frame(width: 34)
+                               : Color.white.opacity(0.72))),
+                    size: 23,
+                    inverted: focused)
+                    .frame(width: 38)
             }
             if expanded {
                 Text(item.title)

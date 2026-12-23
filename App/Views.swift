@@ -3185,6 +3185,8 @@ struct SettingsView: View {
     private var ambientIntensity = AppearanceCustom.defaultAmbient
     @AppStorage(AppearanceCustom.iconColorsKey)
     private var iconColorOverrides = ""
+    @AppStorage(AppearanceCustom.iconStyleKey)
+    private var iconStyle = AppearanceCustom.defaultIconStyle
     @AppStorage("glassIntensity") private var glassIntensity = 0.5
     @AppStorage("uiStyle") private var uiStyle = "glass"
     @AppStorage("tmdbKey") private var tmdbKey = ""
@@ -3579,13 +3581,14 @@ struct SettingsView: View {
                                         @ViewBuilder dest: @escaping () -> Dest) -> some View {
         NavigationLink { LazyDestinationView { dest() } } label: {
             HStack(spacing: 14) {
-                Image(systemName: icon)
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(slot.flatMap {
+                StyledIcon(
+                    base: icon,
+                    color: slot.flatMap {
                         AppearanceCustom.storedIconColor(
                             slot: $0, isLight: Theme.isLight)
-                    } ?? Color.primary)
-                    .frame(width: 30)
+                    } ?? Color.primary,
+                    size: 20)
+                    .frame(width: 34)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title).font(.headline.weight(.bold))
                         .foregroundStyle(.primary)
@@ -3625,6 +3628,7 @@ struct SettingsView: View {
         let tabs = visibleTabs.split(separator: ",").count
         return "\(mode) · \(AppearanceCustom.styleName(uiStyle))"
             + " · \(AppearanceCustom.accentName(accentChoice))"
+            + " · \(AppearanceCustom.iconStyleName(iconStyle))图标"
             + " · 底部栏 \(tabs) 项"
     }
 
@@ -4125,6 +4129,7 @@ struct SettingsView: View {
                 .pickerStyle(.menu)
                 .tint(Theme.amber)
             }
+            iconStylePicker
             colorChoiceRow(
                 title: "主题色",
                 choices: AppearanceCustom.accentChoices,
@@ -4177,8 +4182,80 @@ struct SettingsView: View {
                 glassIntensity = 0.5
                 ambientIntensity = AppearanceCustom.defaultAmbient
                 iconColorOverrides = ""
+                iconStyle = AppearanceCustom.defaultIconStyle
             }
             .foregroundStyle(Theme.amber)
+        }
+    }
+
+    /// 图标样式：六款带预览横滑自己挑，默认原生线条。
+    private var iconStylePicker: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("图标样式")
+                Spacer()
+                Text(AppearanceCustom.iconStyleName(iconStyle))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(AppearanceCustom.iconStyleChoices,
+                            id: \.id) { choice in
+                        Button {
+                            iconStyle = choice.id
+                        } label: {
+                            VStack(spacing: 7) {
+                                HStack(spacing: 9) {
+                                    ForEach(["play.rectangle",
+                                             "heart",
+                                             "gearshape"],
+                                            id: \.self) { symbol in
+                                        StyledIcon(
+                                            base: symbol,
+                                            color: Theme.amber,
+                                            size: 17,
+                                            style: choice.id)
+                                    }
+                                }
+                                .frame(height: 30)
+                                Text(choice.name)
+                                    .font(.subheadline.weight(
+                                        iconStyle == choice.id
+                                            ? .bold : .regular))
+                                    .foregroundStyle(.primary)
+                                Text(choice.desc)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(width: 104)
+                            .padding(.vertical, 11)
+                            .background(
+                                Color.primary.opacity(
+                                    iconStyle == choice.id
+                                        ? 0.09 : 0.035),
+                                in: RoundedRectangle(
+                                    cornerRadius: 16,
+                                    style: .continuous))
+                            .overlay(RoundedRectangle(
+                                cornerRadius: 16,
+                                style: .continuous)
+                                .strokeBorder(
+                                    iconStyle == choice.id
+                                        ? Theme.amber : .clear,
+                                    lineWidth: 2))
+                            .contentShape(RoundedRectangle(
+                                cornerRadius: 16,
+                                style: .continuous))
+                        }
+                        .buttonStyle(.droplet)
+                        .accessibilityLabel(
+                            "图标样式 \(choice.name)")
+                    }
+                }
+                .padding(.vertical, 3)
+                .padding(.horizontal, 2)
+            }
         }
     }
 
@@ -5701,13 +5778,13 @@ struct TabBarItem: View {
 
     var body: some View {
         VStack(spacing: 1) {
-            Image(systemName: tab.icon)
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(iconColor
-                    ?? Color.primary.opacity(
-                        selected || focused ? 1 : 0.92))
+            StyledIcon(
+                base: tab.icon,
+                color: iconColor ?? Color.primary.opacity(
+                    selected || focused ? 1 : 0.92),
+                size: 17)
                 .symbolEffect(.bounce, value: selected)
-                .frame(height: 21)
+                .frame(height: 23)
             Text(tab.title)
                 .font(.system(size: 10, weight: .semibold))
                 .lineLimit(1)

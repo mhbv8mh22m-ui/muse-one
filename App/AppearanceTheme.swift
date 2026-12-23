@@ -356,6 +356,151 @@ extension AppearanceCustom {
     }
 }
 
+
+// MARK: - 图标样式（几款可选，默认原生）
+//
+// classic 原生线条（默认，就是现在这套）/ filled 实心 /
+// droplet 水滴玻璃 / badge 徽章方块 / neon 霓虹光晕 /
+// minimal 极简细线。样式只改主要图标的画法（底栏、设置
+// 清单、电视导航），颜色仍跟随主题色与逐个选色。
+
+extension AppearanceCustom {
+    static let iconStyleKey = "iconStyle"
+    static let defaultIconStyle = "classic"
+
+    static let iconStyleChoices: [(id: String, name: String,
+                                   desc: String)] = [
+        ("classic", "原生线条", "苹果原生风"),
+        ("filled", "实心饱满", "填满更醒目"),
+        ("droplet", "水滴玻璃", "玻璃水滴托"),
+        ("badge", "徽章方块", "彩底白图标"),
+        ("neon", "霓虹光晕", "发光描边"),
+        ("minimal", "极简细线", "细线更轻"),
+    ]
+
+    static func iconStyleName(_ id: String) -> String {
+        iconStyleChoices.first { $0.id == id }?.name ?? "原生线条"
+    }
+
+    /// 实心版符号名（只收确定存在的，拿不准的保持原样，
+    /// 免得符号不存在变空白）。
+    private static let filledSymbols: [String: String] = [
+        "play.rectangle": "play.rectangle.fill",
+        "tv": "tv.fill",
+        "safari": "safari.fill",
+        "heart": "heart.fill",
+        "externaldrive": "externaldrive.fill",
+        "folder": "folder.fill",
+        "gearshape": "gearshape.fill",
+        "paintbrush": "paintpalette.fill",
+        "internaldrive": "internaldrive.fill",
+        "crown": "crown.fill",
+        "info.circle": "info.circle.fill",
+        "house": "house.fill",
+        "film": "film.fill",
+        "theatermasks": "theatermasks.fill",
+        "magnifyingglass": "magnifyingglass.circle.fill",
+    ]
+
+    /// 某样式下实际用的符号名；未知样式回退原生。
+    static func symbolName(base: String, style: String) -> String {
+        switch style {
+        case "filled", "badge":
+            return filledSymbols[base] ?? base
+        default:
+            return base
+        }
+    }
+}
+
+/// 按当前图标样式画一个主要图标。style 传值时画指定样式
+/// （设置里预览用），不传跟随用户选择。
+struct StyledIcon: View {
+    let base: String
+    var color: Color = .primary
+    var size: CGFloat = 20
+    var style: String? = nil
+    /// 徽章样式下图标反色（电视焦点黑图标压亮底时用）。
+    var inverted: Bool = false
+    @AppStorage(AppearanceCustom.iconStyleKey)
+    private var storedStyle = AppearanceCustom.defaultIconStyle
+
+    private var effectiveStyle: String { style ?? storedStyle }
+
+    var body: some View {
+        let name = AppearanceCustom.symbolName(
+            base: base, style: effectiveStyle)
+        switch effectiveStyle {
+        case "filled":
+            Image(systemName: name)
+                .font(.system(size: size, weight: .bold))
+                .foregroundStyle(color)
+        case "minimal":
+            Image(systemName: name)
+                .font(.system(size: size * 0.94, weight: .light))
+                .foregroundStyle(color.opacity(0.88))
+        case "neon":
+            Image(systemName: name)
+                .font(.system(size: size, weight: .semibold))
+                .foregroundStyle(color)
+                .shadow(color: color.opacity(0.85), radius: 5)
+                .shadow(color: color.opacity(0.45), radius: 11)
+        case "droplet":
+            ZStack {
+                Circle()
+                    .fill(color.opacity(Theme.isLight ? 0.10 : 0.20))
+                    .overlay(Circle().strokeBorder(
+                        LinearGradient(
+                            colors: [.white.opacity(0.75),
+                                     color.opacity(0.25),
+                                     .white.opacity(0.15)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing),
+                        lineWidth: 1))
+                    .overlay(alignment: .topLeading) {
+                        Ellipse()
+                            .fill(.white.opacity(0.55))
+                            .frame(width: size * 0.42,
+                                   height: size * 0.20)
+                            .blur(radius: 2)
+                            .offset(x: size * 0.16, y: size * 0.10)
+                    }
+                Image(systemName: name)
+                    .font(.system(size: size * 0.60,
+                                  weight: .semibold))
+                    .foregroundStyle(color)
+            }
+            .frame(width: size * 1.28, height: size * 1.28)
+        case "badge":
+            ZStack {
+                RoundedRectangle(cornerRadius: size * 0.34,
+                                 style: .continuous)
+                    .fill(LinearGradient(
+                        colors: [color, color.opacity(0.72)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing))
+                    .shadow(color: color.opacity(0.35),
+                            radius: 4, y: 2)
+                Image(systemName: name)
+                    .font(.system(size: size * 0.58, weight: .bold))
+                    .foregroundStyle(badgeIconColor)
+            }
+            .frame(width: size * 1.24, height: size * 1.24)
+        default: // classic 原生线条（默认）
+            Image(systemName: name)
+                .font(.system(size: size, weight: .semibold))
+                .foregroundStyle(color)
+        }
+    }
+
+    private var badgeIconColor: Color {
+        // 浅色底（黑/彩色徽章）配白图标；深色下徽章多为
+        // 白/提亮色，配黑图标才看得清。焦点反色时对调。
+        let dark = !Theme.isLight
+        return (dark != inverted) ? .black : .white
+    }
+}
+
 /// 图标颜色逐个设置页：按组列出每个图标，点开选色，
 /// 选「跟随主题」恢复默认。改完即时生效。
 struct IconColorSettingsView: View {
@@ -411,14 +556,14 @@ struct IconColorSettingsView: View {
                 }
             } label: {
                 HStack(spacing: 14) {
-                    Image(systemName: slot.icon)
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(
-                            AppearanceCustom.iconColor(
-                                slot: slot.id,
-                                overridesRaw: overridesRaw,
-                                isLight: Theme.isLight) ?? Theme.amber)
-                        .frame(width: 30)
+                    StyledIcon(
+                        base: slot.icon,
+                        color: AppearanceCustom.iconColor(
+                            slot: slot.id,
+                            overridesRaw: overridesRaw,
+                            isLight: Theme.isLight) ?? Theme.amber,
+                        size: 20)
+                        .frame(width: 34)
                     Text(slot.title)
                         .font(.headline.weight(.bold))
                         .foregroundStyle(.primary)
