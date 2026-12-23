@@ -100,6 +100,14 @@ struct PlayerView: View {
     // tvOS 底部控制条：显示/自动隐藏 + 焦点落点
     @State private var showSubtitleSheet = false
     @State private var showMoreSheet = false
+    // iOS 播放控件层：点按显隐、4 秒自动收、锁定防误触、
+    // 拖进度条时暂停自动收起。
+    @State private var showControls = true
+    @State private var controlsLocked = false
+    @State private var controlsHideTask: Task<Void, Never>?
+    @State private var scrubValue: Double?
+    @State private var lastTapAt = Date.distantPast
+    @State private var controlsBeforeTap = true
     #if os(tvOS)
     @State private var showTVControls = true
     @State private var tvControlsHideTask: Task<Void, Never>?
@@ -125,7 +133,9 @@ struct PlayerView: View {
     var body: some View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            #if !os(iOS)
             .overlay(alignment: .topLeading) { kernelBadge }
+            #endif
             .overlay(alignment: .top) { stallBannerView }
             #if os(tvOS)
             // 全屏沉浸：无导航栏，底部控制条浮在画面上，
@@ -146,6 +156,9 @@ struct PlayerView: View {
             .toolbar(isFullscreen ? .hidden : .visible,
                      for: .navigationBar)
             .overlay(alignment: .top) { fullscreenTopBar }
+            .overlay { playerControlsOverlay }
+            .overlay(alignment: .bottomTrailing) { companionOverlay }
+            .overlay(alignment: .topLeading) { kernelBadge }
             #endif
             .toolbar { playerToolbar }
             #endif
@@ -177,20 +190,8 @@ struct PlayerView: View {
             .sheet(isPresented: $showMoreSheet) {
                 moreSheet
             }
-            .alert("播放核", isPresented: $showKernelInfo) {
-                if kernelDecision.choice != .system {
-                    Button("换系统核") { kernelOverride = "av" }
-                }
-                if kernelDecision.choice != .vlc {
-                    Button("换 VLC 核") { kernelOverride = "vlc" }
-                }
-                Button("恢复自动") { kernelOverride = nil }
-                Button("知道了", role: .cancel) {}
-            } message: {
-                Text(kernelDecision.explanation
-                     + (nextPreloaded ? "\n下一集已预热，播完衔接更快。" : "")
-                     + "\n\n格式覆盖：\n" + FormatCoverageTable.summaryText
-                     + "\n\n" + PlaybackKernelRegistry.strongKernelNote)
+            .sheet(isPresented: $showKernelInfo) {
+                kernelPickerSheet
             }
             .onReceive(Timer.publish(every: 1, on: .main, in: .common)
                 .autoconnect()) { _ in
@@ -246,6 +247,9 @@ struct PlayerView: View {
                 if isFullscreen { PlayerOrientation.setLandscape() }
                 #endif
                 playbackToken = presence.beginPlayback()
+                #if os(iOS)
+                pokeControls()
+                #endif
                 #if os(tvOS)
                 pokeTVControls()
                 #endif
@@ -341,7 +345,9 @@ struct PlayerView: View {
             }
         }
         .overlay(alignment: .bottom) { subtitleOverlay }
+        #if !os(iOS)
         .overlay(alignment: .bottomTrailing) { companionOverlay }
+        #endif
         .overlay { seekHintView }
         #if os(tvOS)
         // 外部核（VLC/强核）同样支持遥控与底部控制条：
@@ -370,7 +376,9 @@ struct PlayerView: View {
                 DanmakuOverlay(items: danmaku, now: nowSeconds)
             }
         }
+        #if !os(iOS)
         .overlay(alignment: .bottomTrailing) { companionOverlay }
+        #endif
         .overlay(alignment: .leading) { edgeSeekOverlay(seconds: -10) }
         .overlay(alignment: .trailing) { edgeSeekOverlay(seconds: 10) }
         .overlay(alignment: .bottom) { subtitleOverlay }
@@ -424,7 +432,7 @@ struct PlayerView: View {
     /// （导航栏回来，工具栏里有「全屏」按钮可再进）。
     @ViewBuilder
     private var fullscreenTopBar: some View {
-        if isFullscreen {
+        if isFullscreen && showControls && !controlsLocked {
             HStack(spacing: 12) {
                 Button { dismiss() } label: {
                     Image(systemName: "chevron.left")
@@ -469,7 +477,18 @@ struct PlayerView: View {
 
     /// 左上角小徽章：当前核 + 格式，点开看为什么这么选、可换核。
     /// 只留主字，不挡画面。
+    @ViewBuilder
     private var kernelBadge: some View {
+        #if os(iOS)
+        if showControls && !controlsLocked {
+            kernelBadgeButton
+        }
+        #else
+        kernelBadgeButton
+        #endif
+    }
+
+    private var kernelBadgeButton: some View {
         Button { showKernelInfo = true } label: {
             HStack(spacing: 5) {
                 Image(systemName: useStrongKernel ? "bolt.fill" : useExternalKernel ? "film.stack" : "play.rectangle")
@@ -836,6 +855,9 @@ struct PlayerView: View {
             .padding(14)
             #if os(tvOS)
             .padding(.bottom, 190)
+            #elseif os(iOS)
+            // 控件层出现时陪看上移，不挡底部按钮行。
+            .padding(.bottom, showControls && !controlsLocked ? 118 : 0)
             #endif
             .transition(.scale.combined(with: .opacity))
             .onAppear {
@@ -888,6 +910,8 @@ struct PlayerView: View {
                 .padding(.horizontal, 16)
                 #if os(tvOS)
                 .padding(.bottom, 230)
+                #elseif os(iOS)
+                .padding(.bottom, showControls ? 124 : 36)
                 #else
                 .padding(.bottom, 56)
                 #endif
@@ -1663,5 +1687,405 @@ struct PlayerView: View {
         }
         player?.pause()
         player = nil
+    }
+}
+
+// MARK: - iOS 播放控件层 + 内核选择
+//
+// 参考常见播放器控件布局、原创实现：点按画面显隐控件，
+// 中央后退10/播放暂停/快进10，底部进度条+时间+选集/倍速/
+// 内核/字幕/音轨/更多，左侧锁定，右上信息小牌（时钟/格式/
+// 内核/分辨率）。4 秒无操作自动收起，暂停时常显。
+
+extension PlayerView {
+    @ViewBuilder
+    var playerControlsOverlay: some View {
+        #if os(iOS)
+        GeometryReader { geo in
+            ZStack {
+                // 点按层：单击显隐控件，双击左右快退/快进。
+                Color.clear
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0)
+                        .onEnded { value in
+                            handlePlayerTap(
+                                x: value.location.x,
+                                width: geo.size.width,
+                                moved: abs(value.translation.width)
+                                    + abs(value.translation.height))
+                        })
+                if controlsLocked {
+                    HStack {
+                        Button {
+                            controlsLocked = false
+                            pokeControls()
+                        } label: {
+                            Image(systemName: "lock.fill")
+                                .font(.headline)
+                                .foregroundStyle(.white)
+                                .frame(width: 44, height: 44)
+                                .background(.black.opacity(0.45),
+                                            in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("解锁控件")
+                        Spacer()
+                    }
+                    .padding(.leading, 14)
+                } else if showControls {
+                    VStack(spacing: 0) {
+                        HStack {
+                            Spacer()
+                            infoChips
+                        }
+                        .padding(.trailing, 14)
+                        .padding(.top, isFullscreen ? 58 : 10)
+                        Spacer()
+                        centerControls
+                        Spacer()
+                        bottomControls
+                    }
+                    HStack {
+                        Button {
+                            controlsLocked = true
+                            controlsHideTask?.cancel()
+                        } label: {
+                            Image(systemName: "lock.open.fill")
+                                .font(.headline)
+                                .foregroundStyle(.white)
+                                .frame(width: 44, height: 44)
+                                .background(.black.opacity(0.45),
+                                            in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("锁定控件")
+                        Spacer()
+                    }
+                    .padding(.leading, 14)
+                }
+            }
+        }
+        #else
+        EmptyView()
+        #endif
+    }
+
+    #if os(iOS)
+    private var infoChips: some View {
+        HStack(spacing: 6) {
+            Text(Date(), format: .dateTime.hour().minute())
+            Text(kernelDecision.formatLabel)
+            Text(kernelDecision.choice.rawValue)
+            if let size = player?.currentItem?.presentationSize,
+               size.width > 0 {
+                Text("\(Int(size.height))P")
+            }
+            if isLive { Text("直播") }
+        }
+        .font(.caption.bold())
+        .foregroundStyle(.white)
+        .padding(.horizontal, 10).padding(.vertical, 5)
+        .background(.black.opacity(0.45), in: Capsule())
+    }
+
+    private var centerControls: some View {
+        HStack(spacing: 34) {
+            Button { seekRelative(-10); pokeControls() } label: {
+                Image(systemName: "gobackward.10")
+                    .font(.system(size: 30, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 58, height: 58)
+                    .background(.black.opacity(0.45), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("快退 10 秒")
+            Button { togglePlayPause() } label: {
+                Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 34, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 72, height: 72)
+                    .background(.black.opacity(0.5), in: Circle())
+                    .overlay(Circle().strokeBorder(
+                        Theme.amber.opacity(0.8), lineWidth: 1.5))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isPlaying ? "暂停" : "播放")
+            Button { seekRelative(10); pokeControls() } label: {
+                Image(systemName: "goforward.10")
+                    .font(.system(size: 30, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 58, height: 58)
+                    .background(.black.opacity(0.45), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("快进 10 秒")
+        }
+        .shadow(color: .black.opacity(0.5), radius: 8)
+    }
+
+    private var bottomControls: some View {
+        VStack(spacing: 8) {
+            if !isLive && durationSeconds > 0 {
+                HStack(spacing: 10) {
+                    Text(timeText(scrubValue ?? nowSeconds))
+                    Slider(
+                        value: Binding(
+                            get: { scrubValue ?? nowSeconds },
+                            set: { scrubValue = $0 }),
+                        in: 0...max(durationSeconds, 1)
+                    ) { editing in
+                        if !editing, let target = scrubValue {
+                            seekAbsolute(target)
+                            scrubValue = nil
+                            pokeControls()
+                        }
+                    }
+                    .tint(Theme.amber)
+                    Text(timeText(durationSeconds))
+                }
+                .font(.subheadline.monospacedDigit().weight(.semibold))
+                .foregroundStyle(.white)
+            }
+            HStack(spacing: 8) {
+                if isLive, let onLiveChannelStep {
+                    controlButton("上一频道", "chevron.up") {
+                        onLiveChannelStep(-1)
+                    }
+                    controlButton("下一频道", "chevron.down") {
+                        onLiveChannelStep(1)
+                    }
+                } else {
+                    if onEnded != nil {
+                        controlButton("下一集", "forward.end.fill") {
+                            onEnded?()
+                        }
+                    }
+                    controlButton("选集", "list.bullet") { dismiss() }
+                }
+                Menu {
+                    ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0],
+                            id: \.self) { value in
+                        Button {
+                            rate = value
+                            if isPlaying {
+                                player?.rate = Float(value)
+                            }
+                            pokeControls()
+                        } label: {
+                            if rate == value {
+                                Label("\(value, specifier: "%g")×",
+                                      systemImage: "checkmark")
+                            } else {
+                                Text("\(value, specifier: "%g")×")
+                            }
+                        }
+                    }
+                } label: {
+                    controlLabel(String(format: "倍速 %g×", rate),
+                                 "gauge.with.dots.needle.50percent")
+                }
+                controlButton("内核", "cpu") {
+                    showKernelInfo = true
+                }
+                controlButton("字幕", "captions.bubble") {
+                    showSubtitleSheet = true
+                }
+                controlButton("音轨", "waveform") {
+                    showAudioTrackSheet = true
+                }
+                controlButton("更多", "ellipsis.circle") {
+                    showMoreSheet = true
+                }
+                Spacer(minLength: 0)
+                Button {
+                    setFullscreen(!isFullscreen)
+                    pokeControls()
+                } label: {
+                    Image(systemName: isFullscreen
+                          ? "arrow.down.right.and.arrow.up.left"
+                          : "arrow.up.left.and.arrow.down.right")
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                        .frame(width: 40, height: 40)
+                        .background(.black.opacity(0.45), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isFullscreen ? "退出全屏" : "全屏")
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 26)
+        .padding(.bottom, 14)
+        .background(
+            LinearGradient(colors: [.clear, .black.opacity(0.72)],
+                           startPoint: .top, endPoint: .bottom)
+                .allowsHitTesting(false))
+    }
+
+    private func controlLabel(_ title: String,
+                              _ icon: String) -> some View {
+        Label(title, systemImage: icon)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.white)
+            .lineLimit(1)
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(.black.opacity(0.45), in: Capsule())
+            .contentShape(Capsule())
+    }
+
+    private func controlButton(_ title: String, _ icon: String,
+                               action: @escaping () -> Void)
+        -> some View {
+        Button {
+            action()
+            pokeControls()
+        } label: {
+            controlLabel(title, icon)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func timeText(_ seconds: Double) -> String {
+        let total = max(0, Int(seconds))
+        if total >= 3600 {
+            return String(format: "%d:%02d:%02d",
+                          total / 3600, (total % 3600) / 60, total % 60)
+        }
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+
+    func handlePlayerTap(x: CGFloat, width: CGFloat, moved: CGFloat) {
+        guard !controlsLocked, moved < 12 else { return }
+        let now = Date()
+        if now.timeIntervalSince(lastTapAt) < 0.35 {
+            // 双击：左右快退/快进，控件显隐恢复到单击前。
+            lastTapAt = .distantPast
+            seekRelative(x < width / 2 ? -10 : 10)
+            withAnimation(.easeInOut(duration: 0.2)) {
+                showControls = controlsBeforeTap
+            }
+            if showControls { pokeControls() }
+            return
+        }
+        lastTapAt = now
+        controlsBeforeTap = showControls
+        withAnimation(.easeInOut(duration: 0.2)) {
+            showControls.toggle()
+        }
+        if showControls {
+            pokeControls()
+        } else {
+            controlsHideTask?.cancel()
+        }
+    }
+
+    func pokeControls() {
+        showControls = true
+        controlsHideTask?.cancel()
+        controlsHideTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled, isPlaying, !controlsLocked,
+                  scrubValue == nil else { return }
+            withAnimation(.easeInOut(duration: 0.25)) {
+                showControls = false
+            }
+        }
+    }
+
+    func togglePlayPause() {
+        if isPlaying {
+            PlayerCommandCenter.shared.send(.pause)
+            isPlaying = false
+            vlcPlaying = false
+            controlsHideTask?.cancel()
+            showControls = true
+        } else {
+            PlayerCommandCenter.shared.send(.resume)
+            isPlaying = true
+            vlcPlaying = true
+            pokeControls()
+        }
+    }
+
+    func seekRelative(_ seconds: Double) {
+        if useExternalKernel {
+            PlayerCommandCenter.shared.send(.seek(seconds))
+            showSeekHint(seconds)
+        } else {
+            seek(by: seconds)
+        }
+    }
+
+    func seekAbsolute(_ target: Double) {
+        if useExternalKernel {
+            PlayerCommandCenter.shared.send(
+                .seek(target - nowSeconds))
+        } else if let player {
+            player.seek(to: CMTime(seconds: target,
+                                   preferredTimescale: 600))
+        }
+        nowSeconds = target
+    }
+    #endif
+
+    /// 播放内核选择：自动 / AVPlayer / mpv / VLC，点选即换，
+    /// 从当前进度接着播；选择会记住（与设置里同一项）。
+    var kernelPickerSheet: some View {
+        NavigationStack {
+            List {
+                Section("播放内核") {
+                    ForEach(kernelOptions, id: \.value) { option in
+                        Button {
+                            kernel = option.value
+                            kernelOverride = nil
+                            showKernelInfo = false
+                        } label: {
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(option.name)
+                                        .font(.body.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                    Text(option.summary)
+                                        .font(.subheadline)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if (kernelOverride ?? kernel)
+                                    == option.value {
+                                    Image(systemName: "checkmark")
+                                        .font(.headline.bold())
+                                        .foregroundStyle(Theme.amber)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                Section {
+                    Text(kernelDecision.explanation)
+                    Text(PlaybackKernelRegistry.strongKernelNote)
+                } footer: {
+                    Text("换核从当前进度接着播。自动会按格式选：HLS/MP4 用 AVPlayer，怪格式用 VLC，ASS 特效字幕和杜比视界用 mpv。")
+                }
+            }
+            .navigationTitle("播放内核")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { showKernelInfo = false }
+                }
+            }
+        }
+        #if os(iOS)
+        .presentationDetents([.medium, .large])
+        #endif
+    }
+
+    private var kernelOptions:
+        [(value: String, name: String, summary: String)] {
+        [("auto", "自动", "按格式智能选核，失败自动换核"),
+         ("av", "AVPlayer", "HLS / MP4 / MOV 主场，省电，画中画/AirPlay"),
+         ("strong", "mpv", "ASS 特效字幕 / 杜比视界 / 多音轨最强"),
+         ("vlc", "VLC", "MKV 等怪格式与直播协议兜底")]
     }
 }

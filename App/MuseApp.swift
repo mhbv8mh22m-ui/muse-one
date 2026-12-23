@@ -61,6 +61,16 @@ struct MuseApp: App {
         guard showSplash else { return }
         withAnimation(.easeOut(duration: 0.5)) { showSplash = false }
         if wake.enabled { wake.start() }
+        #if !os(tvOS)
+        // 开场后错峰预热各页签：第一次点底栏不用现建页面+
+        // 现加载，点哪页哪页已经在了（真机反馈底栏反应慢）。
+        Task { @MainActor in
+            for tab in tabs where !visitedTabs.contains(tab) {
+                try? await Task.sleep(for: .milliseconds(450))
+                visitedTabs.insert(tab)
+            }
+        }
+        #endif
     }
 
     var body: some Scene {
@@ -177,6 +187,7 @@ struct MuseApp: App {
               visitedTabs.insert(tab)
               tabBarHidden = false
           }
+          .sensoryFeedback(.selection, trigger: selection)
           .onChange(of: scenePhase) { _, phase in
               // 喊名字唤醒仅前台监听，后台自动停（省电/隐私）。
               wake.setAppActive(phase == .active)
@@ -219,8 +230,11 @@ struct GlassTabBar: View {
                         selection = tab
                     } label: {
                         TabBarItem(tab: tab, selected: selection == tab)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.droplet)
+                    // 底栏要跟手：不用水滴果冻动画（真机反馈反应慢），
+                    // 按下立刻切页，选中胶囊就是反馈。
+                    .buttonStyle(.plain)
                 }
             }
         }
@@ -236,13 +250,11 @@ struct GlassTabBar: View {
         #if os(tvOS)
         .focusSection()
         #endif
+        // 不再跑呼吸/旋转的无限动画：整条底栏持续重绘会拖慢
+        // 点按响应（真机反馈）；助手头像视频本身会动，够了。
         .onAppear {
-            withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) {
-                breathe = true
-            }
-            withAnimation(.linear(duration: 6).repeatForever(autoreverses: false)) {
-                spin = true
-            }
+            breathe = true
+            spin = false
         }
     }
 
@@ -252,8 +264,10 @@ struct GlassTabBar: View {
         } label: {
             AssistantTabLabel(selected: selection == .assistant,
                               breathe: breathe, spin: spin)
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.droplet)
+        .buttonStyle(.plain)
     }
 
 }

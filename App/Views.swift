@@ -1352,37 +1352,29 @@ struct NowView: View {
 
 // MARK: - Sources (点播源)
 
+/// 源页三级：先看仓（订阅仓库），点开看这个仓包含的源，
+/// 再点源进海报墙（CatalogView 分类 + 海报墙）。
 struct SourcesView: View {
     @EnvironmentObject private var store: Store
 
     var body: some View {
         NavigationStack {
             Group {
-                if store.allSites.isEmpty {
-                    EmptyHint(title: "还没有点播源",
-                              message: "先在「设置」导入 TVBox 订阅。")
+                if store.subscriptions.isEmpty {
+                    EmptyHint(title: "还没有仓库",
+                              message: "先在「设置」导入 TVBox 订阅，仓库会出现在这里。")
                 } else {
                     ScrollView {
-                        VStack(spacing: 10) {
-                            ForEach(store.allSites) { site in
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("共 \(store.subscriptions.count) 个仓 · \(store.allSites.count) 个源")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 4)
+                            ForEach(store.subscriptions) { record in
                                 NavigationLink {
-                                    CatalogView(site: site)
+                                    WarehouseSourcesView(record: record)
                                 } label: {
-                                    HStack {
-                                        Image(systemName: "antenna.radiowaves.left.and.right")
-                                            .foregroundStyle(Theme.amber)
-                                        Text(site.name)
-                                        Spacer()
-                                        Text(site.kind.label)
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                        Image(systemName: "chevron.right")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    .padding(.vertical, 14)
-                                    .padding(.horizontal, 16)
-                                    .glassCard(cornerRadius: 16)
+                                    warehouseRow(record)
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -1394,6 +1386,112 @@ struct SourcesView: View {
             .cinemaBackground()
             .navigationTitle("点播源")
         }
+    }
+
+    private func warehouseRow(_ record: SubscriptionRecord)
+        -> some View {
+        let supported = record.sites.filter(\.isSupported).count
+        return HStack(spacing: 12) {
+            Image(systemName: "archivebox.fill")
+                .font(.title3)
+                .foregroundStyle(Theme.amber)
+                .frame(width: 34)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(record.name)
+                    .font(.headline)
+                    .lineLimit(1)
+                Text(warehouseSummary(record, supported: supported))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer()
+            Image(systemName: "chevron.right")
+                .font(.caption.bold())
+                .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 14)
+        .padding(.horizontal, 16)
+        .glassCard(cornerRadius: 16)
+        .contentShape(Rectangle())
+    }
+
+    private func warehouseSummary(_ record: SubscriptionRecord,
+                                  supported: Int) -> String {
+        var parts = ["\(record.sites.count) 个源"]
+        if supported != record.sites.count {
+            parts.append("\(supported) 个可用")
+        }
+        if !record.lives.isEmpty {
+            parts.append("含直播")
+        }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// 一个仓包含的源：点源进海报墙。
+struct WarehouseSourcesView: View {
+    let record: SubscriptionRecord
+
+    var body: some View {
+        Group {
+            if record.sites.isEmpty {
+                EmptyHint(title: "这个仓没有点播源",
+                          message: record.lives.isEmpty
+                              ? "换个仓看看。"
+                              : "这个仓只有直播，去「直播」页看。")
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("包含 \(record.sites.count) 个源，点源看海报墙")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 4)
+                        ForEach(record.sites) { site in
+                            NavigationLink {
+                                CatalogView(site: site)
+                            } label: {
+                                siteRow(site)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding()
+                }
+            }
+        }
+        .cinemaBackground()
+        .navigationTitle(record.name)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+
+    private func siteRow(_ site: Site) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "antenna.radiowaves.left.and.right")
+                .foregroundStyle(site.isSupported
+                                 ? Theme.amber : Color.secondary)
+                .frame(width: 30)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(site.name)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .foregroundStyle(site.isSupported
+                                     ? Color.primary : Color.secondary)
+                Text(site.kind.label)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Image(systemName: "chevron.right")
+                .font(.caption.bold())
+                .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 14)
+        .padding(.horizontal, 16)
+        .glassCard(cornerRadius: 16)
+        .contentShape(Rectangle())
     }
 }
 
@@ -1754,11 +1852,20 @@ struct DetailView: View {
 // MARK: - Global search
 
 struct SearchView: View {
+    /// 发现页点海报进来时带片名：直接在所有片源里搜这部。
+    var initialKeyword: String = ""
     @EnvironmentObject private var store: Store
-    @State private var keyword = ""
+    @State private var keyword: String
     @State private var results: [VodItem] = []
-    @State private var searching = false
-    @State private var searched = false
+    @State private var searching: Bool
+    @State private var searched: Bool
+
+    init(initialKeyword: String = "") {
+        self.initialKeyword = initialKeyword
+        _keyword = State(initialValue: initialKeyword)
+        _searching = State(initialValue: !initialKeyword.isEmpty)
+        _searched = State(initialValue: !initialKeyword.isEmpty)
+    }
     @State private var searchTask: Task<Void, Never>?
     @AppStorage("searchHistory") private var historyRaw = ""
 
@@ -1767,7 +1874,15 @@ struct SearchView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        // 从发现页推入时已在导航栈里，不再套一层。
+        if initialKeyword.isEmpty {
+            NavigationStack { content }
+        } else {
+            content
+        }
+    }
+
+    private var content: some View {
             Group {
                 if store.supportedSites.isEmpty {
                     EmptyHint(
@@ -1827,8 +1942,15 @@ struct SearchView: View {
                 }
             }
             .cinemaBackground()
-            .navigationTitle("搜索")
+            .navigationTitle(initialKeyword.isEmpty ? "搜索" : "搜索片源")
             .searchable(text: $keyword, prompt: "片名")
+            .task {
+                // 带片名进来立刻搜（防抖任务只管 2 字以上，
+                // 单字片名靠这里兜底；重复触发会取消上一轮）。
+                if !initialKeyword.isEmpty {
+                    startSearch()
+                }
+            }
             .onSubmit(of: .search) { startSearch() }
             // 防抖：停打 400ms 自动搜，连续输入只发最后一轮；
             // 新一轮会取消上一轮，慢源结果不会串到新关键词。
@@ -1839,7 +1961,6 @@ struct SearchView: View {
                 guard !Task.isCancelled else { return }
                 startSearch()
             }
-        }
     }
 
     private func startSearch() {
@@ -2272,7 +2393,7 @@ struct SettingsView: View {
     }
 
     private var avSummary: String {
-        let kernelText = kernel == "av" ? "系统" : kernel == "vlc" ? "VLC" : kernel == "strong" ? "自动（强核停用）" : "自动"
+        let kernelText = kernel == "av" ? "AVPlayer" : kernel == "vlc" ? "VLC" : kernel == "strong" ? "mpv" : "自动"
         let rateText = playbackRate == 1.0 ? "1.0x"
             : String(format: "%.2gx", playbackRate)
         return "内核 \(kernelText) · 默认倍速 \(rateText) · 画质增强 · 陪看\(companionMode ? "开" : "关")"
@@ -2800,7 +2921,8 @@ struct SettingsView: View {
                 Spacer()
                 Picker("", selection: $kernel) {
                     Text("自动").tag("auto")
-                    Text("系统").tag("av")
+                    Text("AVPlayer").tag("av")
+                    Text("mpv").tag("strong")
                     Text("VLC").tag("vlc")
                 }
                 .pickerStyle(.menu)

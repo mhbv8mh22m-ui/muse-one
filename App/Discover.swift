@@ -116,6 +116,10 @@ struct DiscoverView: View {
                             TabView(selection: $heroIndex) {
                                 ForEach(Array(sortedItems.prefix(8).enumerated()),
                                         id: \.offset) { index, item in
+                                  NavigationLink {
+                                    SearchView(initialKeyword: item.title)
+                                        .environmentObject(store)
+                                  } label: {
                                     ZStack(alignment: .bottom) {
                                         CachedPosterImage(url: URL(string: item.poster ?? "")) { image in
                                             image.resizable().scaledToFill()
@@ -184,6 +188,9 @@ struct DiscoverView: View {
                                         }
                                         .padding(.bottom, 26)
                                     }
+                                  }
+                                  .buttonStyle(.plain)
+                                  .accessibilityLabel("\(item.title)，点开搜索片源")
                                     .tag(index)
                                 }
                             }
@@ -200,6 +207,10 @@ struct DiscoverView: View {
                         LazyVStack(spacing: 8) {
                             ForEach(Array(sortedItems.enumerated()),
                                     id: \.element.id) { index, item in
+                              NavigationLink {
+                                SearchView(initialKeyword: item.title)
+                                    .environmentObject(store)
+                              } label: {
                                 HStack(spacing: 12) {
                                     CachedPosterImage(url: URL(string: item.poster ?? "")) { image in
                                         image.resizable().scaledToFill()
@@ -218,6 +229,8 @@ struct DiscoverView: View {
                                 }
                                 .padding(8)
                                 .glassCard()
+                              }
+                              .buttonStyle(.plain)
                                 .posterReveal(seed: item.title)
                                 .onAppear { autoLoadIfNearEnd(index) }
                             }
@@ -230,7 +243,14 @@ struct DiscoverView: View {
                                   spacing: 6) {
                             ForEach(Array(sortedItems.enumerated()),
                                     id: \.element.id) { index, item in
-                                DiscoverCard(item: item)
+                                NavigationLink {
+                                    SearchView(initialKeyword: item.title)
+                                        .environmentObject(store)
+                                } label: {
+                                    DiscoverCard(item: item)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("\(item.title)，点开搜索片源")
                                     .onAppear { autoLoadIfNearEnd(index) }
                             }
                         }
@@ -404,7 +424,14 @@ struct DiscoverView: View {
                         id: \.offset) { pageIndex, pageItems in
                     LazyVGrid(columns: columns, spacing: 6) {
                         ForEach(pageItems) { item in
-                            DiscoverCard(item: item)
+                            NavigationLink {
+                                SearchView(initialKeyword: item.title)
+                                    .environmentObject(store)
+                            } label: {
+                                DiscoverCard(item: item)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("\(item.title)，点开搜索片源")
                         }
                     }
                     .padding(.horizontal, 4)
@@ -610,8 +637,8 @@ enum DiscoverFeed {
 }
 
 /// Discover poster with tvOS remote-focus zoom + amber ring.
-/// Focusable on tvOS so the remote can land on it even though
-/// tapping through to a source is not wired up yet.
+/// Wrapped in a NavigationLink by the wall: tap/select searches
+/// all configured sources for this title.
 struct DiscoverCard: View {
     let item: DiscoverItem
     @Environment(\.isFocused) private var focused
@@ -650,9 +677,16 @@ struct DiscoverCard: View {
                     .padding(6)
             }
         }
+        .overlay(alignment: .topLeading) {
+            Image(systemName: "magnifyingglass")
+                .font(.caption.bold())
+                .foregroundStyle(.white)
+                .padding(6)
+                .background(.black.opacity(0.45), in: Circle())
+                .padding(6)
+        }
         .posterReveal(seed: item.title)
         #if os(tvOS)
-        .focusable()
         .scaleEffect(focused ? 1.07 : 1)
         .shadow(color: focused ? Theme.amber.opacity(0.7) : .clear,
                 radius: focused ? 22 : 0, y: 8)

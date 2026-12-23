@@ -539,8 +539,11 @@ for scheme_dest in $SCHEME_LIST; do
   # device); unsigned archive skips that entirely and exportArchive with
   # automatic signing + Admin ASC key creates the cloud-managed App Store
   # profile (beta-reports-active) and signs app + nested frameworks.
-  # Strong kernel (MPVKit, whose nested frameworks export failed to
-  # re-sign in run #22) is removed; only VLCKit remains nested.
+  # Strong kernel mpv (MPVKit LGPL) is linked again: Ad Hoc direct
+  # install proved the package installs (TestFlight account side was
+  # the blocker). iOS archive is automatic-signed and the Ad Hoc
+  # manual export re-signs nested frameworks; inspect_ipa hard-fails
+  # if any nested code is not distribution-signed.
   if [ "$scheme" = "Muse-tvOS" ]; then
     ARCHIVE_LABEL="unsigned archive, cloud-sign at export"
     ARCHIVE_SIGN_ARGS="CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="
