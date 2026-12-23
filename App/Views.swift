@@ -642,6 +642,8 @@ struct NowView: View {
     @EnvironmentObject private var store: Store
     @AppStorage("aiMemory") private var aiMemory = ""
     @State private var heroIndex = 0
+    @State private var historyHeroIndex = 0
+    @State private var lastHistoryHeroChange = Date()
     @State private var palette: PosterRGB?
     @State private var catalogCandidates: [VodItem] = []
     @State private var catalogPage = 0
@@ -652,6 +654,22 @@ struct NowView: View {
 
     /// 最近播放：历史第一条（Store 保证最新在前）。
     private var recentEntry: HistoryEntry? { store.history.first }
+
+    /// 顶部大海报轮播：最近 8 部历史（同片只留最新一条），
+    /// 自动轮播 + 可手动滑，点哪张续播哪部。
+    private var heroEntries: [HistoryEntry] {
+        var seen = Set<String>()
+        return Array(store.history.filter {
+            seen.insert($0.item.title).inserted
+        }.prefix(8))
+    }
+
+    /// 当前轮播到的那部（下标越界时收回第一部）。
+    private var currentHeroEntry: HistoryEntry? {
+        let entries = heroEntries
+        guard !entries.isEmpty else { return nil }
+        return entries[min(historyHeroIndex, entries.count - 1)]
+    }
 
     /// 历史海报墙：同片只留最新一条，顶部那部不在墙里重复。
     private var historyWallEntries: [HistoryEntry] {
@@ -692,9 +710,10 @@ struct NowView: View {
         return picks[heroIndex % picks.count]
     }
 
-    /// 顶部大海报：有历史用最近播放，没有用今晚推荐。
+    /// 顶部大海报：有历史轮播历史大海报，没有用今晚推荐。
+    /// 氛围色/耳语卡都跟当前轮播到的那部走。
     private var heroItem: VodItem? {
-        recentEntry?.item ?? featured?.item
+        currentHeroEntry?.item ?? featured?.item
     }
 
     private var ambience: PosterRGB {
@@ -881,6 +900,31 @@ struct NowView: View {
                 await loadMoreCatalog()
             }
             .task {
+                // 历史大海报自动轮播：每 5 秒换一部；手动滑过
+                // 后重新计时，不会刚滑完就被自动翻走。
+                // 减少动态效果时不自动换（仍可手动滑）。
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(1))
+                    guard !reduceMotion, heroEntries.count > 1,
+                          Date().timeIntervalSince(
+                              lastHistoryHeroChange) >= 5 else {
+                        continue
+                    }
+                    withAnimation(.easeInOut(duration: 0.55)) {
+                        historyHeroIndex = (historyHeroIndex + 1)
+                            % heroEntries.count
+                    }
+                }
+            }
+            .onChange(of: historyHeroIndex) { _, _ in
+                lastHistoryHeroChange = Date()
+            }
+            .task(id: heroEntries.map(\.id).joined(separator: ",")) {
+                // 轮播海报提前进缓存，换图不闪占位。
+                PosterImageLoader.prefetch(urls: heroEntries
+                    .compactMap { $0.item.pic.flatMap(URL.init(string:)) })
+            }
+            .task {
                 // 今晚推荐自动轮播：每 6 秒换一部（无历史时
                 // 顶部大海报跟着换），减少动态效果时不自动换。
                 while !Task.isCancelled {
@@ -902,22 +946,53 @@ struct NowView: View {
         AmbienceSpillBackground(ambience: ambience)
     }
 
-    /// 顶部沉浸式大海报：最近播放（点按续播），
+    /// 顶部沉浸式大海报：历史大海报轮播（点按续播当前这部），
     /// 没有历史时是今晚推荐（点按开播）。
     @ViewBuilder
     private var topHero: some View {
-        if let entry = recentEntry {
-            NavigationLink {
-                playerDestination(entry)
-            } label: {
-                heroPoster(
-                    item: entry.item,
-                    badge: "最近播放",
-                    subtitle: historySubtitle(entry),
-                    actionTitle: "继续",
-                    progress: entry.progressFraction)
+        if !heroEntries.isEmpty {
+            TabView(selection: $historyHeroIndex) {
+                ForEach(Array(heroEntries.enumerated()),
+                        id: \.offset) { index, entry in
+                    NavigationLink {
+                        playerDestination(entry)
+                    } label: {
+                        heroPoster(
+                            item: entry.item,
+                            badge: index == 0 ? "最近播放" : "播放历史",
+                            subtitle: historySubtitle(entry),
+                            actionTitle: "继续",
+                            progress: entry.progressFraction)
+                    }
+                    .buttonStyle(.droplet)
+                    .tag(index)
+                }
             }
-            .buttonStyle(.droplet)
+            #if os(macOS)
+            .tabViewStyle(.automatic)
+            #else
+            // 圆点自己画：系统圆点在最底部，会被耳语卡压住
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            #endif
+            .frame(height: heroHeight)
+            .overlay(alignment: .bottomTrailing) {
+                if heroEntries.count > 1 {
+                    HStack(spacing: 5) {
+                        ForEach(heroEntries.indices, id: \.self) { index in
+                            Capsule()
+                                .fill(.white.opacity(
+                                    index == historyHeroIndex ? 0.95 : 0.4))
+                                .frame(width: index == historyHeroIndex
+                                       ? 18 : 7, height: 7)
+                        }
+                    }
+                    .padding(.trailing, 16)
+                    .padding(.bottom, 46)
+                    .allowsHitTesting(false)
+                    .animation(.easeInOut(duration: 0.3),
+                               value: historyHeroIndex)
+                }
+            }
         } else if let pick = featured {
             NavigationLink {
                 tonightDestination(pick.item)
@@ -1067,10 +1142,15 @@ struct NowView: View {
             }
             .buttonStyle(.droplet)
             .accessibilityLabel("问 Muse")
-            if tonightPicks.count > 1 {
+            if heroEntries.count > 1 || tonightPicks.count > 1 {
                 Button {
                     withAnimation(.easeInOut(duration: 0.45)) {
-                        heroIndex += 1
+                        if heroEntries.count > 1 {
+                            historyHeroIndex = (historyHeroIndex + 1)
+                                % heroEntries.count
+                        } else {
+                            heroIndex += 1
+                        }
                     }
                 } label: {
                     Image(systemName: "arrow.triangle.2.circlepath")
@@ -1147,7 +1227,7 @@ struct NowView: View {
     }
 
     private var whisperText: String {
-        if let entry = recentEntry {
+        if let entry = currentHeroEntry {
             var text = "《\(entry.item.title)》\(entry.episodeTitle)"
             if entry.positionSeconds > 5 {
                 text += "，从 \(WatchTime.text(entry.positionSeconds)) 接着看"
