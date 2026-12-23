@@ -269,6 +269,9 @@ struct DiscoverView: View {
                                         LinearGradient(
                                             colors: [.black.opacity(0.5), .clear],
                                             startPoint: .top, endPoint: .center)
+                                        // 头图下沿融进页面氛围色，
+                                        // 和下面货架没有硬边
+                                        DeepSeaHeroMelt()
                                         VStack(alignment: wall.heroStackAlignment,
                                                spacing: 8) {
                                             Text(item.title)
@@ -565,7 +568,18 @@ struct DiscoverView: View {
         NavigationStack {
             discoverStack
         }
-        .background { AmbienceSpillBackground(ambience: ambience) }
+        .background {
+            // 整页氛围色随当前海报走，光团缓慢漂移，
+            // 货架和玻璃控件折射的是活的光
+            ZStack {
+                AmbienceSpillBackground(ambience: ambience)
+                DynamicAmbientBlobs(
+                    colors: [ambience.scaled(1.4).color,
+                             Color(red: 0.15, green: 0.75, blue: 0.70),
+                             Color.blue],
+                    opacityScale: 0.8)
+            }
+        }
         .navigationTitle("发现")
         #if os(iOS)
         // 不要标题栏：「发现」透明大字直接浮在海报墙里
@@ -769,43 +783,59 @@ struct DiscoverView: View {
     /// 分类横排：每类一行、标题在左、卡片横滑，
     /// 上下滑换类，左右滑看这一类。
     private var categoryRows: some View {
-        LazyVStack(alignment: .leading, spacing: wall.rowSpacing) {
-            // 今日热门 Top 10 大数字榜打头，再接分类横排
+        // 深海影院节奏：Top 10 打头，每类一行坐一张货架，
+        // 区块之间留呼吸，行尾露出下一张勾着横滑。
+        LazyVStack(alignment: .leading,
+                   spacing: max(wall.rowSpacing,
+                                DeepSeaBrowse.sectionSpacing(
+                                    isPad: PadLayout.isPad))) {
             if CineBrowse.topTen(sortedItems).count >= 5 {
                 CineTop10Row(items: CineBrowse.topTen(sortedItems),
                              scale: wall.cardScale) { item in
                     SearchView(initialKeyword: item.title)
                         .environmentObject(store)
                 }
+                .padding(.horizontal,
+                         DeepSeaBrowse.pagePadding(
+                            isPad: PadLayout.isPad))
             }
             ForEach(rows) { row in
-                VStack(alignment: .leading, spacing: 10) {
-                    CineRowHeader(title: row.label)
-                        .padding(.horizontal, wall.wallPadding)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(spacing: wall.cardSpacing) {
-                            ForEach(row.items) { item in
-                                NavigationLink {
-                                    SearchView(initialKeyword: item.title)
-                                        .environmentObject(store)
-                                } label: {
-                                    DiscoverRowCard(item: item,
-                                                    scale: wall.cardScale)
-                                }
-                                .buttonStyle(.droplet)
-                                .accessibilityLabel(
-                                    "\(item.title)，点开搜索片源")
-                            }
-                        }
-                        .padding(.horizontal, wall.wallPadding)
-                        .padding(.vertical, 4)
-                    }
-                    .cinePeekFade()
-                }
+                categoryRow(row)
             }
         }
-        .padding(.top, 16)
-        .padding(.bottom, 14)
+        .padding(.top, 18)
+        .padding(.bottom, 16)
+    }
+
+    private func categoryRow(_ row: DiscoverRow) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            CineRowHeader(title: row.label,
+                          subtitle: "\(row.items.count) 部")
+                .padding(.horizontal, 14)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: wall.cardSpacing) {
+                    ForEach(row.items) { item in
+                        NavigationLink {
+                            SearchView(initialKeyword: item.title)
+                                .environmentObject(store)
+                        } label: {
+                            DiscoverRowCard(item: item,
+                                            scale: wall.cardScale)
+                        }
+                        .buttonStyle(.droplet)
+                        .accessibilityLabel(
+                            "\(item.title)，点开搜索片源")
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 4)
+            }
+            .cinePeekFade()
+        }
+        .padding(.vertical, 14)
+        .deepSeaShelf()
+        .padding(.horizontal,
+                 DeepSeaBrowse.pagePadding(isPad: PadLayout.isPad))
     }
 
     /// 横排模式一次拉全部类：并发请求、保序，

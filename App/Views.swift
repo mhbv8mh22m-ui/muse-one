@@ -836,7 +836,9 @@ struct NowView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading,
+                           spacing: DeepSeaBrowse.sectionSpacing(
+                            isPad: PadLayout.isPad)) {
                     topHero
                         // 氛围粒子随当前海报风格走，拖动时抖落
                         .overlay {
@@ -873,7 +875,7 @@ struct NowView: View {
 
                     if !continueEntries.isEmpty {
                         HStack {
-                            sectionTitle("继续观看")
+                            sectionTitle("继续观看", subtitle: "接着上次看")
                             Spacer()
                             NavigationLink {
                                 PlaybackHistoryView()
@@ -895,7 +897,7 @@ struct NowView: View {
                     // 今晚推荐：有历史时也直接给一排玻璃卡，
                     // 不用点进助手才知道今晚看什么。
                     if tonightPicks.count > 1 {
-                        sectionTitle("今晚推荐")
+                        sectionTitle("今晚推荐", subtitle: "Muse 按你的口味挑")
                         TonightRecommendationRow(picks: tonightPicks) { item in
                             tonightDestination(item)
                         }
@@ -918,11 +920,14 @@ struct NowView: View {
                                 }
                             }
                         }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 12)
+                        .deepSeaShelf()
                         .padding(.horizontal, 10)
                     }
 
                     if !store.favorites.isEmpty {
-                        sectionTitle("我的收藏")
+                        sectionTitle("我的收藏", subtitle: "\(store.favorites.count) 部")
                         LazyVGrid(columns: posterColumns, spacing: 6) {
                             ForEach(store.favorites) { item in
                                 NavigationLink {
@@ -933,13 +938,16 @@ struct NowView: View {
                                 .buttonStyle(.droplet)
                             }
                         }
-                        .padding(.horizontal, 6)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 12)
+                        .deepSeaShelf()
+                        .padding(.horizontal, 10)
                     }
 
                     // 海报墙：铺满屏幕，滚动接近底部自动续载下一批
                     // 海报并浮现呈现，不用手动点加载。
                     if !catalogCandidates.isEmpty || loadingMoreCatalog {
-                        sectionTitle("海报墙")
+                        sectionTitle("海报墙", subtitle: "源里正在热播")
                         LazyVGrid(columns: posterColumns, spacing: 6) {
                             ForEach(Array(catalogCandidates.enumerated()),
                                     id: \.element.id) { index, item in
@@ -962,7 +970,10 @@ struct NowView: View {
                                 }
                             }
                         }
-                        .padding(.horizontal, 6)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 12)
+                        .deepSeaShelf()
+                        .padding(.horizontal, 10)
                         if loadingMoreCatalog {
                             PosterWallSkeleton(
                                 label: "海报加载中…", compact: true)
@@ -1183,6 +1194,8 @@ struct NowView: View {
             // 顶部压暗：状态栏浮在海报上也看得清
             LinearGradient(colors: [.black.opacity(0.45), .clear],
                            startPoint: .top, endPoint: .center)
+            // 头图下沿融进页面氛围色，和下面货架没有硬边
+            DeepSeaHeroMelt()
 
             VStack(alignment: .leading, spacing: 10) {
                 Text(badge)
@@ -1374,10 +1387,12 @@ struct NowView: View {
                         .onTapGesture { resumeEntry = entry }
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.bottom, 4)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
         }
         .cinePeekFade()
+        .deepSeaShelf()
+        .padding(.horizontal, 10)
     }
 
     /// 继续观看大卡尺寸：iPad 上再大一号，宽幅海报更舒展。
@@ -1538,10 +1553,12 @@ struct NowView: View {
         }
     }
 
-    private func sectionTitle(_ text: String) -> some View {
-        // 影院式行标题：粗标题 + 箭头，和发现页横排同一语言
-        CineRowHeader(title: text)
-            .padding(.horizontal, 10)
+    private func sectionTitle(_ text: String,
+                              subtitle: String? = nil) -> some View {
+        // 深海影院行标题：光柱记号 + 粗标题 + 箭头，
+        // 和发现页横排同一语言
+        CineRowHeader(title: text, subtitle: subtitle)
+            .padding(.horizontal, 14)
             .padding(.top, 6)
     }
 
@@ -1565,7 +1582,9 @@ struct SourcesView: View {
                               message: "先在「设置」导入 TVBox 订阅，仓库会出现在这里。")
                 } else {
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 10) {
+                        LazyVStack(alignment: .leading,
+                                       spacing: DeepSeaBrowse.sectionSpacing(
+                                        isPad: PadLayout.isPad)) {
                             // 置顶源直接露在顶部并展开海报墙，
                             // 一眼知道源里都有什么视频。
                             if !store.pinnedSites.isEmpty {
@@ -1615,14 +1634,9 @@ struct SourcesView: View {
 
     private func sourceSectionTitle(_ title: String,
                                     detail: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(title).font(.title3.weight(.bold))
-            Text(detail)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Spacer()
-        }
-        .padding(.horizontal, 4)
+        // 和首页/发现同一套行标题语言
+        CineRowHeader(title: title, subtitle: detail)
+            .padding(.horizontal, 4)
     }
 
 }

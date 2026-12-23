@@ -2007,6 +2007,18 @@ extension MuseTests {
         XCTAssertTrue(CineBrowse.topTen([]).isEmpty)
     }
 
+    func testDeepSeaBrowseTokens() {
+        // 深海影院节奏：大屏留白更宽，手机不浪费屏宽；
+        // 货架圆角和侧栏/底栏同一家族。
+        XCTAssertGreaterThan(DeepSeaBrowse.pagePadding(isPad: true),
+                             DeepSeaBrowse.pagePadding(isPad: false))
+        XCTAssertGreaterThan(DeepSeaBrowse.sectionSpacing(isPad: true),
+                             DeepSeaBrowse.sectionSpacing(isPad: false))
+        XCTAssertEqual(DeepSeaBrowse.shelfRadius, 26)
+        XCTAssertLessThan(DeepSeaBrowse.cardRadius,
+                          DeepSeaBrowse.shelfRadius)
+    }
+
     func testAudioRouteSpeakerDefault() {
         // 没耳机、只剩听筒：默认扬声器（否则声音极小）。
         XCTAssertTrue(AudioRoute.shouldDefaultToSpeaker(

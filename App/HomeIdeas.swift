@@ -81,10 +81,12 @@ struct TonightRecommendationRow<Destination: View>: View {
                     .buttonStyle(.droplet)
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.bottom, 4)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
         }
         .cinePeekFade()
+        .deepSeaShelf()
+        .padding(.horizontal, 10)
     }
 
     private func card(_ pick: AssistantPick) -> some View {

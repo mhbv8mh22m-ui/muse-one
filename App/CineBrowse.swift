@@ -24,7 +24,8 @@ struct CineRowHeader: View {
     var subtitle: String? = nil
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .center, spacing: 8) {
+            DeepSeaMark()
             Text(title)
                 .font(.title3.weight(.black))
                 .lineLimit(1)
@@ -157,6 +158,8 @@ struct CineTop10Row<Destination: View>: View {
             }
             .cinePeekFade()
         }
+        .padding(.vertical, 14)
+        .deepSeaShelf()
     }
 
     private func poster(_ item: DiscoverItem) -> some View {
