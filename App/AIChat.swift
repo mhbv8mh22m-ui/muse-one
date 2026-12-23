@@ -1084,6 +1084,7 @@ struct AIChatView: View {
         他让你记住的偏好：\(aiMemory.isEmpty ? "暂无" : aiMemory)。\
         \(presence.isWatching ? "他正在看「\(presence.nowPlayingTitle ?? "")」。" : "")\
         推荐时要运用他的偏好记忆并说明理由（如「你说过喜欢科幻」）。\
+        \(voiceReply ? "这条回复会被朗读出来：用口语短句，像朋友聊天，少用列表和符号，带一点情绪起伏。" : "")\
         \(SpoilerGuard.promptConstraint(context: progressContext().0))\
         \(extraSystem)
         """
@@ -1250,26 +1251,15 @@ private struct TypingDots: View {
     }
 }
 
-/// 语音回复：保留合成器实例（临时实例会被释放导致没声音），
-/// 新回复先停旧的，语速语调调得亲切一点。
+/// 语音回复：走情感语音引擎（优质音色 + 逐句情绪语调 + 换气停顿），
+/// 见 EmotionalSpeech.swift。
 @MainActor
 final class SpeechReply: ObservableObject {
-    private let synthesizer = AVSpeechSynthesizer()
-
     func speak(_ text: String) {
-        let cleaned = text
-            .replacingOccurrences(of: "*", with: "")
-            .replacingOccurrences(of: "#", with: "")
-        let utterance = AVSpeechUtterance(
-            string: String(cleaned.prefix(300)))
-        utterance.voice = AVSpeechSynthesisVoice(language: "zh-CN")
-        utterance.rate = 0.52
-        utterance.pitchMultiplier = 1.05
-        synthesizer.stopSpeaking(at: .immediate)
-        synthesizer.speak(utterance)
+        EmotionalSpeech.shared.speak(text)
     }
 
     func stop() {
-        synthesizer.stopSpeaking(at: .immediate)
+        EmotionalSpeech.shared.stop()
     }
 }
