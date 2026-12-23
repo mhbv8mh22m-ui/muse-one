@@ -97,11 +97,11 @@ struct DiscoverView: View {
                 if loading {
                     ScrollView {
                         PosterWallSkeleton(label: "海报加载中…")
-                            .padding(.top, 170)
+                            .padding(.top, 120)
                     }
                 } else if let error {
                     EmptyHint(title: "加载失败", message: error)
-                        .padding(.top, 170)
+                        .padding(.top, 120)
                 } else {
                     ScrollView {
                       LazyVStack(spacing: 0) {
@@ -356,39 +356,63 @@ struct DiscoverView: View {
                     }
                     .buttonStyle(.droplet)
                     .accessibilityLabel("刷新")
+                    // 数据源（豆瓣/TMDB）与海报布局（大海报/三列/
+                    // 四列/列表）不再常驻占屏，收进右上三点菜单，
+                    // 点开直接显示选项，当前项打勾。
+                    Menu {
+                        Section("数据源") {
+                            Button {
+                                source = "douban"
+                            } label: {
+                                if source == "douban" {
+                                    Label("豆瓣热门",
+                                          systemImage: "checkmark")
+                                } else {
+                                    Text("豆瓣热门")
+                                }
+                            }
+                            Button {
+                                source = "tmdb"
+                            } label: {
+                                if source == "tmdb" {
+                                    Label("TMDB 趋势",
+                                          systemImage: "checkmark")
+                                } else {
+                                    Text("TMDB 趋势")
+                                }
+                            }
+                        }
+                        Section("海报布局") {
+                            ForEach([("grid2", "大海报"),
+                                     ("grid3", "三列"),
+                                     ("grid4", "四列"),
+                                     ("list", "列表")],
+                                    id: \.0) { value, label in
+                                Button {
+                                    layout = value
+                                } label: {
+                                    if layout == value {
+                                        Label(label,
+                                              systemImage: "checkmark")
+                                    } else {
+                                        Text(label)
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.headline)
+                            .foregroundStyle(.white)
+                            .frame(width: 42, height: 38)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("显示选项")
                 }
                 .padding(.horizontal, 6)
                 .padding(.vertical, 3)
                 .liquidGlassCapsule(onDark: true)
                 .padding(.top, 14)
-            }
-            Picker("", selection: $source) {
-                Text("豆瓣热门").tag("douban")
-                Text("TMDB 趋势").tag("tmdb")
-            }
-            .pickerStyle(.segmented)
-            .padding(4)
-            .liquidGlass(cornerRadius: 14, onDark: true)
-            HStack(spacing: 8) {
-                ForEach([("grid2", "大海报"), ("grid3", "三列"),
-                         ("grid4", "四列"), ("list", "列表")],
-                        id: \.0) { value, label in
-                    Button(label) { layout = value }
-                        .font(.subheadline.weight(.bold))
-                        .lineLimit(1)
-                        .padding(.horizontal, 12).padding(.vertical, 5)
-                        .background(layout == value
-                                    ? AnyShapeStyle(Theme.amber)
-                                    : AnyShapeStyle(Color.clear),
-                                    in: Capsule())
-                        .liquidGlassCapsule(tint: layout == value
-                                            ? Theme.amber : nil,
-                                            onDark: true)
-                        .foregroundStyle(layout == value
-                                         ? .black : .white)
-                        .buttonStyle(.droplet)
-                }
-                Spacer()
             }
         }
         .padding(.horizontal, 14)
