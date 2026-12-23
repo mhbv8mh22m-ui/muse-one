@@ -18,6 +18,8 @@ struct MPVPlayerView: UIViewRepresentable {
     var isLive: Bool = false
     var stallLevel: Int = 0
     var superResolution: String = "standard"
+    /// 画面模式：适应/放大（panscan 裁切铺满）/拉伸。
+    var aspectMode: VideoAspectMode = .fit
     var startPositionSeconds: Double = 0
     var restartToken: Int = 0
     var onEnded: (() -> Void)?
@@ -45,6 +47,7 @@ struct MPVPlayerView: UIViewRepresentable {
             urlString: urlString, headers: headers, rate: rate,
             audioLanguage: preferredAudioLanguage, isLive: isLive,
             stallLevel: stallLevel, superResolution: superResolution,
+            aspectMode: aspectMode,
             startPositionSeconds: startPositionSeconds)
         return view
     }
@@ -54,12 +57,14 @@ struct MPVPlayerView: UIViewRepresentable {
         coordinator.syncCallbacks(from: self)
         coordinator.setRate(rate)
         coordinator.setSuperResolution(superResolution)
+        coordinator.setAspectMode(aspectMode)
         if coordinator.restartToken != restartToken {
             coordinator.restartToken = restartToken
             coordinator.begin(
                 urlString: urlString, headers: headers, rate: rate,
                 audioLanguage: preferredAudioLanguage, isLive: isLive,
                 stallLevel: stallLevel, superResolution: superResolution,
+                aspectMode: aspectMode,
                 startPositionSeconds: startPositionSeconds)
         }
         if let trackCommand, trackCommand.seq != coordinator.lastTrackSeq {
@@ -121,6 +126,7 @@ struct MPVPlayerView: UIViewRepresentable {
         private var lastStallReport = Date.distantPast
         private var observersInstalled = false
         private var superResolution = "standard"
+        private var aspectMode: VideoAspectMode = .fit
         private var videoWidth: Double = 0
 
         func syncCallbacks(from view: MPVPlayerView) {
@@ -145,8 +151,10 @@ struct MPVPlayerView: UIViewRepresentable {
         func begin(urlString: String, headers: [String: String],
                    rate: Double, audioLanguage: String, isLive: Bool,
                    stallLevel: Int, superResolution: String,
+                   aspectMode: VideoAspectMode = .fit,
                    startPositionSeconds: Double) {
             self.superResolution = superResolution
+            self.aspectMode = aspectMode
             videoWidth = 0
             teardownPlayer()
             hasPlayed = false
@@ -165,6 +173,7 @@ struct MPVPlayerView: UIViewRepresentable {
             setOption("gpu-context", "moltenvk")
             setOption("hwdec", "videotoolbox")
             setOption("video-rotate", "no")
+            applyAspectModeOptions()
             setOption("target-colorspace-hint", "yes") // HDR 直通提示
             applySuperResolutionOptions()
             setOption("subs-match-os-language", "yes")
@@ -224,6 +233,21 @@ struct MPVPlayerView: UIViewRepresentable {
         /// Sharp 更锐但更耗电。源已是 2K+ 时强力档自动
         /// 降为标准档（本就无需放大，避免白烧 GPU）。
         /// 播放中切换即时生效，不用重播。
+        /// 画面模式播放中切换即时生效：放大 panscan 裁切
+        /// 铺满去黑边，拉伸关 keepaspect 不等比拉满。
+        func setAspectMode(_ mode: VideoAspectMode) {
+            guard mode != aspectMode else { return }
+            aspectMode = mode
+            applyAspectModeOptions()
+        }
+
+        private func applyAspectModeOptions() {
+            for (name, value) in aspectMode.mpvProperties {
+                setOption(name, value)
+                setPropertyString(name, value)
+            }
+        }
+
         func setSuperResolution(_ level: String) {
             guard level != superResolution else { return }
             superResolution = level
@@ -561,6 +585,8 @@ struct MPVPlayerView: View {
     var isLive: Bool = false
     var stallLevel: Int = 0
     var superResolution: String = "standard"
+    /// 画面模式：适应/放大（panscan 裁切铺满）/拉伸。
+    var aspectMode: VideoAspectMode = .fit
     var startPositionSeconds: Double = 0
     var restartToken: Int = 0
     var onEnded: (() -> Void)?

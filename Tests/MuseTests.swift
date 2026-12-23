@@ -1435,6 +1435,22 @@ extension MuseTests {
         XCTAssertGreaterThan(used.count, 3)
     }
 
+    func testVideoAspectModeCycle() {
+        // 放大键循环：适应→放大→拉伸→适应，标签与 mpv 属性对应。
+        XCTAssertEqual(VideoAspectMode.fit.next, .fill)
+        XCTAssertEqual(VideoAspectMode.fill.next, .stretch)
+        XCTAssertEqual(VideoAspectMode.stretch.next, .fit)
+        XCTAssertEqual(VideoAspectMode.fill.label, "放大")
+        XCTAssertEqual(VideoAspectMode.stretch.label, "拉伸")
+        XCTAssertTrue(VideoAspectMode.fill.mpvProperties
+            .contains { $0.0 == "panscan" && $0.1 == "1" })
+        XCTAssertTrue(VideoAspectMode.stretch.mpvProperties
+            .contains { $0.0 == "keepaspect" && $0.1 == "no" })
+        XCTAssertTrue(VideoAspectMode.fit.mpvProperties
+            .contains { $0.0 == "keepaspect" && $0.1 == "yes" })
+        XCTAssertNil(VideoAspectMode(rawValue: "bogus"))
+    }
+
     func testProfileAvatarKinds() {
         // 个人头像：系统默认、符号类解析、昵称兜底。
         XCTAssertEqual(ProfileAvatar.symbol(for: ProfileAvatar.systemKind),

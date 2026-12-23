@@ -1679,7 +1679,7 @@ struct TVDetailView: View {
 // MARK: - 播放器底部控制条（全屏沉浸 + 进度/快退快进/倍速字幕音轨更多）
 
 enum TVPlayerFocus: Hashable {
-    case video, back, play, forward, rate, subtitles, audio, more
+    case video, back, play, forward, rate, aspect, subtitles, audio, more
 }
 
 struct TVPlayerControlBar: View {
@@ -1693,6 +1693,9 @@ struct TVPlayerControlBar: View {
     let onPlayPause: () -> Void
     let onSeek: (Double) -> Void
     let onRate: (Double) -> Void
+    /// 当前画面模式（适应/放大/拉伸），圆钮里直接显示。
+    var aspectLabel: String = "适应"
+    var onAspect: () -> Void = {}
     let onSubtitles: () -> Void
     let onAudio: () -> Void
     let onMore: () -> Void
@@ -1762,6 +1765,15 @@ struct TVPlayerControlBar: View {
                         showsText: true)
                 }
                 .focused(focus, equals: .rate)
+
+                Button(action: onAspect) {
+                    TVControlLabel(icon: "aspectratio",
+                                   text: aspectLabel,
+                                   showsText: true)
+                }
+                .buttonStyle(.droplet)
+                .focused(focus, equals: .aspect)
+                .accessibilityLabel("画面模式：\(aspectLabel)，点按切换放大拉伸")
 
                 controlButton(.subtitles, icon: "captions.bubble",
                               label: "字幕") { onSubtitles() }

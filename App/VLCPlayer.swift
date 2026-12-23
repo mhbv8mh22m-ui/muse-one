@@ -16,6 +16,8 @@ struct VLCPlayerView: UIViewRepresentable {
     var isLive: Bool = false
     /// 卡顿等级（0 正常）：越高网络缓存越大，抗抖动。
     var stallLevel: Int = 0
+    /// 画面模式：适应/放大（裁切铺满）/拉伸（强制屏幕比例）。
+    var aspectMode: VideoAspectMode = .fit
     /// 换核/重连时从这里接着播（秒）；0 = 从头/直播边缘。
     var startPositionSeconds: Double = 0
     /// 重连代次：变化时重建播放（断线重连用）。
@@ -63,6 +65,7 @@ struct VLCPlayerView: UIViewRepresentable {
         coordinator.onTime = onTime
         coordinator.onTracks = onTracks
         coordinator.player?.rate = Float(rate)
+        coordinator.applyAspectMode(aspectMode)
         if coordinator.restartToken != restartToken {
             coordinator.restartToken = restartToken
             startPlayback(coordinator)
@@ -104,6 +107,7 @@ struct VLCPlayerView: UIViewRepresentable {
                                       stallLevel: stallLevel)
                               .vlcCacheMillis,
                           startPositionSeconds: startPositionSeconds)
+        coordinator.applyAspectMode(aspectMode)
     }
 
     /// libvlc 偏好音轨语言代码（逗号分隔，按优先级）。
@@ -141,10 +145,44 @@ struct VLCPlayerView: UIViewRepresentable {
 
         func attach(to view: UIView) { drawableView = view }
 
+        private var appliedAspect: (VideoAspectMode, CGSize)?
+
+        /// 画面模式：放大 = 按屏幕比例裁切（crop）后铺满，
+        /// 去黑边；拉伸 = 强制画面比例等于屏幕比例，不等比
+        /// 拉满；适应 = 清掉两者。屏幕比例取 drawable 实际
+        /// 尺寸，旋转后尺寸变了会重算（updateUIView 驱动）。
+        func applyAspectMode(_ mode: VideoAspectMode) {
+            guard let player, let bounds = drawableView?.bounds,
+                  bounds.width > 1, bounds.height > 1 else { return }
+            if let applied = appliedAspect,
+               applied.0 == mode,
+               abs(applied.1.width - bounds.width) < 2,
+               abs(applied.1.height - bounds.height) < 2 {
+                return
+            }
+            appliedAspect = (mode, bounds.size)
+            let ratio = String(
+                format: "%d:%d",
+                Int(bounds.width.rounded()),
+                Int(bounds.height.rounded()))
+            switch mode {
+            case .fit:
+                player.videoCropGeometry = nil
+                player.videoAspectRatio = nil
+            case .fill:
+                player.videoAspectRatio = nil
+                player.videoCropGeometry = ratio
+            case .stretch:
+                player.videoCropGeometry = nil
+                player.videoAspectRatio = ratio
+            }
+        }
+
         func begin(urlString: String, headers: [String: String],
                    rate: Double, audioLanguageCodes: String?,
                    cacheMillis: Int, startPositionSeconds: Double) {
             player?.stop()
+            appliedAspect = nil
             hasPlayed = false
             errorReported = false
             pendingStartSeconds = startPositionSeconds
@@ -300,6 +338,7 @@ struct VLCPlayerView: View {
     var preferredAudioLanguage: String = "default"
     var isLive: Bool = false
     var stallLevel: Int = 0
+    var aspectMode: VideoAspectMode = .fit
     var startPositionSeconds: Double = 0
     var restartToken: Int = 0
     var onEnded: (() -> Void)?

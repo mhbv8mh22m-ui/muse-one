@@ -41,6 +41,16 @@ struct PlayerView: View {
     @State private var outroTriggered = false
     @AppStorage("playbackKernel") private var kernel = "auto"
     @AppStorage("mpvSuperResolution") private var superResolution = "standard"
+    /// 画面模式（放大键循环：适应→放大铺满→拉伸），记住选择。
+    @AppStorage(VideoAspectMode.storageKey)
+    private var aspectModeRaw = VideoAspectMode.fit.rawValue
+    private var aspectMode: VideoAspectMode {
+        VideoAspectMode(rawValue: aspectModeRaw) ?? .fit
+    }
+    /// 双指捏合放大倍数（1 = 原样，最高 3 倍），只放大画面
+    /// 本身，控件/字幕不跟着放大；换集/切画面模式时复位。
+    @State private var pinchScale: CGFloat = 1
+    @State private var pinchBaseScale: CGFloat?
     @State private var timeObserver: Any?
     @State private var cues: [SubtitleCue] = []
     @State private var currentCue = ""
@@ -248,6 +258,10 @@ struct PlayerView: View {
             .onChange(of: commandCenter.last) { _, envelope in
                 if let envelope { execute(envelope.command) }
             }
+            .onChange(of: urlString) { _, _ in
+                pinchScale = 1
+                pinchBaseScale = nil
+            }
             .onChange(of: kernelDecision.choice) { _, choice in
                 // 换核（手动/自动/卡顿自救）：停旧核、起新核，
                 // 从刚才的进度接着播，不从头来。
@@ -338,6 +352,7 @@ struct PlayerView: View {
                     isLive: isLive,
                     stallLevel: stallLevel,
                     superResolution: superResolution,
+                    aspectMode: aspectMode,
                     startPositionSeconds: resumePosition,
                     restartToken: vlcRestartToken,
                     onEnded: onEnded,
@@ -361,6 +376,7 @@ struct PlayerView: View {
                     AVPlaybackPreferences.preferredAudioLanguage,
                 isLive: isLive,
                 stallLevel: stallLevel,
+                aspectMode: aspectMode,
                 startPositionSeconds: resumePosition,
                 restartToken: vlcRestartToken,
                 onEnded: onEnded,
@@ -377,6 +393,8 @@ struct PlayerView: View {
                 trackCommand: vlcTrackCommand)
             }
         }
+        .scaleEffect(pinchScale)
+        .clipped()
         .overlay {
             if !danmaku.isEmpty {
                 DanmakuOverlay(items: danmaku, now: nowSeconds)
@@ -404,11 +422,13 @@ struct PlayerView: View {
     private func avContent(_ player: AVPlayer) -> some View {
         Group {
             #if os(iOS) || os(tvOS)
-            PiPPlayerView(player: player)
+            PiPPlayerView(player: player, aspectMode: aspectMode)
             #else
             VideoPlayer(player: player)
             #endif
         }
+        .scaleEffect(pinchScale)
+        .clipped()
         .overlay {
             if !danmaku.isEmpty {
                 DanmakuOverlay(items: danmaku, now: nowSeconds)
@@ -1154,12 +1174,17 @@ struct PlayerView: View {
         }
     }
 
+    private var seekHintIcon: String {
+        if seekHint.hasPrefix("快进") { return "goforward.10" }
+        if seekHint.hasPrefix("快退") { return "gobackward.10" }
+        if seekHint.contains("画中画") { return "pip.enter" }
+        return "arrow.up.left.and.arrow.down.right"
+    }
+
     @ViewBuilder
     private var seekHintView: some View {
         if !seekHint.isEmpty {
-            Label(seekHint,
-                  systemImage: seekHint.hasPrefix("快进")
-                      ? "goforward.10" : "gobackward.10")
+            Label(seekHint, systemImage: seekHintIcon)
                 .font(.title2.weight(.black))
                 .padding(.horizontal, 24).padding(.vertical, 14)
                 .liquidGlassCapsule(strong: true, onDark: true)
@@ -1303,6 +1328,38 @@ struct PlayerView: View {
         let target = max(0, player.currentTime().seconds + seconds)
         player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
         showSeekHint(seconds)
+    }
+
+    /// 画面模式/画中画等短提示（复用 seekHint 浮层）。
+    private func showPlayerToast(_ text: String) {
+        withAnimation { seekHint = text }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+            withAnimation {
+                if seekHint == text { seekHint = "" }
+            }
+        }
+    }
+
+    /// 放大键：适应 → 放大（铺满去黑边）→ 拉伸 → 适应。
+    private func cycleAspectMode() {
+        let next = aspectMode.next
+        aspectModeRaw = next.rawValue
+        pinchScale = 1
+        pinchBaseScale = nil
+        showPlayerToast(next == .fit ? "适应画面"
+                        : next == .fill ? "放大铺满" : "拉伸全屏")
+    }
+
+    /// 画中画键：只有系统核能进小窗；VLC/强核没有可交给
+    /// 系统的画面层，明确提示切系统核，不假装能开。
+    private func startPictureInPicture() {
+        #if os(iOS)
+        if useExternalKernel {
+            showPlayerToast("画中画需系统核，点内核切换")
+        } else if !PiPStarter.start() {
+            showPlayerToast("画中画暂不可用")
+        }
+        #endif
     }
 
     private func showSeekHint(_ seconds: Double) {
@@ -1464,6 +1521,8 @@ struct PlayerView: View {
                     if isPlaying { player?.rate = Float(value) }
                     pokeTVControls()
                 },
+                aspectLabel: aspectMode.label,
+                onAspect: { cycleAspectMode(); pokeTVControls() },
                 onSubtitles: { showSubtitleSheet = true },
                 onAudio: { showAudioTrackSheet = true },
                 onMore: { showMoreSheet = true })
@@ -2007,6 +2066,30 @@ extension PlayerView {
                     .padding(.leading, 14)
                 }
             }
+            // 双指捏合放大画面（1–3 倍），捏回 1 倍自动吸附
+            // 原样；与单击显隐/双击快进并行不打架（捏合位移
+            // 大，单击判定 moved<12 不会误触）。
+            .simultaneousGesture(
+                MagnificationGesture()
+                    .onChanged { value in
+                        if pinchBaseScale == nil {
+                            pinchBaseScale = pinchScale
+                        }
+                        let base = pinchBaseScale ?? 1
+                        pinchScale = min(max(base * value, 1), 3)
+                    }
+                    .onEnded { _ in
+                        pinchBaseScale = nil
+                        if pinchScale < 1.05 {
+                            withAnimation(.easeOut(duration: 0.2)) {
+                                pinchScale = 1
+                            }
+                        } else {
+                            showPlayerToast(String(
+                                format: "放大 %.1f×", pinchScale))
+                        }
+                        pokeControls()
+                    })
         }
         #else
         EmptyView()
@@ -2025,6 +2108,10 @@ extension PlayerView {
             }
             if useStrongKernel, superResolution != "off" {
                 Text(superResolution == "strong" ? "SR 强力" : "SR")
+            }
+            if aspectMode != .fit { Text(aspectMode.label) }
+            if pinchScale > 1.02 {
+                Text(String(format: "%.1f×", pinchScale))
             }
             if isLive { Text("直播") }
         }
@@ -2129,6 +2216,27 @@ extension PlayerView {
                     showMoreSheet = true
                 }
                 Spacer(minLength: 0)
+                // 放大键：圆钮里直接写当前模式，点一下循环
+                // 适应→放大铺满→拉伸（双指捏合也能自由放大）。
+                Button {
+                    cycleAspectMode()
+                    pokeControls()
+                } label: {
+                    Text(aspectMode.label)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.black)
+                        .frame(width: 46, height: 46)
+                        .background(Color.white.opacity(0.88),
+                                    in: Circle())
+                        .shadow(color: .black.opacity(0.35),
+                                radius: 6, y: 2)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.droplet)
+                .accessibilityLabel("画面模式：\(aspectMode.label)，点按切换放大拉伸")
+                controlButton("画中画", "pip.enter") {
+                    startPictureInPicture()
+                }
                 Button {
                     setFullscreen(!isFullscreen)
                     pokeControls()

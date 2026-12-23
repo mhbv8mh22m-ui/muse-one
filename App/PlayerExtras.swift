@@ -83,11 +83,52 @@ enum AVPlaybackPreferences {
     }
 }
 
+/// 画面显示模式（播放控件「放大」键循环切换，记住选择）：
+/// 适应 = 完整画面留黑边；放大 = 等比放大铺满屏幕、裁掉
+/// 多余边缘（去黑边）；拉伸 = 不等比拉满整屏（画面会变形）。
+/// 三核统一走这个模式：系统核 videoGravity、强核 mpv
+/// panscan/keepaspect、VLC crop/aspect-ratio。
+enum VideoAspectMode: String, CaseIterable {
+    case fit, fill, stretch
+
+    static let storageKey = "videoAspectMode"
+
+    var label: String {
+        switch self {
+        case .fit: return "适应"
+        case .fill: return "放大"
+        case .stretch: return "拉伸"
+        }
+    }
+
+    var next: VideoAspectMode {
+        switch self {
+        case .fit: return .fill
+        case .fill: return .stretch
+        case .stretch: return .fit
+        }
+    }
+
+    /// mpv 属性：放大 = panscan 裁切铺满；拉伸 = 关 keepaspect
+    /// 不等比拉满；适应 = 原样。
+    var mpvProperties: [(String, String)] {
+        switch self {
+        case .fit:
+            return [("keepaspect", "yes"), ("panscan", "0")]
+        case .fill:
+            return [("keepaspect", "yes"), ("panscan", "1")]
+        case .stretch:
+            return [("keepaspect", "no"), ("panscan", "0")]
+        }
+    }
+}
+
 /// AVPlayerViewController wrapper: enables Picture in Picture and
 /// the system playback UI on iOS / tvOS.
 #if os(iOS) || os(tvOS)
 struct PiPPlayerView: UIViewControllerRepresentable {
     let player: AVPlayer
+    var aspectMode: VideoAspectMode = .fit
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -97,7 +138,13 @@ struct PiPPlayerView: UIViewControllerRepresentable {
         controller.allowsPictureInPicturePlayback = true
         #if os(iOS)
         controller.canStartPictureInPictureAutomaticallyFromInline = true
+        // 控件是我们自己的圆钮排，系统控件关掉防双层；
+        // 画中画由控件里的画中画键启动（见 Coordinator.startPiP）。
+        controller.showsPlaybackControls = false
         #endif
+        controller.videoGravity = videoGravity
+        context.coordinator.controller = controller
+        PiPStarter.current = context.coordinator
         applyAVPreferences(to: controller)
         context.coordinator.startHighRefreshIfNeeded()
         return controller
@@ -108,12 +155,28 @@ struct PiPPlayerView: UIViewControllerRepresentable {
         if controller.player !== player {
             controller.player = player
         }
+        if controller.videoGravity != videoGravity {
+            controller.videoGravity = videoGravity
+        }
+        context.coordinator.controller = controller
+        PiPStarter.current = context.coordinator
         applyAVPreferences(to: controller)
     }
 
     static func dismantleUIViewController(
         _ controller: AVPlayerViewController, coordinator: Coordinator) {
         coordinator.stopHighRefresh()
+        if PiPStarter.current === coordinator {
+            PiPStarter.current = nil
+        }
+    }
+
+    private var videoGravity: AVLayerVideoGravity {
+        switch aspectMode {
+        case .fit: return .resizeAspect
+        case .fill: return .resizeAspectFill
+        case .stretch: return .resize
+        }
     }
 
     private func applyAVPreferences(to controller: AVPlayerViewController) {
@@ -145,8 +208,46 @@ struct PiPPlayerView: UIViewControllerRepresentable {
     /// 开启时请求屏幕高刷新率呈现（ProMotion 设备），
     /// 动作更跟手，但不生成中间帧。
     final class Coordinator: NSObject {
+        weak var controller: AVPlayerViewController?
         #if os(iOS)
         private var displayLink: CADisplayLink?
+        private var pipController: AVPictureInPictureController?
+
+        /// 控件画中画键：找到系统播放器的 AVPlayerLayer，
+        /// 用它建 PiP 控制器启动小窗（AVPlayerViewController
+        /// 本身没有公开的启动接口）。返回是否已发出启动。
+        @discardableResult
+        func startPiP() -> Bool {
+            guard AVPictureInPictureController
+                    .isPictureInPictureSupported(),
+                  let root = controller?.view,
+                  let layer = Self.playerLayer(in: root) else {
+                return false
+            }
+            if pipController == nil {
+                pipController = AVPictureInPictureController(
+                    playerLayer: layer)
+            }
+            guard let pipController,
+                  pipController.isPictureInPicturePossible else {
+                return false
+            }
+            pipController.startPictureInPicture()
+            return true
+        }
+
+        private static func playerLayer(in view: UIView)
+            -> AVPlayerLayer? {
+            if let layer = view.layer as? AVPlayerLayer {
+                return layer
+            }
+            for subview in view.subviews {
+                if let found = playerLayer(in: subview) {
+                    return found
+                }
+            }
+            return nil
+        }
         #endif
 
         func startHighRefreshIfNeeded() {
@@ -177,6 +278,18 @@ struct PiPPlayerView: UIViewControllerRepresentable {
 #endif
 
 #if os(iOS)
+/// 当前系统核播放器的 PiP 启动入口（控件画中画键用）。
+/// 只有系统核能画中画；VLC/强核没有可交给系统的
+/// AVPlayerLayer，控件会提示切系统核。
+enum PiPStarter {
+    static weak var current: PiPPlayerView.Coordinator?
+
+    @discardableResult
+    static func start() -> Bool {
+        current?.startPiP() ?? false
+    }
+}
+
 /// 播放全屏方向控制：进播放页自动横屏全屏，退出恢复竖屏。
 /// 用 UIWindowScene.requestGeometryUpdate（iOS 16+，本应用
 /// 部署目标 iOS 17）；Info.plist 已声明支持横竖四方向。
