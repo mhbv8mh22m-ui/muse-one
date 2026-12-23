@@ -1722,4 +1722,21 @@ extension MuseTests {
         XCTAssertEqual(AppearanceCustom.symbolName(
             base: "heart", style: "droplet"), "heart")
     }
+
+    func testSettingsAssistantFigureStates() {
+        // 设置页助手形象四状态：工作/休息/高兴/无奈，
+        // 各对应一段本人视频，轮换一圈回到起点。
+        XCTAssertEqual(AssistantFigureState.allCases.map(\.label),
+                       ["工作", "休息", "高兴", "无奈"])
+        XCTAssertEqual(AssistantFigureState.working.mood, .working)
+        XCTAssertEqual(AssistantFigureState.resting.mood, .playing)
+        XCTAssertEqual(AssistantFigureState.happy.mood, .idle)
+        XCTAssertEqual(AssistantFigureState.helpless.mood, .making)
+        XCTAssertEqual(AssistantFigureState.working.next, .resting)
+        XCTAssertEqual(AssistantFigureState.helpless.next, .working)
+        for state in AssistantFigureState.allCases {
+            XCTAssertFalse(state.line.isEmpty)
+            XCTAssertFalse(state.icon.isEmpty)
+        }
+    }
 }

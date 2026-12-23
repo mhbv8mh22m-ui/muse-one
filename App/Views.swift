@@ -4693,6 +4693,10 @@ struct SettingsView: View {
     private var aiCard: some View {
         VStack(spacing: 16) {
             card("助手") {
+                // 助手本人住在设置里：工作/休息/高兴/无奈会动，
+                // 点状态胶囊可手动切；关掉助手时只休息。
+                SettingsAssistantFigure(enabled: assistantEnabled,
+                                        name: assistantName)
                 Toggle(isOn: $assistantEnabled) {
                     Label("助手", systemImage: "sparkles")
                         .font(.title3.weight(.bold))
