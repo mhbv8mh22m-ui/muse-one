@@ -209,7 +209,9 @@ struct PlayerView: View {
         .ignoresSafeArea()
     }
 
-    private var playerBody: some View {
+    // 拆成三段分别 type-check：整条修饰链太长，
+    // 编译器会在 playerBody 处超时（Release #17）。
+    private var playerStage1: some View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             #if !os(iOS)
@@ -244,6 +246,10 @@ struct PlayerView: View {
             #endif
             .toolbar { playerToolbar }
             #endif
+    }
+
+    private var playerStage2: some View {
+        playerStage1
             // 「更多」原地玻璃浮层：压在画面上滑入，不跳转、
             // 不弹 sheet，视频继续播（用户 2026-12-23）。
             // 必须排在控件层之后，否则点按层会吃掉浮层点按。
@@ -280,6 +286,10 @@ struct PlayerView: View {
             .sheet(isPresented: $showKernelInfo) {
                 kernelPickerSheet.blurredMenuBackground()
             }
+    }
+
+    private var playerBody: some View {
+        playerStage2
             .onReceive(Timer.publish(every: 1, on: .main, in: .common)
                 .autoconnect()) { _ in
                 isPlaying = useExternalKernel ? vlcPlaying : (player?.rate ?? 0) > 0
@@ -573,6 +583,9 @@ struct PlayerView: View {
     private var fullscreenTopBar: some View {
         if isFullscreen && showControls && !controlsLocked {
             HStack(spacing: 12) {
+                // 直播的返回由 LivePlayerView 常显在最上层，
+                // 这里不重复放，免得两个键叠在一起。
+                if !isLive {
                 Button { dismiss() } label: {
                     Image(systemName: "chevron.left")
                         .font(.headline.weight(.bold))
@@ -583,6 +596,9 @@ struct PlayerView: View {
                 }
                 .buttonStyle(.droplet)
                 .accessibilityLabel("返回")
+                } else {
+                    Color.clear.frame(width: 48, height: 48)
+                }
                 Text(title)
                     .font(.headline)
                     .foregroundStyle(.white)
