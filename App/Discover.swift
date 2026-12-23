@@ -169,6 +169,8 @@ struct DiscoverView: View {
     @State private var loadingMore = false
     @State private var hasMore = true
     @State private var palette: PosterRGB?
+    /// 拖动/翻页抖动量：喂给头图粒子层，抖落积雪落花。
+    @State private var particleShake: Double = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// 沉浸式头图（真机反馈）：大海报填满上部，
@@ -189,6 +191,17 @@ struct DiscoverView: View {
     private var heroItem: DiscoverItem? {
         guard !sortedItems.isEmpty else { return nil }
         return sortedItems[min(heroIndex, min(wall.heroCount, sortedItems.count) - 1)]
+    }
+
+    /// 头图粒子风格：片名/简介/分类关键词 + 海报主色判断。
+    private var heroParticleKind: PosterParticleKind {
+        PosterParticleKind.classify(
+            title: heroItem?.title ?? "",
+            overview: heroItem?.overview,
+            category: source == "douban"
+                ? categoryLabel(doubanCategory)
+                : DiscoverFeed.tmdbCategoryLabel(tmdbCategory),
+            palette: palette)
     }
 
     /// 全屏氛围色随当前头图海报走，轮播换图整页换光。
@@ -348,6 +361,38 @@ struct DiscoverView: View {
                             .tabViewStyle(.page(indexDisplayMode: .always))
                             #endif
                             .frame(height: heroHeight)
+                            // 氛围粒子随当前海报风格走（雨/雪/
+                            // 花瓣/落叶/火星），拖动时抖落加速
+                            .overlay {
+                                PosterParticleOverlay(
+                                    kind: heroParticleKind,
+                                    seedTitle: heroItem?.title ?? "",
+                                    shake: particleShake)
+                            }
+                            .simultaneousGesture(
+                                DragGesture(minimumDistance: 6)
+                                    .onChanged { value in
+                                        particleShake = min(
+                                            1.2,
+                                            abs(value.translation.width)
+                                                / 90
+                                            + abs(value.translation.height)
+                                                / 160)
+                                    }
+                                    .onEnded { _ in
+                                        withAnimation(
+                                            .easeOut(duration: 1.4)) {
+                                            particleShake = 0
+                                        }
+                                    })
+                            .onChange(of: heroIndex) { _, _ in
+                                // 翻页（手动滑/自动轮播）抖一下，
+                                // 积雪落花被抖落再慢慢积回
+                                particleShake = max(particleShake, 0.85)
+                                withAnimation(.easeOut(duration: 1.6)) {
+                                    particleShake = 0
+                                }
+                            }
                         }
                       if layout == "rows" {
                         categoryRows
@@ -1147,6 +1192,7 @@ struct DiscoverRowCard: View {
 /// 分类显隐/顺序/改名/新增，改完即时生效并记住。
 struct PosterWallCustomizeView: View {
     @Binding var settings: PosterWallSettings
+    @AppStorage("posterParticles") private var posterParticles = true
     @State private var editSource: String
     @State private var newName = ""
     @State private var newKind = "doubanMovie"
@@ -1175,6 +1221,13 @@ struct PosterWallCustomizeView: View {
                         }
                         .padding(.vertical, 4)
                     }
+                }
+                Section("海报氛围粒子") {
+                    Toggle("雨 / 雪 / 花瓣 / 落叶 / 火星",
+                           isOn: $posterParticles)
+                    Text("按海报风格自动选，拖动海报时会抖落。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
                 Section("卡片大小与个数") {
                     WallSliderRow(title: "卡片大小 \(Int(settings.cardScale * 100))%", value: $settings.cardScale,

@@ -1590,4 +1590,32 @@ extension MuseTests {
         // 等级按累计获得算，兑换不降级。
         XCTAssertEqual(store.levelName, "放映员")
     }
+
+    func testPosterParticleClassify() {
+        // 关键词优先：片名 > 分类 > 简介。
+        XCTAssertEqual(PosterParticleKind.classify(
+            title: "雪中悍刀行"), .snow)
+        XCTAssertEqual(PosterParticleKind.classify(
+            title: "樱花树下", category: "动作"), .petals)
+        XCTAssertEqual(PosterParticleKind.classify(
+            title: "无名之辈", category: "战争"), .embers)
+        XCTAssertEqual(PosterParticleKind.classify(
+            title: "山海情", overview: "讲述秋天里山村的故事"),
+            .leaves)
+        XCTAssertEqual(PosterParticleKind.classify(
+            title: "长安十二时辰", category: "悬疑"), .rain)
+        // 海报主色兜底。
+        XCTAssertEqual(PosterParticleKind.classify(
+            title: "某片", palette: PosterRGB(
+                red: 0.30, green: 0.62, blue: 0.32)), .leaves)
+        XCTAssertEqual(PosterParticleKind.classify(
+            title: "某片", palette: PosterRGB(
+                red: 0.20, green: 0.32, blue: 0.62)), .rain)
+        XCTAssertEqual(PosterParticleKind.classify(
+            title: "某片", palette: PosterRGB(
+                red: 0.88, green: 0.86, blue: 0.90)), .snow)
+        // 无信号时同一片名结果稳定。
+        XCTAssertEqual(PosterParticleKind.classify(title: "流浪地球"),
+                       PosterParticleKind.classify(title: "流浪地球"))
+    }
 }

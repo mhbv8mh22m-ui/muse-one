@@ -661,6 +661,8 @@ struct NowView: View {
     @State private var loadingMoreCatalog = false
     @State private var catalogExhausted = false
     @State private var resumeEntry: HistoryEntry?
+    /// 拖动/翻页抖动量：喂给头图粒子层，抖落积雪落花。
+    @State private var particleShake: Double = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// 最近播放：历史第一条（Store 保证最新在前）。
@@ -758,6 +760,31 @@ struct NowView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     topHero
+                        // 氛围粒子随当前海报风格走，拖动时抖落
+                        .overlay {
+                            PosterParticleOverlay(
+                                kind: PosterParticleKind.classify(
+                                    title: heroItem?.title ?? "",
+                                    overview: heroItem?.content,
+                                    category: heroItem?.typeName,
+                                    palette: palette),
+                                seedTitle: heroItem?.title ?? "",
+                                shake: particleShake)
+                        }
+                        .simultaneousGesture(
+                            DragGesture(minimumDistance: 6)
+                                .onChanged { value in
+                                    particleShake = min(
+                                        1.2,
+                                        abs(value.translation.width) / 90
+                                        + abs(value.translation.height)
+                                            / 160)
+                                }
+                                .onEnded { _ in
+                                    withAnimation(.easeOut(duration: 1.4)) {
+                                        particleShake = 0
+                                    }
+                                })
                         .overlay(alignment: .topTrailing) { heroToolbar }
                     if assistantEnabled {
                         museWhisperCard
@@ -914,6 +941,11 @@ struct NowView: View {
             }
             .onChange(of: historyHeroIndex) { _, _ in
                 lastHistoryHeroChange = Date()
+                // 翻页抖一下粒子，积雪落花被抖落再慢慢积回
+                particleShake = max(particleShake, 0.85)
+                withAnimation(.easeOut(duration: 1.6)) {
+                    particleShake = 0
+                }
             }
             .task(id: heroEntries.map(\.id).joined(separator: ",")) {
                 // 轮播海报提前进缓存，换图不闪占位。
