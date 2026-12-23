@@ -185,8 +185,11 @@ struct PlayerView: View {
             .statusBarHidden(isFullscreen)
             .toolbar(isFullscreen ? .hidden : .visible,
                      for: .navigationBar)
-            .overlay(alignment: .top) { fullscreenTopBar }
+            // 顺序要紧：点按层（playerControlsOverlay）是整屏
+            // DragGesture，必须在顶部浮层下面，否则返回/助手/
+            // 退出全屏按钮的点按全被它吃掉、点了没反应。
             .overlay { playerControlsOverlay }
+            .overlay(alignment: .top) { fullscreenTopBar }
             .overlay(alignment: .bottomTrailing) { companionOverlay }
             .overlay(alignment: .topLeading) { kernelBadge }
             #endif
@@ -473,8 +476,9 @@ struct PlayerView: View {
                     Image(systemName: "chevron.left")
                         .font(.headline.weight(.bold))
                         .foregroundStyle(.white)
-                        .frame(width: 40, height: 40)
+                        .frame(width: 44, height: 44)
                         .background(.black.opacity(0.45), in: Circle())
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.droplet)
                 .accessibilityLabel("返回")
@@ -509,8 +513,9 @@ struct PlayerView: View {
                         "arrow.down.right.and.arrow.up.left")
                         .font(.headline.weight(.bold))
                         .foregroundStyle(.white)
-                        .frame(width: 40, height: 40)
+                        .frame(width: 44, height: 44)
                         .background(.black.opacity(0.45), in: Circle())
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.droplet)
                 .accessibilityLabel("退出全屏")
@@ -1935,12 +1940,15 @@ extension PlayerView {
         GeometryReader { geo in
             ZStack {
                 // 点按层：单击显隐控件，双击左右快退/快进。
+                // 左边缘留 28pt 不盖：给系统边缘滑动返回让路，
+                // 否则整屏 DragGesture 会把滑动返回也吃掉。
                 Color.clear
                     .contentShape(Rectangle())
+                    .padding(.leading, 28)
                     .gesture(DragGesture(minimumDistance: 0)
                         .onEnded { value in
                             handlePlayerTap(
-                                x: value.location.x,
+                                x: value.location.x + 28,
                                 width: geo.size.width,
                                 moved: abs(value.translation.width)
                                     + abs(value.translation.height))
