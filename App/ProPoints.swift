@@ -209,6 +209,7 @@ struct ProPointsView: View {
     @State private var feedbackText = ""
     @State private var notice: String?
     @State private var shine = false
+    @State private var showingPoster = true
 
     private var isPro: Bool { points.isPro() }
 
@@ -233,6 +234,11 @@ struct ProPointsView: View {
         .onAppear {
             withAnimation(.easeInOut(duration: 2.6)
                 .repeatForever(autoreverses: true)) { shine = true }
+        }
+        .sheet(isPresented: $showingPoster) {
+            ProPosterView(isPro: isPro, proUntil: points.proUntil) {
+                showingPoster = false
+            }
         }
     }
 
@@ -706,5 +712,324 @@ struct ProPointsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(18)
         .glassCard()
+    }
+}
+
+// MARK: - Pro 介绍海报
+//
+// 点「积分与 Pro」先跳出的原创海报：深海鲸鱼慢推近、光带扫过、
+// 气泡上浮，标题/设备/权益逐个浮现。状态文案按真实账本写——
+// 体验中显示到期日，未开通就明说可用积分兑换，不冒充永久激活。
+
+struct ProPosterView: View {
+    let isPro: Bool
+    let proUntil: Date?
+    let onContinue: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var appeared = false
+    @State private var drift = false
+
+    private let devices: [(icon: String, name: String, color: Color)] = [
+        ("iphone", "iPhone", Color(red: 0.98, green: 0.45, blue: 0.55)),
+        ("ipad", "iPad", Color(red: 0.20, green: 0.85, blue: 0.80)),
+        ("laptopcomputer", "Mac", Color(red: 0.55, green: 0.65, blue: 1.0)),
+        ("appletv", "Apple TV", Color(red: 0.30, green: 0.70, blue: 1.0))
+    ]
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    hero
+                    devicesSection
+                    actionsSection
+                }
+            }
+            .background(Color(red: 0.015, green: 0.03, blue: 0.07)
+                .ignoresSafeArea())
+            closeButton
+        }
+        .foregroundStyle(.white)
+        .onAppear { startAnimations() }
+    }
+
+    // MARK: 海报头图
+
+    private var hero: some View {
+        ZStack(alignment: .bottomLeading) {
+            Image("Logo")
+                .resizable().scaledToFill()
+                .frame(maxWidth: .infinity)
+                .frame(height: heroHeight)
+                .scaleEffect(drift ? 1.14 : 1.04)
+                .offset(x: drift ? -14 : 10, y: drift ? -8 : 6)
+                .clipped()
+            LinearGradient(
+                colors: [.black.opacity(0.42), .clear,
+                         Color(red: 0.015, green: 0.03, blue: 0.07)
+                            .opacity(0.96)],
+                startPoint: .top, endPoint: .bottom)
+            lightSweep
+            bubbles
+            heroText
+        }
+        .frame(height: heroHeight)
+        .clipped()
+    }
+
+    private var heroHeight: CGFloat {
+        #if os(tvOS)
+        return 620
+        #else
+        return 560
+        #endif
+    }
+
+    private var lightSweep: some View {
+        LinearGradient(
+            colors: [.clear, .white.opacity(0.30),
+                     Color(red: 0.45, green: 0.85, blue: 1).opacity(0.22),
+                     .clear],
+            startPoint: .leading, endPoint: .trailing)
+            .frame(width: 170)
+            .rotationEffect(.degrees(16))
+            .offset(x: drift ? 520 : -260)
+            .blendMode(.screen)
+            .allowsHitTesting(false)
+    }
+
+    private var bubbles: some View {
+        ZStack {
+            ForEach(0..<14, id: \.self) { index in
+                Circle()
+                    .strokeBorder(.white.opacity(0.35), lineWidth: 1)
+                    .background(Circle().fill(.white.opacity(0.08)))
+                    .frame(width: bubbleSize(index),
+                           height: bubbleSize(index))
+                    .offset(x: bubbleX(index),
+                            y: drift ? bubbleRise(index) : 120)
+                    .opacity(drift ? 0.85 : 0.25)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .allowsHitTesting(false)
+    }
+
+    private func bubbleSize(_ index: Int) -> CGFloat {
+        CGFloat(5 + (index * 7) % 16)
+    }
+    private func bubbleX(_ index: Int) -> CGFloat {
+        CGFloat(-170 + (index * 53) % 340)
+    }
+    private func bubbleRise(_ index: Int) -> CGFloat {
+        CGFloat(-240 + (index * 37) % 180)
+    }
+
+    private var heroText: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("MUSE ONE PRO · 多屏通行证")
+                .font(.subheadline.weight(.bold))
+                .tracking(2)
+                .foregroundStyle(.white.opacity(0.82))
+                .modifier(ProPosterReveal(appeared: appeared, delay: 0.05))
+            Text("深海有光，\n好戏登场。")
+                .font(.system(size: 54, weight: .black))
+                .lineSpacing(4)
+                .shadow(color: .black.opacity(0.45), radius: 12, y: 4)
+                .modifier(ProPosterReveal(appeared: appeared, delay: 0.16))
+            Spacer(minLength: 90)
+            statusBlock
+                .modifier(ProPosterReveal(appeared: appeared, delay: 0.34))
+        }
+        .padding(.horizontal, 26)
+        .padding(.top, 34)
+        .padding(.bottom, 30)
+        .frame(maxWidth: .infinity, maxHeight: .infinity,
+               alignment: .topLeading)
+    }
+
+    private var statusBlock: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Label(statusTitle, systemImage: isPro
+                  ? "checkmark.seal.fill" : "crown.fill")
+                .font(.title2.weight(.black))
+            Text(statusDetail)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.86))
+                .lineSpacing(3)
+        }
+    }
+
+    private var statusTitle: String {
+        if isPro, let proUntil {
+            return "Pro 体验中 · 至 \(ProPointsView.dayText(proUntil))"
+        }
+        return "Muse One Pro"
+    }
+
+    private var statusDetail: String {
+        isPro
+            ? "每一块屏幕，都陪你接着看。"
+            : "签到、任务和反馈攒积分，兑换 Pro 体验；基础功能一直免费。"
+    }
+
+    // MARK: 设备
+
+    private var devicesSection: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            HStack {
+                Text("一块通行证，多屏同行")
+                    .font(.title3.weight(.black))
+                Spacer()
+                Label(isPro ? "体验有效" : "积分兑换",
+                      systemImage: "checkmark.shield")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(Color(red: 0.55, green: 0.95,
+                                           blue: 0.75))
+            }
+            HStack(spacing: 10) {
+                ForEach(Array(devices.enumerated()), id: \.offset) {
+                    index, device in
+                    VStack(spacing: 9) {
+                        Image(systemName: device.icon)
+                            .font(.system(size: 34, weight: .semibold))
+                            .foregroundStyle(device.color)
+                            .frame(height: 44)
+                        Text(device.name)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white.opacity(0.88))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .modifier(ProPosterReveal(appeared: appeared,
+                                           delay: 0.46 + Double(index) * 0.09))
+                }
+            }
+        }
+        .padding(.horizontal, 26)
+        .padding(.vertical, 26)
+    }
+
+    // MARK: 下一步
+
+    private var actionsSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("下一幕，由你开启。")
+                .font(.title.weight(.black))
+                .padding(.bottom, 10)
+                .modifier(ProPosterReveal(appeared: appeared, delay: 0.84))
+            posterRow(icon: "antenna.radiowaves.left.and.right",
+                      color: Color(red: 1, green: 0.72, blue: 0.25),
+                      title: "带上你的片源",
+                      detail: "订阅、直播、网盘和媒体库，都由你自己配置",
+                      delay: 0.94)
+            posterRow(icon: "arrow.triangle.2.circlepath",
+                      color: Color(red: 0.35, green: 0.80, blue: 1),
+                      title: "每一屏接着看",
+                      detail: "收藏、历史与偏好可在设备之间同步",
+                      delay: 1.04)
+            posterRow(icon: "sparkles",
+                      color: Color(red: 0.95, green: 0.55, blue: 0.85),
+                      title: "探索全部 Pro 权益",
+                      detail: "已可用与规划中的权益，在积分页分开标明",
+                      delay: 1.14)
+            Button(action: onContinue) {
+                Text(isPro ? "查看积分与权益" : "查看积分，兑换体验")
+                    .font(.headline.weight(.black))
+                    .foregroundStyle(Color(red: 0.02, green: 0.08,
+                                           blue: 0.16))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 16)
+                    .background(
+                        LinearGradient(
+                            colors: [.white,
+                                     Color(red: 0.72, green: 0.90, blue: 1)],
+                            startPoint: .leading, endPoint: .trailing),
+                        in: RoundedRectangle(cornerRadius: 16))
+            }
+            .buttonStyle(.droplet)
+            .padding(.top, 22)
+            .modifier(ProPosterReveal(appeared: appeared, delay: 1.26))
+            Text("光影之间 · 发现好电影")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.55))
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.top, 18)
+                .padding(.bottom, 28)
+        }
+        .padding(.horizontal, 26)
+    }
+
+    private func posterRow(icon: String, color: Color, title: String,
+                           detail: String, delay: Double) -> some View {
+        HStack(spacing: 16) {
+            Image(systemName: icon)
+                .font(.title2.weight(.bold))
+                .foregroundStyle(color)
+                .frame(width: 42, height: 42)
+                .background(color.opacity(0.16),
+                            in: RoundedRectangle(cornerRadius: 12))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.headline.weight(.bold))
+                Text(detail)
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.68))
+                    .lineSpacing(2)
+            }
+            Spacer()
+            Image(systemName: "arrow.up.right")
+                .font(.headline.weight(.bold))
+                .foregroundStyle(.white.opacity(0.75))
+        }
+        .padding(.vertical, 16)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(.white.opacity(0.12)).frame(height: 1)
+        }
+        .modifier(ProPosterReveal(appeared: appeared, delay: delay))
+    }
+
+    private var closeButton: some View {
+        Button(action: onContinue) {
+            Image(systemName: "xmark")
+                .font(.headline.weight(.black))
+                .frame(width: 40, height: 40)
+                .background(.black.opacity(0.38), in: Circle())
+                .overlay(Circle().strokeBorder(.white.opacity(0.22)))
+        }
+        .buttonStyle(.droplet)
+        .padding(18)
+        .accessibilityLabel("关闭 Pro 介绍")
+    }
+
+    private func startAnimations() {
+        guard !reduceMotion else {
+            appeared = true
+            drift = true
+            return
+        }
+        withAnimation(.spring(response: 0.72, dampingFraction: 0.82)) {
+            appeared = true
+        }
+        withAnimation(.easeInOut(duration: 7)
+            .repeatForever(autoreverses: true)) {
+            drift = true
+        }
+    }
+}
+
+/// 海报元素入场：从下方浮起并淡入，按 delay 逐个出现。
+private struct ProPosterReveal: ViewModifier {
+    let appeared: Bool
+    let delay: Double
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(appeared ? 1 : 0)
+            .offset(y: appeared ? 0 : 26)
+            .scaleEffect(appeared ? 1 : 0.97)
+            .animation(.spring(response: 0.68, dampingFraction: 0.84)
+                .delay(delay), value: appeared)
     }
 }
