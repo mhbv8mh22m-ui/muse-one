@@ -1838,6 +1838,53 @@ extension MuseTests {
         XCTAssertEqual(AppearanceCustom.iconValueName("whale"), "深海蓝")
     }
 
+    func testIconColorSchemesPreset() {
+        // 内置几款现成配色，点一款整套换，不用逐个调。
+        XCTAssertEqual(AppearanceCustom.iconColorSchemes.count, 7)
+        XCTAssertEqual(
+            Set(AppearanceCustom.iconColorSchemes.map(\.id)).count, 7)
+        XCTAssertEqual(AppearanceCustom.defaultIconColorScheme,
+                       "follow")
+        // 跟随主题 = 空覆盖（默认不变）；其余每款盖满全部槽位。
+        XCTAssertTrue(AppearanceCustom
+            .iconOverrides(forScheme: "follow").isEmpty)
+        XCTAssertTrue(AppearanceCustom
+            .iconOverrides(forScheme: "unknown").isEmpty)
+        for scheme in AppearanceCustom.iconColorSchemes
+        where scheme.id != "follow" {
+            let overrides = AppearanceCustom
+                .iconOverrides(forScheme: scheme.id)
+            XCTAssertEqual(overrides.count,
+                           AppearanceCustom.iconSlots.count,
+                           scheme.id)
+            XCTAssertEqual(Set(overrides.keys),
+                           Set(AppearanceCustom.iconSlots.map(\.id)),
+                           scheme.id)
+            // 序列化后能认出是哪一款（设置里高亮选中款）。
+            let raw = AppearanceCustom
+                .serializeIconOverrides(overrides)
+            XCTAssertEqual(AppearanceCustom
+                .matchingIconColorScheme(overridesRaw: raw),
+                           scheme.id)
+            XCTAssertFalse(AppearanceCustom
+                .iconColorSchemePreview(scheme.id, isLight: true)
+                .isEmpty)
+        }
+        XCTAssertEqual(AppearanceCustom
+            .matchingIconColorScheme(overridesRaw: ""), "follow")
+        // 在一款基础上逐个改一个，就不再是那一款（自定义）。
+        var tweaked = AppearanceCustom
+            .iconOverrides(forScheme: "system")
+        tweaked["tab.now"] = "#123456"
+        XCTAssertNil(AppearanceCustom.matchingIconColorScheme(
+            overridesRaw: AppearanceCustom
+                .serializeIconOverrides(tweaked)))
+        XCTAssertEqual(AppearanceCustom
+            .iconColorSchemeName("whale"), "深海鲸鱼")
+        XCTAssertEqual(AppearanceCustom
+            .iconColorSchemeName("unknown"), "跟随主题")
+    }
+
     func testIconStylesSelectable() {
         // 六款图标样式，默认原生线条，id 不重复。
         XCTAssertEqual(AppearanceCustom.iconStyleChoices.count, 6)

@@ -356,6 +356,98 @@ extension AppearanceCustom {
     }
 }
 
+/// 一款现成图标配色：点一下整套图标一起换色，
+/// 不用逐个调；之后想改某一个，仍可去逐个微调。
+struct IconColorScheme: Identifiable, Equatable {
+    let id: String
+    let name: String
+    let desc: String
+    /// 按槽位顺序轮换的色值（#RRGGBB 或 mono）；
+    /// 空 = 跟随主题（默认，就是现在这套）。
+    let palette: [String]
+}
+
+extension AppearanceCustom {
+    static let defaultIconColorScheme = "follow"
+
+    static let iconColorSchemes: [IconColorScheme] = [
+        IconColorScheme(id: "follow", name: "跟随主题",
+                        desc: "默认无色", palette: []),
+        IconColorScheme(id: "system", name: "系统彩色",
+                        desc: "苹果式多彩",
+                        palette: ["#0A84FF", "#FF9500", "#FF2D55",
+                                  "#248A3D", "#AF52DE", "#B25000",
+                                  "#30B0C7", "#FF6482", "#5E5CE6",
+                                  "#0E9594", "#D70015"]),
+        IconColorScheme(id: "whale", name: "深海鲸鱼",
+                        desc: "蓝青渐变",
+                        palette: ["#0A4D8C", "#0A84FF", "#30B0C7",
+                                  "#1B6AC9", "#00A6A6", "#3A7BD5",
+                                  "#5E5CE6", "#0077B6", "#48CAE4",
+                                  "#023E8A"]),
+        IconColorScheme(id: "sunset", name: "暖阳晚霞",
+                        desc: "橙红粉金",
+                        palette: ["#FF9500", "#FF6B35", "#FF2D55",
+                                  "#B25000", "#FF6482", "#E85D75",
+                                  "#D97706", "#F43F5E", "#EA580C",
+                                  "#C2410C"]),
+        IconColorScheme(id: "forest", name: "森系青绿",
+                        desc: "绿意清新",
+                        palette: ["#248A3D", "#0E9594", "#66A80F",
+                                  "#2A9D8F", "#40916C", "#30B0C7",
+                                  "#588157", "#1B7A6E", "#74A12E",
+                                  "#0F766E"]),
+        IconColorScheme(id: "neon", name: "紫夜霓虹",
+                        desc: "紫蓝亮色",
+                        palette: ["#BF5AF2", "#0A84FF", "#FF375F",
+                                  "#5E5CE6", "#30D158", "#64D2FF",
+                                  "#AF52DE", "#FF6482", "#7D7AFF",
+                                  "#00C7BE"]),
+        IconColorScheme(id: "mono", name: "黑白灰",
+                        desc: "极简无色", palette: ["mono"]),
+    ]
+
+    static func iconColorSchemeName(_ id: String) -> String {
+        iconColorSchemes.first { $0.id == id }?.name ?? "跟随主题"
+    }
+
+    /// 某款配色展开成全部槽位的覆盖表；跟随主题为空表。
+    static func iconOverrides(
+        forScheme id: String) -> [String: String] {
+        guard let scheme = iconColorSchemes.first(
+            where: { $0.id == id }),
+              !scheme.palette.isEmpty else { return [:] }
+        var result: [String: String] = [:]
+        for (index, slot) in iconSlots.enumerated() {
+            result[slot.id] =
+                scheme.palette[index % scheme.palette.count]
+        }
+        return result
+    }
+
+    /// 当前覆盖表正好等于哪款配色；逐个改过就返回 nil
+    /// （显示为自定义），空表是跟随主题。
+    static func matchingIconColorScheme(
+        overridesRaw: String) -> String? {
+        let current = parseIconOverrides(overridesRaw)
+        if current.isEmpty { return defaultIconColorScheme }
+        return iconColorSchemes.first {
+            !$0.palette.isEmpty
+                && iconOverrides(forScheme: $0.id) == current
+        }?.id
+    }
+
+    /// 配色预览色（设置里画色点用）；跟随主题返回空。
+    static func iconColorSchemePreview(
+        _ id: String, isLight: Bool) -> [Color] {
+        guard let scheme = iconColorSchemes.first(
+            where: { $0.id == id }) else { return [] }
+        return scheme.palette.prefix(5).compactMap {
+            iconColor(value: $0, isLight: isLight)
+        }
+    }
+}
+
 
 // MARK: - 图标样式（几款可选，默认原生）
 //
@@ -501,6 +593,90 @@ struct StyledIcon: View {
     }
 }
 
+/// 现成图标配色选择：点一款整套换色，不用逐个调；
+/// 逐个微调仍保留，改过一款里的某个就变成自定义。
+struct IconColorSchemePicker: View {
+    @Binding var overridesRaw: String
+    var onPick: (() -> Void)? = nil
+
+    var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+        Text("图标配色")
+            .font(.headline)
+            .padding(.horizontal, 4)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                ForEach(AppearanceCustom.iconColorSchemes) {
+                    scheme in
+                    let selected = AppearanceCustom
+                        .matchingIconColorScheme(
+                            overridesRaw: overridesRaw)
+                        == scheme.id
+                    Button {
+                        overridesRaw = AppearanceCustom
+                            .serializeIconOverrides(
+                                AppearanceCustom.iconOverrides(
+                                    forScheme: scheme.id))
+                        onPick?()
+                    } label: {
+                        VStack(spacing: 7) {
+                            HStack(spacing: 5) {
+                                let preview = AppearanceCustom
+                                    .iconColorSchemePreview(
+                                        scheme.id,
+                                        isLight: Theme.isLight)
+                                if preview.isEmpty {
+                                    Image(systemName: "paintbrush")
+                                        .foregroundStyle(.secondary)
+                                } else {
+                                    ForEach(Array(preview
+                                        .enumerated()),
+                                        id: \.offset) { _, color in
+                                        Circle().fill(color)
+                                            .frame(width: 14,
+                                                   height: 14)
+                                    }
+                                }
+                            }
+                            .frame(height: 18)
+                            Text(scheme.name)
+                                .font(.subheadline.weight(
+                                    selected ? .bold : .regular))
+                                .foregroundStyle(.primary)
+                            Text(scheme.desc)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(width: 104)
+                        .padding(.vertical, 11)
+                        .background(
+                            Color.primary.opacity(
+                                selected ? 0.09 : 0.035),
+                            in: RoundedRectangle(
+                                cornerRadius: 16,
+                                style: .continuous))
+                        .overlay(RoundedRectangle(
+                            cornerRadius: 16,
+                            style: .continuous)
+                            .strokeBorder(
+                                selected ? Theme.amber : .clear,
+                                lineWidth: 2))
+                        .contentShape(RoundedRectangle(
+                            cornerRadius: 16,
+                            style: .continuous))
+                    }
+                    .buttonStyle(.droplet)
+                    .accessibilityLabel(
+                        "图标配色 \(scheme.name)")
+                }
+            }
+            .padding(.vertical, 3)
+            .padding(.horizontal, 2)
+        }
+    }
+}
+}
+
 /// 图标颜色逐个设置页：按组列出每个图标，点开选色，
 /// 选「跟随主题」恢复默认。改完即时生效。
 struct IconColorSettingsView: View {
@@ -515,6 +691,10 @@ struct IconColorSettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
+                IconColorSchemePicker(
+                    overridesRaw: $overridesRaw) {
+                    expandedSlot = nil
+                }
                 ForEach(["底部栏", "设置", "电视导航"], id: \.self) {
                     group in
                     VStack(alignment: .leading, spacing: 8) {

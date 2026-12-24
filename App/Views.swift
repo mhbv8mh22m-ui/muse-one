@@ -4509,7 +4509,9 @@ struct SettingsView: View {
                     .tint(Theme.amber)
                 #endif
             }
-            linkRow("图标颜色（逐个）", "paintpalette",
+            IconColorSchemePicker(
+                overridesRaw: $iconColorOverrides)
+            linkRow("图标颜色（逐个微调）", "paintpalette",
                     iconOverridesSummary) {
                 IconColorSettingsView()
             }
@@ -4599,9 +4601,14 @@ struct SettingsView: View {
     }
 
     private var iconOverridesSummary: String {
+        if let scheme = AppearanceCustom
+            .matchingIconColorScheme(
+                overridesRaw: iconColorOverrides) {
+            return AppearanceCustom.iconColorSchemeName(scheme)
+        }
         let count = AppearanceCustom
             .parseIconOverrides(iconColorOverrides).count
-        return count == 0 ? "跟随主题" : "已单独选 \(count) 个"
+        return "自定义 · 已单独选 \(count) 个"
     }
 
     /// 外观实时预览：背景渐变 + 主题色按钮 + 玻璃卡，
