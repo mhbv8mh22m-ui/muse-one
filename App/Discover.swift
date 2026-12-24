@@ -16,7 +16,8 @@ struct DiscoverItem: Identifiable {
     /// 做整屏背景、预告接着播，小卡浮在上面。
     var sourceContext: SourceSearchContext {
         SourceSearchContext(title: title, poster: poster,
-                            backdrop: backdrop, year: year)
+                            backdrop: backdrop, year: year,
+                            rating: rating, overview: overview)
     }
 }
 

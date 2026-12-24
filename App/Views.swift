@@ -2798,6 +2798,10 @@ struct SourceSearchContext: Hashable {
     var poster: String? = nil
     var backdrop: String? = nil
     var year: String? = nil
+    /// 详情页左下评分 / 简介（豆瓣或 TMDB 给的，
+    /// 没有就不显示，不编造）。
+    var rating: String? = nil
+    var overview: String? = nil
 
     /// 背景优先横版剧照，没有用竖版海报铺满。
     var backgroundURLString: String? { backdrop ?? poster }
@@ -2813,6 +2817,14 @@ enum AutoSourceCardLayout {
     /// 片源列表展开最高，列表在卡里滚，
     /// 不把卡撑满屏、不盖住背景预告。
     static let listMaxHeight: CGFloat = 220
+    /// 片源列表一次显示五个源（用户定版），
+    /// 往下滑看后面的，不一次铺满屏。
+    static let visibleSourceRows = 5
+    static let sourceRowHeight: CGFloat = 56
+    static func sourceListHeight(count: Int) -> CGFloat {
+        CGFloat(min(max(count, 1), visibleSourceRows))
+            * sourceRowHeight
+    }
     /// 从大海报点进来预告接着播的等待，
     /// 远小于顶部大海报先看海报的 1.2 秒。
     static let trailerResumeDelayMilliseconds = 150
@@ -2947,19 +2959,14 @@ struct SearchView: View {
                         }
                         .padding()
                     }
+                } else if showsPosterBackdrop {
+                    // 详情页：进来后台自动搜片源，页面
+                    // 先露海报 / 预告和片名，点「找片源
+                    // 播放」才出列表（用户定版，简单点）。
+                    detailSourceContent
                 } else if searching && displayResults.isEmpty {
-                    if showsPosterBackdrop {
-                        // 找源时只在底部浮一张小透明卡，
-                        // 背景海报 / 预告照常露、照常播。
-                        bottomSourceCard {
-                            HStack(spacing: 10) {
-                                ProgressView()
-                                    .tint(.white)
-                                Text("寻找片源…")
-                                    .font(.headline)
-                                Spacer(minLength: 0)
-                            }
-                        }
+                    if false {
+                        EmptyView()
                     } else {
                         ScrollView {
                             PosterWallSkeleton(
@@ -2996,7 +3003,7 @@ struct SearchView: View {
                                   message: "换个关键词试试。")
                     }
                 } else if isPreciseSearch {
-                    autoSourceContent
+                    detailSourceContent
                 } else {
                     ScrollView {
                         VStack(spacing: 10) {
@@ -3208,157 +3215,230 @@ struct SearchView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// 全自动片源（用户定版）：进来就自动搜全部源，
-    /// 最快最好的直接显示，点「播放」就播，点
-    /// 「片源」展开全部源列表。整张卡缩小、透明，
-    /// 浮在海报 / 预告背景底部，互不影响。
-    private var autoSourceContent: some View {
-        bottomSourceCard {
-            VStack(alignment: .leading, spacing: 10) {
-                if let best = rankedSources.first {
-                    bestSourceRow(best)
-                    if showSourceList {
-                        Divider().overlay(.white.opacity(0.25))
-                        sourceList
+    /// 详情页（用户定版，简单点）：整屏海报 / 预告
+    /// 做背景，左下片名、年份评分、简介，右下
+    /// 「找片源播放」一颗白胶囊。进页后台已经在
+    /// 自动搜全部源（startSearch），点按钮才出
+    /// 列表；列表按速度快、画质好排前面，一次
+    /// 显示五个，往下滑看后面。点哪行播哪行。
+    private var detailSourceContent: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Spacer(minLength: 0)
+            if showSourceList {
+                sourceListCard
+                    .transition(.move(edge: .bottom)
+                        .combined(with: .opacity))
+            } else {
+                HStack(alignment: .bottom, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(initialKeyword)
+                            .font(.system(size: 34,
+                                          weight: .bold,
+                                          design: .serif))
+                            .lineLimit(2)
+                        if let meta = detailMetaLine {
+                            Text(meta)
+                                .font(.subheadline)
+                                .foregroundStyle(
+                                    .white.opacity(0.85))
+                                .lineLimit(1)
+                        }
+                        if let overview = context?.overview,
+                           !overview.isEmpty {
+                            Text(overview)
+                                .font(.subheadline)
+                                .foregroundStyle(
+                                    .white.opacity(0.8))
+                                .lineLimit(2)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Button {
+                        withAnimation(
+                            .easeInOut(duration: 0.25)) {
+                            showSourceList = true
+                        }
+                    } label: {
+                        HStack(spacing: 7) {
+                            if searching {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .tint(.black)
+                            } else {
+                                Image(systemName: "play.fill")
+                            }
+                            Text("找片源播放")
+                                .fontWeight(.bold)
+                        }
+                        .font(.headline)
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 22)
+                        .padding(.vertical, 13)
+                        .background(.white, in: Capsule())
+                    }
+                    .buttonStyle(.droplet)
+                    .accessibilityLabel("找片源播放")
+                }
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.45),
+                        radius: 8, y: 2)
+                .transition(.opacity)
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.bottom, 20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity,
+               alignment: .bottom)
+        .animation(.easeInOut(duration: 0.25),
+                   value: showSourceList)
+    }
+
+    /// 年份 · 评分，有什么写什么。
+    private var detailMetaLine: String? {
+        var parts: [String] = []
+        if let year = context?.year, !year.isEmpty {
+            parts.append(year)
+        }
+        if let rating = context?.rating, !rating.isEmpty {
+            parts.append(rating)
+        }
+        return parts.isEmpty ? nil
+            : parts.joined(separator: " · ")
+    }
+
+    /// 片源列表卡：透明玻璃浮在背景底部，一次
+    /// 露五个源，往下滑看后面；快、画质好的
+    /// 在前面（AutoSourcePicker 排序）。
+    private var sourceListCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("片源")
+                    .font(.headline.weight(.bold))
+                if searching {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(.white)
+                }
+                Spacer(minLength: 0)
+                Button {
+                    withAnimation(.easeInOut(duration: 0.25)) {
+                        showSourceList = false
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.subheadline.bold())
+                        .frame(width: 32, height: 32)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.droplet)
+                .accessibilityLabel("收起片源")
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 10)
+            if rankedSources.isEmpty {
+                HStack(spacing: 10) {
+                    Text(searching ? "寻找片源…"
+                         : (!showRelated
+                            && !relatedResults.isEmpty
+                            ? "没有同名片源" : "没有找到"))
+                        .font(.headline)
+                    Spacer(minLength: 0)
+                    if !searching && !showRelated
+                        && !relatedResults.isEmpty {
+                        Button("相关结果") {
+                            showRelated = true
+                        }
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 9)
+                        .liquidGlassCapsule(onDark: true,
+                                            clear: true)
+                        .buttonStyle(.droplet)
                     }
                 }
+                .padding(.horizontal, 14)
+                .frame(height:
+                    AutoSourceCardLayout.sourceRowHeight)
+            } else {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(Array(
+                            rankedSources.enumerated()),
+                            id: \.element.id) { index, item in
+                            NavigationLink {
+                                AutoPlayBestView(item: item)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Text("\(index + 1)")
+                                        .font(.headline
+                                            .weight(.black))
+                                        .foregroundStyle(
+                                            index == 0
+                                            ? .yellow
+                                            : .white.opacity(0.7))
+                                        .frame(width: 26)
+                                    Text(item.siteName)
+                                        .font(.body
+                                            .weight(.semibold))
+                                        .lineLimit(1)
+                                    Spacer(minLength: 0)
+                                    if let quality =
+                                        AutoSourcePicker
+                                            .qualityLabel(item) {
+                                        Text(quality)
+                                            .font(.subheadline)
+                                            .foregroundStyle(
+                                                .white.opacity(0.8))
+                                    }
+                                    Image(systemName: "play.fill")
+                                        .font(.caption.bold())
+                                        .foregroundStyle(
+                                            .white.opacity(0.7))
+                                }
+                                .padding(.horizontal, 14)
+                                .frame(height:
+                                    AutoSourceCardLayout
+                                        .sourceRowHeight)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.droplet)
+                            if index < rankedSources.count - 1 {
+                                Divider()
+                                    .overlay(
+                                        .white.opacity(0.18))
+                                    .padding(.leading, 50)
+                            }
+                        }
+                    }
+                }
+                .frame(height: AutoSourceCardLayout
+                    .sourceListHeight(
+                        count: rankedSources.count))
+                .scrollBounceBehavior(.basedOnSize)
                 if !searching && !relatedResults.isEmpty {
-                    Button(showRelated ? "同名结果" : "相关结果") {
+                    Button(showRelated
+                           ? "同名结果" : "相关结果") {
                         showRelated.toggle()
-                        showSourceList = false
                     }
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white.opacity(0.9))
                     .buttonStyle(.droplet)
                     .frame(maxWidth: .infinity)
-                }
-            }
-            .animation(.easeInOut(duration: 0.25),
-                       value: showSourceList)
-        }
-    }
-
-    /// 小卡一行：小海报 + 源名 / 画质 + 播放 / 片源。
-    /// 不再大海报大按钮占半屏。
-    private func bestSourceRow(_ item: VodItem) -> some View {
-        HStack(spacing: 10) {
-            CachedPosterImage(
-                url: item.pic.flatMap(URL.init(string:))) { image in
-                OriginalPosterImage(image: image)
-            } placeholder: {
-                Color.white.opacity(0.15)
-                    .aspectRatio(2 / 3, contentMode: .fill)
-            }
-            .frame(width: AutoSourceCardLayout.posterWidth)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .contentShape(Rectangle())
-            .onTapGesture {
-                withAnimation(.easeInOut(duration: 0.25)) {
-                    showSourceList.toggle()
-                }
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(item.siteName)
-                    .font(.headline.weight(.bold))
-                    .lineLimit(1)
-                HStack(spacing: 6) {
-                    if searching {
-                        ProgressView()
-                            .controlSize(.small)
-                            .tint(.white)
-                    }
-                    if let quality =
-                        AutoSourcePicker.qualityLabel(item) {
-                        Text(quality)
-                            .font(.subheadline)
-                            .foregroundStyle(.white.opacity(0.85))
-                    }
-                }
-            }
-            Spacer(minLength: 0)
-            NavigationLink {
-                AutoPlayBestView(item: item)
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "play.fill")
-                    Text("播放").fontWeight(.bold)
-                }
-                .font(.headline)
-                .foregroundStyle(.black)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 10)
-                .background(.white, in: Capsule())
-            }
-            .buttonStyle(.droplet)
-            Button {
-                withAnimation(.easeInOut(duration: 0.25)) {
-                    showSourceList.toggle()
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Text("片源").fontWeight(.semibold)
-                    Image(systemName: showSourceList
-                          ? "chevron.up" : "chevron.down")
-                        .font(.caption.bold())
-                }
-                .font(.headline)
-                .foregroundStyle(.white)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .liquidGlassCapsule(onDark: true, clear: true)
-            }
-            .buttonStyle(.droplet)
-            .accessibilityLabel(showSourceList
-                                ? "收起片源" : "展开片源")
-        }
-    }
-
-    /// 全部片源列表：在小卡里滚（封顶高），行与行
-    /// 之间只用细分隔，不再每行一张实卡挡背景；
-    /// 按综合分排，名次、源名、画质，点行进详情。
-    private var sourceList: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                ForEach(Array(rankedSources.enumerated()),
-                        id: \.element.id) { index, item in
-                    NavigationLink {
-                        DetailView(item: item)
-                    } label: {
-                        HStack(spacing: 10) {
-                            Text("\(index + 1)")
-                                .font(.headline.weight(.black))
-                                .foregroundStyle(index == 0
-                                                 ? .yellow : .white.opacity(0.7))
-                                .frame(width: 26)
-                            Text(item.siteName)
-                                .font(.body.weight(.semibold))
-                                .lineLimit(1)
-                            Spacer(minLength: 0)
-                            if let quality =
-                                AutoSourcePicker.qualityLabel(item) {
-                                Text(quality)
-                                    .font(.subheadline)
-                                    .foregroundStyle(
-                                        .white.opacity(0.8))
-                            }
-                            Image(systemName: "chevron.right")
-                                .font(.caption.bold())
-                                .foregroundStyle(.white.opacity(0.6))
-                        }
-                        .padding(.vertical, 9)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.droplet)
-                    if index < rankedSources.count - 1 {
-                        Divider()
-                            .overlay(.white.opacity(0.18))
-                            .padding(.leading, 36)
-                    }
+                    .padding(.vertical, 10)
                 }
             }
         }
-        .frame(maxHeight: AutoSourceCardLayout.listMaxHeight)
-        .scrollBounceBehavior(.basedOnSize)
+        .frame(maxWidth: PadLayout.isPad
+               ? AutoSourceCardLayout.padCardMaxWidth
+               : .infinity)
+        .liquidGlass(cornerRadius: 22,
+                     onDark: true, clear: true)
+        .environment(\.colorScheme, .dark)
+        .foregroundStyle(.white)
+        .shadow(color: .black.opacity(0.35),
+                radius: 6, y: 2)
+        .frame(maxWidth: .infinity)
     }
 
     /// 滑动返回动作：先停搜索再清路径弹回发现页，
@@ -3434,7 +3514,6 @@ struct SearchView: View {
         relatedResults = []
         showRelated = false
         elapsedBySiteKey = [:]
-        showSourceList = false
         var terms = history.filter { $0 != query }
         terms.insert(query, at: 0)
         historyRaw = terms.prefix(12).joined(separator: "\n")

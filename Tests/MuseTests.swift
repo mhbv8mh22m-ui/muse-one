@@ -928,6 +928,15 @@ extension MuseTests {
             AutoSourceCardLayout.padCardMaxWidth, 560)
         XCTAssertLessThanOrEqual(
             AutoSourceCardLayout.listMaxHeight, 260)
+        // 片源列表一次显示五个源，往下滑看后面。
+        XCTAssertEqual(
+            AutoSourceCardLayout.visibleSourceRows, 5)
+        XCTAssertEqual(
+            AutoSourceCardLayout.sourceListHeight(count: 12),
+            AutoSourceCardLayout.sourceRowHeight * 5)
+        XCTAssertEqual(
+            AutoSourceCardLayout.sourceListHeight(count: 2),
+            AutoSourceCardLayout.sourceRowHeight * 2)
         // 从大海报点进来预告接着播，不重新等 1.2 秒。
         XCTAssertLessThan(
             AutoSourceCardLayout.trailerResumeDelayMilliseconds,
