@@ -277,30 +277,6 @@ struct PiPPlayerView: UIViewControllerRepresentable {
 }
 #endif
 
-/// 锁竖屏时手动横屏的判定（纯逻辑，单测覆盖）。
-/// iOS 竖屏锁定开启时，系统会拒绝
-/// requestGeometryUpdate 的横屏请求，窗口保持竖屏；
-/// 这时把播放界面整体旋转 90° 铺满，用户横握手机
-/// 就是横屏全屏，和主流播放器的做法一致。
-enum ManualLandscapeRotation {
-    /// 全屏且窗口仍是竖屏（横屏请求被锁拒绝）才手动转。
-    static func shouldRotate(isFullscreen: Bool,
-                             windowWidth: Double,
-                             windowHeight: Double) -> Bool {
-        isFullscreen && windowWidth > 0 && windowHeight > windowWidth
-    }
-
-    /// 按手机实际倾斜方向选旋转方向，免得画面倒着。
-    /// UIDeviceOrientation 原始值：landscapeLeft = 3
-    /// （机身顶部朝左）、landscapeRight = 4（顶部朝右）。
-    /// 内容顺时针转 +90° 时顶部朝右，用户把机身顶部
-    /// 转向左正好读正；反之 -90°。竖屏/平放默认 +90°。
-    static func rotationDegrees(
-        deviceOrientationRawValue: Int) -> Double {
-        deviceOrientationRawValue == 4 ? -90 : 90
-    }
-}
-
 #if os(iOS)
 /// 当前系统核播放器的 PiP 启动入口（控件画中画键用）。
 /// 只有系统核能画中画；VLC/强核没有可交给系统的
@@ -314,15 +290,14 @@ enum PiPStarter {
     }
 }
 
-/// 播放全屏方向控制：进播放页自动横屏全屏，退出恢复竖屏。
+/// 播放方向：跟随手机/iPad 本身，程序不强制横屏，
+/// 也不强制竖屏（2026-12-24 用户要求）。这里只做一件事：
+/// 把旧版本可能留下的方向限制放开到全部方向，之后转不转、
+/// 转哪边全由设备姿态和系统方向锁决定。
 /// 用 UIWindowScene.requestGeometryUpdate（iOS 16+，本应用
 /// 部署目标 iOS 17）；Info.plist 已声明支持横竖四方向。
-/// 注意：用户开竖屏锁定时系统会拒绝横屏请求，窗口保持
-/// 竖屏，由 PlayerView 的手动旋转兜底（见
-/// ManualLandscapeRotation）。
 enum PlayerOrientation {
-    static func setLandscape() { request(.landscape) }
-    static func setPortrait() { request(.portrait) }
+    static func followDevice() { request(.all) }
 
     private static func request(_ orientations: UIInterfaceOrientationMask) {
         DispatchQueue.main.async {

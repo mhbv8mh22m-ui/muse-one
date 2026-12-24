@@ -12,12 +12,33 @@ import SwiftUI
 // MARK: - 纯逻辑（单测覆盖）
 
 enum PortraitPlayerLogic {
-    /// 是否走竖屏播放页：点播且有影片信息且入口允许时；
-    /// 直播、网盘/本地文件等无选集上下文保持全屏。
+    /// 窗口当前是否竖向。尺寸还没量到时先按竖向处理，
+    /// 避免进页第一帧闪一下全屏；量到真实尺寸后立刻纠正。
+    /// 播放方向跟随手机/iPad 本身，程序不强制横屏或竖屏
+    /// （2026-12-24 用户要求）。
+    static func isWindowPortrait(width: Double,
+                                 height: Double) -> Bool {
+        width <= 0 || height <= 0 || height >= width
+    }
+
+    /// 窗口当前是否横向（尺寸未知时不算横向）。
+    static func isWindowLandscape(width: Double,
+                                  height: Double) -> Bool {
+        width > 0 && height > 0 && width > height
+    }
+
+    /// 是否走竖屏播放页：点播且有影片信息且入口允许，
+    /// 并且窗口当前真是竖向时；设备转成横向就切全屏画面，
+    /// 转回竖向再回来。直播、网盘/本地文件等无选集上下文
+    /// 保持全屏，但同样只跟随设备方向、不强制横屏。
     static func shouldUsePortrait(startsInPortrait: Bool,
                                   isLive: Bool,
-                                  hasVodItem: Bool) -> Bool {
+                                  hasVodItem: Bool,
+                                  windowWidth: Double = 0,
+                                  windowHeight: Double = 0) -> Bool {
         startsInPortrait && !isLive && hasVodItem
+            && isWindowPortrait(width: windowWidth,
+                                height: windowHeight)
     }
 
     /// 助手输入条是否该自动收回：没在打字、没在听、

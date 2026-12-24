@@ -6716,8 +6716,9 @@ struct ResolvePlayView: View {
                     nextEpisodeURLString: nextEpisode?.urlString,
                     onEnded: { playNext() },
                     onPrevious: { playPrevious() },
-                    // 点播默认竖屏播放页：视频在上、评分/缓存/
-                    // 换源/收藏/简介/选集在下，点全屏再横屏。
+                    // 点播播放页方向跟随设备：竖向视频在上、
+                    // 评分/缓存/换源/收藏/简介/选集在下；横向
+                    // 自动全屏画面。程序不强制横屏。
                     startsInPortrait: !preferFullscreen,
                     onSelectEpisode: { selected in
                         episode = selected

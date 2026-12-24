@@ -2602,26 +2602,37 @@ extension MuseTests {
             outputPortRawValues: []))
     }
 
-    func testManualLandscapeRotation() {
-        // 锁竖屏：全屏了窗口还是竖屏 -> 手动旋转兜底。
-        XCTAssertTrue(ManualLandscapeRotation.shouldRotate(
-            isFullscreen: true, windowWidth: 402, windowHeight: 874))
-        // 窗口已横屏（没锁）：不手动转，避免转两次。
-        XCTAssertFalse(ManualLandscapeRotation.shouldRotate(
-            isFullscreen: true, windowWidth: 874, windowHeight: 402))
-        // 非全屏不转；尺寸未知不转。
-        XCTAssertFalse(ManualLandscapeRotation.shouldRotate(
-            isFullscreen: false, windowWidth: 402, windowHeight: 874))
-        XCTAssertFalse(ManualLandscapeRotation.shouldRotate(
-            isFullscreen: true, windowWidth: 0, windowHeight: 0))
-        // 倾斜方向决定旋转方向：顶部朝右(4)转 -90，
-        // 顶部朝左(3)/竖屏(1)/平放(5)转 +90。
-        XCTAssertEqual(ManualLandscapeRotation.rotationDegrees(
-            deviceOrientationRawValue: 4), -90)
-        for raw in [0, 1, 2, 3, 5, 6] {
-            XCTAssertEqual(ManualLandscapeRotation.rotationDegrees(
-                deviceOrientationRawValue: raw), 90, "raw=\(raw)")
-        }
+    func testPlayerOrientationFollowsDevice() {
+        // 播放不强制横屏：窗口竖向就是竖向，横向就是横向，
+        // 程序只按当前窗口选布局，不掰方向。
+        XCTAssertTrue(PortraitPlayerLogic.isWindowPortrait(
+            width: 402, height: 874))
+        XCTAssertFalse(PortraitPlayerLogic.isWindowLandscape(
+            width: 402, height: 874))
+        XCTAssertFalse(PortraitPlayerLogic.isWindowPortrait(
+            width: 874, height: 402))
+        XCTAssertTrue(PortraitPlayerLogic.isWindowLandscape(
+            width: 874, height: 402))
+        // iPad 同理：竖向信息页，横向全屏画面。
+        XCTAssertTrue(PortraitPlayerLogic.isWindowPortrait(
+            width: 820, height: 1180))
+        XCTAssertTrue(PortraitPlayerLogic.isWindowLandscape(
+            width: 1180, height: 820))
+        // 尺寸还没量到：先按竖向，量到后立刻纠正。
+        XCTAssertTrue(PortraitPlayerLogic.isWindowPortrait(
+            width: 0, height: 0))
+        XCTAssertFalse(PortraitPlayerLogic.isWindowLandscape(
+            width: 0, height: 0))
+        // 竖屏信息页只在窗口竖向时显示；转横向切全屏，
+        // 转回竖向再回来（入口条件不变）。
+        XCTAssertTrue(PortraitPlayerLogic.shouldUsePortrait(
+            startsInPortrait: true, isLive: false,
+            hasVodItem: true,
+            windowWidth: 402, windowHeight: 874))
+        XCTAssertFalse(PortraitPlayerLogic.shouldUsePortrait(
+            startsInPortrait: true, isLive: false,
+            hasVodItem: true,
+            windowWidth: 874, windowHeight: 402))
     }
 
     func testScrubThumbnailLogic() {

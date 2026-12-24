@@ -28,9 +28,11 @@ struct PlayerView: View {
     var onLiveFailure: (() -> Bool)?
     /// 直播时遥控上下键直接换台（少按几下，不用开数字键盘）。
     var onLiveChannelStep: ((Int) -> Void)?
-    /// 竖屏播放页入口（点播详情选集进来）：上面视频、下面
-    /// 评分/缓存/换源/收藏/简介/选集，点全屏再横屏。
-    /// 直播与无选集上下文不走竖屏页。
+    /// 竖屏播放页入口（点播详情选集进来）：设备竖向时上面
+    /// 视频、下面评分/缓存/换源/收藏/简介/选集；设备转横向
+    /// 自动切全屏画面。方向跟随手机/iPad，程序不强制横屏
+    /// （2026-12-24 用户要求）。直播与无选集上下文不走竖屏页，
+    /// 但同样跟随设备方向。
     var startsInPortrait: Bool = false
     /// 竖屏页选集/换线路：交回 ResolvePlayView 解析新地址。
     var onSelectEpisode: ((Episode) -> Void)?
@@ -40,8 +42,8 @@ struct PlayerView: View {
 
     @EnvironmentObject private var store: Store
     @Environment(\.dismiss) private var dismiss
-    /// iOS 全屏：进播放页默认自动横屏全屏，点右上角按钮
-    /// 可退出到竖屏（导航栏/菜单回来），再点重新全屏。
+    /// iOS 全屏：只决定是否沉浸铺满，不决定方向。
+    /// 竖着拿就竖屏全屏，横着拿就横屏全屏。
     @State private var isFullscreen = true
     /// 竖屏播放页当前是否展开（全屏时收起，退出全屏回来）。
     @State private var portraitMode = true
@@ -53,18 +55,14 @@ struct PlayerView: View {
     @State private var assistantBarTask: Task<Void, Never>?
     @StateObject private var assistantVoice = VoiceInput()
     @FocusState private var assistantInputFocused: Bool
-    /// 锁竖屏兜底：横屏请求被系统拒绝、窗口仍竖屏时，
-    /// 把整个播放界面手动旋转 90° 铺满（见
-    /// ManualLandscapeRotation）。非 iOS 恒为 false。
-    @State private var manualLandscape = false
-    @State private var manualRotationDegrees: Double = 90
+    /// 当前窗口尺寸：只用来判断设备现在是竖向还是横向，
+    /// 据此在竖屏信息页与全屏画面之间切换，不掰方向。
     @State private var windowSize: CGSize = .zero
     /// 竖屏页视频要让开状态栏（全屏则铺满整屏）。
     @State private var windowSafeTop: CGFloat = 0
     @State private var windowSafeBottom: CGFloat = 0
-    @State private var orientationCheckTask: Task<Void, Never>?
     /// 直播换台会重建 PlayerView；用序号防旧页消失时误恢复
-    /// 竖屏/底栏（新页出现会递增，旧页的延迟恢复自动作废）。
+    /// 底栏（新页出现会递增，旧页的延迟恢复自动作废）。
     @MainActor private static var appearanceSeq = 0
     @State private var player: AVPlayer?
     @AppStorage("playbackRate") private var rate: Double = 1.0
@@ -190,7 +188,7 @@ struct PlayerView: View {
     @State private var controlsHideTask: Task<Void, Never>?
     /// 右侧分类轨当前展开的分类（播放/音画/工具），nil = 收起。
     @State private var controlCategory: PlayerControlCategory?
-    /// 横屏上滑选集面板（下滑/点外/关闭钮收起）。
+    /// 上滑/右下「剧集」弧形选集面板（下滑/点外/关闭钮收起）。
     @State private var showEpisodePanel = false
     @State private var episodePanelSource: String?
     @State private var episodePanelReversed = false
@@ -198,7 +196,7 @@ struct PlayerView: View {
     @State private var episodeFocusIndex = 0
     @State private var episodeArcHideTask: Task<Void, Never>?
     @State private var episodeArcDragStart: Int?
-    /// 横屏选集海报墙的每集剧照（TMDB 对号取，取不到用海报）。
+    /// 弧形选集海报墙的每集剧照（TMDB 对号取，取不到用海报）。
     @State private var episodeArtwork: [Int: EpisodeArtwork] = [:]
     @AppStorage("tmdbKey") private var tmdbKey = ""
     /// 定时关闭（分钟，0 = 关）与 AB 循环点。
@@ -237,20 +235,36 @@ struct PlayerView: View {
         kernelDecision.choice == .strong
     }
 
-    /// 当前是否竖屏播放页（iOS 点播）：视频在上、信息在下。
+    /// 当前是否竖屏播放页（iOS 点播）：入口允许、用户没点
+    /// 全屏、且窗口当前真是竖向时，视频在上、信息在下；
+    /// 设备转横向立刻切全屏画面，转回来再回信息页。
     private var effectivePortrait: Bool {
         #if os(iOS)
         return portraitMode && PortraitPlayerLogic
             .shouldUsePortrait(
                 startsInPortrait: startsInPortrait,
-                isLive: isLive, hasVodItem: vodItem != nil)
+                isLive: isLive, hasVodItem: vodItem != nil,
+                windowWidth: Double(windowSize.width),
+                windowHeight: Double(windowSize.height))
         #else
         return false
         #endif
     }
 
-    /// 横屏上滑选集是否可用：点播、有选集、入口能换集；
-    /// 竖屏页下方已有选集，直播没有选集，都不走上滑。
+    /// 入口是否允许竖屏信息页（不看当前方向）。
+    private var portraitEligible: Bool {
+        #if os(iOS)
+        return PortraitPlayerLogic.shouldUsePortrait(
+            startsInPortrait: startsInPortrait,
+            isLive: isLive, hasVodItem: vodItem != nil)
+        #else
+        return false
+        #endif
+    }
+
+    /// 弧形选集是否可用：点播、有选集、入口能换集；
+    /// 竖屏信息页下方已有选集，直播没有选集，都不走弧形。
+    /// 全屏时不分横竖都能呼出，免得竖屏全屏没法选集。
     private var canSwipeEpisodes: Bool {
         #if os(iOS)
         return !effectivePortrait && !isLive
@@ -264,19 +278,15 @@ struct PlayerView: View {
     var body: some View {
         GeometryReader { geo in
             playerBody
-                .frame(
-                    width: manualLandscape
-                        ? geo.size.height : geo.size.width,
-                    height: manualLandscape
-                        ? geo.size.width : geo.size.height)
-                .rotationEffect(.degrees(
-                    manualLandscape ? manualRotationDegrees : 0))
+                .frame(width: geo.size.width,
+                       height: geo.size.height)
                 .position(x: geo.size.width / 2,
                           y: geo.size.height / 2)
                 .onAppear {
                     windowSize = geo.size
                     windowSafeTop = geo.safeAreaInsets.top
                     windowSafeBottom = geo.safeAreaInsets.bottom
+                    syncLayoutWithWindow(size: geo.size)
                 }
                 .onChange(of: geo.safeAreaInsets) { _, insets in
                     windowSafeTop = insets.top
@@ -284,14 +294,33 @@ struct PlayerView: View {
                 }
                 .onChange(of: geo.size) { _, size in
                     windowSize = size
-                    // 窗口真转成横屏了（没锁/解锁）：撤掉
-                    // 手动旋转，避免转两次。
-                    if size.width > size.height {
-                        manualLandscape = false
-                    }
+                    syncLayoutWithWindow(size: size)
                 }
         }
         .ignoresSafeArea()
+    }
+
+    /// 设备转动后同步布局：竖屏信息页入口下，横向切沉浸
+    /// 全屏、竖向回信息页；用户亲手点了全屏（portraitMode
+    /// 已关）就不插手，只让画面随方向转。直播等无信息页
+    /// 入口也不插手。只同步界面，不请求任何方向。
+    private func syncLayoutWithWindow(size: CGSize) {
+        #if os(iOS)
+        guard portraitMode, portraitEligible else { return }
+        let landscape = PortraitPlayerLogic.isWindowLandscape(
+            width: Double(size.width),
+            height: Double(size.height))
+        if landscape, !isFullscreen {
+            isFullscreen = true
+            showAssistantBar = false
+            assistantBarTask?.cancel()
+            assistantInputFocused = false
+            pokeControls()
+        } else if !landscape, isFullscreen {
+            isFullscreen = false
+            pokeControls()
+        }
+        #endif
     }
 
     // 拆成三段分别 type-check：整条修饰链太长，
@@ -716,21 +745,6 @@ struct PlayerView: View {
                 }
             }
             #endif
-            #if os(iOS)
-            .onReceive(NotificationCenter.default.publisher(
-                for: UIDevice.orientationDidChangeNotification)) { _ in
-                // 手动横屏中用户换了横握方向：画面跟着翻正。
-                guard manualLandscape else { return }
-                let raw = UIDevice.current.orientation.rawValue
-                if raw == 3 || raw == 4 {
-                    withAnimation(.easeInOut(duration: 0.3)) {
-                        manualRotationDegrees =
-                            ManualLandscapeRotation.rotationDegrees(
-                                deviceOrientationRawValue: raw)
-                    }
-                }
-            }
-            #endif
             .onReceive(NotificationCenter.default.publisher(
                 for: .AVPlayerItemPlaybackStalled)) { _ in
                 handleStall()
@@ -745,21 +759,20 @@ struct PlayerView: View {
             }
             .onAppear {
                 #if os(iOS)
-                // 自动全屏：藏底栏 + 横屏铺满，不用手动转手机。
+                // 方向跟随设备：只放开旧版本可能留下的方向
+                // 限制，不请求横屏也不请求竖屏。竖着拿进
+                // 竖屏信息页/竖屏全屏，横着拿进横屏全屏。
                 Self.appearanceSeq += 1
                 UserDefaults.standard.set(
                     true, forKey: "musePlayerActive")
-                if effectivePortrait {
-                    // 竖屏播放页：不自动横屏，视频在上信息在下，
-                    // 点视频右下全屏键再横屏铺满。
-                    isFullscreen = false
-                    PlayerOrientation.setPortrait()
-                } else if isFullscreen {
-                    PlayerOrientation.setLandscape()
-                    scheduleManualLandscapeCheck()
+                PlayerOrientation.followDevice()
+                if portraitEligible {
+                    portraitMode = true
+                    isFullscreen = PortraitPlayerLogic
+                        .isWindowLandscape(
+                            width: Double(windowSize.width),
+                            height: Double(windowSize.height))
                 }
-                UIDevice.current
-                    .beginGeneratingDeviceOrientationNotifications()
                 #endif
                 // 三核统一设播放音频类别：VLC/强核此前没设，
                 // 会继承唤醒监听的扬声器路由，戴耳机也外放。
@@ -781,19 +794,16 @@ struct PlayerView: View {
                 sleepTask?.cancel()
                 sleepTask = nil
                 #if os(iOS)
-                orientationCheckTask?.cancel()
-                manualLandscape = false
-                UIDevice.current
-                    .endGeneratingDeviceOrientationNotifications()
-                // 退出播放恢复竖屏与底栏；延迟一拍，直播换台
-                // 重建新页时旧页不误恢复（序号变了就作废）。
+                // 退出播放只恢复底栏，方向继续跟随设备，
+                // 不把界面掰回竖屏；延迟一拍，直播换台重建
+                // 新页时旧页不误恢复（序号变了就作废）。
                 let seq = Self.appearanceSeq
                 Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(400))
                     guard Self.appearanceSeq == seq else { return }
                     UserDefaults.standard.set(
                         false, forKey: "musePlayerActive")
-                    PlayerOrientation.setPortrait()
+                    PlayerOrientation.followDevice()
                 }
                 #endif
                 stop()
@@ -1003,56 +1013,24 @@ struct PlayerView: View {
     private func setFullscreen(_ fullscreen: Bool) {
         isFullscreen = fullscreen
         if fullscreen {
-            // 进全屏收起竖屏页与助手输入条，横屏铺满。
+            // 进全屏只收起竖屏信息页与助手输入条，在当前
+            // 方向上铺满；竖着拿就竖屏全屏，不掰横屏。
             portraitMode = false
             showAssistantBar = false
             assistantBarTask?.cancel()
             assistantInputFocused = false
             resumePosition = nowSeconds
-            PlayerOrientation.setLandscape()
-            scheduleManualLandscapeCheck()
         } else {
-            orientationCheckTask?.cancel()
-            withAnimation(.easeInOut(duration: 0.3)) {
-                manualLandscape = false
-            }
-            // 退出全屏回竖屏播放页（入口允许时）。
+            // 退出全屏回竖屏信息页（入口允许时）；设备还
+            // 横着就先留在全屏画面，转回竖向自动回信息页。
             if startsInPortrait, !isLive, vodItem != nil {
                 portraitMode = true
                 resumePosition = nowSeconds
             }
-            PlayerOrientation.setPortrait()
         }
+        PlayerOrientation.followDevice()
         onFullscreenChange?(fullscreen)
         pokeControls()
-    }
-
-    /// 请求横屏后等系统转完再检查：窗口还是竖屏说明
-    /// 竖屏锁定把请求拒了，改手动旋转整个播放界面。
-    /// 中途再请求一次，防只是系统转得慢。
-    private func scheduleManualLandscapeCheck() {
-        orientationCheckTask?.cancel()
-        orientationCheckTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(450))
-            guard !Task.isCancelled, isFullscreen,
-                  !manualLandscape else { return }
-            if windowSize.height > windowSize.width {
-                PlayerOrientation.setLandscape()
-            }
-            try? await Task.sleep(for: .milliseconds(550))
-            guard !Task.isCancelled, isFullscreen else { return }
-            guard ManualLandscapeRotation.shouldRotate(
-                isFullscreen: isFullscreen,
-                windowWidth: windowSize.width,
-                windowHeight: windowSize.height) else { return }
-            manualRotationDegrees =
-                ManualLandscapeRotation.rotationDegrees(
-                    deviceOrientationRawValue:
-                        UIDevice.current.orientation.rawValue)
-            withAnimation(.easeInOut(duration: 0.35)) {
-                manualLandscape = true
-            }
-        }
     }
     #endif
 
@@ -2726,7 +2704,7 @@ extension PlayerView {
                     .padding(.leading, 28)
                     .gesture(DragGesture(minimumDistance: 0)
                         .onEnded { value in
-                            // 横屏上滑选集、下滑收起；其余仍是
+                            // 全屏上滑选集、下滑收起；其余仍是
                             // 单击显隐/双击快进快退。
                             let swipe = EpisodeSwipeLogic.action(
                                 translationWidth:
@@ -3015,8 +2993,8 @@ extension PlayerView {
                 .allowsHitTesting(false))
     }
 
-    /// 竖屏页进度条右端全屏键：点它横屏铺满，
-    /// 全屏里退出全屏再回竖屏页。
+    /// 竖屏页进度条右端全屏键：点它在当前方向铺满，
+    /// 不强制横屏；全屏里退出全屏再回竖屏页。
     private var portraitFullscreenButton: some View {
         Button { setFullscreen(true) } label: {
             Image(systemName:
@@ -3548,7 +3526,7 @@ extension PlayerView {
                     }
                 } else {
                     railTile("选集", "list.bullet") {
-                        // 横屏弧形剧集（右下呼出同款），
+                        // 弧形剧集（右下呼出同款，横竖全屏都能用），
                         // 不再退出播放回详情；无换集入口时才返回。
                         if canSwipeEpisodes {
                             openEpisodePanel()
