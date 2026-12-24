@@ -942,9 +942,13 @@ extension MuseTests {
         // 都不许再长回占半屏的大卡。
         XCTAssertLessThan(AutoSourceCardLayout.posterWidth, 60)
         XCTAssertLessThanOrEqual(
-            AutoSourceCardLayout.padCardMaxWidth, 560)
+            AutoSourceCardLayout.phoneCardMaxWidth, 340)
         XCTAssertLessThanOrEqual(
-            AutoSourceCardLayout.listMaxHeight, 260)
+            AutoSourceCardLayout.padCardMaxWidth, 400)
+        XCTAssertLessThanOrEqual(
+            AutoSourceCardLayout.listMaxHeight, 220)
+        XCTAssertEqual(
+            AutoSourceCardLayout.sourceRowHeight, 44)
         // 片源列表一次显示五个源，往下滑看后面。
         XCTAssertEqual(
             AutoSourceCardLayout.visibleSourceRows, 5)

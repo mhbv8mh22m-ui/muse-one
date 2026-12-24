@@ -2812,15 +2812,19 @@ struct SourceSearchContext: Hashable {
 enum AutoSourceCardLayout {
     /// 卡里小海报宽，旧版 86，缩到 40。
     static let posterWidth: CGFloat = 40
+    /// 手机卡片封顶宽：不再贴满左右，
+    /// 背景海报 / 预告能从两边露出来。
+    static let phoneCardMaxWidth: CGFloat = 340
     /// iPad 卡片封顶宽，不横贯整屏挡预告。
-    static let padCardMaxWidth: CGFloat = 540
+    static let padCardMaxWidth: CGFloat = 400
     /// 片源列表展开最高，列表在卡里滚，
     /// 不把卡撑满屏、不盖住背景预告。
     static let listMaxHeight: CGFloat = 220
     /// 片源列表一次显示五个源（用户定版），
     /// 往下滑看后面的，不一次铺满屏。
     static let visibleSourceRows = 5
-    static let sourceRowHeight: CGFloat = 56
+    /// 每行缩到 44，仍够手指点按。
+    static let sourceRowHeight: CGFloat = 44
     static func sourceListHeight(count: Int) -> CGFloat {
         CGFloat(min(max(count, 1), visibleSourceRows))
             * sourceRowHeight
@@ -3199,11 +3203,11 @@ struct SearchView: View {
         VStack {
             Spacer(minLength: 0)
             content()
-                .padding(12)
+                .padding(10)
                 .frame(maxWidth: PadLayout.isPad
                        ? AutoSourceCardLayout.padCardMaxWidth
-                       : .infinity)
-                .liquidGlass(cornerRadius: 22,
+                       : AutoSourceCardLayout.phoneCardMaxWidth)
+                .liquidGlass(cornerRadius: 18,
                              onDark: true, clear: true)
                 .environment(\.colorScheme, .dark)
                 .foregroundStyle(.white)
@@ -3313,7 +3317,7 @@ struct SearchView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("片源")
-                    .font(.headline.weight(.bold))
+                    .font(.subheadline.weight(.bold))
                 if searching {
                     ProgressView()
                         .controlSize(.small)
@@ -3326,38 +3330,38 @@ struct SearchView: View {
                     }
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.subheadline.bold())
-                        .frame(width: 32, height: 32)
+                        .font(.footnote.bold())
+                        .frame(width: 28, height: 28)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.droplet)
                 .accessibilityLabel("收起片源")
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 10)
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
             if rankedSources.isEmpty {
                 HStack(spacing: 10) {
                     Text(searching ? "寻找片源…"
                          : (!showRelated
                             && !relatedResults.isEmpty
                             ? "没有同名片源" : "没有找到"))
-                        .font(.headline)
+                        .font(.subheadline)
                     Spacer(minLength: 0)
                     if !searching && !showRelated
                         && !relatedResults.isEmpty {
                         Button("相关结果") {
                             showRelated = true
                         }
-                        .font(.headline)
+                        .font(.subheadline)
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 9)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
                         .liquidGlassCapsule(onDark: true,
                                             clear: true)
                         .buttonStyle(.droplet)
                     }
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 12)
                 .frame(height:
                     AutoSourceCardLayout.sourceRowHeight)
             } else {
@@ -3371,9 +3375,9 @@ struct SearchView: View {
                             } label: {
                                 // 只显示名称和分辨率，
                                 // 不带名次、速度、图标。
-                                HStack(spacing: 10) {
+                                HStack(spacing: 8) {
                                     Text(item.siteName)
-                                        .font(.body
+                                        .font(.subheadline
                                             .weight(.semibold))
                                         .lineLimit(1)
                                     Spacer(minLength: 0)
@@ -3381,12 +3385,12 @@ struct SearchView: View {
                                         AutoSourcePicker
                                             .resolutionLabel(item) {
                                         Text(resolution)
-                                            .font(.subheadline)
+                                            .font(.footnote)
                                             .foregroundStyle(
                                                 .white.opacity(0.8))
                                     }
                                 }
-                                .padding(.horizontal, 14)
+                                .padding(.horizontal, 12)
                                 .frame(height:
                                     AutoSourceCardLayout
                                         .sourceRowHeight)
@@ -3397,7 +3401,7 @@ struct SearchView: View {
                                 Divider()
                                     .overlay(
                                         .white.opacity(0.18))
-                                    .padding(.leading, 14)
+                                    .padding(.leading, 12)
                             }
                         }
                     }
@@ -3411,18 +3415,18 @@ struct SearchView: View {
                            ? "同名结果" : "相关结果") {
                         showRelated.toggle()
                     }
-                    .font(.subheadline.weight(.semibold))
+                    .font(.footnote.weight(.semibold))
                     .foregroundStyle(.white.opacity(0.9))
                     .buttonStyle(.droplet)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
+                    .padding(.vertical, 8)
                 }
             }
         }
         .frame(maxWidth: PadLayout.isPad
                ? AutoSourceCardLayout.padCardMaxWidth
-               : .infinity)
-        .liquidGlass(cornerRadius: 22,
+               : AutoSourceCardLayout.phoneCardMaxWidth)
+        .liquidGlass(cornerRadius: 18,
                      onDark: true, clear: true)
         .environment(\.colorScheme, .dark)
         .foregroundStyle(.white)
