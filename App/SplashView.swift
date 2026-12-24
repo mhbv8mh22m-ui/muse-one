@@ -13,10 +13,11 @@ import AppKit
 /// 浮现落位，像镜头从光里推近到片库。约 0.95 秒，
 /// 不拖沓也不硬切。减动效时只做短淡出，不缩放不模糊。
 enum SplashTransitionPolicy {
-    /// 开场视频约 17.2 秒；兜底计时必须比它长，
-    /// 旧版 11 秒兜底会在光还没飞完时把开场截断。
-    static let videoDuration: Double = 17.2
-    static let fallbackSeconds: Double = 19.5
+    /// 开场视频约 11.2 秒（2026-12-25 他确认从原版
+    /// 6 秒处开始，前段剪掉）；兜底计时必须比它长，
+    /// 不能在光还没飞完时把开场截断。
+    static let videoDuration: Double = 11.2
+    static let fallbackSeconds: Double = 13.5
 
     static func duration(reduceMotion: Bool) -> Double {
         reduceMotion ? 0.35 : 0.95
@@ -48,7 +49,7 @@ enum SplashTransitionPolicy {
 /// Launch animation: neon light shapes (glowing frame, eye,
 /// capsule, rainbow wave) resolve into Muse One over the wave,
 /// then the letters fly out to the left into the main interface.
-/// The bundled video is ~17s, plays at 1x. Tap to skip.
+/// The bundled video is ~11s, plays at 1x. Tap to skip.
 ///
 /// 真机修复（2026-12-22）：旧版把 AVPlayerLayer 作为子层加进
 /// UIView、只在 updateUIView 里设一次 frame，真机上层尺寸为零
@@ -89,7 +90,7 @@ struct SplashView: View {
             }
         }
         .task {
-            // 资源缺失时别黑等 17 秒，短暂停留后直接进入。
+            // 资源缺失时别黑等 11 秒，短暂停留后直接进入。
             if Self.splashURL == nil {
                 try? await Task.sleep(for: .seconds(1.2))
                 onFinish()

@@ -407,8 +407,8 @@ struct MuseApp: App {
               // 开场结束后再启动，冷启动更轻。正常由视频播完/
               // 失败回调 dismissSplash；这里只是兜底，防任何
               // 情况下卡在开场（真机曾黑屏只能点一下进入）。
-              // 兜底必须比开场视频（约 17.2 秒）长：旧版
-              // 11 秒会在光还没飞完时截断开场、硬切主界面。
+              // 兜底必须比开场视频（约 11.2 秒）长，
+              // 不能在光还没飞完时截断开场、硬切主界面。
               try? await Task.sleep(for: .seconds(
                   SplashTransitionPolicy.fallbackSeconds))
               dismissSplash()

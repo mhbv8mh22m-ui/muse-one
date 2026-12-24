@@ -3518,6 +3518,9 @@ extension MuseTests {
         // 不能在光飞完前截断硬切。
         XCTAssertGreaterThan(SplashTransitionPolicy.fallbackSeconds,
                              SplashTransitionPolicy.videoDuration)
+        // 2026-12-25 定版：开场从原版 6 秒处开始，约 11.2 秒。
+        XCTAssertEqual(SplashTransitionPolicy.videoDuration,
+                       11.2, accuracy: 0.001)
         // 正常：约 0.95 秒，主界面略小/略低/带模糊浮现，
         // 开场顺光向左退、微微放大。
         XCTAssertEqual(SplashTransitionPolicy.duration(
