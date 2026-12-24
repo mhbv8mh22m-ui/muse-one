@@ -426,6 +426,23 @@ struct EpisodePosterCard: View {
                     }
                 }
                 .padding(7)
+                // 中间三角播放键：透明水滴圆 + 白三角，
+                // 一眼知道点海报就是播这一集，不挡画面。
+                Image(systemName: "play.fill")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(.white)
+                    .offset(x: 1.5)
+                    .frame(width: 38, height: 38)
+                    .background(
+                        (isCurrent ? Color.blue.opacity(0.75)
+                                   : Color.black.opacity(0.32)),
+                        in: Circle())
+                    .overlay(Circle().strokeBorder(
+                        Color.white.opacity(0.55), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.45), radius: 5)
+                    .frame(maxWidth: .infinity,
+                           maxHeight: .infinity,
+                           alignment: .center)
                 if isCurrent {
                     Image(systemName: "checkmark")
                         .font(.caption2.weight(.black))
