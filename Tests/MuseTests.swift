@@ -2744,4 +2744,33 @@ extension MuseTests {
             in: episodes, currentTitle: "不存在",
             currentIndex: 1)?.urlString, "b")
     }
+
+    func testEpisodeSwipeLogic() {
+        // 横屏上滑开选集、下滑收起；短滑/横滑不误触。
+        XCTAssertEqual(EpisodeSwipeLogic.action(
+            translationWidth: 10, translationHeight: -90,
+            panelOpen: false, canOpen: true), .openEpisodes)
+        XCTAssertEqual(EpisodeSwipeLogic.action(
+            translationWidth: 10, translationHeight: 90,
+            panelOpen: true, canOpen: true), .closeEpisodes)
+        XCTAssertEqual(EpisodeSwipeLogic.action(
+            translationWidth: 10, translationHeight: -30,
+            panelOpen: false, canOpen: true), .none)
+        XCTAssertEqual(EpisodeSwipeLogic.action(
+            translationWidth: 120, translationHeight: -90,
+            panelOpen: false, canOpen: true), .none)
+        XCTAssertEqual(EpisodeSwipeLogic.action(
+            translationWidth: 0, translationHeight: -90,
+            panelOpen: false, canOpen: false), .none)
+        XCTAssertEqual(EpisodeSwipeLogic.action(
+            translationWidth: 0, translationHeight: -90,
+            panelOpen: true, canOpen: true), .none)
+        // 面板高度约四成且有上下限，不撑满整屏。
+        XCTAssertEqual(EpisodeSwipeLogic.panelHeight(
+            containerHeight: 390), 190)
+        XCTAssertEqual(EpisodeSwipeLogic.panelHeight(
+            containerHeight: 600), 276)
+        XCTAssertEqual(EpisodeSwipeLogic.panelHeight(
+            containerHeight: 900), 320)
+    }
 }

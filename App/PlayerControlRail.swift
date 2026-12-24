@@ -57,6 +57,36 @@ enum PlayerControlRailLogic {
     }
 }
 
+/// 横屏上滑选集判定：竖直滑动够长且明显比横向大才算，
+/// 免得和双击快进、横滑、捏合打架；下滑收起面板。
+enum EpisodeSwipeLogic {
+    enum Action: Equatable {
+        case openEpisodes
+        case closeEpisodes
+        case none
+    }
+
+    static func action(translationWidth: CGFloat,
+                       translationHeight: CGFloat,
+                       panelOpen: Bool,
+                       canOpen: Bool) -> Action {
+        let vertical = abs(translationHeight)
+        let horizontal = abs(translationWidth)
+        guard vertical >= 56, vertical > horizontal * 1.2
+        else { return .none }
+        if translationHeight < 0 {
+            return canOpen && !panelOpen ? .openEpisodes : .none
+        }
+        return panelOpen ? .closeEpisodes : .none
+    }
+
+    /// 选集面板高度：横屏约占四成，上方视频仍露大半；
+    /// 矮屏有下限、高屏有上限，不撑满整屏。
+    static func panelHeight(containerHeight: CGFloat) -> CGFloat {
+        min(320, max(190, containerHeight * 0.46))
+    }
+}
+
 /// AB 循环判定：A、B 都设好且 B 在 A 之后才算数；
 /// 播到 B 点（容差 0.35 秒，定时器 1 秒一跳不漏）跳回 A。
 enum PlayerLoopLogic {
