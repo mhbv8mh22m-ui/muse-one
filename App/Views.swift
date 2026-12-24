@@ -3003,42 +3003,29 @@ struct SearchView: View {
                     }
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity,
+                   alignment: .top)
             .cinemaBackground()
             .navigationTitle(initialKeyword.isEmpty ? "搜索" : "搜索片源")
             #if os(iOS)
-            // 从发现页推入时导航栏必须露出来：发现根页隐藏了
-            // 自己的标题栏，不能连带把这页的返回键藏掉
-            // （真机反馈点海报搜片源后返回键没反应）。
-            .toolbar(initialKeyword.isEmpty ? .automatic : .visible,
+            // 从发现页推入时不用系统导航栏：根页隐藏标题栏
+            // 会连带把这页标题和搜索框藏掉，只剩返回/助手
+            // 两个胶囊浮在黑屏上（真机录屏）。改自带顶栏
+            // （返回+标题+助手+搜索框），一点必退、内容必露。
+            .toolbar(initialKeyword.isEmpty ? .automatic : .hidden,
                      for: .navigationBar)
             .navigationBarBackButtonHidden(!initialKeyword.isEmpty)
             #endif
+            .safeAreaInset(edge: .top) {
+                if !initialKeyword.isEmpty { pushedHeader }
+            }
             .toolbar {
-                #if os(iOS)
-                if !initialKeyword.isEmpty {
-                    // 自带返回键：先停掉正在跑的搜索再返回，
-                    // 搜索中点返回也立刻退回发现页，不等结果。
-                    ToolbarItem(placement: .navigationBarLeading) {
-                        Button {
-                            searchTask?.cancel()
-                            if let onBack {
-                                onBack()
-                            } else {
-                                dismiss()
-                            }
-                        } label: {
-                            Image(systemName: "chevron.left")
-                                .font(.headline.bold())
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .accessibilityLabel("返回")
+                // 助手固定在搜索右上角（底栏不再放助手）；
+                // 推入模式助手在自带顶栏里，不重复放。
+                if initialKeyword.isEmpty {
+                    ToolbarItem(placement: .primaryAction) {
+                        AssistantCornerButton()
                     }
-                }
-                #endif
-                // 助手固定在搜索右上角（底栏不再放助手）。
-                ToolbarItem(placement: .primaryAction) {
-                    AssistantCornerButton()
                 }
             }
             .onDisappear { searchTask?.cancel() }
@@ -3060,6 +3047,51 @@ struct SearchView: View {
                 guard !Task.isCancelled else { return }
                 startSearch()
             }
+    }
+
+    /// 推入模式自带顶栏：返回键先停搜索再清路径弹回
+    /// 发现页，标题和搜索框不靠系统导航栏。
+    private var pushedHeader: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                Button {
+                    searchTask?.cancel()
+                    if let onBack {
+                        onBack()
+                    } else {
+                        dismiss()
+                    }
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.headline.bold())
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.droplet)
+                .liquidGlassCapsule()
+                .accessibilityLabel("返回发现")
+                Text("搜索片源")
+                    .font(.headline.bold())
+                Spacer()
+                AssistantCornerButton()
+            }
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                TextField("片名", text: $keyword)
+                    .submitLabel(.search)
+                    .onSubmit { startSearch() }
+                if searching {
+                    ProgressView()
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .liquidGlassCapsule()
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 6)
+        .padding(.bottom, 10)
     }
 
     private func startSearch() {

@@ -117,10 +117,9 @@ struct CineRankNumber: View {
 }
 
 /// 今日热门 Top 10 横排：大数字 + 竖海报，横滑看完十部。
-struct CineTop10Row<Destination: View>: View {
+struct CineTop10Row: View {
     let items: [DiscoverItem]
     var scale: Double = 1.0
-    @ViewBuilder var destination: (DiscoverItem) -> Destination
 
     private var posterHeight: CGFloat {
         #if os(tvOS)
@@ -139,9 +138,8 @@ struct CineTop10Row<Destination: View>: View {
                 LazyHStack(alignment: .bottom, spacing: 14) {
                     ForEach(Array(items.enumerated()),
                             id: \.element.id) { index, item in
-                        NavigationLink {
-                            destination(item)
-                        } label: {
+                        // 值导航进发现页路径，返回清路径才弹得回
+                        NavigationLink(value: item.title) {
                             HStack(alignment: .bottom, spacing: -14) {
                                 CineRankNumber(rank: index + 1,
                                                height: posterHeight)

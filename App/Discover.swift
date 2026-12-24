@@ -226,10 +226,11 @@ struct DiscoverView: View {
     @AppStorage("doubanCategory") private var doubanCategory = "movie-hot"
     @AppStorage("posterWallCustom") private var customJSON = ""
     @State private var showCustomize = false
-    /// 发现页导航路径：搜索页返回键直接清路径弹回
-    /// 发现根页（iPad 真机反馈返回三角失效，dismiss
-    /// 在侧栏外壳里靠不住）。
-    @State private var navPath = NavigationPath()
+    /// 发现页导航路径：海报入口走值导航（value=片名），
+    /// 搜索页返回键清路径弹回发现根页。普通
+    /// NavigationLink(destination:) 不进路径，清路径
+    /// 弹不回去——真机黑屏页返回键点了没反应就是这个。
+    @State private var navPath: [String] = []
 
     private var wall: PosterWallSettings {
         PosterWallSettings.decode(customJSON)
@@ -378,11 +379,7 @@ struct DiscoverView: View {
 
     // 拆小 body，防 SwiftUI 表达式 type-check 超时（Release #14）。
     private func heroPage(index: Int, item: DiscoverItem) -> some View {
-                                  NavigationLink {
-                                    SearchView(initialKeyword: item.title,
-                                               onBack: { navPath = NavigationPath() })
-                                        .environmentObject(store)
-                                  } label: {
+                                  NavigationLink(value: item.title) {
                                     ZStack(alignment: .bottom) {
                                         heroImageLayer(item: item)
                                         // 当前大海报自己播预告：
@@ -549,11 +546,7 @@ struct DiscoverView: View {
     }
 
     private func listRow(index: Int, item: DiscoverItem) -> some View {
-        NavigationLink {
-            SearchView(initialKeyword: item.title,
-                                               onBack: { navPath = NavigationPath() })
-                .environmentObject(store)
-        } label: {
+        NavigationLink(value: item.title) {
             listRowLabel(item: item)
         }
         .buttonStyle(.droplet)
@@ -647,11 +640,7 @@ struct DiscoverView: View {
 
     private func gridCell(index: Int, item: DiscoverItem,
                           aspectRatio: CGFloat = 2 / 3) -> some View {
-        NavigationLink {
-            SearchView(initialKeyword: item.title,
-                                               onBack: { navPath = NavigationPath() })
-                .environmentObject(store)
-        } label: {
+        NavigationLink(value: item.title) {
             DiscoverCard(item: item, aspectRatio: aspectRatio)
         }
         .buttonStyle(.droplet)
@@ -765,6 +754,11 @@ struct DiscoverView: View {
                     PosterWallCustomizeView(settings: wallBinding,
                                             initialSource: source)
                         .blurredMenuBackground()
+                }
+                .navigationDestination(for: String.self) { title in
+                    SearchView(initialKeyword: title,
+                               onBack: { navPath.removeAll() })
+                        .environmentObject(store)
                 }
                 .task { await heroAutoAdvance() }
                 .task(id: loadTaskID) { await load() }
@@ -1028,11 +1022,7 @@ struct DiscoverView: View {
                                     isPad: PadLayout.isPad))) {
             if CineBrowse.topTen(sortedItems).count >= 5 {
                 CineTop10Row(items: CineBrowse.topTen(sortedItems),
-                             scale: wall.cardScale) { item in
-                    SearchView(initialKeyword: item.title,
-                                               onBack: { navPath = NavigationPath() })
-                        .environmentObject(store)
-                }
+                             scale: wall.cardScale)
                 .padding(.horizontal,
                          DeepSeaBrowse.pagePadding(
                             isPad: PadLayout.isPad))
@@ -1053,11 +1043,7 @@ struct DiscoverView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: wall.cardSpacing) {
                     ForEach(row.items) { item in
-                        NavigationLink {
-                            SearchView(initialKeyword: item.title,
-                                               onBack: { navPath = NavigationPath() })
-                                .environmentObject(store)
-                        } label: {
+                        NavigationLink(value: item.title) {
                             DiscoverRowCard(item: item,
                                             scale: wall.cardScale)
                         }
