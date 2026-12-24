@@ -257,6 +257,152 @@ struct CachedPosterImage<Content: View, Placeholder: View>: View {
 
 // MARK: 搜索：限流并发 + 增量去重 + 截止时间 + 精确命中早退
 
+/// 片名精确匹配：发现页点海报找片源时只认同名，
+/// 不把续集、蹭名、解说预告一股脑塞进来。
+/// 归一化只抹掉不影响「是不是同一部」的差异：
+/// 空格标点、繁简、全半角、括号标注（年份/国语）、
+/// 画质语言后缀、季数写法（第二季 = 2 = S02，第一季可省）。
+/// 片名本体多一个字少一个字都算不符。
+enum TitleMatch {
+    static func normalized(_ raw: String) -> String {
+        var s = raw.lowercased()
+        if let simplified = s.applyingTransform(
+            StringTransform(rawValue: "Hant-Hans"), reverse: false) {
+            s = simplified
+        }
+        s = s.folding(options: [.widthInsensitive,
+                                .diacriticInsensitive], locale: nil)
+        s = removingBracketed(s)
+        s = canonicalSeasons(s)
+        // 只留字母数字（含汉字），空格标点全去掉：
+        // 「蜘蛛侠：英雄无归」=「蜘蛛侠 英雄无归」。
+        var t = String(String.UnicodeScalarView(
+            s.unicodeScalars.filter {
+                CharacterSet.alphanumerics.contains($0)
+            }))
+        t = strippingEpisodeTail(t)
+        // 尾巴上的年份标注：「流浪地球2019」=「流浪地球」；
+        // 本体太短时不剥，免得把《2012》剥没了。
+        if t.count > 6, let tail = Int(t.suffix(4)),
+           (1900...2099).contains(tail) {
+            t = String(t.dropLast(4))
+        }
+        // 画质/语言/版本后缀反复剥：「片名国语HD」=「片名」。
+        // 预告/花絮/解说不在表里，那是别的视频，不能算同名。
+        let suffixes = ["未删减版", "导演剪辑版", "完整版",
+                        "国语版", "粤语版", "中字版", "双字版",
+                        "高清版", "蓝光版", "修复版", "重制版",
+                        "抢先版", "国语", "粤语", "中字", "双字",
+                        "高清", "蓝光", "完结", "连载",
+                        "1080p", "720p", "2160p", "webdl",
+                        "4k", "hd", "bd", "dvd"]
+        var stripped = true
+        while stripped {
+            stripped = false
+            for suffix in suffixes
+            where t.count > suffix.count && t.hasSuffix(suffix) {
+                t = String(t.dropLast(suffix.count))
+                stripped = true
+            }
+        }
+        return t
+    }
+
+    /// 是不是同一部：归一化后完全相等才算。
+    static func isExact(title: String, keyword: String) -> Bool {
+        let a = normalized(title)
+        return !a.isEmpty && a == normalized(keyword)
+    }
+
+    /// 相关但不完全同名（续集、带副标题等），
+    /// 只在精确找不到时兜底展示，不和同名混排。
+    static func isRelated(title: String, keyword: String) -> Bool {
+        let a = normalized(title)
+        let b = normalized(keyword)
+        guard a.count >= 2, b.count >= 2, a != b else { return false }
+        return a.contains(b) || b.contains(a)
+    }
+
+    /// 去掉括号标注整段：「[国语]片名(2019)」→「片名」。
+    private static func removingBracketed(_ s: String) -> String {
+        var out = ""
+        var depth = 0
+        for ch in s {
+            // 《》是书名号，里面是片名本体，不能当标注去掉。
+            if "([{【（".contains(ch) {
+                depth += 1
+            } else if ")]}】）".contains(ch) {
+                depth = max(0, depth - 1)
+            } else if depth == 0 {
+                out.append(ch)
+            }
+        }
+        return out
+    }
+
+    /// 季/部写法统一成数字：「第二季」「第2季」「S02」→「2」，
+    /// 第一季/第1部直接省掉（源里第一季常不写季数）。
+    private static func canonicalSeasons(_ s: String) -> String {
+        var result = s
+        let patterns = [
+            "第([0-9]+|[一二三四五六七八九十]+)[季部]",
+            "(?<![a-z])s0*([0-9]+)(?![0-9])",
+        ]
+        for pattern in patterns {
+            guard let regex = try? NSRegularExpression(
+                pattern: pattern) else { continue }
+            let matches = regex.matches(
+                in: result,
+                range: NSRange(result.startIndex..., in: result))
+            for match in matches.reversed() {
+                guard let whole = Range(match.range, in: result),
+                      let group = Range(match.range(at: 1),
+                                        in: result),
+                      let number = seasonNumber(
+                        String(result[group])) else { continue }
+                result.replaceSubrange(
+                    whole, with: number <= 1 ? "" : "\(number)")
+            }
+        }
+        return result
+    }
+
+    private static func seasonNumber(_ raw: String) -> Int? {
+        if let value = Int(raw) { return value }
+        let digits: [Character: Int] = [
+            "一": 1, "二": 2, "三": 3, "四": 4, "五": 5,
+            "六": 6, "七": 7, "八": 8, "九": 9,
+        ]
+        if raw == "十" { return 10 }
+        if raw.hasPrefix("十"), raw.count == 2,
+           let ones = digits[raw.last!] { return 10 + ones }
+        if raw.hasSuffix("十"), raw.count == 2,
+           let tens = digits[raw.first!] { return tens * 10 }
+        if raw.count == 3, raw.contains("十") {
+            let parts = raw.split(separator: "十")
+            if parts.count == 2,
+               let tens = digits[parts[0].first!],
+               let ones = digits[parts[1].first!] {
+                return tens * 10 + ones
+            }
+        }
+        return raw.count == 1 ? digits[raw.first!] : nil
+    }
+
+    /// 集数尾巴：「更新至12集」「全24集」「第12集」不算片名本体。
+    private static func strippingEpisodeTail(_ t: String) -> String {
+        guard let regex = try? NSRegularExpression(
+            pattern: "(更新至|更新到|全|第)?[0-9]+集$") else {
+            return t
+        }
+        let range = NSRange(t.startIndex..., in: t)
+        guard let match = regex.firstMatch(in: t, range: range),
+              let whole = Range(match.range, in: t),
+              whole.lowerBound != t.startIndex else { return t }
+        return String(t[..<whole.lowerBound])
+    }
+}
+
 enum SearchEngine {
     /// 同时查的源上限：源再多也不一起压上去，快的先回来。
     static let maxConcurrent = 6
@@ -317,15 +463,79 @@ enum SearchEngine {
         let sorted = items.sorted { rank($0, keyword) < rank($1, keyword) }
         var perTitle: [String: Int] = [:]
         return sorted.filter { item in
-            perTitle[item.title, default: 0] += 1
-            return perTitle[item.title, default: 0] <= 2
+            let key = TitleMatch.normalized(item.title)
+            perTitle[key, default: 0] += 1
+            return perTitle[key, default: 0] <= 2
         }
     }
 
     private static func rank(_ item: VodItem, _ keyword: String) -> Int {
-        if item.title == keyword { return 0 }
-        if item.title.contains(keyword) { return 1 }
+        if TitleMatch.isExact(title: item.title, keyword: keyword) {
+            return 0
+        }
+        if TitleMatch.isRelated(title: item.title, keyword: keyword) {
+            return 1
+        }
         return 2
+    }
+
+    /// 精确找片源（发现页点海报）：各源返回的模糊结果先过
+    /// 片名精确匹配，同名才进 exact；续集/带副标题等相关
+    /// 结果单独放 related 兜底，完全不符的直接丢掉，
+    /// 不占结果上限、也不刷屏。同名攒够就早退不等慢源。
+    @MainActor
+    static func searchPrecise(
+        sites: [Site], title: String,
+        deadlineSeconds: Double = 12,
+        earlyExactCount: Int = 20,
+        fetcher: @escaping @Sendable (Site, String) async -> [VodItem] = {
+            (try? await APIClient.search(site: $0, keyword: $1)) ?? []
+        },
+        onBatch: @MainActor ([VodItem], [VodItem]) -> Void = { _, _ in }
+    ) async -> (exact: [VodItem], related: [VodItem]) {
+        let searchable = sites.filter { $0.searchable != 0 }
+        guard !searchable.isEmpty else { return ([], []) }
+        let deadline = Date().addingTimeInterval(deadlineSeconds)
+        var exact: [VodItem] = []
+        var related: [VodItem] = []
+        var seen = Set<String>()
+        var nextIndex = 0
+
+        await withTaskGroup(of: [VodItem].self) { group in
+            func enqueue() {
+                guard nextIndex < searchable.count else { return }
+                let site = searchable[nextIndex]
+                nextIndex += 1
+                group.addTask { await fetcher(site, title) }
+            }
+            for _ in 0..<min(maxConcurrent, searchable.count) { enqueue() }
+            for await batch in group {
+                if Task.isCancelled { group.cancelAll(); break }
+                var changed = false
+                for item in batch where seen.insert(item.id).inserted {
+                    if TitleMatch.isExact(title: item.title,
+                                          keyword: title) {
+                        if exact.count < resultCap {
+                            exact.append(item)
+                            changed = true
+                        }
+                    } else if related.count < 60,
+                              TitleMatch.isRelated(title: item.title,
+                                                   keyword: title) {
+                        related.append(item)
+                        changed = true
+                    }
+                }
+                if changed { onBatch(exact, related) }
+                if exact.count >= earlyExactCount
+                    || Date() >= deadline {
+                    group.cancelAll()
+                    break
+                }
+                enqueue()
+            }
+        }
+        return (exact, ranked(related, keyword: title))
     }
 }
 

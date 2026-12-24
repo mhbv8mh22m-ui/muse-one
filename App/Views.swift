@@ -2754,8 +2754,24 @@ struct SearchView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var keyword: String
     @State private var results: [VodItem] = []
+    /// 精确找片源时片名不完全一致的相关结果，单独兜底，
+    /// 不和同名结果混排（真机反馈不符的太多）。
+    @State private var relatedResults: [VodItem] = []
+    @State private var showRelated = false
     @State private var searching: Bool
     @State private var searched: Bool
+
+    /// 从发现页带片名进来且没改关键词：只认同名精确结果。
+    /// 自己改了关键词就回到普通搜索，不再过滤。
+    private var isPreciseSearch: Bool {
+        !initialKeyword.isEmpty
+            && keyword.trimmingCharacters(in: .whitespaces)
+                == initialKeyword
+    }
+
+    private var displayResults: [VodItem] {
+        isPreciseSearch && showRelated ? relatedResults : results
+    }
 
     init(initialKeyword: String = "") {
         self.initialKeyword = initialKeyword
@@ -2814,26 +2830,68 @@ struct SearchView: View {
                         }
                         .padding()
                     }
-                } else if searching && results.isEmpty {
+                } else if searching && displayResults.isEmpty {
                     ScrollView {
-                        PosterWallSkeleton(label: "正在所有来源中搜索…")
+                        PosterWallSkeleton(
+                            label: isPreciseSearch
+                                ? "正在精确查找同名片源…"
+                                : "正在所有来源中搜索…")
                             .padding(.top, 12)
                     }
-                } else if searched && results.isEmpty {
-                    EmptyHint(title: "没有找到", message: "换个关键词试试。")
+                } else if searched && displayResults.isEmpty {
+                    if isPreciseSearch && !showRelated
+                        && !relatedResults.isEmpty {
+                        VStack(spacing: 4) {
+                            EmptyHint(
+                                title: "没有同名片源",
+                                message: "来源里没找到和「\(initialKeyword)」完全同名的，下面是片名相近的相关结果。")
+                            Button("查看相关结果") {
+                                showRelated = true
+                            }
+                            .font(.headline)
+                            .buttonStyle(.droplet)
+                        }
+                    } else {
+                        EmptyHint(title: "没有找到",
+                                  message: "换个关键词试试。")
+                    }
                 } else {
                     ScrollView {
-                        LazyVGrid(columns: posterColumns, spacing: 6) {
-                            ForEach(results) { item in
-                                NavigationLink {
-                                    DetailView(item: item)
-                                } label: {
-                                    PosterCard(item: item)
+                        VStack(spacing: 10) {
+                            if isPreciseSearch {
+                                Text(showRelated
+                                     ? "相关结果 · 片名不完全一致"
+                                     : "同名片源 · \(results.count) 个")
+                                    .font(.subheadline.bold())
+                                    .foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity,
+                                           alignment: .leading)
+                                    .padding(.horizontal, 12)
+                            }
+                            LazyVGrid(columns: posterColumns,
+                                      spacing: 6) {
+                                ForEach(displayResults) { item in
+                                    NavigationLink {
+                                        DetailView(item: item)
+                                    } label: {
+                                        PosterCard(item: item)
+                                    }
+                                    .buttonStyle(.droplet)
                                 }
+                            }
+                            .padding(.horizontal, 6)
+                            if isPreciseSearch && !searching
+                                && !relatedResults.isEmpty {
+                                Button(showRelated
+                                       ? "只看同名结果"
+                                       : "没找到对的？查看相关结果") {
+                                    showRelated.toggle()
+                                }
+                                .font(.subheadline.bold())
                                 .buttonStyle(.droplet)
+                                .padding(.vertical, 6)
                             }
                         }
-                        .padding(.horizontal, 6)
                         .padding(.vertical, 6)
                     }
                 }
@@ -2904,14 +2962,33 @@ struct SearchView: View {
         searching = true
         searched = true
         results = []
+        relatedResults = []
+        showRelated = false
         var terms = history.filter { $0 != query }
         terms.insert(query, at: 0)
         historyRaw = terms.prefix(12).joined(separator: "\n")
-        // 限流并发+流式出结果+12 秒截止，不等最慢的源。
-        _ = await SearchEngine.search(
-            sites: store.supportedSites, keyword: query
-        ) { streamed in
-            if !Task.isCancelled { results = streamed }
+        if isPreciseSearch {
+            // 发现页点海报：只认同名，相关结果单独兜底，
+            // 完全不符的直接丢掉，不再刷满一屏。
+            let found = await SearchEngine.searchPrecise(
+                sites: store.supportedSites, title: query
+            ) { exact, related in
+                if !Task.isCancelled {
+                    results = exact
+                    relatedResults = related
+                }
+            }
+            if !Task.isCancelled {
+                results = found.exact
+                relatedResults = found.related
+            }
+        } else {
+            // 限流并发+流式出结果+12 秒截止，不等最慢的源。
+            _ = await SearchEngine.search(
+                sites: store.supportedSites, keyword: query
+            ) { streamed in
+                if !Task.isCancelled { results = streamed }
+            }
         }
         if !Task.isCancelled { searching = false }
     }

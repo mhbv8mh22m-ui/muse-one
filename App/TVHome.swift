@@ -610,12 +610,15 @@ struct TVSearchResolveView: View {
         .toolbar(.hidden, for: .navigationBar)
         .task {
             searching = true
-            let found = await SearchEngine.search(
-                sites: store.supportedSites, keyword: title,
-                earlyExactCount: 3) { streamed in
-                results = SearchEngine.ranked(streamed, keyword: title)
+            // 只认同名精确结果，完全不符的不进海报墙；
+            // 同名一个都没有时才拿相关结果兜底。
+            let found = await SearchEngine.searchPrecise(
+                sites: store.supportedSites, title: title,
+                earlyExactCount: 12) { exact, _ in
+                results = exact
             }
-            results = SearchEngine.ranked(found, keyword: title)
+            results = found.exact.isEmpty
+                ? found.related : found.exact
             searching = false
         }
     }

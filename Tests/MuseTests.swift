@@ -766,6 +766,63 @@ extension MuseTests {
         XCTAssertEqual(ranked.filter { $0.title == "片" }.count, 2)
     }
 
+    func testTitleMatchExactOnlySameTitle() {
+        // 同名容忍标注/后缀/季数写法差异。
+        XCTAssertTrue(TitleMatch.isExact(
+            title: "流浪地球", keyword: "流浪地球"))
+        XCTAssertTrue(TitleMatch.isExact(
+            title: "流浪地球 (2019)", keyword: "流浪地球"))
+        XCTAssertTrue(TitleMatch.isExact(
+            title: "[国语]流浪地球HD", keyword: "流浪地球"))
+        XCTAssertTrue(TitleMatch.isExact(
+            title: "蜘蛛侠 英雄无归", keyword: "蜘蛛侠：英雄无归"))
+        XCTAssertTrue(TitleMatch.isExact(
+            title: "庆余年 2", keyword: "庆余年第二季"))
+        XCTAssertTrue(TitleMatch.isExact(
+            title: "庆余年第一季", keyword: "庆余年"))
+        XCTAssertTrue(TitleMatch.isExact(
+            title: "繁花 更新至12集", keyword: "繁花"))
+        // 续集、蹭名、预告解说都不是同一部。
+        XCTAssertFalse(TitleMatch.isExact(
+            title: "流浪地球2", keyword: "流浪地球"))
+        XCTAssertFalse(TitleMatch.isExact(
+            title: "流浪地球之重返地球", keyword: "流浪地球"))
+        XCTAssertFalse(TitleMatch.isExact(
+            title: "地球流浪记", keyword: "流浪地球"))
+        XCTAssertFalse(TitleMatch.isExact(
+            title: "流浪地球预告片", keyword: "流浪地球"))
+        XCTAssertFalse(TitleMatch.isExact(
+            title: "庆余年第一季", keyword: "庆余年第二季"))
+        // 相关只作兜底，完全不符的连相关都不是。
+        XCTAssertTrue(TitleMatch.isRelated(
+            title: "流浪地球2", keyword: "流浪地球"))
+        XCTAssertFalse(TitleMatch.isRelated(
+            title: "完全无关的片", keyword: "流浪地球"))
+    }
+
+    @MainActor
+    func testSearchPreciseFiltersUnrelated() async {
+        let sites = [perfSite("p0"), perfSite("p1")]
+        let found = await SearchEngine.searchPrecise(
+            sites: sites, title: "流浪地球", deadlineSeconds: 10,
+            fetcher: { site, _ in
+                [
+                    VodItem(siteKey: site.key, siteName: site.name,
+                            vodId: "1", title: "流浪地球"),
+                    VodItem(siteKey: site.key, siteName: site.name,
+                            vodId: "2", title: "流浪地球2"),
+                    VodItem(siteKey: site.key, siteName: site.name,
+                            vodId: "3", title: "完全无关的片"),
+                ]
+            })
+        XCTAssertEqual(found.exact.count, 2)
+        XCTAssertTrue(found.exact.allSatisfy { $0.title == "流浪地球" })
+        XCTAssertEqual(found.related.count, 2)
+        XCTAssertTrue(found.related.allSatisfy {
+            $0.title == "流浪地球2"
+        })
+    }
+
     func testCueLookupBinarySearch() {
         let cues = (0..<1000).map {
             (start: Double($0 * 3), end: Double($0 * 3 + 2),
