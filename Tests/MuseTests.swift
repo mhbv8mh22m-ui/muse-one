@@ -2670,6 +2670,34 @@ extension MuseTests {
             startsInPortrait: true, isLive: false,
             hasVodItem: true,
             windowWidth: 874, windowHeight: 402))
+        // 竖屏视频放大：手机 402 宽视频框约 268 高，
+        // 比旧 16:9 的 226 明显大；iPad 封顶屏高 42%。
+        XCTAssertEqual(PortraitPlayerLogic.videoBoxHeight(
+            width: 402, height: 874), 268, accuracy: 0.5)
+        XCTAssertEqual(PortraitPlayerLogic.videoBoxHeight(
+            width: 820, height: 1180), 1180 * 0.42,
+            accuracy: 0.5)
+        // 顶部让位下限：量不到安全区也不压状态栏/灵动岛。
+        XCTAssertEqual(PortraitPlayerLogic.topInset(
+            safeTop: 0, width: 402), 60)
+        XCTAssertEqual(PortraitPlayerLogic.topInset(
+            safeTop: 0, width: 820), 30)
+        XCTAssertEqual(PortraitPlayerLogic.topInset(
+            safeTop: 70, width: 402), 70)
+        // 左边缘滑动返回：边缘起手横滑过 90 才返回，
+        // 中间起手、竖滑、滑太短都不返回。
+        XCTAssertTrue(PortraitPlayerLogic.shouldSwipeBack(
+            startX: 10, translationWidth: 120,
+            translationHeight: 20))
+        XCTAssertFalse(PortraitPlayerLogic.shouldSwipeBack(
+            startX: 200, translationWidth: 120,
+            translationHeight: 20))
+        XCTAssertFalse(PortraitPlayerLogic.shouldSwipeBack(
+            startX: 10, translationWidth: 120,
+            translationHeight: 120))
+        XCTAssertFalse(PortraitPlayerLogic.shouldSwipeBack(
+            startX: 10, translationWidth: 50,
+            translationHeight: 5))
     }
 
     func testScrubThumbnailLogic() {

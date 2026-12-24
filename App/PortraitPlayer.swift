@@ -41,6 +41,38 @@ enum PortraitPlayerLogic {
                                 height: windowHeight)
     }
 
+    /// 竖屏视频框高度：以前 16:9 框 + 宽银幕影片上下黑边，
+    /// 真机画面只剩一小条、还贴着状态栏（2026-12-25 反馈
+    /// 「位置太往上、也太小」）。改约 3:2 高框并铺满，
+    /// 手机上画面高约多五成；最高不超过屏高 42%，
+    /// iPad 不把下方信息区挤没。
+    static func videoBoxHeight(width: Double,
+                               height: Double) -> Double {
+        guard width > 0 else { return 240 }
+        let desired = width / 1.5
+        guard height > 0 else { return desired }
+        return min(desired, height * 0.42)
+    }
+
+    /// 竖屏页顶部让位：全屏 GeometryReader 忽略安全区后
+    /// 量到的 safeTop 常为 0，视频和返回键会压到状态栏/
+    /// 灵动岛上。给下限：手机 60、iPad 30，真实安全区
+    /// 更大时用真实值。
+    static func topInset(safeTop: Double,
+                         width: Double) -> Double {
+        max(safeTop, width > 600 ? 30 : 60)
+    }
+
+    /// 左边缘滑动返回判定：从左边缘 32pt 内起手、向右滑
+    /// 过 90pt、且横向明显大于竖向才算返回，不误触下方
+    /// 信息区上下滚动和视频竖滑调声音/亮度。
+    static func shouldSwipeBack(startX: Double,
+                                translationWidth: Double,
+                                translationHeight: Double) -> Bool {
+        startX <= 32 && translationWidth > 90
+            && translationWidth > abs(translationHeight) * 1.5
+    }
+
     /// 助手输入条是否该自动收回：没在打字、没在听、
     /// 输入框为空时才收，不打断用户。
     static func assistantBarShouldRetract(isFocused: Bool,

@@ -77,6 +77,13 @@ struct PlayerView: View {
     private var aspectMode: VideoAspectMode {
         VideoAspectMode(rawValue: aspectModeRaw) ?? .fit
     }
+    /// 实际生效的画面模式：竖屏信息页视频框已加高到约 3:2，
+    /// 「适应」会在框里留大黑边、画面还是小，所以竖屏时
+    /// 适应按放大铺满走（裁一点左右换画面变大）；用户选了
+    /// 拉伸仍尊重拉伸。转横屏全屏恢复他选的模式。
+    private var effectiveAspectMode: VideoAspectMode {
+        effectivePortrait && aspectMode == .fit ? .fill : aspectMode
+    }
     /// 双指捏合放大倍数（1 = 原样，最高 3 倍），只放大画面
     /// 本身，控件/字幕不跟着放大；换集/切画面模式时复位。
     @State private var pinchScale: CGFloat = 1
@@ -410,7 +417,8 @@ struct PlayerView: View {
 
     // MARK: 竖屏播放页
 
-    /// 竖屏页：上面 16:9 视频（让开状态栏），下面滚动信息区
+    /// 竖屏页：上面加高放大的视频（让开状态栏/灵动岛），
+    /// 下面滚动信息区
     /// （评分/缓存/换源/收藏/助手/简介/选集海报墙）；
     /// 视频画面里不放助手，助手在操作行点开底部输入框+话筒，
     /// 不用自动收回。
@@ -439,10 +447,14 @@ struct PlayerView: View {
             }
             .scrollDismissesKeyboard(.interactively)
         }
-        .padding(.top, windowSafeTop)
+        // 顶部让位带下限：量到的 safeTop 常为 0（全屏忽略
+        // 安全区），不给下限视频和返回键会压状态栏/灵动岛。
+        .padding(.top, CGFloat(PortraitPlayerLogic.topInset(
+            safeTop: Double(windowSafeTop),
+            width: Double(windowSize.width))))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .cinemaBackground()
-        // 只忽略容器安全区（自己用 windowSafeTop 让状态栏），
+        // 只忽略容器安全区（自己用上面的让位避状态栏），
         // 键盘安全区保留，输入条会被键盘顶起来不被盖住。
         .ignoresSafeArea(.container)
         .statusBarHidden(false)
@@ -456,6 +468,21 @@ struct PlayerView: View {
         }
         .animation(.spring(response: 0.35, dampingFraction: 0.86),
                    value: showAssistantBar)
+        // 左边缘向右滑返回上一页，不用够返回键；与下方
+        // 信息滚动、视频竖滑调节同时识别，只认边缘起手
+        // 的横向大滑动（判定见 PortraitPlayerLogic）。
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 24)
+                .onEnded { value in
+                    if PortraitPlayerLogic.shouldSwipeBack(
+                        startX: Double(value.startLocation.x),
+                        translationWidth:
+                            Double(value.translation.width),
+                        translationHeight:
+                            Double(value.translation.height)) {
+                        dismiss()
+                    }
+                })
         .onChange(of: assistantVoice.transcript) { _, transcript in
             if assistantVoice.listening {
                 assistantInput = transcript
@@ -485,12 +512,18 @@ struct PlayerView: View {
             VStack {
                 HStack(alignment: .top) {
                     Button { dismiss() } label: {
+                        // 返回键在视频左上、状态栏下方，半透明
+                        // 圆底一眼能找到（以前裸箭头压在状态栏
+                        // 时间上，2026-12-25 真机反馈）。
                         Image(systemName: "chevron.left")
                             .font(.headline.weight(.bold))
                             .foregroundStyle(.white)
-                            .shadow(color: .black.opacity(0.7),
-                                    radius: 4)
                             .frame(width: 44, height: 44)
+                            .background(Color.black.opacity(0.38),
+                                        in: Circle())
+                            .overlay(Circle().strokeBorder(
+                                Color.white.opacity(0.28),
+                                lineWidth: 1))
                             .contentShape(Circle())
                     }
                     .buttonStyle(.droplet)
@@ -512,7 +545,11 @@ struct PlayerView: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .aspectRatio(16 / 9, contentMode: .fit)
+        // 加高到约 3:2（最高屏高 42%），画面铺满去黑边，
+        // 比旧 16:9 框明显大一圈。
+        .frame(height: CGFloat(PortraitPlayerLogic.videoBoxHeight(
+            width: Double(windowSize.width),
+            height: Double(windowSize.height))))
         .clipped()
     }
 
@@ -847,7 +884,7 @@ struct PlayerView: View {
                     isLive: isLive,
                     stallLevel: stallLevel,
                     superResolution: superResolution,
-                    aspectMode: aspectMode,
+                    aspectMode: effectiveAspectMode,
                     startPositionSeconds: resumePosition,
                     restartToken: vlcRestartToken,
                     onEnded: onEnded,
@@ -872,7 +909,7 @@ struct PlayerView: View {
                     AVPlaybackPreferences.preferredAudioLanguage,
                 isLive: isLive,
                 stallLevel: stallLevel,
-                aspectMode: aspectMode,
+                aspectMode: effectiveAspectMode,
                 startPositionSeconds: resumePosition,
                 restartToken: vlcRestartToken,
                 onEnded: onEnded,
@@ -919,7 +956,7 @@ struct PlayerView: View {
     private func avContent(_ player: AVPlayer) -> some View {
         Group {
             #if os(iOS) || os(tvOS)
-            PiPPlayerView(player: player, aspectMode: aspectMode)
+            PiPPlayerView(player: player, aspectMode: effectiveAspectMode)
             #else
             VideoPlayer(player: player)
             #endif
