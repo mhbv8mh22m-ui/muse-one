@@ -88,6 +88,47 @@ enum EpisodeSwipeLogic {
     }
 }
 
+
+/// 触摸调节（用户 2026-12-24）：工具面板不再放声音/亮度
+/// 滑杆，改屏幕竖滑——左半屏调声音、右半屏调亮度，
+/// 上滑变大、下滑变小，中央小透明胶囊显示百分比。
+enum TouchAdjustLogic {
+    enum Kind: Equatable {
+        case volume
+        case brightness
+    }
+
+    /// 起手点在左半屏调声音，右半屏调亮度。
+    static func kind(startX: CGFloat, width: CGFloat) -> Kind {
+        startX < width / 2 ? .volume : .brightness
+    }
+
+    /// 竖滑才算调节：位移够大且明显比横向大，
+    /// 不和双击快进、捏合、横滑打架。
+    static func isAdjustDrag(translationWidth: CGFloat,
+                             translationHeight: CGFloat) -> Bool {
+        let vertical = abs(translationHeight)
+        return vertical >= 18
+            && vertical > abs(translationWidth) * 1.2
+    }
+
+    /// 上滑变大、下滑变小；滑满一屏高约走满量程，
+    /// 亮度不低于 5% 免得黑到看不见。
+    static func value(start: Double,
+                      translationHeight: CGFloat,
+                      containerHeight: CGFloat,
+                      kind: Kind) -> Double {
+        let span = max(containerHeight, 1)
+        let raw = start - Double(translationHeight / span) * 1.2
+        let floor = kind == .brightness ? 0.05 : 0
+        return min(max(raw, floor), 1)
+    }
+
+    static func percent(_ value: Double) -> Int {
+        Int((min(max(value, 0), 1) * 100).rounded())
+    }
+}
+
 /// 弧形剧集（用户 2026-12-24 定版）：右下角「剧集」键呼出，
 /// 卡片从右下角沿右边弧线延伸到右上角，中间一张最大、
 /// 两个角最小，背景透明不遮视频；沿弧线上下滑动换焦点，
@@ -219,18 +260,33 @@ struct AirPlayRoutePicker: UIViewRepresentable {
                       context: Context) {}
 }
 
-/// 系统音量滑杆（MPVolumeView 的滑杆部分）：调的是整机
-/// 音量，三核都生效，不像 player.volume 只管系统核。
-struct SystemVolumeSlider: UIViewRepresentable {
+/// 隐藏的系统音量设定器：工具面板已删音量滑杆，
+/// 左半屏竖滑时靠它把整机音量写进去（三核都生效，
+/// 不像 player.volume 只管系统核）。本体 1×1 近乎
+/// 全透明、不拦点按，系统音量 HUD 由它一并压住。
+struct SystemVolumeSetter: UIViewRepresentable {
+    @Binding var value: Double
+
     func makeUIView(context: Context) -> MPVolumeView {
         let view = MPVolumeView(frame: .zero)
         view.showsRouteButton = false
-        view.tintColor = .white
+        view.alpha = 0.01
+        view.isUserInteractionEnabled = false
         return view
     }
 
     func updateUIView(_ uiView: MPVolumeView,
-                      context: Context) {}
+                      context: Context) {
+        // MPVolumeView 的滑杆是私有子视图，找出来写值。
+        guard let slider = uiView.subviews
+            .compactMap({ $0 as? UISlider }).first
+        else { return }
+        let target = Float(min(max(value, 0), 1))
+        if abs(slider.value - target) > 0.001 {
+            slider.value = target
+            slider.sendActions(for: .valueChanged)
+        }
+    }
 }
 
 /// 全屏右上角小状态胶囊：手机时钟 + 电池图标（百分比

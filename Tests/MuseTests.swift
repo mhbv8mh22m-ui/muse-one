@@ -2988,6 +2988,40 @@ extension MuseTests {
                 ids: ids, columnCount: 0).count, 1)
     }
 
+    func testTouchAdjustLogic() {
+        // 左半屏调声音、右半屏调亮度。
+        XCTAssertEqual(TouchAdjustLogic.kind(
+            startX: 100, width: 844), .volume)
+        XCTAssertEqual(TouchAdjustLogic.kind(
+            startX: 700, width: 844), .brightness)
+        // 竖滑才算调节，短滑/横滑不误触。
+        XCTAssertTrue(TouchAdjustLogic.isAdjustDrag(
+            translationWidth: 5, translationHeight: -40))
+        XCTAssertFalse(TouchAdjustLogic.isAdjustDrag(
+            translationWidth: 5, translationHeight: -10))
+        XCTAssertFalse(TouchAdjustLogic.isAdjustDrag(
+            translationWidth: 80, translationHeight: -40))
+        // 上滑变大、下滑变小，夹在量程内；
+        // 亮度不低于 5%，声音可以到 0。
+        XCTAssertGreaterThan(TouchAdjustLogic.value(
+            start: 0.5, translationHeight: -100,
+            containerHeight: 390, kind: .volume), 0.5)
+        XCTAssertLessThan(TouchAdjustLogic.value(
+            start: 0.5, translationHeight: 100,
+            containerHeight: 390, kind: .volume), 0.5)
+        XCTAssertEqual(TouchAdjustLogic.value(
+            start: 0.9, translationHeight: -390,
+            containerHeight: 390, kind: .volume), 1)
+        XCTAssertEqual(TouchAdjustLogic.value(
+            start: 0.1, translationHeight: 390,
+            containerHeight: 390, kind: .brightness), 0.05)
+        XCTAssertEqual(TouchAdjustLogic.value(
+            start: 0.1, translationHeight: 390,
+            containerHeight: 390, kind: .volume), 0)
+        XCTAssertEqual(TouchAdjustLogic.percent(0.456), 46)
+        XCTAssertEqual(TouchAdjustLogic.percent(2), 100)
+    }
+
     func testEpisodeSwipeLogic() {
         // 横屏上滑开选集、下滑收起；短滑/横滑不误触。
         XCTAssertEqual(EpisodeSwipeLogic.action(

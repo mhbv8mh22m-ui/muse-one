@@ -204,8 +204,16 @@ struct PlayerView: View {
     @State private var sleepTask: Task<Void, Never>?
     @State private var loopPointA: Double?
     @State private var loopPointB: Double?
-    /// 工具面板里的屏幕亮度滑杆（与系统亮度同步）。
+    /// 屏幕亮度（右半屏竖滑调节，与系统亮度同步）。
     @State private var screenBrightness: Double = 0.5
+    /// 整机音量（左半屏竖滑调节，经隐藏设定器写入）。
+    @State private var systemVolume: Double = 0.5
+    /// 触摸调节进行中：左声音 / 右亮度 + 当前值，
+    /// 中央小透明胶囊显示，松手 0.8 秒收起。
+    @State private var touchAdjustKind: TouchAdjustLogic.Kind?
+    @State private var touchAdjustValue: Double = 0
+    @State private var touchAdjustStartValue: Double = 0
+    @State private var touchAdjustHideTask: Task<Void, Never>?
     @State private var scrubValue: Double?
     /// 拖进度条时的略图预览（画面 + 时间，松手才 seek）。
     @StateObject private var scrubThumbnails =
@@ -781,6 +789,8 @@ struct PlayerView: View {
                 #if os(iOS)
                 screenBrightness =
                     Double(UIScreen.main.brightness)
+                systemVolume = Double(
+                    AVAudioSession.sharedInstance().outputVolume)
                 pokeControls()
                 #endif
                 #if os(tvOS)
@@ -2703,8 +2713,76 @@ extension PlayerView {
                     .contentShape(Rectangle())
                     .padding(.leading, 28)
                     .gesture(DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            // 触摸调节：左半屏竖滑调声音、
+                            // 右半屏竖滑调亮度（上滑变大）。
+                            // 锁定/选集开着/分类面板开着时
+                            // 不抢手势，选集走右下「剧集」键。
+                            guard !controlsLocked,
+                                  !showEpisodePanel,
+                                  controlCategory == nil
+                            else { return }
+                            if touchAdjustKind == nil {
+                                guard TouchAdjustLogic
+                                    .isAdjustDrag(
+                                        translationWidth: value
+                                            .translation.width,
+                                        translationHeight: value
+                                            .translation.height)
+                                else { return }
+                                let kind = TouchAdjustLogic
+                                    .kind(
+                                        startX: value
+                                            .startLocation.x + 28,
+                                        width: geo.size.width)
+                                touchAdjustKind = kind
+                                touchAdjustStartValue = kind
+                                    == .volume
+                                    ? Double(AVAudioSession
+                                        .sharedInstance()
+                                        .outputVolume)
+                                    : Double(UIScreen.main
+                                        .brightness)
+                                touchAdjustHideTask?.cancel()
+                            }
+                            guard let kind = touchAdjustKind
+                            else { return }
+                            let adjusted = TouchAdjustLogic
+                                .value(
+                                    start: touchAdjustStartValue,
+                                    translationHeight: value
+                                        .translation.height,
+                                    containerHeight: geo.size
+                                        .height,
+                                    kind: kind)
+                            touchAdjustValue = adjusted
+                            if kind == .volume {
+                                systemVolume = adjusted
+                            } else {
+                                screenBrightness = adjusted
+                                UIScreen.main.brightness =
+                                    CGFloat(adjusted)
+                            }
+                        }
                         .onEnded { value in
-                            // 全屏上滑选集、下滑收起；其余仍是
+                            // 调节松手：胶囊停 0.8 秒收起，
+                            // 不当单击显隐控件。
+                            if touchAdjustKind != nil {
+                                touchAdjustHideTask?.cancel()
+                                touchAdjustHideTask = Task {
+                                    @MainActor in
+                                    try? await Task.sleep(
+                                        for: .milliseconds(800))
+                                    guard !Task.isCancelled
+                                    else { return }
+                                    withAnimation(
+                                        .easeOut(duration: 0.2)) {
+                                        touchAdjustKind = nil
+                                    }
+                                }
+                                return
+                            }
+                            // 选集开着时下滑收起；其余仍是
                             // 单击显隐/双击快进快退。
                             let swipe = EpisodeSwipeLogic.action(
                                 translationWidth:
@@ -2712,8 +2790,7 @@ extension PlayerView {
                                 translationHeight:
                                     value.translation.height,
                                 panelOpen: showEpisodePanel,
-                                canOpen: canSwipeEpisodes
-                                    && !controlsLocked)
+                                canOpen: false)
                             switch swipe {
                             case .openEpisodes:
                                 openEpisodePanel()
@@ -2807,6 +2884,44 @@ extension PlayerView {
                         .padding(.bottom, 14)
                     }
                 }
+                // 触摸调节胶囊：小透明、不挡画面，
+                // 图标 + 百分比 + 细进度条。
+                if let kind = touchAdjustKind {
+                    VStack(spacing: 7) {
+                        Image(systemName: kind == .volume
+                              ? (touchAdjustValue <= 0.01
+                                 ? "speaker.slash.fill"
+                                 : "speaker.wave.2.fill")
+                              : "sun.max.fill")
+                            .font(.title3.weight(.semibold))
+                        Text("\(TouchAdjustLogic.percent(touchAdjustValue))%")
+                            .font(.subheadline
+                                .monospacedDigit().weight(.bold))
+                        Capsule()
+                            .fill(Color.white.opacity(0.25))
+                            .frame(width: 72, height: 4)
+                            .overlay(alignment: .leading) {
+                                Capsule()
+                                    .fill(Color.white)
+                                    .frame(
+                                        width: 72 * touchAdjustValue,
+                                        height: 4)
+                            }
+                    }
+                    .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.5),
+                            radius: 3)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 14)
+                    .playerDropletCapsule(selected: false)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+                }
+                // 隐藏的系统音量设定器（左滑写整机音量）。
+                SystemVolumeSetter(value: $systemVolume)
+                    .frame(width: 1, height: 1)
+                    .opacity(0.01)
+                    .allowsHitTesting(false)
                 if showEpisodePanel {
                     episodePanel(container: geo.size)
                 }
@@ -3768,7 +3883,8 @@ extension PlayerView {
         }
     }
 
-    // 工具类：画中画、投屏、全屏、锁定、助手、亮度、音量。
+    // 工具类：画中画、投屏、全屏、锁定、助手、更多设置。
+    // 声音/亮度不在面板放滑杆，改屏幕竖滑（左声音右亮度）。
     // 视频画面里不放助手形象，陪看开关不在 iOS 出现。
     private var toolsPanel: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -3809,29 +3925,6 @@ extension PlayerView {
                     openMorePanel()
                 }
             }
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 10) {
-                    Image(systemName: "sun.max")
-                        .frame(width: 22)
-                    Slider(value: Binding(
-                        get: { screenBrightness },
-                        set: {
-                            screenBrightness = $0
-                            UIScreen.main.brightness =
-                                CGFloat($0)
-                        }), in: 0.05...1)
-                        .tint(.white)
-                }
-                .accessibilityLabel("屏幕亮度")
-                HStack(spacing: 10) {
-                    Image(systemName: "speaker.wave.2")
-                        .frame(width: 22)
-                    SystemVolumeSlider()
-                        .frame(height: 30)
-                }
-                .accessibilityLabel("系统音量")
-            }
-            .padding(.horizontal, 4)
         }
     }
 
