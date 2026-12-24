@@ -416,6 +416,11 @@ struct DetectSitesView: View {
     @State private var loaded = false
     @State private var generation = 0
     @State private var detectTask: Task<Void, Never>?
+    // 结果攒批刷新：几百个源逐个回来就逐个改 @State，
+    // 整张列表每回来一个重排一轮，主线程被拖住，
+    // 检测看起来一顿一顿。攒够 24 个或 120ms 刷一次。
+    @State private var pending: [(Site, SiteProbe.Result)] = []
+    @State private var flushScheduled = false
     private var failed: [Site] {
         sites.filter { results[$0.key]?.isFailed == true }
     }
@@ -522,6 +527,21 @@ struct DetectSitesView: View {
         detectTask?.cancel()
         detectTask = nil
         checking = false
+        pending = []
+        flushScheduled = false
+    }
+
+    private func flushPending(gen: Int) {
+        guard gen == generation else { return }
+        flushScheduled = false
+        guard !pending.isEmpty else { return }
+        var updated = results
+        for (site, result) in pending {
+            updated[site.key] = result
+        }
+        done += pending.count
+        pending = []
+        results = updated
     }
 
     private func detect() async {
@@ -531,29 +551,42 @@ struct DetectSitesView: View {
         checking = true
         results = [:]
         done = 0
-        // 统一快速探活：限并发 8、单源单请求短超时，
-        // 结果分可用/无片单/失效（带原因）。
+        pending = []
+        flushScheduled = false
         let all = sites
-        let useDoH = store.dohEnabled
-        let dohServer = store.dohServer
+        // 开了 DoH 先并行预解析全部唯一域名（整体最多
+        // 等 3 秒），只有权威 NXDOMAIN 才直接判失效，
+        // 不再每个源串行查一次 DoH 拖慢整批。
+        var deadHosts = Set<String>()
+        if store.dohEnabled {
+            deadHosts = await DoHResolver.nxdomainHosts(
+                among: all, server: store.dohServer)
+            guard gen == generation else { return }
+        }
+        // 统一快速探活：CMS 32 路 / 插件 8 路分道并行、
+        // 相同源只测一次、单源单请求短超时。
         await SiteProbe.probeAll(sites: all, work: { site in
-            // 开了 DoH 先经加密 DNS 解析源站域名，
-            // 解析不到直接判失效（域名污染/源站没了）。
-            if useDoH, let host = URL(string: site.api)?.host {
-                let ips = try? await DoHResolver.resolve(
-                    host: host, server: dohServer)
-                if ips?.isEmpty != false {
-                    return SiteProbe.Result(
-                        outcome: .failed("域名解析失败"), ms: 0)
-                }
+            if let host = URL(string: site.api)?.host,
+               deadHosts.contains(host) {
+                return SiteProbe.Result(
+                    outcome: .failed("域名解析失败"), ms: 0)
             }
             return await SiteProbe.probe(site: site)
         }) { site, result in
             guard gen == generation else { return }
-            results[site.key] = result
-            done += 1
+            pending.append((site, result))
+            if pending.count >= 24 {
+                flushPending(gen: gen)
+            } else if !flushScheduled {
+                flushScheduled = true
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 120_000_000)
+                    flushPending(gen: gen)
+                }
+            }
         }
         if gen == generation {
+            flushPending(gen: gen)
             checking = false
             detectTask = nil
         }
@@ -765,6 +798,65 @@ struct DoHView: View {
 /// DoH JSON 接口解析（阿里/腾讯/Cloudflare/Google 通用格式）。
 enum DoHResolver {
     static func resolve(host: String, server: String) async throws -> [String] {
+        let json = try await query(host: host, server: server, timeout: 10)
+        let answers = json["Answer"] as? [[String: Any]] ?? []
+        return answers.compactMap { $0["data"] as? String }
+    }
+
+    /// 域名是否被权威判不存在（NXDOMAIN，Status=3）。
+    /// 只有这种才敢直接判源失效：DoH 服务器连不上、
+    /// 超时、只回 AAAA 没回 A，都不算源死了，
+    /// 交给探活本身用系统解析判断——旧版把 DoH
+    /// 任何失败都判「域名解析失败」，DoH 服务器一慢
+    /// 整批源全被误判失效。
+    static func isNXDOMAIN(host: String, server: String) async -> Bool {
+        guard let json = try? await query(
+            host: host, server: server, timeout: 2.5) else {
+            return false
+        }
+        return (json["Status"] as? Int) == 3
+    }
+
+    /// 批量预解析：唯一域名全部并行查，整体最多等
+    /// 3 秒就开测（没查完的交给探活自己解析）。
+    /// 旧版每个源探活前串行查一次 DoH、同域名反复查、
+    /// 单次超时 10 秒，开了 DoH 检测反而慢一大截。
+    static func nxdomainHosts(
+        among sites: [Site], server: String
+    ) async -> Set<String> {
+        var seen = Set<String>()
+        var hosts: [String] = []
+        for site in sites {
+            guard let host = URL(string: site.api)?.host,
+                  seen.insert(host).inserted else { continue }
+            hosts.append(host)
+        }
+        guard !hosts.isEmpty else { return [] }
+        var dead = Set<String>()
+        await withTaskGroup(of: (String, Bool)?.self) { group in
+            group.addTask {
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                return nil
+            }
+            for host in hosts {
+                group.addTask {
+                    (host, await isNXDOMAIN(host: host, server: server))
+                }
+            }
+            for await item in group {
+                guard let item else {
+                    group.cancelAll()
+                    break
+                }
+                if item.1 { dead.insert(item.0) }
+            }
+        }
+        return dead
+    }
+
+    private static func query(
+        host: String, server: String, timeout: TimeInterval
+    ) async throws -> [String: Any] {
         var components = URLComponents(string: server)
         components?.queryItems = [
             URLQueryItem(name: "name", value: host),
@@ -776,12 +868,10 @@ enum DoHResolver {
         var request = URLRequest(url: url)
         request.setValue("application/dns-json",
                          forHTTPHeaderField: "Accept")
-        request.timeoutInterval = 10
+        request.timeoutInterval = timeout
         let (data, _) = try await SharedHTTP.session.data(for: request)
-        let json = try JSONSerialization.jsonObject(with: data)
-            as? [String: Any]
-        let answers = json?["Answer"] as? [[String: Any]] ?? []
-        return answers.compactMap { $0["data"] as? String }
+        return try JSONSerialization.jsonObject(with: data)
+            as? [String: Any] ?? [:]
     }
 }
 

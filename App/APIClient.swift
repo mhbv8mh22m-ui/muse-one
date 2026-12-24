@@ -315,7 +315,7 @@ enum APIClient {
     }
 
     /// 探活专用单次请求：CMS 只打一枪 ac=list（分类与片单
-    /// 通常同在这一包里），8 秒超时、不重试；插件只调一次
+    /// 通常同在这一包里），5 秒超时、不重试；插件只调一次
     /// home。旧探活走 catalog 全套兜底（片单→分类→重试→
     /// 再重试），一个死源能耗两三分钟，多仓几百个源时
     /// 检测永远跑不完，看起来像检测失效。
@@ -328,7 +328,7 @@ enum APIClient {
         return try await cmsRequest(
             site: site,
             query: [URLQueryItem(name: "ac", value: "list")],
-            timeout: 8, retries: 0)
+            timeout: 5, retries: 0)
     }
 
     static func catalog(
@@ -499,7 +499,8 @@ extension APIClient {
 
 // MARK: - 源探活（测速/检测共用）
 
-/// 统一探活：限并发 8、单源单请求短超时加硬截止，
+/// 统一探活：CMS 与插件分两条并发道（32 / 8）并行跑、
+/// 相同源只测一次、单源单请求短超时加硬截止，
 /// 结果分可用 / 无片单 / 失效（带原因）三类。
 /// 多仓导入后源可达几百个，探活必须快进快出，
 /// 不能走正常打开源的全套兜底重试。
@@ -532,7 +533,25 @@ enum SiteProbe {
     /// 到点先判超时、把并发槽位让给后面的源，
     /// 卡住的调用在后台自己收尾，不拖住整批检测。
     static func deadline(for site: Site) -> TimeInterval {
-        site.isPlugin ? 15 : 10
+        site.isPlugin ? 10 : 6
+    }
+
+    /// CMS 道并发上限。探活是单请求小包，32 路并行
+    /// 在普通宽带下没问题；旧版 8 路时几百个源光排队
+    /// 就要几分钟，看起来像检测卡死。
+    static let cmsConcurrency = 32
+    /// 插件道并发上限：JS/JAR 探活重（拉脚本、起引擎、
+    /// 走网关），单独限 8 路，且不占 CMS 的槽位——
+    /// 以前插件和 CMS 挤同一池，几个慢插件就能把
+    /// 整批 CMS 堵在后面。
+    static let pluginConcurrency = 8
+
+    /// 探活身份：同类型、同 api、同 ext/jar 的源在多个仓里
+    /// 重复出现时只测一次，结果分发给每一份。
+    /// 名字和 key 不参与——同一源在不同仓名字常不一样。
+    static func probeIdentity(for site: Site) -> String {
+        let api = site.api.trimmingCharacters(in: .whitespacesAndNewlines)
+        return "\(site.type)|\(api)|\(site.ext ?? "")|\(site.jar ?? "")"
     }
 
     static func outcome(for response: APIClient.CMSResponse) -> Outcome {
@@ -601,27 +620,65 @@ enum SiteProbe {
         }
     }
 
-    /// 批量探活：并发上限 8，逐个回调进度（主线程）。
+    /// 批量探活：相同源去重只测一次，CMS 与插件分道
+    /// 并行（互不堵槽位），逐个回调进度（主线程）。
+    /// concurrency 是 CMS 道上限，插件道取其四分之一
+    /// （至少 4）。
     @MainActor
     static func probeAll(
         sites: [Site],
-        concurrency: Int = 8,
+        concurrency: Int = cmsConcurrency,
         work: @escaping (Site) async -> Result = { site in
             await SiteProbe.probe(site: site)
         },
         onProgress: (Site, Result) -> Void
     ) async {
-        var index = 0
-        await withTaskGroup(of: (Site, Result).self) { group in
-            func enqueue() {
-                guard index < sites.count else { return }
-                let site = sites[index]
-                index += 1
-                group.addTask { (site, await work(site)) }
+        var groups: [[Site]] = []
+        var groupIndex: [String: Int] = [:]
+        for site in sites {
+            let identity = probeIdentity(for: site)
+            if let existing = groupIndex[identity] {
+                groups[existing].append(site)
+            } else {
+                groupIndex[identity] = groups.count
+                groups.append([site])
             }
-            for _ in 0..<min(concurrency, sites.count) { enqueue() }
-            for await (site, result) in group {
-                onProgress(site, result)
+        }
+        let cmsGroups = groups.filter { !$0[0].isPlugin }
+        let pluginGroups = groups.filter { $0[0].isPlugin }
+        async let cmsDone: Void = probeLane(
+            groups: cmsGroups, concurrency: concurrency,
+            work: work, onProgress: onProgress)
+        async let pluginDone: Void = probeLane(
+            groups: pluginGroups,
+            concurrency: max(4, concurrency / 4),
+            work: work, onProgress: onProgress)
+        _ = await (cmsDone, pluginDone)
+    }
+
+    @MainActor
+    private static func probeLane(
+        groups: [[Site]],
+        concurrency: Int,
+        work: @escaping (Site) async -> Result,
+        onProgress: (Site, Result) -> Void
+    ) async {
+        var index = 0
+        await withTaskGroup(of: (Int, Result).self) { group in
+            func enqueue() {
+                guard index < groups.count else { return }
+                let current = index
+                index += 1
+                let site = groups[current][0]
+                group.addTask { (current, await work(site)) }
+            }
+            for _ in 0..<min(max(1, concurrency), groups.count) {
+                enqueue()
+            }
+            for await (current, result) in group {
+                for site in groups[current] {
+                    onProgress(site, result)
+                }
                 enqueue()
             }
         }

@@ -934,7 +934,12 @@ extension MuseTests {
 private actor ConcurrencyProbe {
     private var current = 0
     private(set) var peak = 0
-    func enter() { current += 1; peak = max(peak, current) }
+    private(set) var total = 0
+    func enter() {
+        current += 1
+        total += 1
+        peak = max(peak, current)
+    }
     func leave() { current -= 1 }
 }
 
@@ -2018,8 +2023,40 @@ extension MuseTests {
                        api: "https://example.com/api")
         let plugin = Site(key: "p", name: "插件", type: 3,
                           api: "csp_Demo")
-        XCTAssertEqual(SiteProbe.deadline(for: cms), 10)
-        XCTAssertEqual(SiteProbe.deadline(for: plugin), 15)
+        XCTAssertEqual(SiteProbe.deadline(for: cms), 6)
+        XCTAssertEqual(SiteProbe.deadline(for: plugin), 10)
+        // 分道并发：CMS 道宽、插件道窄，互不堵槽位。
+        XCTAssertEqual(SiteProbe.cmsConcurrency, 32)
+        XCTAssertEqual(SiteProbe.pluginConcurrency, 8)
+    }
+
+    @MainActor
+    func testSiteProbeDedupesIdenticalSites() async {
+        // 同一源在三个仓重复出现（名字/key 不同）只测一次，
+        // 结果分发给每一份；不同 api 各测各的。
+        let sites = [
+            Site(key: "a1", name: "瓜子", type: 1,
+                 api: "https://example.com/api"),
+            Site(key: "a2", name: "瓜子优质", type: 1,
+                 api: "https://example.com/api"),
+            Site(key: "a3", name: "瓜子", type: 1,
+                 api: " https://example.com/api "),
+            Site(key: "b1", name: "别的", type: 1,
+                 api: "https://other.example.com/api"),
+        ]
+        let probe = ConcurrencyProbe()
+        var reported: [String] = []
+        await SiteProbe.probeAll(sites: sites, work: { _ in
+            await probe.enter()
+            await probe.leave()
+            return SiteProbe.Result(outcome: .ok, ms: 1)
+        }) { site, _ in
+            reported.append(site.key)
+        }
+        XCTAssertEqual(Set(reported), ["a1", "a2", "a3", "b1"])
+        // 4 个源只有 2 种探活身份，实际只探 2 次。
+        let total = await probe.total
+        XCTAssertEqual(total, 2)
     }
 }
 
