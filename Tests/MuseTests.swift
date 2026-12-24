@@ -1938,6 +1938,12 @@ extension MuseTests {
         XCTAssertTrue(ProfileAvatar.builtInOptions.contains {
             $0.kind == ProfileAvatar.appIconKind && $0.label == "软件图标"
         })
+        // 「播放」头像已去掉；旧存档选过它也回系统头像。
+        XCTAssertFalse(ProfileAvatar.builtInOptions.contains {
+            $0.label == "播放" || $0.kind == "symbol:play.fill"
+        })
+        XCTAssertEqual(ProfileAvatar.symbol(for: "symbol:play.fill"),
+                       "person.fill")
         // 每个内置选项 kind 不重复，选中态不会串。
         let kinds = ProfileAvatar.builtInOptions.map(\.kind)
         XCTAssertEqual(Set(kinds).count, kinds.count)

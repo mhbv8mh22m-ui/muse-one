@@ -3544,7 +3544,6 @@ enum ProfileAvatar {
         Option(kind: museKind, label: "Muse"),
         Option(kind: appIconKind, label: "软件图标"),
         Option(kind: whaleKind, label: "鲸鱼"),
-        Option(kind: "symbol:play.fill", label: "播放"),
         Option(kind: "symbol:film.fill", label: "电影"),
         Option(kind: "symbol:star.fill", label: "星星"),
         Option(kind: "symbol:moon.fill", label: "月亮"),
@@ -3571,6 +3570,9 @@ enum ProfileAvatar {
     /// 符号类 kind 形如 "symbol:film.fill"；其余（系统/未知）
     /// 回到系统默认 person.fill。
     static func symbol(for kind: String) -> String {
+        // 「播放」头像已去掉（2026-12-24）：旧存档选过它也
+        // 回到系统头像，不再露出那个三角。
+        if kind == "symbol:play.fill" { return "person.fill" }
         let prefix = "symbol:"
         guard kind.hasPrefix(prefix) else { return "person.fill" }
         let name = String(kind.dropFirst(prefix.count))
