@@ -3521,6 +3521,8 @@ struct SettingsView: View {
     @AppStorage("aiNaturalVoiceSource")
     private var aiNaturalVoiceSource = "follow"
     @AppStorage("aiNaturalVoiceName") private var aiNaturalVoiceName = "marin"
+    @AppStorage(EmotionalSpeech.systemVoiceKey)
+    private var aiSystemVoiceIdentifier = ""
     @State private var voiceKeyDraft = ""
     @State private var voiceKeySaved = !AIKeyStore.loadVoiceKey().isEmpty
     @AppStorage("jarGatewayURL") private var jarGatewayURL = ""
@@ -5563,6 +5565,30 @@ struct SettingsView: View {
                 Label("语气", systemImage: "waveform.path")
             }
             .pickerStyle(.segmented)
+            // 内置音色能自己挑：每个人的耳朵不一样，
+            // 自动挑的未必最顺耳。选完立刻试听这一把。
+            Picker(selection: $aiSystemVoiceIdentifier) {
+                Text("自动挑最好").tag("")
+                ForEach(EmotionalSpeech.shared.systemVoiceOptions,
+                        id: \.identifier) { voice in
+                    Text("\(voice.name) · "
+                         + EmotionalSpeech
+                            .systemVoiceQualityLabel(voice))
+                        .tag(voice.identifier)
+                }
+            } label: {
+                Label("内置音色", systemImage: "person.wave.2")
+            }
+            .onChange(of: aiSystemVoiceIdentifier) { _, _ in
+                EmotionalSpeech.shared.speak(
+                    "嗯，我在呢。这个声音听着舒服吗？",
+                    forceSystem: true)
+            }
+            if EmotionalSpeech.shared.systemVoiceOptions
+                .allSatisfy({ $0.quality == .default }) {
+                Text("想更好听：系统设置 → 辅助功能 → 朗读内容 → 声音，下载一个中文增强音色，回来这里就能选。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             Button {
                 speechPreview.speak(
                     "嗯，我在呢。今晚想看点轻松的，还是来部刺激一点的？",

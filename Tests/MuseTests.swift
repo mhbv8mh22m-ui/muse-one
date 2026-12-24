@@ -1282,11 +1282,17 @@ extension MuseTests {
         XCTAssertEqual(NeuralVoiceProvider.speechEndpoint(
             from: "https://api.openai.com/v1"),
             "https://api.openai.com/v1/audio/speech")
-        // 流式回复：说完一句就先念，尾巴等下一批。
+        // 流式回复：短句攒成一口气再念，不逐句断开重起调；
+        // 没说完的尾巴等下一批。
         let (ready, remainder) = SpeechProsodyPlanner.completedSentences(
             "好呀，我找到了。今晚就看这部怎么样？还有")
-        XCTAssertEqual(ready.count, 2)
+        XCTAssertEqual(ready.count, 1)
+        XCTAssertTrue(ready[0].contains("好呀"))
+        XCTAssertTrue(ready[0].contains("怎么样"))
         XCTAssertEqual(remainder, "还有")
+        // 感叹号压成句号，系统音色不再突然拔高发尖。
+        XCTAssertFalse(SpeechProsodyPlanner.spokenText(
+            "太好了！找到了！").contains("！"))
         // 书面符号不念：书名号、括号补充都去掉。
         let spoken = SpeechProsodyPlanner.spokenText(
             "推荐《庆余年》（评分很高）：很好看。")

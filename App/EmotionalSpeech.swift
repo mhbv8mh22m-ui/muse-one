@@ -27,17 +27,17 @@ enum VoiceStyle: String, CaseIterable, Identifiable {
     /// 基础语速：正常人聊天速度。太慢就成播音员念稿。
     var baseRate: Float {
         switch self {
-        case .gentle: return 0.43
-        case .natural: return 0.46
-        case .lively: return 0.50
+        case .gentle: return 0.455
+        case .natural: return 0.485
+        case .lively: return 0.515
         }
     }
     /// 音调贴着原声：系统音色一改音调就带电子味，只留一点点性格。
     var basePitch: Float {
         switch self {
-        case .gentle: return 1.0
+        case .gentle: return 0.985
         case .natural: return 1.0
-        case .lively: return 1.01
+        case .lively: return 1.015
         }
     }
     var emotionScale: Float {
@@ -50,9 +50,9 @@ enum VoiceStyle: String, CaseIterable, Identifiable {
     /// 神经语音的语速倍率。
     var neuralSpeed: Double {
         switch self {
-        case .gentle: return 0.92
-        case .natural: return 0.97
-        case .lively: return 1.03
+        case .gentle: return 0.96
+        case .natural: return 1.0
+        case .lively: return 1.04
         }
     }
     static var current: VoiceStyle {
@@ -78,7 +78,7 @@ struct SpeechSegment: Equatable {
 enum SpeechProsodyPlanner {
     /// 一口气能说完的长度：短句合并进同一段，语调连贯；
     /// 只有攒够这么长才换气断开。
-    static let breathLength = 280
+    static let breathLength = 132
 
     static func plan(_ raw: String,
                      style: VoiceStyle = .natural) -> [SpeechSegment] {
@@ -116,30 +116,37 @@ enum SpeechProsodyPlanner {
             let dominant = emotions.first { $0 != .warm } ?? .warm
             var rate = style.baseRate
             var pitch = style.basePitch
-            var volume: Float = 0.95
+            var volume: Float = 0.92
             let scale = style.emotionScale
-            // 只动语速和音量，音调永远贴原声：系统音色一改调
-            // 就有电子味，是「听着不舒服」的主要来源。
+            // 只微动语速、音量和音调。大幅改调会有电子味，
+            // 完全不动又像念稿；这里控制在人耳只感到情绪、
+            // 听不出变调的范围。
             switch dominant {
-            case .warm, .question:
+            case .warm:
                 break
+            case .question:
+                rate -= 0.004 * scale
+                pitch += 0.008 * scale
             case .excited:
-                rate += 0.015 * scale; volume = 0.98
+                rate += 0.012 * scale; volume = 0.95
+                pitch += 0.012 * scale
             case .comfort:
-                rate -= 0.025 * scale; volume = 0.92
+                rate -= 0.02 * scale; volume = 0.89
+                pitch -= 0.018 * scale
             case .apologetic:
-                rate -= 0.015 * scale; volume = 0.94
+                rate -= 0.012 * scale; volume = 0.91
+                pitch -= 0.01 * scale
             case .suspense:
-                rate -= 0.015 * scale; volume = 0.94
+                rate -= 0.012 * scale; volume = 0.91
+                pitch -= 0.008 * scale
             }
-            _ = pitch
             return SpeechSegment(
                 text: chunk.joined(),
                 emotion: dominant,
                 rate: min(max(rate, 0.4), 0.58),
                 pitch: min(max(pitch, 0.9), 1.15),
                 volume: volume,
-                delayBefore: index == 0 ? 0 : 0.08)
+                delayBefore: index == 0 ? 0 : 0.14)
         }
     }
 
@@ -176,15 +183,18 @@ enum SpeechProsodyPlanner {
         var current = ""
         for ch in text {
             current.append(ch)
+            // 不再一句一念：短句先攒到一口气的长度再开口。
+            // 逐句单独合成会每句重新起调、句尾硬收，
+            // 正是系统音色听着像机器人念稿的主要原因。
             if "。！？!?\n".contains(ch),
                current.trimmingCharacters(in: .whitespacesAndNewlines)
-                   .count >= 6 {
+                   .count >= 22 {
                 ready.append(current)
                 current = ""
             }
         }
         // 一直没有句号的长句：攒够长度就在逗号处先开口。
-        if current.count >= 42,
+        if current.count >= 52,
            let cut = current.lastIndex(where: { "，、".contains($0) }) {
             ready.append(String(current[...cut]))
             current = String(current[current.index(after: cut)...])
@@ -252,6 +262,16 @@ enum SpeechProsodyPlanner {
             .replacingOccurrences(of: ":", with: "，")
         text = regexReplace(text, pattern: "，{2,}", template: "，")
         text = regexReplace(text, pattern: "。{2,}", template: "。")
+        // 感叹号会让系统音色突然拔高、发尖；聊天里压成句号，
+        // 情绪交给语速和上下文。省略号改成自然停顿，
+        // 顿号改逗号，避免一字一顿地报菜名。
+        text = text
+            .replacingOccurrences(of: "！", with: "。")
+            .replacingOccurrences(of: "!", with: "。")
+            .replacingOccurrences(of: "…", with: "，")
+            .replacingOccurrences(of: "、", with: "，")
+        text = regexReplace(text, pattern: "，{2,}", template: "，")
+        text = regexReplace(text, pattern: "，。", template: "。")
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -406,11 +426,11 @@ struct NaturalVoiceConfig {
 final class EmotionalSpeech: NSObject, ObservableObject {
     static let shared = EmotionalSpeech()
     private let synthesizer = AVSpeechSynthesizer()
-    private var cachedVoice: AVSpeechSynthesisVoice?
     private var player: AVAudioPlayer?
     private var generation = 0
     private var queue: [(text: String, style: VoiceStyle,
-                         forceNeural: Bool)] = []
+                         forceNeural: Bool, coalesce: Bool,
+                         forceSystem: Bool)] = []
     private var processing = false
     private var systemContinuation: CheckedContinuation<Void, Never>?
     private var systemUtterance: AVSpeechUtterance?
@@ -421,29 +441,62 @@ final class EmotionalSpeech: NSObject, ObservableObject {
         synthesizer.delegate = self
     }
 
-    /// 设备上最好的中文音色。默认音色多半是紧凑版，最像机器人。
-    var bestVoice: AVSpeechSynthesisVoice? {
-        if let cachedVoice { return cachedVoice }
-        let candidates = AVSpeechSynthesisVoice.speechVoices()
+    nonisolated static let systemVoiceKey = "aiSystemVoiceIdentifier"
+
+    /// 设备上可用的中文音色，按自然程度排序。
+    /// 不缓存：他在系统设置里下载了增强音色后，
+    /// 回到 App 立刻能选到，不用重启。
+    var systemVoiceOptions: [AVSpeechSynthesisVoice] {
+        var seen = Set<String>()
+        return AVSpeechSynthesisVoice.speechVoices()
             .filter { $0.language.hasPrefix("zh") }
-        let best = candidates.max { score($0) < score($1) }
+            .filter { seen.insert($0.identifier).inserted }
+            .sorted { score($0) > score($1) }
+    }
+
+    /// 当前内置音色：他选过就用他选的，没选自动挑最好的。
+    /// 默认音色多半是紧凑版，最像机器人。
+    var bestVoice: AVSpeechSynthesisVoice? {
+        let options = systemVoiceOptions
+        if let chosen = UserDefaults.standard
+            .string(forKey: Self.systemVoiceKey),
+           let voice = options.first(where: { $0.identifier == chosen }) {
+            return voice
+        }
+        return options.first
             ?? AVSpeechSynthesisVoice(language: "zh-CN")
-        cachedVoice = best
-        return best
+    }
+
+    static func systemVoiceQualityLabel(
+        _ voice: AVSpeechSynthesisVoice) -> String {
+        switch voice.quality {
+        case .premium: return "优质"
+        case .enhanced: return "增强"
+        default: return "普通"
+        }
     }
 
     private func score(_ voice: AVSpeechSynthesisVoice) -> Int {
         var value = 0
-        if voice.language == "zh-CN" { value += 20 }
+        if voice.language == "zh-CN" { value += 30 }
+        else if voice.language == "zh-Hans-CN" { value += 28 }
         switch voice.quality {
-        case .premium: value += 40
-        case .enhanced: value += 25
+        case .premium: value += 60
+        case .enhanced: value += 40
         default: break
         }
-        if voice.name.localizedCaseInsensitiveContains("siri") { value += 15 }
-        // 搞怪音色不适合当助手（traits 在部署目标上不可用，按名字粗筛）。
         let lowered = voice.name.lowercased()
-        if lowered.contains("novelty") || lowered.contains("personal") { value -= 60 }
+        let identifier = voice.identifier.lowercased()
+        if lowered.contains("siri") || identifier.contains("siri") {
+            value += 18
+        }
+        // 搞怪/个人声音不适合当助手默认音色。
+        if lowered.contains("novelty") || lowered.contains("personal")
+            || identifier.contains("novelty") {
+            value -= 100
+        }
+        // 紧凑版最像机器人，明确排到最后。
+        if identifier.contains("compact") { value -= 35 }
         return value
     }
 
@@ -533,39 +586,56 @@ final class EmotionalSpeech: NSObject, ObservableObject {
             return "未填语音密钥 · 系统音色"
         }
         guard let voice = bestVoice else { return "系统音色" }
-        let quality: String
-        switch voice.quality {
-        case .premium: quality = "优质"
-        case .enhanced: quality = "增强"
-        default: quality = "普通"
-        }
-        return "\(voice.name) · \(quality)"
+        return "\(voice.name) · "
+            + Self.systemVoiceQualityLabel(voice)
     }
 
     // MARK: 发声（排队 + 打断）
 
     /// 打断正在说的，立刻说这一句。
     func speak(_ text: String, style: VoiceStyle = .current,
-               forceNeural: Bool = false) {
+               forceNeural: Bool = false,
+               forceSystem: Bool = false) {
         stop()
-        enqueue(text, style: style, forceNeural: forceNeural)
+        enqueue(text, style: style, forceNeural: forceNeural,
+                coalesce: false, forceSystem: forceSystem)
     }
 
     /// 排队接着说：流式回复逐句进来时用，不打断上一句。
     func enqueue(_ text: String, style: VoiceStyle = .current,
-                 forceNeural: Bool = false) {
+                 forceNeural: Bool = false,
+                 coalesce: Bool = true,
+                 forceSystem: Bool = false) {
         let spoken = SpeechProsodyPlanner.spokenText(text)
         guard !spoken.isEmpty else { return }
-        queue.append((spoken, style, forceNeural))
+        queue.append((spoken, style, forceNeural, coalesce,
+                      forceSystem))
         guard !processing else { return }
         processing = true
         let gen = generation
         Task { [weak self] in
             guard let self else { return }
             while gen == self.generation, !self.queue.isEmpty {
-                let item = self.queue.removeFirst()
+                var item = self.queue.removeFirst()
+                // 流式回复的短句先等一小会儿，把紧跟着来的
+                // 下一句并成一口气再念。只等 0.35 秒，
+                // 换来的是语调连贯，不再一句一顿。
+                if item.coalesce, item.text.count < 72 {
+                    try? await Task.sleep(
+                        nanoseconds: 350_000_000)
+                    guard gen == self.generation else { return }
+                }
+                while item.coalesce, item.text.count < 96,
+                      let next = self.queue.first,
+                      next.style == item.style,
+                      next.forceNeural == item.forceNeural,
+                      next.forceSystem == item.forceSystem {
+                    item.text += next.text
+                    self.queue.removeFirst()
+                }
                 await self.speakOne(item.text, style: item.style,
                                     forceNeural: item.forceNeural,
+                                    forceSystem: item.forceSystem,
                                     generation: gen)
             }
             if gen == self.generation {
@@ -587,8 +657,9 @@ final class EmotionalSpeech: NSObject, ObservableObject {
     }
 
     private func speakOne(_ spoken: String, style: VoiceStyle,
-                          forceNeural: Bool, generation gen: Int) async {
-        guard let config = naturalConfig,
+                          forceNeural: Bool, forceSystem: Bool,
+                          generation gen: Int) async {
+        guard !forceSystem, let config = naturalConfig,
               forceNeural || !inCooldown(config) else {
             await speakSystem(spoken, style: style)
             return
