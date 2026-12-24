@@ -1607,15 +1607,20 @@ enum ModuleTransform {
             }
         }
 
-        return deps.joined(separator: "\n")
-            + "\nglobalThis.__muse_modules = globalThis.__muse_modules || {};\n"
-            + "if (!globalThis.__muse_modules[\(jsString(baseURL))]) {\n"
-            + "globalThis.__muse_modules[\(jsString(baseURL))] = (async function () {\n"
-            + "var exports = {}; var module = { exports: exports };\n"
-            + bindings.joined(separator: "\n") + "\n"
-            + exported.body + "\n"
-            + exported.assignments.joined(separator: "\n")
-            + "\nreturn exports;\n})();\n}\n"
+        // 分段拼再 joined：整串 + 拼接会让 type-check 超时
+        // （Release #26 PluginEngine.swift:1610）。
+        let key: String = jsString(baseURL)
+        var parts: [String] = []
+        parts.append(deps.joined(separator: "\n"))
+        parts.append("globalThis.__muse_modules = globalThis.__muse_modules || {};")
+        parts.append("if (!globalThis.__muse_modules[\(key)]) {")
+        parts.append("globalThis.__muse_modules[\(key)] = (async function () {")
+        parts.append("var exports = {}; var module = { exports: exports };")
+        parts.append(bindings.joined(separator: "\n"))
+        parts.append(exported.body)
+        parts.append(exported.assignments.joined(separator: "\n"))
+        parts.append("return exports;\n})();\n}")
+        return parts.joined(separator: "\n") + "\n"
     }
 
     // MARK: Parsing
@@ -1648,8 +1653,9 @@ enum ModuleTransform {
                 continue
             }
             if let match = firstMatch(
-                #"^(['"])use strict\1\s*;?"#, in: rest) {
-                rest = String(rest[match.range.upperBound...])
+                #"^(['"])use strict\1\s*;?"#, in: rest),
+               let range = Range(match.range, in: rest) {
+                rest = String(rest[range.upperBound...])
                 continue
             }
             guard let match = firstMatch(
@@ -1662,7 +1668,8 @@ enum ModuleTransform {
             var decl = parseImportClause(clause)
             decl.spec = spec
             imports.append(decl)
-            rest = String(rest[match.range.upperBound...])
+            guard let range = Range(match.range, in: rest) else { break }
+            rest = String(rest[range.upperBound...])
         }
         return (imports, rest)
     }

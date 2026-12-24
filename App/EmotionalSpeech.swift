@@ -562,7 +562,7 @@ extension NeuralVoiceProvider {
                 case 500...599: return 120
                 default: return 60
                 }
-            case .unsupported: return 1800
+            case .unsupported, .notConfigured: return 1800
             case .empty, .badResponse: return 120
             }
         }

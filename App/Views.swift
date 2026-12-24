@@ -2864,8 +2864,10 @@ struct SearchView: View {
         isPreciseSearch && showRelated ? relatedResults : results
     }
 
-    init(initialKeyword: String = "") {
+    init(initialKeyword: String = "",
+         onBack: (() -> Void)? = nil) {
         self.initialKeyword = initialKeyword
+        self.onBack = onBack
         _keyword = State(initialValue: initialKeyword)
         _searching = State(initialValue: !initialKeyword.isEmpty)
         _searched = State(initialValue: !initialKeyword.isEmpty)
