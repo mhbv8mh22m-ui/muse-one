@@ -397,8 +397,15 @@ struct DetectSitesView: View {
     @State private var results: [String: SiteProbe.Result] = [:]
     @State private var checking = false
     @State private var done = 0
-
-    private var sites: [Site] { store.rawAllSites.filter(\.isSupported) }
+    // 源列表与仓名进页时算一次存快照。旧版每次渲染都
+    // rawAllSites 全表重算、每行再线性扫全部仓找仓名，
+    // 多仓几百个源时每回来一个结果就卡一轮，
+    // 检测看起来像失效/没反应。
+    @State private var sites: [Site] = []
+    @State private var warehouseNames: [String: String] = [:]
+    @State private var loaded = false
+    @State private var generation = 0
+    @State private var detectTask: Task<Void, Never>?
     private var failed: [Site] {
         sites.filter { results[$0.key]?.isFailed == true }
     }
@@ -410,11 +417,20 @@ struct DetectSitesView: View {
         List {
             Section {
                 Button(checking
-                       ? "检测中… \(done)/\(sites.count)"
+                       ? "停止检测（已测 \(done)/\(sites.count)）"
                        : "开始检测（\(sites.count) 个可用源）") {
-                    Task { await detect() }
+                    if checking {
+                        stopDetect()
+                    } else {
+                        detectTask = Task { await detect() }
+                    }
                 }
-                .disabled(checking || sites.isEmpty)
+                .disabled(sites.isEmpty)
+                if checking {
+                    ProgressView(
+                        value: Double(done),
+                        total: Double(max(sites.count, 1)))
+                }
                 if !checking, !results.isEmpty {
                     Text("可用 \(results.values.filter { $0.outcome == .ok }.count) 个 · 无片单 \(emptyCount) 个 · 失效 \(failed.count) 个")
                         .font(.subheadline)
@@ -433,7 +449,7 @@ struct DetectSitesView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         manageSiteRow(
                             site,
-                            warehouse: store.warehouseName(forSiteKey: site.key))
+                            warehouse: warehouseNames[site.key])
                         if let reason = results[site.key]?.failureReason {
                             Text(reason)
                                 .font(.caption)
@@ -457,7 +473,11 @@ struct DetectSitesView: View {
                                 .foregroundStyle(.red)
                         }
                     } else if checking {
-                        ProgressView()
+                        // 几百行各挂一个转圈会把列表拖卡，
+                        // 待测只写字，进度看顶部进度条。
+                        Text("待检测")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
@@ -466,14 +486,43 @@ struct DetectSitesView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        .onAppear {
+            if !loaded { loadSnapshot() }
+        }
+        .onDisappear { stopDetect() }
+    }
+
+    private func loadSnapshot() {
+        loaded = true
+        sites = store.rawAllSites.filter(\.isSupported)
+        var names: [String: String] = [:]
+        for record in store.subscriptions {
+            for site in record.sites where names[site.key] == nil {
+                names[site.key] = record.name
+            }
+        }
+        warehouseNames = names
+    }
+
+    private func stopDetect() {
+        guard checking else { return }
+        // 代次+1 让迟到的结果回调作废，界面立刻停，
+        // 后台卡住的探活自己收尾。
+        generation += 1
+        detectTask?.cancel()
+        detectTask = nil
+        checking = false
     }
 
     private func detect() async {
+        if !loaded { loadSnapshot() }
+        generation += 1
+        let gen = generation
         checking = true
         results = [:]
         done = 0
-        // 统一探活：限并发 6、瞬时失败重试、片单/分类双路验证，
-        // 结果分可用/无片单/失效（带原因），不再一片误判。
+        // 统一快速探活：限并发 8、单源单请求短超时，
+        // 结果分可用/无片单/失效（带原因）。
         let all = sites
         let useDoH = store.dohEnabled
         let dohServer = store.dohServer
@@ -490,10 +539,14 @@ struct DetectSitesView: View {
             }
             return await SiteProbe.probe(site: site)
         }) { site, result in
+            guard gen == generation else { return }
             results[site.key] = result
             done += 1
         }
-        checking = false
+        if gen == generation {
+            checking = false
+            detectTask = nil
+        }
     }
 }
 

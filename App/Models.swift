@@ -120,7 +120,7 @@ enum SiteKind: String {
     }
 }
 
-struct Site: Codable, Identifiable, Hashable {
+struct Site: Codable, Identifiable, Hashable, Sendable {
     var key: String
     var name: String
     var type: Int

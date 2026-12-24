@@ -1789,6 +1789,27 @@ extension MuseTests {
         XCTAssertTrue(APIClient.isTransient(PlayerError.http(503)))
         XCTAssertFalse(APIClient.isTransient(PlayerError.http(404)))
     }
+
+    func testSiteProbeOutcomeClassification() {
+        // 探活单请求分类：有片单或有分类都算可用，
+        // 两样都没有是无片单（不算失效、不被一键隐藏）。
+        var withList = APIClient.CMSResponse()
+        withList.list = [APIClient.CMSVod(vodId: "1", title: "片")]
+        XCTAssertEqual(SiteProbe.outcome(for: withList), .ok)
+        var withClass = APIClient.CMSResponse()
+        withClass.categories = [
+            APIClient.CMSClass(typeId: "2", typeName: "电影")]
+        XCTAssertEqual(SiteProbe.outcome(for: withClass), .ok)
+        XCTAssertEqual(
+            SiteProbe.outcome(for: APIClient.CMSResponse()), .empty)
+        // 硬截止：插件比 CMS 宽限，但都不能拖住整批。
+        let cms = Site(key: "c", name: "CMS", type: 1,
+                       api: "https://example.com/api")
+        let plugin = Site(key: "p", name: "插件", type: 3,
+                          api: "csp_Demo")
+        XCTAssertEqual(SiteProbe.deadline(for: cms), 10)
+        XCTAssertEqual(SiteProbe.deadline(for: plugin), 15)
+    }
 }
 
 extension MuseTests {

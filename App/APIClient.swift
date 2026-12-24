@@ -29,16 +29,23 @@ enum APIClient {
     private static var session: URLSession { SharedHTTP.session }
 
     static func fetchData(_ urlString: String) async throws -> Data {
+        try await fetchData(urlString, timeout: 20, retries: 1)
+    }
+
+    static func fetchData(
+        _ urlString: String, timeout: TimeInterval, retries: Int
+    ) async throws -> Data {
         guard let url = URL(string: urlString.trimmingCharacters(in: .whitespaces)) else {
             throw PlayerError.badURL(urlString)
         }
         // 瞬时网络错误（超时/断连/5xx）自动重试一次：源站普遍不稳，
         // 一次失败就判死会让大量能用的源看起来失效。
+        // 探活走 retries=0 的快速通道（见 SiteProbe）。
         var lastError: Error?
-        for attempt in 0..<2 {
+        for attempt in 0...max(0, retries) {
             do {
                 var request = URLRequest(url: url)
-                request.timeoutInterval = 20
+                request.timeoutInterval = timeout
                 request.setValue(
                     "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
                     forHTTPHeaderField: "User-Agent"
@@ -56,7 +63,7 @@ enum APIClient {
                 return data
             } catch {
                 lastError = error
-                guard attempt == 0, isTransient(error) else { throw error }
+                guard attempt < retries, isTransient(error) else { throw error }
                 try? await Task.sleep(nanoseconds: 700_000_000)
             }
         }
@@ -241,13 +248,15 @@ enum APIClient {
     }
 
     private static func cmsRequest(
-        site: Site, query: [URLQueryItem]
+        site: Site, query: [URLQueryItem],
+        timeout: TimeInterval = 20, retries: Int = 1
     ) async throws -> CMSResponse {
         guard site.isJSONCMS || site.kind == .xmlCMS else { throw PlayerError.unsupportedSite(site.name) }
         guard let url = cmsURL(site: site, query: query) else {
             throw PlayerError.badURL(site.api)
         }
-        let data = try await fetchData(url.absoluteString)
+        let data = try await fetchData(
+            url.absoluteString, timeout: timeout, retries: retries)
         if site.kind == .xmlCMS {
             return XMLCMSParser.parse(data)
         }
@@ -287,6 +296,23 @@ enum APIClient {
         return response.categories
             .filter { !$0.typeId.isEmpty && !$0.typeName.isEmpty }
             .map { VodCategory(id: $0.typeId, name: $0.typeName) }
+    }
+
+    /// 探活专用单次请求：CMS 只打一枪 ac=list（分类与片单
+    /// 通常同在这一包里），8 秒超时、不重试；插件只调一次
+    /// home。旧探活走 catalog 全套兜底（片单→分类→重试→
+    /// 再重试），一个死源能耗两三分钟，多仓几百个源时
+    /// 检测永远跑不完，看起来像检测失效。
+    static func probeResponse(site: Site) async throws -> CMSResponse {
+        if site.isPlugin {
+            let json = try await PluginEngine.call(
+                site: site, function: "home", args: [true])
+            return try decodeCMS(json)
+        }
+        return try await cmsRequest(
+            site: site,
+            query: [URLQueryItem(name: "ac", value: "list")],
+            timeout: 8, retries: 0)
     }
 
     static func catalog(
@@ -457,10 +483,10 @@ extension APIClient {
 
 // MARK: - 源探活（测速/检测共用）
 
-/// 统一探活：以前设置里测速把上百个源同时并发打出去，
-/// 插件会话互相挤、源站限流、超时一片，看起来大批失效；
-/// 这里限并发、瞬时失败重试、片单与分类双路验证，
-/// 并把结果分成可用 / 无片单 / 失效（带原因）三类。
+/// 统一探活：限并发 8、单源单请求短超时加硬截止，
+/// 结果分可用 / 无片单 / 失效（带原因）三类。
+/// 多仓导入后源可达几百个，探活必须快进快出，
+/// 不能走正常打开源的全套兜底重试。
 enum SiteProbe {
     enum Outcome: Equatable {
         case ok
@@ -485,15 +511,25 @@ enum SiteProbe {
         }
     }
 
+    /// 单源探活硬截止：CMS 请求本身 8 秒超时，插件 home
+    /// 可能卡在 JS 引擎（30 秒）或网关（90 秒）里，
+    /// 到点先判超时、把并发槽位让给后面的源，
+    /// 卡住的调用在后台自己收尾，不拖住整批检测。
+    static func deadline(for site: Site) -> TimeInterval {
+        site.isPlugin ? 15 : 10
+    }
+
+    static func outcome(for response: APIClient.CMSResponse) -> Outcome {
+        let hasCategories = response.categories.contains {
+            !$0.typeId.isEmpty && !$0.typeName.isEmpty
+        }
+        return (!response.list.isEmpty || hasCategories) ? .ok : .empty
+    }
+
     static func probe(site: Site) async -> Result {
         let start = Date()
-        var outcome = await attempt(site: site)
-        // 超时/连不上这类瞬时失败再试一次，别一次抖动就判死。
-        if case .failed(let reason) = outcome,
-           reason.contains("超时") || reason.contains("连不上")
-            || reason.contains("网络中断") {
-            try? await Task.sleep(nanoseconds: 600_000_000)
-            outcome = await attempt(site: site)
+        let outcome = await withDeadline(deadline(for: site)) {
+            await attempt(site: site)
         }
         return Result(
             outcome: outcome,
@@ -502,29 +538,58 @@ enum SiteProbe {
 
     private static func attempt(site: Site) async -> Outcome {
         do {
-            let items = try await APIClient.catalog(
-                site: site, categoryId: nil, page: 1)
-            if !items.isEmpty { return .ok }
+            return outcome(for: try await APIClient.probeResponse(site: site))
         } catch {
-            // 片单失败再看分类：分类能出说明源活着。
-            if let categories = try? await APIClient.categories(site: site),
-               !categories.isEmpty {
-                return .ok
-            }
             return .failed(reason(for: error, site: site))
         }
-        if let categories = try? await APIClient.categories(site: site),
-           !categories.isEmpty {
-            return .ok
-        }
-        return .empty
     }
 
-    /// 批量探活：并发上限 6，逐个回调进度（主线程）。
+    /// 先到先得的截止竞速：work 与计时器谁先回来用谁的，
+    /// 另一个取消（取消不掉的后台调用不阻塞返回）。
+    private static func withDeadline(
+        _ seconds: TimeInterval,
+        work: @escaping @Sendable () async -> Outcome
+    ) async -> Outcome {
+        await withCheckedContinuation { continuation in
+            let box = ResumeOnce(continuation)
+            let workTask = Task {
+                box.resume(with: await work())
+            }
+            Task {
+                try? await Task.sleep(
+                    nanoseconds: UInt64(seconds * 1_000_000_000))
+                if box.resume(with: .failed("超时")) {
+                    workTask.cancel()
+                }
+            }
+        }
+    }
+
+    private final class ResumeOnce: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<Outcome, Never>?
+
+        init(_ continuation: CheckedContinuation<Outcome, Never>) {
+            self.continuation = continuation
+        }
+
+        @discardableResult
+        func resume(with outcome: Outcome) -> Bool {
+            lock.lock()
+            let pending = continuation
+            continuation = nil
+            lock.unlock()
+            guard let pending else { return false }
+            pending.resume(returning: outcome)
+            return true
+        }
+    }
+
+    /// 批量探活：并发上限 8，逐个回调进度（主线程）。
     @MainActor
     static func probeAll(
         sites: [Site],
-        concurrency: Int = 6,
+        concurrency: Int = 8,
         work: @escaping (Site) async -> Result = { site in
             await SiteProbe.probe(site: site)
         },
