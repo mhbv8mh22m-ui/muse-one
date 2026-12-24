@@ -6135,7 +6135,7 @@ struct SettingsView: View {
                     Button("恢复默认") {
                         assistantName = AssistantIdentity.defaultName
                         nameDraft = assistantName
-                        assistantNameStatus = "已恢复默认名字「\(assistantName)」。")
+                        assistantNameStatus = "已恢复默认名字「\(assistantName)」。"
                     }
                     .fontWeight(.semibold)
                     .foregroundStyle(Theme.amber)
