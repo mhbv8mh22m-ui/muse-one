@@ -2738,29 +2738,47 @@ extension MuseTests {
     }
 
     func testPlayerProgressControlsAndDeviceStatus() {
-        // 苹果式：图标行只露上下集 + 字幕/倍速/画中画/
-        // 投屏/全屏/更多，不常用的收进「…」菜单。
+        // 圆形无字定版：进度条下方一排上一集/暂停/下一集/
+        // 字幕/音轨/倍速/画中画/投屏/收藏/锁定/更多，
+        // 画面/内核/助手/全屏收进「…」菜单。
         XCTAssertEqual(PlayerProgressControlLogic.primaryItems(
-            hasPrevious: true, hasNext: true),
-            [.previous, .next, .subtitles, .speed,
-             .pictureInPicture, .airPlay, .fullscreen, .more])
+            hasPrevious: true, hasNext: true, hasFavorite: true),
+            [.previous, .playPause, .next, .subtitles,
+             .audioTrack, .speed, .pictureInPicture, .airPlay,
+             .favorite, .lock, .more])
+        // 没上下集、直播没收藏就不占位，暂停键常驻。
         XCTAssertEqual(PlayerProgressControlLogic.primaryItems(
-            hasPrevious: false, hasNext: false),
-            [.subtitles, .speed, .pictureInPicture, .airPlay,
-             .fullscreen, .more])
-        XCTAssertEqual(PlayerProgressControlLogic.menuItems(
-            hasFavorite: true),
-            [.audioTrack, .aspect, .kernel, .favorite,
-             .assistant, .lock])
-        // 直播没收藏，菜单里不占位。
-        XCTAssertEqual(PlayerProgressControlLogic.menuItems(
+            hasPrevious: false, hasNext: false,
             hasFavorite: false),
-            [.audioTrack, .aspect, .kernel, .assistant, .lock])
-        // 图标行给右下剧集键留空，剧集键位置不动。
+            [.playPause, .subtitles, .audioTrack, .speed,
+             .pictureInPicture, .airPlay, .lock, .more])
+        XCTAssertEqual(PlayerProgressControlLogic.menuItems(),
+            [.aspect, .kernel, .assistant, .fullscreen])
+        // 圆形键尺寸：横屏 48、窄屏 40，一排 11 个
+        // 横屏正好放下，窄屏横滑看全不挤。
         XCTAssertEqual(PlayerProgressControlLogic
-            .episodeReserve(showEpisodeButton: true), 92)
+            .circleDiameter(containerWidth: 844), 48)
         XCTAssertEqual(PlayerProgressControlLogic
-            .episodeReserve(showEpisodeButton: false), 0)
+            .circleDiameter(containerWidth: 390), 40)
+        XCTAssertEqual(PlayerProgressControlLogic
+            .circleRowWidth(itemCount: 11,
+                            containerWidth: 844), 628)
+        XCTAssertEqual(PlayerProgressControlLogic
+            .circleRowWidth(itemCount: 0,
+                            containerWidth: 844), 0)
+        // 暂停键图标/主字随播放状态变，键上无字靠图标认。
+        XCTAssertEqual(PlayerProgressControlLogic.title(
+            for: .playPause, isLive: false, isFullscreen: true,
+            isFavorite: false, isPlaying: true), "暂停")
+        XCTAssertEqual(PlayerProgressControlLogic.title(
+            for: .playPause, isLive: false, isFullscreen: true,
+            isFavorite: false, isPlaying: false), "播放")
+        XCTAssertEqual(PlayerProgressControlLogic.icon(
+            for: .playPause, isFullscreen: true,
+            isFavorite: false, isPlaying: true), "pause.fill")
+        XCTAssertEqual(PlayerProgressControlLogic.icon(
+            for: .playPause, isFullscreen: true,
+            isFavorite: false, isPlaying: false), "play.fill")
         // 菜单主字随直播/全屏/收藏状态变。
         XCTAssertEqual(PlayerProgressControlLogic.title(
             for: .previous, isLive: true, isFullscreen: true,

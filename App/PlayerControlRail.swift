@@ -5,20 +5,22 @@ import MediaPlayer
 import UIKit
 #endif
 
-// MARK: - 播放控件（苹果原生式）
+// MARK: - 播放控件（圆形无字）
 //
-// 用户 2026-12-24 说一排带字胶囊太乱，改学苹果原生
-// 播放器：中央后退10/播放暂停/快进10 纯白图标无圆底，
-// 底部一条进度（已播 + 剩余时间），进度条上方只剩
-// 一行纯图标——左上下集，右字幕/倍速/画中画/投屏/
-// 全屏/更多；音轨/画面/内核/收藏/助手/锁定收进
-// 「…」菜单。右下「剧集」键位置不动，图标行给它
-// 留空。声音/亮度走左右竖滑，不放滑杆。
+// 用户 2026-12-24 看了参考视频后定版：画面中间全空，
+// 没有中央圆钮、没有右侧控件；底部进度条（已播 +
+// 剩余时间）下方一排小圆形毛玻璃键，键上没有字——
+// 上一集/暂停/下一集/字幕/音轨/倍速/画中画/投屏/
+// 收藏/锁定/更多，暂停键白色实心、其余半透明。
+// 点字幕/音轨/倍速在键上方弹毛玻璃菜单，菜单里才
+// 有字；画面/内核/助手/全屏收进「…」更多。
+// 右下「剧集」键位置不动，左声音/右亮度竖滑不变。
 
-/// 播放控件的一项。primary 直接露在图标行，
+/// 播放控件的一项。primary 直接露在圆形键一排，
 /// menu 收进「…」，顺序即显示顺序。
 enum PlayerProgressControl: String, CaseIterable, Identifiable {
     case previous
+    case playPause
     case next
     case subtitles
     case speed
@@ -37,34 +39,38 @@ enum PlayerProgressControl: String, CaseIterable, Identifiable {
 }
 
 enum PlayerProgressControlLogic {
-    /// 图标行直接露的：左上下集，右字幕/倍速/画中画/
-    /// 投屏/全屏/更多。没上下集/上下台就不占位。
-    static func primaryItems(hasPrevious: Bool, hasNext: Bool)
+    /// 圆形键一排直接露的（效果图定版顺序）：
+    /// 上一集/暂停/下一集/字幕/音轨/倍速/画中画/
+    /// 投屏/收藏/锁定/更多。没上下集、没影片信息
+    /// （直播）就不占位。
+    static func primaryItems(hasPrevious: Bool, hasNext: Bool,
+                             hasFavorite: Bool)
         -> [PlayerProgressControl] {
-        [.previous, .next, .subtitles, .speed,
-         .pictureInPicture, .airPlay, .fullscreen, .more]
+        [.previous, .playPause, .next, .subtitles,
+         .audioTrack, .speed, .pictureInPicture, .airPlay,
+         .favorite, .lock, .more]
             .filter { item in
                 switch item {
                 case .previous: return hasPrevious
                 case .next: return hasNext
+                case .favorite: return hasFavorite
                 default: return true
                 }
             }
     }
 
     /// 「…」菜单里的：不常用的收起来，画面才干净。
-    /// 没影片信息（直播）不显示收藏。
-    static func menuItems(hasFavorite: Bool)
-        -> [PlayerProgressControl] {
-        [.audioTrack, .aspect, .kernel, .favorite,
-         .assistant, .lock]
-            .filter { $0 != .favorite || hasFavorite }
+    /// 全屏也收这里（圆形一排不放），退出全屏从这走。
+    static func menuItems() -> [PlayerProgressControl] {
+        [.aspect, .kernel, .assistant, .fullscreen]
     }
 
     static func title(for item: PlayerProgressControl,
                       isLive: Bool, isFullscreen: Bool,
-                      isFavorite: Bool) -> String {
+                      isFavorite: Bool,
+                      isPlaying: Bool = true) -> String {
         switch item {
+        case .playPause: return isPlaying ? "暂停" : "播放"
         case .previous: return isLive ? "上一台" : "上一集"
         case .next: return isLive ? "下一台" : "下一集"
         case .speed: return "倍速"
@@ -84,12 +90,15 @@ enum PlayerProgressControlLogic {
 
     static func icon(for item: PlayerProgressControl,
                      isFullscreen: Bool,
-                     isFavorite: Bool) -> String {
+                     isFavorite: Bool,
+                     isPlaying: Bool = true) -> String {
         switch item {
+        case .playPause:
+            return isPlaying ? "pause.fill" : "play.fill"
         case .previous: return "backward.end.fill"
         case .next: return "forward.end.fill"
         case .speed: return "gauge.with.dots.needle.50percent"
-        case .subtitles: return "captions.bubble"
+        case .subtitles: return "captions.bubble.fill"
         case .audioTrack: return "waveform"
         case .aspect: return "aspectratio"
         case .kernel: return "cpu"
@@ -97,19 +106,36 @@ enum PlayerProgressControlLogic {
         case .assistant: return "person.crop.circle"
         case .pictureInPicture: return "pip.enter"
         case .airPlay: return "airplayvideo"
-        case .lock: return "lock.open.fill"
+        case .lock: return "lock.fill"
         case .fullscreen:
             return isFullscreen
                 ? "arrow.down.right.and.arrow.up.left"
                 : "arrow.up.left.and.arrow.down.right"
-        case .more: return "ellipsis.circle"
+        case .more: return "ellipsis"
         }
     }
 
-    /// 图标行右侧给右下「剧集」键留的空（剧集键位置
-    /// 不动，图标行到它左边为止，不和它叠在一起）。
-    static func episodeReserve(showEpisodeButton: Bool) -> CGFloat {
-        showEpisodeButton ? 92 : 0
+    /// 圆形键直径：横屏/iPad 一排 11 个正好放下用
+    /// 48，窄屏（竖屏全屏）缩到 40 并允许横滑看全，
+    /// 不挤成一团、点按区不小于 40。
+    static func circleDiameter(containerWidth: CGFloat)
+        -> CGFloat {
+        containerWidth >= 560 ? 48 : 40
+    }
+
+    static func circleSpacing(containerWidth: CGFloat)
+        -> CGFloat {
+        containerWidth >= 560 ? 10 : 8
+    }
+
+    /// 一排圆形键总宽（居中排布与单测共用）。
+    static func circleRowWidth(itemCount: Int,
+                               containerWidth: CGFloat) -> CGFloat {
+        guard itemCount > 0 else { return 0 }
+        let d = circleDiameter(containerWidth: containerWidth)
+        let gap = circleSpacing(containerWidth: containerWidth)
+        return CGFloat(itemCount) * d
+            + CGFloat(itemCount - 1) * gap
     }
 }
 

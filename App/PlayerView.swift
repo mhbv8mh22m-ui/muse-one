@@ -401,7 +401,7 @@ struct PlayerView: View {
                        value: showControls)
             // 视频画面里不放助手（2026-12-24 用户要求两个都
             // 不要）：陪看形象只留 tvOS/Mac，iOS 助手在竖屏页
-            // 缓存/收藏/换源那行，全屏走进度条上方控件行的助手键。
+            // 缓存/收藏/换源那行，全屏走底部圆形键「…」里的助手。
             .overlay(alignment: .topLeading) { kernelBadge }
             #endif
             .toolbar { playerToolbar }
@@ -1432,7 +1432,7 @@ struct PlayerView: View {
             #if os(tvOS)
             .padding(.bottom, 190)
             #elseif os(iOS)
-            // 控件出现时陪看上移，避开进度条上方控件行
+            // 控件出现时陪看上移，避开底部圆形一排
             // 与右下剧集键，不和它们叠。
             .padding(.trailing, showControls && !controlsLocked ? 84 : 0)
             .padding(.bottom, showControls && !controlsLocked ? 92 : 0)
@@ -1489,7 +1489,8 @@ struct PlayerView: View {
                 #if os(tvOS)
                 .padding(.bottom, 230)
                 #elseif os(iOS)
-                .padding(.bottom, showControls ? 88 : 36)
+                .padding(.bottom, showControls
+                    ? (effectivePortrait ? 88 : 132) : 36)
                 #else
                 .padding(.bottom, 56)
                 #endif
@@ -2827,8 +2828,11 @@ extension PlayerView {
                 } else if showControls {
                     VStack(spacing: 0) {
                         Spacer()
-                        // 弧形剧集打开时中央键让位，不和卡片打架。
-                        if !showEpisodePanel {
+                        // 圆形控件定版：全屏画面中间全空，
+                        // 暂停键在底部圆形一排里；只有竖屏
+                        // 信息页视频块矮，中央键留着好点。
+                        // 弧形剧集打开时中央键让位。
+                        if effectivePortrait, !showEpisodePanel {
                             centerControls
                         }
                         Spacer()
@@ -2874,9 +2878,10 @@ extension PlayerView {
                                 ? "收起剧集" : "打开剧集选集")
                         }
                         .padding(.trailing, 14)
-                        // 抬到进度条上方，右下角一眼能看见，
-                        // 不和底部进度条挤在一起。
-                        .padding(.bottom, 64)
+                        // 抬到进度条上方（圆形一排在进度条
+                        // 下方），右下角一眼能看见，不和
+                        // 进度条、圆形键挤在一起。
+                        .padding(.bottom, 118)
                     }
                 }
                 // 触摸调节胶囊：小透明、不挡画面，
@@ -2993,15 +2998,12 @@ extension PlayerView {
         .scaleEffect(effectivePortrait ? 0.82 : 1)
     }
 
-    /// 底部：进度条上方一行苹果式纯图标，
-    /// 下面进度条 + 时间。竖屏信息页视频块矮，控件行
+    /// 底部：进度条 + 时间在上，下面一排圆形无字键
+    /// （效果图定版）。竖屏信息页视频块矮，圆形一排
     /// 不挤画面，功能在下方信息区，只留进度条。
-    /// 弧形剧集打开时控件行让位，右下剧集键位置不动。
+    /// 弧形剧集打开时圆形一排让位，右下剧集键不动。
     private var bottomControls: some View {
-        VStack(spacing: 8) {
-            if !effectivePortrait, !showEpisodePanel {
-                progressControlRow
-            }
+        VStack(spacing: 10) {
             if !isLive && durationSeconds > 0 {
                 HStack(spacing: 10) {
                     Text(timeText(scrubValue ?? nowSeconds))
@@ -3041,10 +3043,9 @@ extension PlayerView {
                         .overlay(alignment: .topLeading) {
                             if isScrubbing {
                                 scrubPreview(trackWidth: geo.size.width)
-                                    // 控件行在进度条上方，
-                                    // 略图卡再抬高一截不压它。
-                                    .offset(y: effectivePortrait
-                                            ? -132 : -148)
+                                    // 圆形一排在进度条下方，
+                                    // 略图卡只抬到进度条上方。
+                                    .offset(y: -132)
                             }
                         }
                     }
@@ -3065,6 +3066,9 @@ extension PlayerView {
                 }
                 .foregroundStyle(.white)
             }
+            if !effectivePortrait, !showEpisodePanel {
+                progressControlRow
+            }
         }
         .padding(.leading, 16)
         .padding(.trailing, effectivePortrait ? 12 : 16)
@@ -3076,33 +3080,35 @@ extension PlayerView {
                 .allowsHitTesting(false))
     }
 
-    /// 苹果式图标行：左上下集，右字幕/倍速/画中画/
-    /// 投屏/全屏/更多，纯白图标无胶囊无字；不常用的
-    /// 收进「…」菜单。右侧给剧集键留空，位置不动。
+    /// 圆形无字一排（效果图定版顺序）：上一集/暂停/
+    /// 下一集/字幕/音轨/倍速/画中画/投屏/收藏/锁定/
+    /// 更多，居中排在进度条下方；窄屏横滑看全。
+    /// 右下剧集键在进度条上方，不和这一排叠。
     private var progressPrimaryItems: [PlayerProgressControl] {
         PlayerProgressControlLogic.primaryItems(
             hasPrevious: isLive
                 ? onLiveChannelStep != nil : onPrevious != nil,
             hasNext: isLive
-                ? onLiveChannelStep != nil : onEnded != nil)
+                ? onLiveChannelStep != nil : onEnded != nil,
+            hasFavorite: vodItem != nil)
     }
 
     private var progressControlRow: some View {
-        HStack(spacing: 4) {
-            ForEach(progressPrimaryItems.filter {
-                $0 == .previous || $0 == .next
-            }) { item in
-                progressControlItem(item)
+        let diameter = PlayerProgressControlLogic
+            .circleDiameter(containerWidth: windowSize.width)
+        let spacing = PlayerProgressControlLogic
+            .circleSpacing(containerWidth: windowSize.width)
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: spacing) {
+                ForEach(progressPrimaryItems) { item in
+                    progressControlItem(item, diameter: diameter)
+                }
             }
-            Spacer()
-            ForEach(progressPrimaryItems.filter {
-                $0 != .previous && $0 != .next
-            }) { item in
-                progressControlItem(item)
-            }
+            .padding(.horizontal, 2)
+            .frame(minWidth: max(windowSize.width - 32, 0),
+                   alignment: .center)
         }
-        .padding(.trailing, PlayerProgressControlLogic
-            .episodeReserve(showEpisodeButton: canSwipeEpisodes))
+        .frame(height: diameter)
     }
 
     private var progressFavoriteOn: Bool {
@@ -3111,51 +3117,74 @@ extension PlayerView {
 
     @ViewBuilder
     private func progressControlItem(
-        _ item: PlayerProgressControl) -> some View {
+        _ item: PlayerProgressControl,
+        diameter: CGFloat) -> some View {
         switch item {
-        case .speed: speedProgressItem
-        case .airPlay: airPlayProgressItem
-        case .more: moreProgressItem
-        default: progressControlButton(item)
+        case .speed: speedProgressItem(diameter: diameter)
+        case .airPlay: airPlayProgressItem(diameter: diameter)
+        case .more: moreProgressItem(diameter: diameter)
+        default: progressControlButton(item, diameter: diameter)
         }
     }
 
-    /// 纯图标键：白图标 + 阴影，44pt 点按区，无底无字。
-    private func progressIconLabel(icon: String) -> some View {
+    /// 圆形毛玻璃键面：键上没有字，只有图标；暂停键
+    /// 白色实心黑图标，其余半透明深色白图标（效果图）。
+    private func progressCircleLabel(
+        icon: String, diameter: CGFloat,
+        solid: Bool = false) -> some View {
         Image(systemName: icon)
-            .font(.system(size: 20, weight: .semibold))
-            .foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.6), radius: 4)
-            .frame(width: 44, height: 40)
-            .contentShape(Rectangle())
+            .font(.system(size: diameter * 0.42,
+                          weight: .semibold))
+            .foregroundStyle(solid ? Color.black : Color.white)
+            .frame(width: diameter, height: diameter)
+            .background(
+                solid ? Color.white
+                      : Color.black.opacity(0.28),
+                in: Circle())
+            .liquidGlass(in: Circle(), interactive: true,
+                         strong: false, onDark: true)
+            .overlay {
+                Circle().strokeBorder(
+                    Color.white.opacity(solid ? 0.9 : 0.35),
+                    lineWidth: 1)
+            }
+            .shadow(color: .black.opacity(0.35), radius: 4)
+            .contentShape(Circle())
     }
 
     private func progressControlButton(
-        _ item: PlayerProgressControl) -> some View {
+        _ item: PlayerProgressControl,
+        diameter: CGFloat) -> some View {
         let title = PlayerProgressControlLogic.title(
             for: item, isLive: isLive,
             isFullscreen: isFullscreen,
-            isFavorite: progressFavoriteOn)
+            isFavorite: progressFavoriteOn,
+            isPlaying: isPlaying)
         return Button {
             performProgressControl(item)
-            pokeControls()
+            if item != .lock { pokeControls() }
         } label: {
-            progressIconLabel(icon: PlayerProgressControlLogic
-                .icon(for: item, isFullscreen: isFullscreen,
-                      isFavorite: progressFavoriteOn))
+            progressCircleLabel(
+                icon: PlayerProgressControlLogic.icon(
+                    for: item, isFullscreen: isFullscreen,
+                    isFavorite: progressFavoriteOn,
+                    isPlaying: isPlaying),
+                diameter: diameter,
+                solid: item == .playPause)
         }
         .buttonStyle(.droplet)
         .accessibilityLabel(title)
     }
 
-    /// 「…」菜单：音轨/画面/内核/收藏/助手/锁定收这里。
-    private var moreProgressItem: some View {
+    /// 「…」菜单：画面/内核/助手/全屏收这里，
+    /// 点开才看见字，圆形键上没有字。
+    private func moreProgressItem(
+        diameter: CGFloat) -> some View {
         Menu {
-            ForEach(PlayerProgressControlLogic.menuItems(
-                hasFavorite: vodItem != nil)) { item in
+            ForEach(PlayerProgressControlLogic.menuItems()) { item in
                 Button {
                     performProgressControl(item)
-                    if item != .lock { pokeControls() }
+                    pokeControls()
                 } label: {
                     Label(PlayerProgressControlLogic.title(
                         for: item, isLive: isLive,
@@ -3168,7 +3197,8 @@ extension PlayerView {
                 }
             }
         } label: {
-            progressIconLabel(icon: "ellipsis.circle")
+            progressCircleLabel(icon: "ellipsis",
+                                diameter: diameter)
         }
         .accessibilityLabel("更多")
     }
@@ -3176,6 +3206,8 @@ extension PlayerView {
     private func performProgressControl(
         _ item: PlayerProgressControl) {
         switch item {
+        case .playPause:
+            togglePlayPause()
         case .previous:
             if isLive { onLiveChannelStep?(-1) }
             else { onPrevious?() }
@@ -3206,8 +3238,10 @@ extension PlayerView {
         }
     }
 
-    /// 倍速键：直接显示当前倍速（如 1×），点开选档。
-    private var speedProgressItem: some View {
+    /// 倍速键：圆形无字图标，点开菜单选档，
+    /// 当前档带对勾（菜单里才有字）。
+    private func speedProgressItem(
+        diameter: CGFloat) -> some View {
         Menu {
             ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0],
                     id: \.self) { value in
@@ -3225,21 +3259,32 @@ extension PlayerView {
                 }
             }
         } label: {
-            Text(String(format: "%g×", rate))
-                .font(.system(size: 17, weight: .bold))
-                .foregroundStyle(.white)
-                .shadow(color: .black.opacity(0.6), radius: 4)
-                .frame(width: 44, height: 40)
-                .contentShape(Rectangle())
+            progressCircleLabel(
+                icon: PlayerProgressControlLogic.icon(
+                    for: .speed, isFullscreen: isFullscreen,
+                    isFavorite: progressFavoriteOn),
+                diameter: diameter)
         }
         .accessibilityLabel("倍速，当前 \(String(format: "%g", rate)) 倍")
     }
 
-    /// 投屏键：系统 AirPlay 选择器，纯图标。
-    private var airPlayProgressItem: some View {
+    /// 投屏键：系统 AirPlay 选择器，压在圆形毛玻璃
+    /// 底上，和一排圆形键同形、键上没有字。
+    private func airPlayProgressItem(
+        diameter: CGFloat) -> some View {
         AirPlayRoutePicker()
-            .frame(width: 44, height: 40)
-            .shadow(color: .black.opacity(0.6), radius: 4)
+            .frame(width: diameter * 0.55,
+                   height: diameter * 0.55)
+            .frame(width: diameter, height: diameter)
+            .background(Color.black.opacity(0.28),
+                        in: Circle())
+            .liquidGlass(in: Circle(), interactive: true,
+                         strong: false, onDark: true)
+            .overlay {
+                Circle().strokeBorder(
+                    Color.white.opacity(0.35), lineWidth: 1)
+            }
+            .shadow(color: .black.opacity(0.35), radius: 4)
             .accessibilityLabel("投屏 AirPlay")
     }
 
