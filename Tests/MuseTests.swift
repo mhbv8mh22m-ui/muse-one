@@ -3512,4 +3512,34 @@ extension MuseTests {
         XCTAssertGreaterThan(ProPalette.completedDeepRGB.green,
                              ProPalette.completedDeepRGB.red + 0.3)
     }
+
+    func testSplashToMainTransition() {
+        // 开场 → 主界面过渡：兜底计时必须比开场视频长，
+        // 不能在光飞完前截断硬切。
+        XCTAssertGreaterThan(SplashTransitionPolicy.fallbackSeconds,
+                             SplashTransitionPolicy.videoDuration)
+        // 正常：约 0.95 秒，主界面略小/略低/带模糊浮现，
+        // 开场顺光向左退、微微放大。
+        XCTAssertEqual(SplashTransitionPolicy.duration(
+            reduceMotion: false), 0.95, accuracy: 0.001)
+        XCTAssertLessThan(SplashTransitionPolicy.mainInitialScale(
+            reduceMotion: false), 1)
+        XCTAssertGreaterThan(SplashTransitionPolicy.mainInitialBlur(
+            reduceMotion: false), 0)
+        XCTAssertGreaterThan(SplashTransitionPolicy.mainInitialOffsetY(
+            reduceMotion: false), 0)
+        XCTAssertLessThan(SplashTransitionPolicy.splashExitOffsetX(
+            reduceMotion: false), 0)
+        XCTAssertGreaterThan(SplashTransitionPolicy.splashExitScale(
+            reduceMotion: false), 1)
+        // 减动效：只短淡出，不缩放不模糊不位移。
+        XCTAssertEqual(SplashTransitionPolicy.duration(
+            reduceMotion: true), 0.35, accuracy: 0.001)
+        XCTAssertEqual(SplashTransitionPolicy.mainInitialScale(
+            reduceMotion: true), 1)
+        XCTAssertEqual(SplashTransitionPolicy.mainInitialBlur(
+            reduceMotion: true), 0)
+        XCTAssertEqual(SplashTransitionPolicy.splashExitOffsetX(
+            reduceMotion: true), 0)
+    }
 }

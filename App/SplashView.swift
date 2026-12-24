@@ -4,6 +4,47 @@ import SwiftUI
 import AppKit
 #endif
 
+/// 开场 → 主界面的过渡参数（真机反馈：开场和进入界面
+/// 应该有个合理的过渡，不能硬切）。
+///
+/// 开场结尾是光带着 Muse One 向左飞出，所以退出时整幅
+/// 开场顺着光的方向再向左退一点、微微放大淡出；主界面
+/// 已经在开场下面建好，从略小、略低、带一点模糊的状态
+/// 浮现落位，像镜头从光里推近到片库。约 0.95 秒，
+/// 不拖沓也不硬切。减动效时只做短淡出，不缩放不模糊。
+enum SplashTransitionPolicy {
+    /// 开场视频约 17.2 秒；兜底计时必须比它长，
+    /// 旧版 11 秒兜底会在光还没飞完时把开场截断。
+    static let videoDuration: Double = 17.2
+    static let fallbackSeconds: Double = 19.5
+
+    static func duration(reduceMotion: Bool) -> Double {
+        reduceMotion ? 0.35 : 0.95
+    }
+
+    /// 主界面浮现起点（落位时回到 1 / 0）。
+    static func mainInitialScale(reduceMotion: Bool) -> Double {
+        reduceMotion ? 1 : 0.965
+    }
+    static func mainInitialBlur(reduceMotion: Bool) -> Double {
+        reduceMotion ? 0 : 12
+    }
+    static func mainInitialOffsetY(reduceMotion: Bool) -> Double {
+        reduceMotion ? 0 : 18
+    }
+    static func mainInitialOpacity(reduceMotion: Bool) -> Double {
+        reduceMotion ? 1 : 0.25
+    }
+
+    /// 开场退出终点：顺光向左退、微微放大。
+    static func splashExitScale(reduceMotion: Bool) -> Double {
+        reduceMotion ? 1 : 1.045
+    }
+    static func splashExitOffsetX(reduceMotion: Bool) -> Double {
+        reduceMotion ? 0 : -42
+    }
+}
+
 /// Launch animation: neon light shapes (glowing frame, eye,
 /// capsule, rainbow wave) resolve into Muse One over the wave,
 /// then the letters fly out to the left into the main interface.
@@ -113,8 +154,28 @@ private final class SplashPlayerController {
     private func finish() {
         guard !finished else { return }
         finished = true
-        player?.pause()
+        // 声音跟着画面一起退：点按跳过时音乐不硬断，
+        // 约 0.35 秒渐弱后暂停（自然播完时已无声，直接停）。
+        // 闭包攥住 player，开场视图移除、控制器释放后
+        // 渐弱仍能跑完。
+        if let player, player.rate > 0 {
+            self.player = nil
+            Self.fadeOut(player, step: 7)
+        } else {
+            player?.pause()
+        }
         DispatchQueue.main.async { [onFinish] in onFinish() }
+    }
+
+    private static func fadeOut(_ player: AVPlayer, step: Int) {
+        guard step > 0 else {
+            player.pause()
+            return
+        }
+        player.volume = Float(step - 1) / 7
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            fadeOut(player, step: step - 1)
+        }
     }
 
     deinit {

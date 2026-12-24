@@ -30,6 +30,12 @@ struct MuseApp: App {
     /// 助手等全部页面（及其网络任务）一口气建出来。
     @State private var visitedTabs: Set<AppTab> = [.now]
     @State private var showSplash = true
+    /// 主界面是否已浮现落位：开场期间主界面在下面略小、
+    /// 略低、带模糊，开场退出时一起动画落位（见
+    /// SplashTransitionPolicy），不硬切。
+    @State private var mainRevealed = false
+    @Environment(\.accessibilityReduceMotion)
+    private var reduceMotion
     /// 喊名字唤醒时弹出的助手页（助手已不在底栏）。
     @State private var showAssistant = false
     /// 底栏滚动隐藏（真机反馈底栏太大）：下滑浏览时收起，
@@ -114,7 +120,14 @@ struct MuseApp: App {
     /// 开场结束（播完/失败/点按跳过/兜底计时）统一入口。
     private func dismissSplash() {
         guard showSplash else { return }
-        withAnimation(.easeOut(duration: 0.5)) { showSplash = false }
+        // 开场顺光向左退、主界面浮现落位，同一条动画曲线，
+        // 约 0.95 秒（减动效只短淡出）。
+        withAnimation(.easeInOut(
+            duration: SplashTransitionPolicy.duration(
+                reduceMotion: reduceMotion))) {
+            showSplash = false
+            mainRevealed = true
+        }
         if wake.enabled { wake.start() }
         store.autoUpdateIfNeeded()
         #if !os(tvOS)
@@ -133,6 +146,24 @@ struct MuseApp: App {
         #endif
     }
 
+    /// 主界面浮现起点 → 落位（开场退出动画里一起变）。
+    private var mainScale: CGFloat {
+        mainRevealed ? 1 : CGFloat(SplashTransitionPolicy
+            .mainInitialScale(reduceMotion: reduceMotion))
+    }
+    private var mainBlur: CGFloat {
+        mainRevealed ? 0 : CGFloat(SplashTransitionPolicy
+            .mainInitialBlur(reduceMotion: reduceMotion))
+    }
+    private var mainOffsetY: CGFloat {
+        mainRevealed ? 0 : CGFloat(SplashTransitionPolicy
+            .mainInitialOffsetY(reduceMotion: reduceMotion))
+    }
+    private var mainOpacity: Double {
+        mainRevealed ? 1 : SplashTransitionPolicy
+            .mainInitialOpacity(reduceMotion: reduceMotion)
+    }
+
     var body: some Scene {
         WindowGroup {
           ZStack {
@@ -143,6 +174,10 @@ struct MuseApp: App {
             TVRootView()
             .environmentObject(store)
             .tint(Theme.amber)
+            .opacity(mainOpacity)
+            .scaleEffect(mainScale)
+            .blur(radius: mainBlur)
+            .offset(y: mainOffsetY)
             // 不要用 .id(appearance) 强制重建整棵树：改外观/
             // 底栏时身份一变，NavigationStack 状态全丢，
             // 正看着的设置副页会被弹回首页（真机反馈
@@ -304,6 +339,11 @@ struct MuseApp: App {
             .museTrackKeyboard(visible: $keyboardVisible)
             .environmentObject(store)
             .tint(Theme.amber)
+            // 开场 → 主界面过渡：浮现落位（见 dismissSplash）。
+            .opacity(mainOpacity)
+            .scaleEffect(mainScale)
+            .blur(radius: mainBlur)
+            .offset(y: mainOffsetY)
             // 同 tvOS：不用 .id(appearance + visibleTabs) 重建，
             // 否则在「界面与交互」里改外观/拨底栏开关，
             // 导航栈被销毁、页面自动跳回设置首页。
@@ -317,7 +357,19 @@ struct MuseApp: App {
             }
             if showSplash {
                 SplashView(onFinish: dismissSplash)
-                    .transition(.opacity)
+                    // 退出顺开场结尾光飞出的方向：向左退、
+                    // 微微放大淡出，主界面同时浮现落位。
+                    .transition(.asymmetric(
+                        insertion: .identity,
+                        removal: .opacity
+                            .combined(with: .scale(scale: CGFloat(
+                                SplashTransitionPolicy.splashExitScale(
+                                    reduceMotion: reduceMotion))))
+                            .combined(with: .offset(
+                                x: CGFloat(SplashTransitionPolicy
+                                    .splashExitOffsetX(
+                                        reduceMotion: reduceMotion)),
+                                y: 0))))
                     .zIndex(10)
                     .onTapGesture { dismissSplash() }
             }
@@ -355,7 +407,10 @@ struct MuseApp: App {
               // 开场结束后再启动，冷启动更轻。正常由视频播完/
               // 失败回调 dismissSplash；这里只是兜底，防任何
               // 情况下卡在开场（真机曾黑屏只能点一下进入）。
-              try? await Task.sleep(for: .seconds(11))
+              // 兜底必须比开场视频（约 17.2 秒）长：旧版
+              // 11 秒会在光还没飞完时截断开场、硬切主界面。
+              try? await Task.sleep(for: .seconds(
+                  SplashTransitionPolicy.fallbackSeconds))
               dismissSplash()
           }
         }
