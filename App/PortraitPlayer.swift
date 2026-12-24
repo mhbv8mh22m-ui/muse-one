@@ -2,9 +2,11 @@ import SwiftUI
 
 /// 竖屏播放页（用户 2026-12-24 参考图定版）：
 /// 上面 16:9 视频，下面依次片名/元信息、豆瓣与 TMDB 评分、
-/// 缓存/收藏/换源、内容介绍、选集。助手本人全透明浮在
-/// 视频右上角（见 PlayerView.portraitAssistantButton），
-/// 点开底部输入框+话筒，不用自动收回。
+/// 缓存/收藏/换源/助手、内容介绍、选集海报墙。
+/// 视频画面里不放助手（2026-12-24 用户要求：两个都不要），
+/// 只在缓存/收藏/换源那行放一个，点开底部输入框+话筒，
+/// 不用自动收回。选集每集一张海报卡（TMDB 每集剧照优先，
+/// 没有就用影片海报兜底）。
 /// 只借结构感觉，布局与实现原创，不抄参考应用素材。
 
 // MARK: - 纯逻辑（单测覆盖）
@@ -87,6 +89,30 @@ enum PortraitPlayerLogic {
         // 只有模糊包含且年份也对不上时不认，避免贴错分。
         guard let best, best.score >= 7 else { return nil }
         return best.index
+    }
+
+    /// 从集名抠集号（第12集 / EP12 / 12 / 第12话），
+    /// 给每集剧照对号；抠不到返回 nil，海报卡退回影片海报。
+    static func episodeNumber(fromTitle title: String) -> Int? {
+        let text = title.trimmingCharacters(in: .whitespaces)
+        // 纯数字集名直接认。
+        if let value = Int(text), value > 0 { return value }
+        let patterns = [#"第\s*(\d+)\s*[集话期]"#,
+                        #"(?i)\bEP?\s*(\d+)\b"#,
+                        #"^(\d+)\s*[-、.．:：]"#]
+        for pattern in patterns {
+            guard let regex = try? NSRegularExpression(
+                pattern: pattern),
+                  let match = regex.firstMatch(
+                    in: text,
+                    range: NSRange(text.startIndex..., in: text)),
+                  match.numberOfRanges > 1,
+                  let range = Range(match.range(at: 1), in: text),
+                  let value = Int(text[range]), value > 0
+            else { continue }
+            return value
+        }
+        return nil
     }
 
     /// 换源时在新线路里找同一集：先按集名，再按位置兜底。
@@ -209,18 +235,269 @@ enum PortraitRatingLookup {
     }
 }
 
+// MARK: - 每集海报（TMDB 每集剧照）
+
+/// 一集的海报素材：剧照 + 集名 + 时长（分钟）。
+/// 源数据本身没有每集图，剧照从 TMDB 按集号对号取；
+/// 没填密钥/查不到/电影就返回空，海报卡用影片海报兜底，
+/// 不拿别的集的图冒充。
+struct EpisodeArtwork: Equatable {
+    var stillURL: String?
+    var name: String?
+    var runtimeMinutes: Int?
+}
+
+enum EpisodeArtworkLookup {
+    /// 按集号返回剧照表。maxEpisode 是选集里最大的集号，
+    /// 一季不够就顺着往后季累计（集号连排的剧常见）。
+    static func fetch(title: String, year: String?,
+                      apiKey: String,
+                      maxEpisode: Int) async
+        -> [Int: EpisodeArtwork] {
+        let key = apiKey.trimmingCharacters(in: .whitespaces)
+        guard !key.isEmpty, maxEpisode > 0 else { return [:] }
+        guard let showID = await tvShowID(
+            title: title, year: year, apiKey: key)
+        else { return [:] }
+        var result: [Int: EpisodeArtwork] = [:]
+        var offset = 0
+        // 最多顺 6 季，防长寿剧把请求拖没完。
+        for season in 1...6 {
+            let episodes = await seasonEpisodes(
+                showID: showID, season: season, apiKey: key)
+            if episodes.isEmpty { break }
+            for episode in episodes {
+                let number = offset + episode.number
+                result[number] = EpisodeArtwork(
+                    stillURL: episode.stillPath.map {
+                        "https://image.tmdb.org/t/p/w500\($0)"
+                    },
+                    name: episode.name,
+                    runtimeMinutes: episode.runtime)
+            }
+            offset += episodes.count
+            if offset >= maxEpisode { break }
+        }
+        return result
+    }
+
+    private static func tvShowID(title: String, year: String?,
+                                 apiKey: String) async -> Int? {
+        var components = URLComponents(
+            string: "https://api.themoviedb.org/3/search/tv")!
+        components.queryItems = [
+            URLQueryItem(name: "api_key", value: apiKey),
+            URLQueryItem(name: "query", value: title),
+            URLQueryItem(name: "language", value: "zh-CN"),
+            URLQueryItem(name: "include_adult", value: "false"),
+        ]
+        guard let url = components.url,
+              let (data, _) = try? await URLSession.shared.data(
+                from: url) else { return nil }
+        struct Response: Decodable {
+            struct Result: Decodable {
+                var id: Int
+                var name: String?
+                var firstAirDate: String?
+                enum CodingKeys: String, CodingKey {
+                    case id, name
+                    case firstAirDate = "first_air_date"
+                }
+            }
+            var results: [Result]
+        }
+        guard let decoded = try? JSONDecoder().decode(
+            Response.self, from: data) else { return nil }
+        let years: [String?] = decoded.results.map {
+            let date = $0.firstAirDate ?? ""
+            return date.count >= 4 ? String(date.prefix(4)) : nil
+        }
+        guard let index = PortraitPlayerLogic.bestRatingIndex(
+            titles: decoded.results.map { $0.name ?? "" },
+            years: years, wantedTitle: title, wantedYear: year)
+        else { return nil }
+        return decoded.results[index].id
+    }
+
+    private struct SeasonEpisode {
+        var number: Int
+        var name: String?
+        var stillPath: String?
+        var runtime: Int?
+    }
+
+    private static func seasonEpisodes(showID: Int, season: Int,
+                                       apiKey: String) async
+        -> [SeasonEpisode] {
+        var components = URLComponents(
+            string: "https://api.themoviedb.org/3/tv/\(showID)"
+                + "/season/\(season)")!
+        components.queryItems = [
+            URLQueryItem(name: "api_key", value: apiKey),
+            URLQueryItem(name: "language", value: "zh-CN"),
+        ]
+        guard let url = components.url,
+              let (data, _) = try? await URLSession.shared.data(
+                from: url) else { return [] }
+        struct Response: Decodable {
+            struct Episode: Decodable {
+                var episodeNumber: Int
+                var name: String?
+                var stillPath: String?
+                var runtime: Int?
+                enum CodingKeys: String, CodingKey {
+                    case name, runtime
+                    case episodeNumber = "episode_number"
+                    case stillPath = "still_path"
+                }
+            }
+            var episodes: [Episode]
+        }
+        guard let decoded = try? JSONDecoder().decode(
+            Response.self, from: data) else { return [] }
+        return decoded.episodes.map {
+            SeasonEpisode(number: $0.episodeNumber, name: $0.name,
+                          stillPath: $0.stillPath,
+                          runtime: $0.runtime)
+        }
+    }
+}
+
+/// 选集海报卡：16:9 剧照（没有就影片海报）+ 集名 +
+/// 播放中/看过标记。竖屏选集墙与横屏上滑面板共用，
+/// onDark 时文字走白色（横屏透明面板上）。
+struct EpisodePosterCard: View {
+    let episode: Episode
+    let artwork: EpisodeArtwork?
+    let fallbackPoster: String?
+    let isCurrent: Bool
+    let watched: Bool
+    var onDark: Bool = false
+    var width: CGFloat? = nil
+
+    private var imageURL: URL? {
+        (artwork?.stillURL ?? fallbackPoster)
+            .flatMap(URL.init(string:))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack(alignment: .bottomLeading) {
+                Color.primary.opacity(onDark ? 0.14 : 0.08)
+                CachedPosterImage(url: imageURL, maxPixel: 640) {
+                    image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Image(systemName: "play.rectangle.fill")
+                        .font(.title2)
+                        .foregroundStyle(.white.opacity(0.55))
+                        .frame(maxWidth: .infinity,
+                               maxHeight: .infinity)
+                }
+                // 底部压一层渐变，集名/时长在亮图上也读得出。
+                LinearGradient(
+                    colors: [.clear, .black.opacity(0.55)],
+                    startPoint: .center, endPoint: .bottom)
+                HStack(spacing: 6) {
+                    if isCurrent {
+                        Text("播放中")
+                            .font(.caption2.weight(.black))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Color.blue, in: Capsule())
+                    } else if watched {
+                        Text("看过")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(.black.opacity(0.55),
+                                        in: Capsule())
+                    }
+                    Spacer(minLength: 0)
+                    if let runtime = artwork?.runtimeMinutes,
+                       runtime > 0 {
+                        Text("\(runtime) 分钟")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .shadow(color: .black.opacity(0.6),
+                                    radius: 3)
+                    }
+                }
+                .padding(7)
+                if isCurrent {
+                    Image(systemName: "checkmark")
+                        .font(.caption2.weight(.black))
+                        .foregroundStyle(.white)
+                        .frame(width: 20, height: 20)
+                        .background(Color.blue, in: Circle())
+                        .overlay(Circle().strokeBorder(
+                            Color.white, lineWidth: 1.5))
+                        .frame(maxWidth: .infinity,
+                               maxHeight: .infinity,
+                               alignment: .topTrailing)
+                        .padding(6)
+                }
+            }
+            .aspectRatio(16 / 9, contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: 12,
+                                        style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12,
+                                 style: .continuous)
+                    .strokeBorder(
+                        isCurrent ? Color.blue
+                            : Color.primary.opacity(
+                                onDark ? 0.18 : 0.08),
+                        lineWidth: isCurrent ? 2.5 : 1))
+            Text(episodeTitleLine)
+                .font(.subheadline.weight(
+                    isCurrent ? .bold : .medium))
+                .foregroundStyle(
+                    isCurrent ? (onDark ? Color.white : Theme.amber)
+                        : (onDark ? Color.white : Color.primary))
+                .lineLimit(1)
+            if let name = artwork?.name, !name.isEmpty,
+               name != episode.title {
+                Text(name)
+                    .font(.caption)
+                    .foregroundStyle(
+                        onDark ? Color.white.opacity(0.75)
+                            : Color.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .frame(width: width)
+        .contentShape(Rectangle())
+    }
+
+    private var episodeTitleLine: String {
+        if let number = PortraitPlayerLogic.episodeNumber(
+            fromTitle: episode.title) {
+            return "第\(number)集"
+        }
+        return episode.title
+    }
+}
+
 // MARK: - 视频下方信息区
 
-/// 竖屏页视频下方：片名、评分、缓存/收藏/换源、简介、选集。
+/// 竖屏页视频下方：片名、评分、缓存/收藏/换源/助手、简介、
+/// 选集海报墙。助手只在这行出现一个，视频画面里不放。
 /// 选集点按经 onSelectEpisode 交回 ResolvePlayView 解析播放，
 /// 当前集高亮；换源可切线路，也可去搜其他片源的同名片。
 struct PortraitPlayerInfo: View {
     let item: VodItem
     let currentEpisode: Episode?
     let isFavorite: Bool
+    var assistantName: String = "Muse"
+    var assistantMood: String? = nil
+    var assistantBarOpen: Bool = false
     var onSelectEpisode: ((Episode) -> Void)?
     var onDownload: () -> Void
     var onToggleFavorite: () -> Void
+    var onAssistant: () -> Void = {}
 
     @EnvironmentObject private var store: Store
     @AppStorage("tmdbKey") private var tmdbKey = ""
@@ -230,6 +507,7 @@ struct PortraitPlayerInfo: View {
     @State private var reversed = false
     @State private var selectedSource: String?
     @State private var showSourceSheet = false
+    @State private var episodeArtwork: [Int: EpisodeArtwork] = [:]
 
     private var groups: [(source: String, episodes: [Episode])] {
         item.episodeGroups
@@ -274,6 +552,18 @@ struct PortraitPlayerInfo: View {
                 title: item.title, year: item.year,
                 tmdbKey: tmdbKey)
             ratingsLoaded = true
+        }
+        .task(id: item.id) {
+            // 每集剧照：按选集最大集号去 TMDB 对号取，
+            // 取不到海报卡自动用影片海报，不挡选集。
+            let maxEpisode = groups.flatMap(\.episodes)
+                .compactMap {
+                    PortraitPlayerLogic.episodeNumber(
+                        fromTitle: $0.title)
+                }.max() ?? 0
+            episodeArtwork = await EpisodeArtworkLookup.fetch(
+                title: item.title, year: item.year,
+                apiKey: tmdbKey, maxEpisode: maxEpisode)
         }
         .sheet(isPresented: $showSourceSheet) {
             sourceSheet
@@ -360,7 +650,7 @@ struct PortraitPlayerInfo: View {
         .accessibilityLabel("\(label)评分 \(value)")
     }
 
-    // MARK: 缓存 / 收藏 / 换源
+    // MARK: 缓存 / 收藏 / 换源 / 助手
 
     private var actionRow: some View {
         HStack(spacing: 28) {
@@ -377,8 +667,37 @@ struct PortraitPlayerInfo: View {
                          icon: "magnifyingglass") {
                 showSourceSheet = true
             }
+            assistantActionButton
             Spacer(minLength: 0)
         }
+    }
+
+    /// 助手只放这一个：和缓存/收藏/换源同一行、同一尺寸，
+    /// 点开底部输入框+话筒；视频画面里不再有他。
+    private var assistantActionButton: some View {
+        Button {
+            onAssistant()
+        } label: {
+            VStack(spacing: 7) {
+                AvatarVideoView(fixedMood: assistantMood)
+                    .frame(width: 58, height: 58)
+                    .clipShape(Circle())
+                    .overlay(Circle().strokeBorder(
+                        assistantBarOpen
+                            ? Theme.amber
+                            : Color.primary.opacity(0.10),
+                        lineWidth: assistantBarOpen ? 2 : 1))
+                Text(assistantName)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.droplet)
+        .accessibilityLabel(assistantBarOpen
+                            ? "收起助手输入框"
+                            : "叫\(assistantName)，打开输入框")
     }
 
     private func actionButton(title: String, icon: String,
@@ -493,10 +812,11 @@ struct PortraitPlayerInfo: View {
                             .lineLimit(1)
                     }
                 }
+                // 选集海报墙：每集一张 16:9 海报卡，两列排开。
                 LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 96),
-                                       spacing: 10)],
-                    spacing: 10) {
+                    columns: [GridItem(.flexible(), spacing: 12),
+                              GridItem(.flexible(), spacing: 12)],
+                    spacing: 16) {
                     ForEach(reversed
                             ? Array(group.episodes.reversed())
                             : group.episodes) { episode in
@@ -519,48 +839,15 @@ struct PortraitPlayerInfo: View {
         } ?? false
         let watched = store.savedPosition(
             itemTitle: item.title, episode: episode) > 5
+        let artwork = PortraitPlayerLogic.episodeNumber(
+            fromTitle: episode.title).flatMap { episodeArtwork[$0] }
         return Button {
             onSelectEpisode?(episode)
         } label: {
-            VStack(spacing: 3) {
-                Text(episode.title)
-                    .font(.headline)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                if isCurrent {
-                    Text("播放中")
-                        .font(.caption2.weight(.bold))
-                } else if watched {
-                    Text("看过")
-                        .font(.caption2)
-                        .foregroundStyle(Theme.amber)
-                }
-            }
-            .foregroundStyle(isCurrent ? Theme.onAmber : .primary)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 13)
-            .background {
-                if isCurrent {
-                    RoundedRectangle(cornerRadius: 12,
-                                     style: .continuous)
-                        .fill(Theme.amberGradient)
-                } else {
-                    RoundedRectangle(cornerRadius: 12,
-                                     style: .continuous)
-                        .fill(Color.primary.opacity(
-                            Theme.isLight ? 0.05 : 0.08))
-                }
-            }
-            .overlay(
-                RoundedRectangle(cornerRadius: 12,
-                                 style: .continuous)
-                    .strokeBorder(
-                        isCurrent ? Theme.amber
-                            : Color.primary.opacity(0.06),
-                        lineWidth: isCurrent ? 2 : 1))
-            .contentShape(RoundedRectangle(
-                cornerRadius: 12, style: .continuous))
+            EpisodePosterCard(
+                episode: episode, artwork: artwork,
+                fallbackPoster: item.pic,
+                isCurrent: isCurrent, watched: watched)
         }
         .buttonStyle(.droplet)
         .disabled(onSelectEpisode == nil)

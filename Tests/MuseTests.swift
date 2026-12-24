@@ -2623,6 +2623,13 @@ extension MuseTests {
             percent: 21))
         XCTAssertFalse(PlayerDeviceStatusLogic.isLowBattery(
             percent: nil))
+        // 百分比写在电池图标里：填充过半黑字、没过半白字。
+        XCTAssertTrue(PlayerDeviceStatusLogic
+            .batteryTextIsDark(percent: 81))
+        XCTAssertTrue(PlayerDeviceStatusLogic
+            .batteryTextIsDark(percent: 50))
+        XCTAssertFalse(PlayerDeviceStatusLogic
+            .batteryTextIsDark(percent: 29))
     }
 
     func testBufferingAnimationStylesAndLogic() {
@@ -2743,6 +2750,19 @@ extension MuseTests {
         XCTAssertEqual(PortraitPlayerLogic.matchingEpisode(
             in: episodes, currentTitle: "不存在",
             currentIndex: 1)?.urlString, "b")
+        // 集号解析：每集海报按集号对号，抠不到不乱贴。
+        XCTAssertEqual(PortraitPlayerLogic.episodeNumber(
+            fromTitle: "第12集"), 12)
+        XCTAssertEqual(PortraitPlayerLogic.episodeNumber(
+            fromTitle: "EP03"), 3)
+        XCTAssertEqual(PortraitPlayerLogic.episodeNumber(
+            fromTitle: "7"), 7)
+        XCTAssertEqual(PortraitPlayerLogic.episodeNumber(
+            fromTitle: "第5话"), 5)
+        XCTAssertNil(PortraitPlayerLogic.episodeNumber(
+            fromTitle: "正片"))
+        XCTAssertNil(PortraitPlayerLogic.episodeNumber(
+            fromTitle: "预告"))
     }
 
     func testEpisodeSwipeLogic() {
@@ -2765,11 +2785,11 @@ extension MuseTests {
         XCTAssertEqual(EpisodeSwipeLogic.action(
             translationWidth: 0, translationHeight: -90,
             panelOpen: true, canOpen: true), .none)
-        // 面板高度约四成且有上下限，不撑满整屏。
+        // 面板高度装得下海报卡且有上下限，不撑满整屏。
         XCTAssertEqual(EpisodeSwipeLogic.panelHeight(
-            containerHeight: 390), 190)
+            containerHeight: 390), 214)
         XCTAssertEqual(EpisodeSwipeLogic.panelHeight(
-            containerHeight: 600), 276)
+            containerHeight: 600), 300)
         XCTAssertEqual(EpisodeSwipeLogic.panelHeight(
             containerHeight: 900), 320)
     }

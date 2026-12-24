@@ -80,10 +80,11 @@ enum EpisodeSwipeLogic {
         return panelOpen ? .closeEpisodes : .none
     }
 
-    /// 选集面板高度：横屏约占四成，上方视频仍露大半；
-    /// 矮屏有下限、高屏有上限，不撑满整屏。
+    /// 选集面板高度：装得下标题行 + 一排海报卡，
+    /// 上方视频仍露大半；矮屏有下限、高屏有上限，
+    /// 不撑满整屏。
     static func panelHeight(containerHeight: CGFloat) -> CGFloat {
-        min(320, max(190, containerHeight * 0.46))
+        min(320, max(214, containerHeight * 0.5))
     }
 }
 
@@ -114,6 +115,12 @@ enum PlayerDeviceStatusLogic {
     static func isLowBattery(percent: Int?) -> Bool {
         guard let percent else { return false }
         return percent <= 20
+    }
+
+    /// 电量百分比写在电池图标里面：填充过半时数字压在
+    /// 填充上用黑字，没过半数字在暗底上用白字。
+    static func batteryTextIsDark(percent: Int) -> Bool {
+        percent >= 50
     }
 }
 
@@ -156,9 +163,9 @@ struct SystemVolumeSlider: UIViewRepresentable {
                       context: Context) {}
 }
 
-/// 全屏右上角小状态胶囊：手机时钟 + 电量百分比。
-/// 控件收起/锁定时也常显（只是看，不拦点按）；
-/// 充电时电量旁带小闪电，低电量变红提醒。
+/// 全屏右上角小状态胶囊：手机时钟 + 电池图标（百分比
+/// 写在图标里面）。跟控件一起显示/隐藏，不拦点按；
+/// 充电绿色带小闪电，低电量变红提醒。
 struct PlayerDeviceStatusView: View {
     @State private var now = Date()
     @State private var batteryLevel: Float = -1
@@ -173,26 +180,10 @@ struct PlayerDeviceStatusView: View {
     }
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 6) {
             Text(now, format: .dateTime.hour().minute())
             if let percent {
-                Text("\(percent)%")
-                    .foregroundStyle(
-                        PlayerDeviceStatusLogic.isLowBattery(
-                            percent: percent) && !isCharging
-                            ? Color.red : Color.white)
-                Image(systemName: "battery.100percent",
-                      variableValue: Double(percent) / 100)
-                    .font(.system(size: 13))
-                    .foregroundStyle(
-                        PlayerDeviceStatusLogic.isLowBattery(
-                            percent: percent) && !isCharging
-                            ? Color.red : Color.white)
-                if isCharging {
-                    Image(systemName: "bolt.fill")
-                        .font(.system(size: 8, weight: .bold))
-                        .foregroundStyle(.green)
-                }
+                batteryIcon(percent: percent)
             }
         }
         .font(.system(size: 11, weight: .semibold))
@@ -217,6 +208,55 @@ struct PlayerDeviceStatusView: View {
         .onReceive(NotificationCenter.default.publisher(
             for: UIDevice.batteryStateDidChangeNotification)) { _ in
             refresh()
+        }
+    }
+
+    /// 电池图标：填充按电量走，百分比数字写在图标里面；
+    /// 充电绿色带小闪电，低电量变红。
+    private func batteryIcon(percent: Int) -> some View {
+        let low = PlayerDeviceStatusLogic.isLowBattery(
+            percent: percent) && !isCharging
+        let fill: Color = low ? .red
+            : (isCharging ? .green : .white)
+        return HStack(spacing: 1) {
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 4,
+                                 style: .continuous)
+                    .fill(Color.black.opacity(0.35))
+                RoundedRectangle(cornerRadius: 3,
+                                 style: .continuous)
+                    .fill(fill)
+                    .frame(width: max(
+                        3, 32 * CGFloat(percent) / 100))
+                    .padding(1.5)
+                Text("\(percent)")
+                    .font(.system(size: 9, weight: .black))
+                    .monospacedDigit()
+                    .foregroundStyle(
+                        PlayerDeviceStatusLogic
+                            .batteryTextIsDark(percent: percent)
+                            ? Color.black : Color.white)
+                    .frame(width: 35, alignment: .center)
+                if isCharging {
+                    Image(systemName: "bolt.fill")
+                        .font(.system(size: 7, weight: .black))
+                        .foregroundStyle(.green)
+                        .shadow(color: .black.opacity(0.6),
+                                radius: 2)
+                        .frame(width: 35, alignment: .trailing)
+                        .offset(x: 3, y: -7)
+                }
+            }
+            .frame(width: 35, height: 16)
+            .overlay(
+                RoundedRectangle(cornerRadius: 4,
+                                 style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.65),
+                                  lineWidth: 1))
+            RoundedRectangle(cornerRadius: 1,
+                             style: .continuous)
+                .fill(Color.white.opacity(0.65))
+                .frame(width: 2, height: 7)
         }
     }
 

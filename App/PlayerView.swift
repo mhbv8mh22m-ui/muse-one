@@ -194,6 +194,9 @@ struct PlayerView: View {
     @State private var showEpisodePanel = false
     @State private var episodePanelSource: String?
     @State private var episodePanelReversed = false
+    /// 横屏选集海报墙的每集剧照（TMDB 对号取，取不到用海报）。
+    @State private var episodeArtwork: [Int: EpisodeArtwork] = [:]
+    @AppStorage("tmdbKey") private var tmdbKey = ""
     /// 定时关闭（分钟，0 = 关）与 AB 循环点。
     @State private var sleepMinutes = 0
     @State private var sleepTask: Task<Void, Never>?
@@ -335,15 +338,21 @@ struct PlayerView: View {
             .overlay { playerControlsOverlay }
             .overlay(alignment: .top) { fullscreenTopBar }
             // 全屏状态栏隐藏，右上角补小时钟 + 电量；
-            // 控件收起/锁定时也常显，不拦点按。
+            // 跟控件一起显示/隐藏（2026-12-24 用户要求），
+            // 控件收起或锁定时不挡画面，不拦点按。
             .overlay(alignment: .topTrailing) {
-                if isFullscreen {
+                if isFullscreen && showControls && !controlsLocked {
                     PlayerDeviceStatusView()
                         .padding(.top, 10)
                         .padding(.trailing, 12)
+                        .transition(.opacity)
                 }
             }
-            .overlay(alignment: .bottomTrailing) { companionOverlay }
+            .animation(.easeInOut(duration: 0.25),
+                       value: showControls)
+            // 视频画面里不放助手（2026-12-24 用户要求两个都
+            // 不要）：陪看形象只留 tvOS/Mac，iOS 助手在竖屏页
+            // 缓存/收藏/换源那行，全屏走工具类里的助手入口。
             .overlay(alignment: .topLeading) { kernelBadge }
             #endif
             .toolbar { playerToolbar }
@@ -353,8 +362,9 @@ struct PlayerView: View {
     // MARK: 竖屏播放页
 
     /// 竖屏页：上面 16:9 视频（让开状态栏），下面滚动信息区
-    /// （评分/缓存/换源/收藏/简介/选集）；助手全透明浮在
-    /// 视频右上角，点开底部输入框+话筒，不用自动收回。
+    /// （评分/缓存/换源/收藏/助手/简介/选集海报墙）；
+    /// 视频画面里不放助手，助手在操作行点开底部输入框+话筒，
+    /// 不用自动收回。
     @ViewBuilder
     private var portraitLayout: some View {
         #if os(iOS)
@@ -366,11 +376,16 @@ struct PlayerView: View {
                         item: vodItem,
                         currentEpisode: episode,
                         isFavorite: store.isFavorite(vodItem),
+                        assistantName: assistantName,
+                        assistantMood:
+                            companionEmotion.mood.rawValue,
+                        assistantBarOpen: showAssistantBar,
                         onSelectEpisode: onSelectEpisode,
                         onDownload: { downloadCurrent() },
                         onToggleFavorite: {
                             store.toggleFavorite(vodItem)
-                        })
+                        },
+                        onAssistant: { toggleAssistantBar() })
                 }
             }
             .scrollDismissesKeyboard(.interactively)
@@ -416,7 +431,7 @@ struct PlayerView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             bufferingOverlay
             playerControlsOverlay
-            // 顶部：左返回、右全透明助手；不压标题，
+            // 顶部只留左返回，不压标题、不放助手，
             // 片名在视频下方信息区。
             VStack {
                 HStack(alignment: .top) {
@@ -432,7 +447,6 @@ struct PlayerView: View {
                     .buttonStyle(.droplet)
                     .accessibilityLabel("返回")
                     Spacer()
-                    portraitAssistantButton
                 }
                 Spacer()
             }
@@ -451,25 +465,6 @@ struct PlayerView: View {
         .frame(maxWidth: .infinity)
         .aspectRatio(16 / 9, contentMode: .fit)
         .clipped()
-    }
-
-    /// 助手本人全透明浮在视频右上角：无底、无边框、无阴影块，
-    /// 只留他本人小小一个，不妨碍画面；点开底部输入条。
-    private var portraitAssistantButton: some View {
-        Button {
-            toggleAssistantBar()
-        } label: {
-            AvatarVideoView(
-                fixedMood: companionEmotion.mood.rawValue)
-                .frame(width: 46, height: 46)
-                .clipShape(Circle())
-                .opacity(showAssistantBar ? 1 : 0.92)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.droplet)
-        .accessibilityLabel(showAssistantBar
-                            ? "收起助手输入框"
-                            : "叫\(assistantName)，打开输入框")
     }
 
     /// 底部输入条：输入框 + 话筒 + 发送；不用自动收回。
@@ -3050,7 +3045,8 @@ extension PlayerView {
     }
 
     /// 底部透明选集面板：上滑出现、下滑/点外/关闭收起；
-    /// 上方视频继续播、仍露大半，不撑满整屏。
+    /// 每集海报卡左右滑动，上方视频继续播、仍露大半，
+    /// 不撑满整屏。
     private func episodePanel(container: CGSize) -> some View {
         ZStack(alignment: .bottom) {
             // 点面板外收起，不压暗画面。
@@ -3072,21 +3068,34 @@ extension PlayerView {
             if let group = episodePanelGroup {
                 VStack(alignment: .leading, spacing: 10) {
                     episodePanelHeader(group: group)
-                    ScrollView(showsIndicators: false) {
-                        LazyVGrid(
-                            columns: [GridItem(
-                                .adaptive(minimum: 104),
-                                spacing: 10)],
-                            spacing: 10) {
-                            ForEach(episodePanelReversed
-                                    ? Array(group.episodes
-                                        .reversed())
-                                    : group.episodes) { item in
-                                episodePanelCell(item)
+                    // 选集海报墙：每集一张海报卡，左右滑动，
+                    // 打开时自动滚到正在播放的那一集。
+                    ScrollViewReader { proxy in
+                        ScrollView(.horizontal,
+                                   showsIndicators: false) {
+                            LazyHStack(alignment: .top,
+                                       spacing: 12) {
+                                ForEach(episodePanelReversed
+                                        ? Array(group.episodes
+                                            .reversed())
+                                        : group.episodes) { item in
+                                    episodePanelCell(item)
+                                        .id(item.id)
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 14)
+                        }
+                        .onAppear {
+                            if let current = group.episodes.first(
+                                where: { $0.title == episode?.title }) {
+                                proxy.scrollTo(current.id,
+                                               anchor: .center)
                             }
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 16)
+                    }
+                    .task(id: vodItem?.id ?? "") {
+                        await loadEpisodeArtwork()
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -3193,6 +3202,21 @@ extension PlayerView {
         .padding(.top, 12)
     }
 
+    /// 每集剧照只取一次（换片时 task id 变化重取）；
+    /// 取不到海报卡用影片海报兜底，不挡选集。
+    private func loadEpisodeArtwork() async {
+        guard let vodItem else { return }
+        let maxEpisode = vodItem.episodeGroups
+            .flatMap(\.episodes)
+            .compactMap {
+                PortraitPlayerLogic.episodeNumber(
+                    fromTitle: $0.title)
+            }.max() ?? 0
+        episodeArtwork = await EpisodeArtworkLookup.fetch(
+            title: vodItem.title, year: vodItem.year,
+            apiKey: tmdbKey, maxEpisode: maxEpisode)
+    }
+
     private func episodePanelCell(_ item: Episode) -> some View {
         let isCurrent = episode.map {
             $0.title == item.title
@@ -3203,47 +3227,17 @@ extension PlayerView {
             store.savedPosition(itemTitle: $0.title,
                                 episode: item) > 5
         } ?? false
+        let artwork = PortraitPlayerLogic.episodeNumber(
+            fromTitle: item.title).flatMap { episodeArtwork[$0] }
         return Button {
             showEpisodePanel = false
             onSelectEpisode?(item)
         } label: {
-            VStack(spacing: 3) {
-                Text(item.title)
-                    .font(.headline)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                if isCurrent {
-                    Text("播放中")
-                        .font(.caption2.weight(.bold))
-                } else if watched {
-                    Text("看过")
-                        .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.75))
-                }
-            }
-            .foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.45), radius: 3)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 13)
-            .playerDroplet(
-                in: RoundedRectangle(cornerRadius: 16,
-                                     style: .continuous),
-                selected: isCurrent)
-            .overlay(alignment: .topTrailing) {
-                if isCurrent {
-                    Image(systemName: "checkmark")
-                        .font(.caption2.weight(.black))
-                        .foregroundStyle(.white)
-                        .frame(width: 18, height: 18)
-                        .background(Color.blue, in: Circle())
-                        .overlay(Circle().strokeBorder(
-                            Color.white, lineWidth: 1.5))
-                        .offset(x: 4, y: -4)
-                }
-            }
-            .contentShape(RoundedRectangle(
-                cornerRadius: 16, style: .continuous))
+            EpisodePosterCard(
+                episode: item, artwork: artwork,
+                fallbackPoster: vodItem?.pic,
+                isCurrent: isCurrent, watched: watched,
+                onDark: true, width: 172)
         }
         .buttonStyle(.droplet)
         .accessibilityLabel(item.title
@@ -3673,7 +3667,8 @@ extension PlayerView {
         }
     }
 
-    // 工具类：画中画、投屏、全屏、锁定、助手、陪看、亮度、音量。
+    // 工具类：画中画、投屏、全屏、锁定、助手、亮度、音量。
+    // 视频画面里不放助手形象，陪看开关不在 iOS 出现。
     private var toolsPanel: some View {
         VStack(alignment: .leading, spacing: 12) {
             LazyVGrid(columns: railGrid, spacing: 8) {
@@ -3707,15 +3702,6 @@ extension PlayerView {
                 railTile("助手", "person.crop.circle") {
                     controlCategory = nil
                     showCompanionChat = true
-                }
-                railTile(companion ? "陪看中" : "陪看",
-                         companion
-                         ? "person.crop.circle.fill"
-                         : "person.crop.circle",
-                         selected: companion) {
-                    withAnimation { companion.toggle() }
-                    if !companion { whisperText = "" }
-                    syncPresence()
                 }
                 railTile("更多设置", "ellipsis.circle") {
                     controlCategory = nil
