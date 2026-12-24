@@ -1609,6 +1609,33 @@ extension MuseTests {
         XCTAssertGreaterThan(used.count, 3)
     }
 
+    func testSourceCardArtwork() {
+        // 同一个源每次选到同一张图，且都在打包照片清单里。
+        for (name, key) in [("蜻蜓·FM", "a"), ("贝乐虎·儿童", "b"),
+                            ("随便一个源", "c"), ("", "")] {
+            let picked = SourceCardArtwork.assetName(
+                siteName: name, key: key)
+            XCTAssertEqual(picked, SourceCardArtwork.assetName(
+                siteName: name, key: key))
+            XCTAssertTrue(SourceCardArtwork.all.contains(picked))
+        }
+        // 按源名语义选组：儿童/听书/音乐/美食各走各的照片组。
+        XCTAssertTrue(SourceCardArtwork.pool(forSiteName: "贝乐虎·儿童")
+            .contains("SourceArt-people-3"))
+        XCTAssertTrue(SourceCardArtwork.pool(forSiteName: "世界·听书")
+            .contains("SourceArt-life-1"))
+        XCTAssertTrue(SourceCardArtwork.pool(forSiteName: "蜻蜓·FM")
+            .contains("SourceArt-music-1"))
+        XCTAssertTrue(SourceCardArtwork.pool(forSiteName: "美食天下")
+            .contains("SourceArt-food-1"))
+        // 没语义的源在全部照片里分散，不全挤同一张。
+        let used = Set((0..<60).map {
+            SourceCardArtwork.assetName(siteName: "源\($0)",
+                                        key: "site-\($0)")
+        })
+        XCTAssertGreaterThan(used.count, 10)
+    }
+
     func testVideoAspectModeCycle() {
         // 放大键循环：适应→放大→拉伸→适应，标签与 mpv 属性对应。
         XCTAssertEqual(VideoAspectMode.fit.next, .fill)

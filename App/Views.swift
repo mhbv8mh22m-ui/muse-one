@@ -2237,7 +2237,8 @@ enum SourceCardPalette {
 
 /// 源背景图卡：宽幅卡片，背景是这个源自己的海报，
 /// 源名白字压左下，右上图钉置顶。点卡进完整海报墙。
-/// 海报没拉到时是深海渐变 + 鲸鱼水印，不空白。
+/// 海报没拉到时是打包的真实照片（建筑/风景/美食/人物等，
+/// 按源名语义选，见 SourceCardArtwork），不再全是同一张水印。
 struct SourceBackgroundCard: View {
     @EnvironmentObject private var store: Store
     let site: Site
@@ -2319,13 +2320,12 @@ struct SourceBackgroundCard: View {
     private var background: some View {
         ZStack {
             SourceCardPalette.gradient(forKey: site.key)
-            if coverURL == nil {
-                // 鲸鱼水印：个别区域有颜色，底色是鲸鱼深海。
-                Image("Logo")
-                    .resizable()
-                    .scaledToFill()
-                    .opacity(0.18)
-            }
+            // 兜底照片常驻打底：源自己的海报拉到后淡入盖住它，
+            // 没拉到（插件源/失效源）时卡面也是真实照片、不单一。
+            Image(SourceCardArtwork.assetName(siteName: site.name,
+                                              key: site.key))
+                .resizable()
+                .scaledToFill()
             if let coverURL {
                 CachedPosterImage(url: coverURL, maxPixel: 640) { image in
                     image.resizable().scaledToFill()

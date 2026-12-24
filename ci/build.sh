@@ -18,6 +18,13 @@ import base64 as b64mod
 logo=b64mod.b64decode(open('assets/logo.jpg.b64').read())
 open('App/Assets.xcassets/Logo.imageset/logo.jpg','wb').write(logo)
 open('App/Assets.xcassets/Avatar.imageset/avatar.jpg','wb').write(b64mod.b64decode(open('assets/avatar.jpg.b64').read()))
+import glob as _g
+for _f in sorted(_g.glob('assets/sourceart-*.jpg.b64')):
+    _name=_f[len('assets/sourceart-'):-len('.jpg.b64')]
+    _out=f'App/Assets.xcassets/SourceArt-{_name}.imageset/art.jpg'
+    open(_out,'wb').write(b64mod.b64decode(open(_f).read()))
+    assert os.path.getsize(_out) > 0, f'source art empty: {_out}'
+print('source card artwork restored')
 import glob as g2
 for name in ['avatar','avatar-working','avatar-playing','avatar-making']:
     files=sorted(g2.glob(f'assets/{name}-*.b64'),

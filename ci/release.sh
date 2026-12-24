@@ -332,6 +332,11 @@ for img in data['images']:
 import base64 as b64mod, glob
 open('App/Assets.xcassets/Logo.imageset/logo.jpg','wb').write(b64mod.b64decode(open('assets/logo.jpg.b64').read()))
 open('App/Assets.xcassets/Avatar.imageset/avatar.jpg','wb').write(b64mod.b64decode(open('assets/avatar.jpg.b64').read()))
+for _f in sorted(glob.glob('assets/sourceart-*.jpg.b64')):
+    _name=_f[len('assets/sourceart-'):-len('.jpg.b64')]
+    _out=f'App/Assets.xcassets/SourceArt-{_name}.imageset/art.jpg'
+    open(_out,'wb').write(b64mod.b64decode(open(_f).read()))
+    assert os.path.getsize(_out) > 0, f'source art empty: {_out}'
 for name in ['avatar','avatar-working','avatar-playing','avatar-making']:
     files=sorted(glob.glob(f'assets/{name}-*.b64'),
                  key=lambda f: int(f.rsplit('-',1)[1].split('.')[0]))
