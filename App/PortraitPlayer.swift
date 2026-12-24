@@ -524,6 +524,8 @@ struct PortraitPlayerInfo: View {
     @State private var reversed = false
     @State private var selectedSource: String?
     @State private var showSourceSheet = false
+    /// 换源弹窗导航路径：搜索页返回直接清路径回换源页。
+    @State private var sourceNavPath = NavigationPath()
     @State private var episodeArtwork: [Int: EpisodeArtwork] = [:]
 
     private var groups: [(source: String, episodes: [Episode])] {
@@ -875,7 +877,7 @@ struct PortraitPlayerInfo: View {
     // MARK: 换源
 
     private var sourceSheet: some View {
-        NavigationStack {
+        NavigationStack(path: $sourceNavPath) {
             List {
                 if groups.count > 1 {
                     Section("换线路（同一片源）") {
@@ -906,7 +908,8 @@ struct PortraitPlayerInfo: View {
                 }
                 Section("换片源") {
                     NavigationLink {
-                        SearchView(initialKeyword: item.title)
+                        SearchView(initialKeyword: item.title,
+                                   onBack: { sourceNavPath = NavigationPath() })
                     } label: {
                         Label("在其他片源里精确找《\(item.title)》",
                               systemImage: "magnifyingglass")

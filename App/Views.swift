@@ -471,6 +471,28 @@ struct PosterWallSkeleton: View {
     }
 }
 
+/// 海报原尺寸完整显示（真机要求：不要裁切海报）：
+/// 前景按原比例 scaledToFit 整张露出，比例和卡片
+/// 2:3 不一致时空出的边用深色渐变垫底，不拉伸、
+/// 不裁掉海报上下左右。卡片外框仍是整齐的 2:3。
+struct OriginalPosterImage: View {
+    let image: Image
+    var body: some View {
+        ZStack {
+            // 空边垫深色渐变（不用同图模糊：海报墙
+            // 每张都模糊会拖慢滚动）。
+            LinearGradient(
+                colors: [Theme.amberDeep.opacity(0.55),
+                         Color.black.opacity(0.85)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing)
+            image.resizable().scaledToFit()
+        }
+        .aspectRatio(2 / 3, contentMode: .fit)
+        .clipped()
+    }
+}
+
 struct PosterCard: View {
     let item: VodItem
     /// tvOS remote focus (reflects the enclosing NavigationLink/Button).
@@ -479,7 +501,7 @@ struct PosterCard: View {
     var body: some View {
         ZStack(alignment: .bottomLeading) {
             CachedPosterImage(url: item.pic.flatMap(URL.init(string:))) { image in
-                image.resizable().aspectRatio(2 / 3, contentMode: .fill)
+                OriginalPosterImage(image: image)
             } placeholder: {
                 ZStack {
                     LinearGradient(
@@ -652,7 +674,7 @@ struct HistoryGridCard: View {
             ZStack(alignment: .bottomTrailing) {
                 CachedPosterImage(
                     url: entry.item.pic.flatMap(URL.init(string:))) { image in
-                    image.resizable().aspectRatio(2 / 3, contentMode: .fill)
+                    OriginalPosterImage(image: image)
                 } placeholder: {
                     ZStack {
                         LinearGradient(
@@ -2602,7 +2624,7 @@ struct DetailView: View {
                 TrailerHeroView(item: item)
                 HStack(alignment: .top, spacing: 16) {
                     CachedPosterImage(url: item.pic.flatMap(URL.init(string:))) { image in
-                        image.resizable().aspectRatio(2 / 3, contentMode: .fill)
+                        OriginalPosterImage(image: image)
                     } placeholder: {
                         Color.secondary.opacity(0.15)
                             .aspectRatio(2 / 3, contentMode: .fill)
@@ -2750,6 +2772,11 @@ struct DetailView: View {
 struct SearchView: View {
     /// 发现页点海报进来时带片名：直接在所有片源里搜这部。
     var initialKeyword: String = ""
+    /// 返回动作由推入方给（直接清导航路径弹回根页）。
+    /// iPad 真机反馈返回三角失效：dismiss() 在侧栏外壳
+    /// 的导航栈里不可靠，改走路径清零、一点必退；
+    /// 没给时才用 dismiss 兜底。
+    var onBack: (() -> Void)? = nil
     @EnvironmentObject private var store: Store
     @Environment(\.dismiss) private var dismiss
     @State private var keyword: String
@@ -2914,7 +2941,11 @@ struct SearchView: View {
                     ToolbarItem(placement: .navigationBarLeading) {
                         Button {
                             searchTask?.cancel()
-                            dismiss()
+                            if let onBack {
+                                onBack()
+                            } else {
+                                dismiss()
+                            }
                         } label: {
                             Image(systemName: "chevron.left")
                                 .font(.headline.bold())

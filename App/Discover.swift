@@ -156,6 +156,10 @@ struct DiscoverView: View {
     @AppStorage("doubanCategory") private var doubanCategory = "movie-hot"
     @AppStorage("posterWallCustom") private var customJSON = ""
     @State private var showCustomize = false
+    /// 发现页导航路径：搜索页返回键直接清路径弹回
+    /// 发现根页（iPad 真机反馈返回三角失效，dismiss
+    /// 在侧栏外壳里靠不住）。
+    @State private var navPath = NavigationPath()
 
     private var wall: PosterWallSettings {
         PosterWallSettings.decode(customJSON)
@@ -273,7 +277,8 @@ struct DiscoverView: View {
     // 拆小 body，防 SwiftUI 表达式 type-check 超时（Release #14）。
     private func heroPage(index: Int, item: DiscoverItem) -> some View {
                                   NavigationLink {
-                                    SearchView(initialKeyword: item.title)
+                                    SearchView(initialKeyword: item.title,
+                                               onBack: { navPath = NavigationPath() })
                                         .environmentObject(store)
                                   } label: {
                                     ZStack(alignment: .bottom) {
@@ -440,7 +445,8 @@ struct DiscoverView: View {
 
     private func listRow(index: Int, item: DiscoverItem) -> some View {
         NavigationLink {
-            SearchView(initialKeyword: item.title)
+            SearchView(initialKeyword: item.title,
+                                               onBack: { navPath = NavigationPath() })
                 .environmentObject(store)
         } label: {
             listRowLabel(item: item)
@@ -493,7 +499,8 @@ struct DiscoverView: View {
 
     private func gridCell(index: Int, item: DiscoverItem) -> some View {
         NavigationLink {
-            SearchView(initialKeyword: item.title)
+            SearchView(initialKeyword: item.title,
+                                               onBack: { navPath = NavigationPath() })
                 .environmentObject(store)
         } label: {
             DiscoverCard(item: item)
@@ -592,7 +599,7 @@ struct DiscoverView: View {
         // 搜索页只剩一个点不动的返回箭头、标题也不出来
         // （真机反馈发现点海报搜片源后返回键没反应）。
         // 挂根页面只隐藏发现页自己的标题栏，推入页导航栏正常。
-        NavigationStack {
+        NavigationStack(path: $navPath) {
             discoverStack
                 .background { discoverAmbience }
                 .navigationTitle("发现")
@@ -867,7 +874,8 @@ struct DiscoverView: View {
             if CineBrowse.topTen(sortedItems).count >= 5 {
                 CineTop10Row(items: CineBrowse.topTen(sortedItems),
                              scale: wall.cardScale) { item in
-                    SearchView(initialKeyword: item.title)
+                    SearchView(initialKeyword: item.title,
+                                               onBack: { navPath = NavigationPath() })
                         .environmentObject(store)
                 }
                 .padding(.horizontal,
@@ -891,7 +899,8 @@ struct DiscoverView: View {
                 LazyHStack(spacing: wall.cardSpacing) {
                     ForEach(row.items) { item in
                         NavigationLink {
-                            SearchView(initialKeyword: item.title)
+                            SearchView(initialKeyword: item.title,
+                                               onBack: { navPath = NavigationPath() })
                                 .environmentObject(store)
                         } label: {
                             DiscoverRowCard(item: item,
@@ -1283,7 +1292,7 @@ struct DiscoverCard: View {
     var body: some View {
         ZStack(alignment: .bottomLeading) {
             CachedPosterImage(url: URL(string: item.poster ?? "")) { image in
-                image.resizable().aspectRatio(2 / 3, contentMode: .fill)
+                OriginalPosterImage(image: image)
             } placeholder: {
                 Theme.amberGradient
                     .aspectRatio(2 / 3, contentMode: .fill)
