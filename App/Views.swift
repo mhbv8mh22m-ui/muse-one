@@ -3693,7 +3693,7 @@ enum ProfileAvatar {
 
     static func displayName(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "我的片库" : trimmed
+        return (trimmed.isEmpty || trimmed == "我的片库") ? "Muse One" : trimmed
     }
 
     static var customFileURL: URL {

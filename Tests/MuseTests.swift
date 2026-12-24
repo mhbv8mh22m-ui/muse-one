@@ -2014,8 +2014,9 @@ extension MuseTests {
         XCTAssertEqual(ProfileAvatar.symbol(for: "symbol:"),
                        "person.fill")
         XCTAssertEqual(ProfileAvatar.symbol(for: "unknown"), "person.fill")
-        XCTAssertEqual(ProfileAvatar.displayName(""), "我的片库")
-        XCTAssertEqual(ProfileAvatar.displayName("  "), "我的片库")
+        XCTAssertEqual(ProfileAvatar.displayName(""), "Muse One")
+        XCTAssertEqual(ProfileAvatar.displayName("  "), "Muse One")
+        XCTAssertEqual(ProfileAvatar.displayName("我的片库"), "Muse One")
         XCTAssertEqual(ProfileAvatar.displayName(" 刘杰 "), "刘杰")
         XCTAssertTrue(ProfileAvatar.builtInOptions.contains {
             $0.kind == ProfileAvatar.whaleKind
