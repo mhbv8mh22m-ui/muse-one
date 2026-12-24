@@ -375,6 +375,23 @@ struct PlaybackGlassRow<Label: View>: View {
     }
 }
 
+/// 播放页小浮卡尺寸：只占画面一侧，绝不像系统 sheet
+/// 在横屏撑满整屏（真机反馈：内核卡撑满、没法看视频）。
+/// 横屏约占宽四成以内，竖屏留边，高度封顶、超出内部滚动。
+enum PlaybackFloatingCardLayout {
+    static func width(containerWidth: CGFloat,
+                      containerHeight: CGFloat) -> CGFloat {
+        if containerWidth > containerHeight {
+            return min(300, max(270, containerWidth * 0.36))
+        }
+        return min(340, max(260, containerWidth - 28))
+    }
+
+    static func maxHeight(containerHeight: CGFloat) -> CGFloat {
+        min(320, max(240, containerHeight - 32))
+    }
+}
+
 /// 播放卡里的透明玻璃信息块（说明文字/开关等非点选行）。
 struct PlaybackGlassCard<Content: View>: View {
     @ViewBuilder var content: () -> Content

@@ -2269,6 +2269,26 @@ extension MuseTests {
             usePadShell: true, tabBarHidden: false), 18)
     }
 
+    func testPlaybackFloatingCardLayout() {
+        // 横屏手机：小卡只占右侧一小块，不撑满整屏。
+        let landscape = PlaybackFloatingCardLayout.width(
+            containerWidth: 852, containerHeight: 393)
+        XCTAssertEqual(landscape, 300, accuracy: 0.1)
+        XCTAssertLessThan(landscape, 852 * 0.4)
+        // 竖屏留边；高度封顶，横屏不顶满上下。
+        XCTAssertEqual(
+            PlaybackFloatingCardLayout.width(
+                containerWidth: 393, containerHeight: 852),
+            340, accuracy: 0.1)
+        XCTAssertEqual(
+            PlaybackFloatingCardLayout.maxHeight(
+                containerHeight: 393),
+            320, accuracy: 0.1)
+        XCTAssertLessThan(
+            PlaybackFloatingCardLayout.maxHeight(
+                containerHeight: 393), 393)
+    }
+
     func testPadLayoutShellAndColumns() {
         // iPad 大窗用侧栏外壳；分屏小窗/手机回底栏。
         XCTAssertTrue(PadLayout.useShell(isPad: true, width: 1180))

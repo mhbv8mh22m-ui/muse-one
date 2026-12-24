@@ -263,6 +263,12 @@ struct PlayerView: View {
             // 不弹 sheet，视频继续播（用户 2026-12-23）。
             // 必须排在控件层之后，否则点按层会吃掉浮层点按。
             .overlay { morePanelOverlay }
+            // 内核选择是右侧小透明浮卡，不再弹 sheet：
+            // 横屏 sheet 会撑满整屏把视频全遮住（真机反馈）。
+            .overlay { kernelPanelOverlay }
+            .animation(.spring(response: 0.32,
+                               dampingFraction: 0.86),
+                       value: showKernelInfo)
             .alert("加载弹幕", isPresented: $showDanmakuPrompt) {
                 TextField("弹幕地址（XML / JSON）", text: $danmakuURL)
                 Button("加载") { Task { await loadDanmaku() } }
@@ -291,9 +297,6 @@ struct PlayerView: View {
             }
             .sheet(isPresented: $showSubtitleSheet) {
                 subtitleSheet.playbackGlassSheet()
-            }
-            .sheet(isPresented: $showKernelInfo) {
-                kernelPickerSheet.playbackGlassSheet()
             }
     }
 
@@ -3103,68 +3106,174 @@ extension PlayerView {
     }
     #endif
 
-    /// 播放内核选择：自动 / AVPlayer / mpv / VLC，点选即换，
-    /// 从当前进度接着播；选择会记住（与设置里同一项）。
-    /// 透明水滴卡压在视频上，选中蓝色明显（iPad 真机反馈：
-    /// 原白色 List 卡遮住画面）。
-    var kernelPickerSheet: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                PlaybackGlassHeader(title: "播放内核") {
-                    showKernelInfo = false
-                }
-                ForEach(kernelOptions, id: \.value) { option in
-                    PlaybackGlassRow(
-                        selected: (kernelOverride ?? kernel)
-                            == option.value) {
-                        kernel = option.value
-                        kernelOverride = nil
-                        showKernelInfo = false
-                    } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(option.name)
-                                .font(.body.weight(.semibold))
-                            Text(option.summary)
-                                .font(.subheadline)
-                                .foregroundStyle(.white.opacity(0.72))
-                        }
-                    }
-                }
-                PlaybackGlassSectionTitle("SR 超分（mpv 强核）")
-                ForEach(srOptions, id: \.value) { option in
-                    PlaybackGlassRow(
-                        selected: superResolution == option.value) {
-                        superResolution = option.value
-                    } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(option.name)
-                                .font(.body.weight(.semibold))
-                            Text(option.summary)
-                                .font(.subheadline)
-                                .foregroundStyle(.white.opacity(0.72))
-                        }
-                    }
-                }
-                PlaybackGlassCard {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("低清和 720p 提升最明显；源已是 2K/4K 时强力档自动降档省电。切换即时生效，不用重播。")
-                            .font(.footnote)
-                            .foregroundStyle(.white.opacity(0.72))
-                        Text(kernelDecision.explanation)
-                            .font(.footnote)
-                        Text(PlaybackKernelRegistry.strongKernelNote)
-                            .font(.footnote)
-                        Text("换核从当前进度接着播。自动会按格式选：HLS/MP4 用 AVPlayer，怪格式用 VLC，ASS 特效字幕和杜比视界用 mpv。")
-                            .font(.footnote)
-                            .foregroundStyle(.white.opacity(0.72))
-                    }
+    /// 播放内核选择：右侧小透明浮卡压在视频一侧，
+    /// 大部分画面仍露出来、视频继续播；点卡外或关闭钮收起。
+    /// 不用系统 sheet——横屏会撑满整屏（真机反馈）。
+    @ViewBuilder
+    private var kernelPanelOverlay: some View {
+        if showKernelInfo {
+            GeometryReader { geo in
+                ZStack(alignment: .trailing) {
+                    // 不压暗画面，只接住卡外点按用来关闭。
+                    Color.black.opacity(0.001)
+                        .ignoresSafeArea()
+                        .onTapGesture { closeKernelPanel() }
+                    kernelPanelCard(
+                        width: PlaybackFloatingCardLayout.width(
+                            containerWidth: geo.size.width,
+                            containerHeight: geo.size.height),
+                        maxHeight: PlaybackFloatingCardLayout
+                            .maxHeight(
+                                containerHeight: geo.size.height))
+                        .padding(.trailing, 14)
+                        .padding(.vertical, 12)
+                        .transition(.move(edge: .trailing)
+                            .combined(with: .opacity))
                 }
             }
-            .padding(22)
+            .transition(.opacity)
+            #if os(tvOS) || os(macOS)
+            .onExitCommand { closeKernelPanel() }
+            #endif
+        }
+    }
+
+    private func closeKernelPanel() {
+        withAnimation(.spring(response: 0.32,
+                              dampingFraction: 0.86)) {
+            showKernelInfo = false
         }
         #if os(iOS)
-        .presentationDetents([.medium, .large])
+        pokeControls()
         #endif
+    }
+
+    private func kernelPanelCard(width: CGFloat,
+                                 maxHeight: CGFloat) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Text("播放内核")
+                        .font(.headline)
+                    Spacer()
+                    Button { closeKernelPanel() } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption.weight(.bold))
+                            .frame(width: 28, height: 28)
+                            .background(Color.white.opacity(0.14),
+                                        in: Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("关闭")
+                }
+                ForEach(kernelOptions, id: \.value) { option in
+                    kernelCompactRow(option)
+                }
+                HStack(spacing: 8) {
+                    Text("SR 超分")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.white.opacity(0.72))
+                    Spacer()
+                    ForEach(srOptions, id: \.value) { option in
+                        Button {
+                            superResolution = option.value
+                        } label: {
+                            Text(option.name)
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(
+                                    superResolution == option.value
+                                        ? Color(red: 0.10, green: 0.50,
+                                                blue: 0.95)
+                                            .opacity(0.65)
+                                        : Color.white.opacity(0.10),
+                                    in: Capsule())
+                                .overlay(Capsule().strokeBorder(
+                                    .white.opacity(0.22),
+                                    lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(
+                            "SR 超分\(option.name)：\(option.summary)")
+                    }
+                }
+                .padding(.top, 2)
+                Text(kernelDecision.explanation)
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.66))
+                    .lineLimit(1)
+            }
+            .padding(12)
+        }
+        .frame(width: width)
+        .frame(maxHeight: maxHeight)
+        .foregroundStyle(.white)
+        .shadow(color: .black.opacity(0.55), radius: 6, y: 2)
+        // 清透玻璃 + 一层淡淡黑底：视频透出来，
+        // 白字在亮画面上也读得清，不再是整屏灰卡。
+        .background(Color.black.opacity(0.22),
+                    in: RoundedRectangle(cornerRadius: 24,
+                                         style: .continuous))
+        .liquidGlass(cornerRadius: 24, onDark: true, clear: true)
+        .shadow(color: .black.opacity(0.35), radius: 20, y: 8)
+    }
+
+    private func kernelCompactRow(
+        _ option: (value: String, name: String, summary: String)
+    ) -> some View {
+        let selected = (kernelOverride ?? kernel) == option.value
+        return Button {
+            kernel = option.value
+            kernelOverride = nil
+            closeKernelPanel()
+        } label: {
+            HStack(spacing: 8) {
+                Text(option.name)
+                    .font(.subheadline.weight(.semibold))
+                    .frame(width: 82, alignment: .leading)
+                    .lineLimit(1)
+                Text(option.summary)
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.72))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if selected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.subheadline)
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 42)
+            .background {
+                RoundedRectangle(cornerRadius: 14,
+                                 style: .continuous)
+                    .fill(selected
+                          ? AnyShapeStyle(LinearGradient(
+                                colors: [
+                                    Color(red: 0.10, green: 0.45,
+                                          blue: 0.95).opacity(0.62),
+                                    Color(red: 0.05, green: 0.70,
+                                          blue: 0.95).opacity(0.45),
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing))
+                          : AnyShapeStyle(
+                                Color.white.opacity(0.08)))
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 14,
+                                 style: .continuous)
+                    .strokeBorder(
+                        selected ? Color.white.opacity(0.55)
+                                 : Color.white.opacity(0.18),
+                        lineWidth: 1)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 14,
+                                           style: .continuous))
+        }
+        .buttonStyle(.droplet)
     }
 
     private var srOptions:
@@ -3176,9 +3285,9 @@ extension PlayerView {
 
     private var kernelOptions:
         [(value: String, name: String, summary: String)] {
-        [("auto", "自动", "按格式智能选核，失败自动换核"),
-         ("av", "AVPlayer", "HLS / MP4 / MOV 主场，省电，画中画/AirPlay"),
-         ("strong", "mpv", "ASS 特效字幕 / 杜比视界 / 多音轨最强"),
-         ("vlc", "VLC", "MKV 等怪格式与直播协议兜底")]
+        [("auto", "自动", "智能选核，失败自动换"),
+         ("av", "AVPlayer", "HLS/MP4，画中画"),
+         ("strong", "mpv", "ASS 字幕 / 杜比视界"),
+         ("vlc", "VLC", "MKV 等格式兜底")]
     }
 }
