@@ -27,7 +27,13 @@ enum JarPluginEngine {
             return try await callAppAPI(
                 base: apiBase, function: function, args: args)
         }
-        // 3) 远程网关兜底。
+        // 3) 远程网关兜底。jar 为空/还是相对路径时别发网关
+        // 吃 502，当场说清是订阅没带顶层 spider。
+        let jar = cleanJarURL(site.jar) ?? ""
+        guard jar.lowercased().hasPrefix("http://")
+                || jar.lowercased().hasPrefix("https://") else {
+            throw PluginError.jarMissing(site.name, className)
+        }
         if let gateway = gatewayURL() {
             return try await callGateway(
                 gateway: gateway, site: site,
@@ -55,9 +61,13 @@ enum JarPluginEngine {
     static func resolvedJarURL(_ raw: String?,
                                against base: String?) -> String? {
         guard let cleaned = cleanJarURL(raw) else { return nil }
-        if cleaned.hasPrefix("http") { return cleaned }
-        guard let base, let baseURL = URL(string: base),
-              let resolved = URL(string: cleaned, relativeTo: baseURL)
+        if cleaned.hasPrefix("http") {
+            return APIClient.percentEncodedURLString(cleaned)
+        }
+        guard let base, let baseURL = APIClient.normalizedURL(base),
+              let resolved = URL(
+                string: APIClient.percentEncodedURLString(cleaned),
+                relativeTo: baseURL)
         else { return cleaned }
         return resolved.absoluteString
     }

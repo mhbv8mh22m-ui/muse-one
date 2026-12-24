@@ -2394,7 +2394,10 @@ struct WarehouseSourcesView: View {
     }
 
     private var otherSites: [Site] {
-        record.sites.filter { !store.isPinned(site: $0) }
+        // 必须带仓的默认 JAR：直接用 record.sites 时 csp_ 源
+        // jar 为空，点进去网关回「站点没有 jar 地址」502。
+        store.sites(inWarehouse: record)
+            .filter { !store.isPinned(site: $0) }
     }
 
     var body: some View {

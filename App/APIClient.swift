@@ -24,6 +24,22 @@ enum PlayerError: LocalizedError {
 }
 
 enum APIClient {
+    /// 订阅/脚本地址常带中文、空格：URL(string:) 直接判无效，
+    /// 先百分号编码非 ASCII 再解析（已有 %XX 不重复编码）。
+    static func percentEncodedURLString(_ value: String) -> String {
+        let allowed = CharacterSet(charactersIn:
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+            + "-._~:/?#[]@!$&'()*+,;=%")
+        return value.addingPercentEncoding(withAllowedCharacters: allowed)
+            ?? value
+    }
+
+    static func normalizedURL(_ value: String) -> URL? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let url = URL(string: trimmed) { return url }
+        return URL(string: percentEncodedURLString(trimmed))
+    }
+
     /// 共享会话（连接复用+缓存），见 Performance.swift。
     /// 旧版每次请求新建 URLSession，连接与缓存全浪费。
     private static var session: URLSession { SharedHTTP.session }
@@ -35,7 +51,7 @@ enum APIClient {
     static func fetchData(
         _ urlString: String, timeout: TimeInterval, retries: Int
     ) async throws -> Data {
-        guard let url = URL(string: urlString.trimmingCharacters(in: .whitespaces)) else {
+        guard let url = normalizedURL(urlString) else {
             throw PlayerError.badURL(urlString)
         }
         // 瞬时网络错误（超时/断连/5xx）自动重试一次：源站普遍不稳，
@@ -91,7 +107,7 @@ enum APIClient {
     static func fetchText(
         _ urlString: String, headers: [String: String]
     ) async throws -> String {
-        guard let url = URL(string: urlString.trimmingCharacters(in: .whitespaces)) else {
+        guard let url = normalizedURL(urlString) else {
             throw PlayerError.badURL(urlString)
         }
         var request = URLRequest(url: url)
@@ -628,6 +644,7 @@ enum SiteProbe {
             switch pluginError {
             case .timeout: return "插件超时"
             case .jarUnsupported: return "需 JAR 网关"
+            case .jarMissing: return "订阅缺 JAR 地址"
             case .scriptFetch(let message):
                 return message.contains("网关")
                     ? "JAR 网关失败" : "插件脚本加载失败"

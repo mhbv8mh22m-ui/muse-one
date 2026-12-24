@@ -84,7 +84,9 @@ struct TVBoxConfig: Decodable {
     /// Default spider JAR (Android DEX) referenced by csp_ sites.
     var spider: String?
 
-    enum CodingKeys: String, CodingKey { case sites, lives, urls, spider }
+    enum CodingKeys: String, CodingKey {
+        case sites, lives, urls, spider, jar, defaultSpider
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -92,7 +94,11 @@ struct TVBoxConfig: Decodable {
         lives = (try? c.decodeIfPresent([LiveSource].self, forKey: .lives)) ?? []
         urls = ((try? c.decodeIfPresent([WarehouseEntry].self, forKey: .urls)) ?? [])
             .filter { !$0.url.trimmingCharacters(in: .whitespaces).isEmpty }
+        // 顶层默认 JAR 有的仓写 spider，有的写 jar / defaultSpider，
+        // 只认 spider 会让 csp_ 源到网关时 jar 为空回 502。
         spider = try c.decodeFlexibleString(.spider)
+            ?? c.decodeFlexibleString(.jar)
+            ?? c.decodeFlexibleString(.defaultSpider)
     }
 
     var isMultiWarehouse: Bool { !urls.isEmpty }
@@ -193,9 +199,27 @@ struct Site: Codable, Identifiable, Hashable, Sendable {
 
     private static func resolve(_ value: String, against base: URL) -> String {
         let trimmed = value.trimmingCharacters(in: .whitespaces)
-        guard trimmed.hasPrefix("./") || trimmed.hasPrefix("../")
-            || trimmed.hasPrefix("/") else { return value }
-        return URL(string: trimmed, relativeTo: base)?.absoluteString ?? value
+        // 相对路径不止 ./ ../ / 三种：不少仓直接写
+        // lib/drpy2.min.js、js/规则.js、jar/spider.jar;md5;…，
+        // 不拼完整的话 JS 引擎和 JAR 网关都拉不到文件。
+        // ext 是任意字符串/JSON，只拼明确像路径的值，
+        // 不把普通参数误当地址。
+        let pathPart = trimmed.components(separatedBy: ";").first ?? trimmed
+        let lower = pathPart.lowercased()
+        let looksLikePath = trimmed.hasPrefix("./")
+            || trimmed.hasPrefix("../") || trimmed.hasPrefix("/")
+            || (!trimmed.contains(" ") && !trimmed.contains("{")
+                && !trimmed.contains("\"")
+                && (lower.hasSuffix(".js") || lower.hasSuffix(".py")
+                    || lower.hasSuffix(".jar") || lower.hasSuffix(".json")
+                    || lower.hasSuffix(".txt")
+                    || (trimmed.contains("/") && !trimmed.contains(":"))))
+        guard looksLikePath,
+              !lower.hasPrefix("http://"), !lower.hasPrefix("https://"),
+              !lower.hasPrefix("csp_"), !lower.hasPrefix("muse://"),
+              !lower.hasPrefix("assets://") else { return value }
+        return URL(string: APIClient.percentEncodedURLString(trimmed),
+                   relativeTo: base)?.absoluteString ?? value
     }
 }
 

@@ -325,6 +325,7 @@ def invoke(payload: dict) -> str:
             script = download(api, 8 << 20)
             cmd = [NODE, str(ROOT / "workers" / "js_worker.mjs")]
             return Worker(key, cmd, {"scriptPath": str(script),
+                                     "apiUrl": api,
                                      "ext": ext, "siteKey": site_key})
     else:
         raise ValueError(f"网关不支持的 api: {api[:80]}")

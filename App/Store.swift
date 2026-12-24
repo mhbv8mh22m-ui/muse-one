@@ -86,7 +86,13 @@ final class Store: ObservableObject {
     private var lastProgressPublish = Date.distantPast
 
     init() {
-        subscriptions = load([SubscriptionRecord].self, key: "subscriptions") ?? []
+        // 旧数据迁移：顶层 spider 只存在仓记录里时，
+        // 从仓内点源（record.sites）会绕过 allSites 的补 jar，
+        // 到网关就报「站点没有 jar 地址」。加载时直接把
+        // 默认 JAR 写进每个 csp_ 源，之后哪条路径都带 jar。
+        subscriptions = (load([SubscriptionRecord].self,
+                              key: "subscriptions") ?? [])
+            .map(Self.recordWithDefaultJar)
         playlists = load([PlaylistRecord].self, key: "playlists") ?? []
         selectedLiveSourceURL = load(String.self,
                                      key: "selectedLiveSourceURL") ?? ""
@@ -174,16 +180,8 @@ final class Store: ObservableObject {
     /// 普通界面走 allSites（已过滤）。
     var rawAllSites: [Site] {
         var seen = Set<String>()
-        return subscriptions.flatMap { record in
-            record.sites.map { site in
-                var copy = site
-                if copy.jar == nil {
-                    copy.jar = JarPluginEngine.resolvedJarURL(
-                        record.spider, against: record.urlString)
-                }
-                return copy
-            }
-        }.filter { seen.insert($0.key).inserted }
+        return subscriptions.flatMap { Self.sitesWithDefaultJar($0) }
+            .filter { seen.insert($0.key).inserted }
     }
 
     private func rebuildSiteCache() {
@@ -192,16 +190,7 @@ final class Store: ObservableObject {
         var seen = Set<String>()
         cachedSites = subscriptions
             .filter { !disabled.contains($0.urlString) }
-            .flatMap { record in
-                record.sites.map { site in
-                    var copy = site
-                    if copy.jar == nil {
-                        copy.jar = JarPluginEngine.resolvedJarURL(
-                        record.spider, against: record.urlString)
-                    }
-                    return copy
-                }
-            }
+            .flatMap { Self.sitesWithDefaultJar($0) }
             .filter { !hidden.contains($0.key) }
             .filter { seen.insert($0.key).inserted }
         // 排序：置顶源最前；开了自定义搜索顺序时其余按
@@ -231,6 +220,42 @@ final class Store: ObservableObject {
 
     func site(forKey key: String) -> Site? {
         allSites.first { $0.key == key }
+    }
+
+    /// 一个仓的源（带仓的默认 JAR）：仓内列表、置顶、搜索
+    /// 必须走同一份，不能有的补 jar、有的不补。
+    func sites(inWarehouse record: SubscriptionRecord) -> [Site] {
+        Self.sitesWithDefaultJar(record)
+    }
+
+    nonisolated static func sitesWithDefaultJar(
+        _ record: SubscriptionRecord
+    ) -> [Site] {
+        let fallback = JarPluginEngine.resolvedJarURL(
+            record.spider, against: record.urlString)
+        return record.sites.map { site in
+            var copy = site
+            if copy.jar == nil
+                || copy.jar?.trimmingCharacters(
+                    in: .whitespaces).isEmpty == true {
+                copy.jar = fallback
+            } else if let jar = copy.jar {
+                // 站点自己的 jar 也可能是相对路径，统一拼完整。
+                copy.jar = JarPluginEngine.resolvedJarURL(
+                    jar, against: record.urlString)
+            }
+            return copy
+        }
+    }
+
+    /// 把仓的默认 JAR 烘焙进源里再落盘，旧订阅加载时也跑一遍，
+    /// 这样 record.sites 本身就完整，不依赖调用方记得补。
+    nonisolated static func recordWithDefaultJar(
+        _ record: SubscriptionRecord
+    ) -> SubscriptionRecord {
+        var copy = record
+        copy.sites = sitesWithDefaultJar(record)
+        return copy
     }
 
     // MARK: Import
@@ -314,13 +339,13 @@ final class Store: ObservableObject {
         // A config may carry its own sites and also list warehouses.
         if !config.sites.isEmpty || !config.lives.isEmpty {
             let fallback = base?.host ?? "订阅"
-            records.append(SubscriptionRecord(
+            records.append(Self.recordWithDefaultJar(SubscriptionRecord(
                 name: (name?.isEmpty == false) ? name! : fallback,
                 urlString: trimmed,
                 sites: config.sites.map { $0.resolved(against: base) },
                 lives: config.lives,
                 spider: config.spider
-            ))
+            )))
         }
         if config.isMultiWarehouse, depth < 2 {
             // 多仓并行展开（每批 6 个、保序）：旧版逐个串行拉，

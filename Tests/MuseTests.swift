@@ -2935,3 +2935,76 @@ extension MuseTests {
             containerHeight: 900), 320)
     }
 }
+
+extension MuseTests {
+    func testTopLevelSpiderBakedIntoSites() throws {
+        // 瓜子优质那类源：站点自己没 jar，靠仓顶层 spider。
+        // 导入/加载时必须把顶层 spider 写进每个 csp_ 源，
+        // 否则从仓内点进去到网关就报「站点没有 jar 地址」。
+        let json = """
+        {"spider":"https://example.com/jar/vox.jar;md5;abc",
+         "sites":[
+          {"key":"csp_Guazi","name":"瓜子优质","type":3,"api":"csp_Guazi"},
+          {"key":"other","name":"自带jar","type":3,"api":"csp_Other",
+           "jar":"./jar/other.jar"}
+         ]}
+        """
+        let config = try JSONDecoder().decode(
+            TVBoxConfig.self, from: Data(json.utf8))
+        XCTAssertEqual(config.spider, "https://example.com/jar/vox.jar;md5;abc")
+        let record = SubscriptionRecord(
+            name: "仓", urlString: "https://example.com/sub/config.json",
+            sites: config.sites, lives: [], spider: config.spider)
+        let baked = Store.recordWithDefaultJar(record)
+        XCTAssertEqual(baked.sites[0].jar, "https://example.com/jar/vox.jar")
+        XCTAssertEqual(baked.sites[1].jar, "https://example.com/sub/jar/other.jar")
+        XCTAssertEqual(
+            Store.sitesWithDefaultJar(record)[0].jar,
+            "https://example.com/jar/vox.jar")
+
+        // 顶层写 jar / defaultSpider 的仓也要认。
+        for key in ["jar", "defaultSpider"] {
+            let alt = try JSONDecoder().decode(
+                TVBoxConfig.self,
+                from: Data("{\"\(key)\":\"https://example.com/a.jar\",\"sites\":[]}".utf8))
+            XCTAssertEqual(alt.spider, "https://example.com/a.jar")
+        }
+    }
+
+    func testBareRelativePathsResolved() {
+        let base = URL(string: "https://example.com/sub/config.json")
+        let site = Site(
+            key: "js", name: "JS源", type: 3,
+            api: "lib/drpy2.min.js", ext: "js/规则.js")
+        let resolved = site.resolved(against: base)
+        XCTAssertEqual(resolved.api, "https://example.com/sub/lib/drpy2.min.js")
+        XCTAssertTrue(resolved.ext?.hasPrefix("https://example.com/sub/js/") == true)
+        // ext 是普通参数/JSON 时不能误拼成地址。
+        let param = Site(
+            key: "p", name: "参数源", type: 3, api: "csp_Demo",
+            ext: "{\"url\":\"https://example.com/api\"}")
+        XCTAssertEqual(param.resolved(against: base).ext, param.ext)
+        let plain = Site(
+            key: "q", name: "纯参数", type: 3, api: "csp_Demo", ext: "token123")
+        XCTAssertEqual(plain.resolved(against: base).ext, "token123")
+    }
+
+    func testModuleTransformCompressedImports() async throws {
+        // drpy2 压缩文件：多个 import 和引擎主体在同一行，
+        // 转换只能删 import 本身，不能把同行代码一起删掉。
+        let script = "import cheerio from 'assets://js/lib/cheerio.min.js';"
+            + " import { gbkTool } from 'assets://js/lib/gbk.js';"
+            + " var engineMarker = 'kept';"
+            + " async function home() { return engineMarker; }"
+            + " export { home as homePage };"
+            + " export default { home: home };"
+        let transformed = try await ModuleTransform.transform(
+            script, baseURL: "https://example.com/lib/drpy2.min.js", depth: 0)
+        XCTAssertTrue(transformed.contains("engineMarker"))
+        XCTAssertTrue(transformed.contains("__cheerioStub"))
+        XCTAssertTrue(transformed.contains("__gbkStub"))
+        XCTAssertTrue(transformed.contains("exports.default"))
+        XCTAssertTrue(transformed.contains("homePage"))
+        XCTAssertFalse(transformed.contains("import cheerio"))
+    }
+}

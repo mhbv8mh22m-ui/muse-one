@@ -1,7 +1,7 @@
-async function init(ext) { log('demo js init ' + ext); }
+import lib, { decorate } from './demo-lib.js'; import cheerio from 'assets://js/lib/cheerio.min.js'; var jpResult = cheerio.jp({ list: [{ vod_id: 'jp1' }] }, '$..vod_id')[0]; async function init(ext) { log('demo js init ' + ext); }
 async function home(filter) {
   return { class: [{ type_id: '1', type_name: '电影' }],
-           list: [{ vod_id: 'j1', vod_name: 'JS演示' + md5X('x').slice(0, 4),
+           list: [{ vod_id: jpResult, vod_name: decorate('JS演示') + md5X('x').slice(0, 4),
                     vod_pic: '', vod_remarks: 'HD' }] };
 }
 async function category(tid, pg, filter, extend) {
