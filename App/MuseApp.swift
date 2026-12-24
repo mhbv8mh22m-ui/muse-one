@@ -40,11 +40,11 @@ struct MuseApp: App {
     /// 当前窗口宽度：iPad 大屏用左侧导航轨，分屏小窗回底栏。
     @State private var windowWidth: CGFloat =
         PadLayout.isPad ? 1024 : 0
-    /// iPad 侧栏置顶展开/简化图标轨（与 PadSidebar 同键，
-    /// 内容让位随之收放）。
+    /// iPad 导航形态（与 PadSidebar/PadTopBar 同键）：
+    /// 置顶 = 左侧栏，简化 = 整栏移到顶部做顶栏。
     @AppStorage(PadLayout.pinnedKey) private var padSidebarPinned = true
 
-    /// 是否用 iPad 大屏外壳（侧栏 + 内容让位）；播放全屏时撤掉。
+    /// 是否用 iPad 大屏外壳（左栏/顶栏 + 内容硬让位）；播放全屏时撤掉。
     private var usePadShell: Bool {
         !playerActive && PadLayout.useShell(
             isPad: PadLayout.isPad, width: windowWidth)
@@ -160,26 +160,47 @@ struct MuseApp: App {
                         }
                     }
                     .safeAreaPadding(.bottom, bottomBarClearance)
-                    .safeAreaPadding(
-                        .leading,
-                        usePadShell
-                            ? PadLayout.contentLeadingInset(
-                                pinned: padSidebarPinned)
-                            : 0)
                     #if !os(macOS)
                     .toolbar(.hidden, for: .tabBar)
                     #endif
                     .tag(tab)
                 }
             }
+            // 导航栏与内容硬让位：给 TabView 本身加 padding
+            // 缩小它的框，左栏只待在左侧沟槽、顶栏只待在
+            // 顶部沟槽，永不压住后面的界面（真机反馈左栏
+            // 遮住设置副页左边文字；safeAreaPadding 管不住
+            // 导航栈里推入的 List）。点「简化为顶栏」整栏
+            // 拉到上面，点顶栏「侧栏」再拉回左边。
+            .padding(.leading, usePadShell
+                     ? PadLayout.contentLeadingInset(
+                        pinned: padSidebarPinned) : 0)
+            .padding(.top, usePadShell
+                     ? PadLayout.contentTopInset(
+                        pinned: padSidebarPinned) : 0)
+            .animation(.spring(response: 0.42, dampingFraction: 0.82),
+                       value: padSidebarPinned)
+            .animation(.spring(response: 0.42, dampingFraction: 0.82),
+                       value: usePadShell)
             .overlay(alignment: .leading) {
-                if usePadShell {
+                if usePadShell && padSidebarPinned {
                     PadSidebar(tabs: tabs, selection: $selection) {
                         if AIConnection.assistantEnabled {
                             showAssistant = true
                         }
                     }
                     .transition(.move(edge: .leading)
+                        .combined(with: .opacity))
+                }
+            }
+            .overlay(alignment: .top) {
+                if usePadShell && !padSidebarPinned {
+                    PadTopBar(tabs: tabs, selection: $selection) {
+                        if AIConnection.assistantEnabled {
+                            showAssistant = true
+                        }
+                    }
+                    .transition(.move(edge: .top)
                         .combined(with: .opacity))
                 }
             }

@@ -14,21 +14,27 @@ import UIKit
 enum PadLayout {
     /// 侧栏展开宽度（图标+文字横排，不挤）。
     static let sidebarWidth: CGFloat = 152
-    /// 简化侧栏宽度：只剩图标轨，给海报墙多让出空间。
-    static let compactSidebarWidth: CGFloat = 76
-    /// 内容区给侧栏让出的左距（侧栏宽 + 两侧呼吸）。
+    /// 简化后整栏移到顶部做顶栏的高度。
+    static let topBarHeight: CGFloat = 62
+    /// 内容区给导航栏硬让出的空间（真机反馈：只靠
+    /// safeAreaPadding 时设置副页的 List 会钻到左栏底下，
+    /// 左边文字被遮。改成给 TabView 本身加 padding 缩小
+    /// 它的框，栏只待在让出的沟槽里，永不压内容）。
+    /// 展开：左沟槽 = 12 边距 + 152 侧栏 + 8 呼吸。
     static let contentLeadingInset: CGFloat = 172
-    static let compactContentLeadingInset: CGFloat = 96
+    /// 简化：顶沟槽 = 10 边距 + 62 顶栏 + 12 呼吸。
+    static let contentTopInset: CGFloat = 84
     /// 侧栏是否固定展开（置顶）与置顶页签的存储键。
+    /// 置顶 = 左侧栏；简化（取消置顶）= 整栏移到顶部。
     static let pinnedKey = "padSidebarPinned"
     static let pinnedTabsKey = "padSidebarPinnedTabs"
 
-    static func sidebarWidth(pinned: Bool) -> CGFloat {
-        pinned ? sidebarWidth : compactSidebarWidth
+    static func contentLeadingInset(pinned: Bool) -> CGFloat {
+        pinned ? contentLeadingInset : 0
     }
 
-    static func contentLeadingInset(pinned: Bool) -> CGFloat {
-        pinned ? contentLeadingInset : compactContentLeadingInset
+    static func contentTopInset(pinned: Bool) -> CGFloat {
+        pinned ? 0 : contentTopInset
     }
     /// 窗口窄于这个宽度（分屏小窗）回手机底栏，不硬塞侧栏。
     static let minShellWidth: CGFloat = 700
@@ -110,7 +116,7 @@ struct PadSidebar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(AppearanceCustom.iconColorsKey)
     private var iconColorOverrides = ""
-    /// 置顶 = 固定展开（图标+文字）；取消置顶 = 简化图标轨。
+    /// 置顶 = 左侧栏展开；点简化 = 整栏移到顶部做顶栏。
     @AppStorage(PadLayout.pinnedKey) private var pinned = true
     @AppStorage(PadLayout.pinnedTabsKey) private var pinnedTabsRaw = ""
 
@@ -136,7 +142,7 @@ struct PadSidebar: View {
         }
         .padding(.horizontal, pinned ? 10 : 8)
         .padding(.vertical, 16)
-        .frame(width: PadLayout.sidebarWidth(pinned: pinned))
+        .frame(width: PadLayout.sidebarWidth)
         .animation(reduceMotion ? nil
                    : .spring(response: 0.42, dampingFraction: 0.78),
                    value: pinned)
@@ -179,7 +185,7 @@ struct PadSidebar: View {
         .accessibilityLabel("打开 Muse 助手")
     }
 
-    /// 置顶/简化开关：置顶固定展开，取消后收成图标轨。
+    /// 简化开关：点按把整栏拉到上面做顶栏。
     private var pinToggle: some View {
         Button {
             withAnimation(reduceMotion ? nil
@@ -192,7 +198,7 @@ struct PadSidebar: View {
                 Image(systemName: pinned ? "pin.fill" : "pin")
                     .font(.system(size: 13, weight: .semibold))
                 if pinned {
-                    Text("已置顶 · 点按简化")
+                    Text("简化为顶栏")
                         .font(.system(size: 12, weight: .semibold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
@@ -209,8 +215,7 @@ struct PadSidebar: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(pinned ? "侧栏已置顶，点按简化"
-                                   : "侧栏已简化，点按置顶展开")
+        .accessibilityLabel("简化导航，把整栏移到顶部")
     }
 
     private func row(_ tab: AppTab) -> some View {
@@ -273,6 +278,167 @@ struct PadSidebar: View {
                     }
                 } label: {
                     Label(isPinned ? "取消置顶" : "置顶到侧栏顶部",
+                          systemImage: isPinned ? "pin.slash" : "pin")
+                }
+            }
+        }
+        .accessibilityLabel(tab.title)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+    }
+}
+
+/// 简化形态：整栏拉到上面做顶栏。品牌位在左、页签横排
+/// 可滑、设置与「回到侧栏」钉在右。内容区在顶栏下方
+/// 硬让位（见 PadLayout.contentTopInset），不压界面。
+struct PadTopBar: View {
+    let tabs: [AppTab]
+    @Binding var selection: AppTab
+    var onAssistant: () -> Void
+    @Namespace private var droplet
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(AppearanceCustom.iconColorsKey)
+    private var iconColorOverrides = ""
+    @AppStorage(PadLayout.pinnedKey) private var pinned = true
+    @AppStorage(PadLayout.pinnedTabsKey) private var pinnedTabsRaw = ""
+
+    private var mainTabs: [AppTab] {
+        PadSidebarOrder.ordered(tabs, pinnedRaw: pinnedTabsRaw)
+    }
+    private var hasSettings: Bool { tabs.contains(.settings) }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            brand
+            Divider().frame(height: 30)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(mainTabs) { tab in
+                        pill(tab)
+                    }
+                }
+                .padding(.horizontal, 2)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            if hasSettings {
+                pill(.settings)
+            }
+            expandButton
+        }
+        .padding(.horizontal, 14)
+        .frame(height: PadLayout.topBarHeight)
+        .liquidGlass(cornerRadius: 24, strong: true)
+        .padding(.horizontal, 12)
+        .padding(.top, 10)
+    }
+
+    private var brand: some View {
+        Button(action: onAssistant) {
+            HStack(spacing: 8) {
+                AvatarVideoView()
+                    .frame(width: 36, height: 36)
+                    .clipShape(Circle())
+                    .overlay {
+                        Circle().strokeBorder(
+                            Color.primary.opacity(0.14), lineWidth: 1)
+                    }
+                Text("Muse One")
+                    .font(.system(size: 15, weight: .bold,
+                                  design: .rounded))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("打开 Muse 助手")
+    }
+
+    /// 回到左侧栏（与侧栏里「简化为顶栏」互为开关）。
+    private var expandButton: some View {
+        Button {
+            withAnimation(reduceMotion ? nil
+                          : .spring(response: 0.42,
+                                    dampingFraction: 0.78)) {
+                pinned = true
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "sidebar.left")
+                    .font(.system(size: 14, weight: .semibold))
+                Text("侧栏")
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .foregroundStyle(Color.blue)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background {
+                Capsule().fill(Color.primary.opacity(0.06))
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("展开为左侧栏")
+    }
+
+    private func pill(_ tab: AppTab) -> some View {
+        let selected = selection == tab
+        let custom = AppearanceCustom.iconColor(
+            slot: "tab.\(tab.rawValue)",
+            overridesRaw: iconColorOverrides,
+            isLight: Theme.isLight)
+        let tint = selected ? (custom ?? .blue) : (custom ?? .primary)
+        return Button {
+            withAnimation(reduceMotion ? nil
+                          : .spring(response: 0.42,
+                                    dampingFraction: 0.72)) {
+                selection = tab
+            }
+        } label: {
+            HStack(spacing: 7) {
+                StyledIcon(base: tab.icon, color: tint, size: 17)
+                    .symbolEffect(.bounce, value: selected)
+                Text(tab.title)
+                    .font(.system(size: 14,
+                                  weight: selected ? .bold : .semibold))
+                    .foregroundStyle(selected ? tint : .primary)
+                    .lineLimit(1)
+                    .fixedSize()
+                if tab != .settings,
+                   PadSidebarOrder.pinnedTabs(raw: pinnedTabsRaw)
+                    .contains(tab) {
+                    Image(systemName: "pin.fill")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(Color.blue.opacity(0.8))
+                }
+            }
+            .padding(.horizontal, 13)
+            .padding(.vertical, 9)
+            .background {
+                if selected {
+                    TabDropletPill()
+                        .matchedGeometryEffect(id: "padTopDroplet",
+                                               in: droplet)
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            if tab != .settings {
+                let isPinned = PadSidebarOrder
+                    .pinnedTabs(raw: pinnedTabsRaw).contains(tab)
+                Button {
+                    withAnimation(reduceMotion ? nil
+                                  : .spring(response: 0.42,
+                                            dampingFraction: 0.78)) {
+                        pinnedTabsRaw = PadSidebarOrder.toggling(
+                            tab, pinnedRaw: pinnedTabsRaw)
+                    }
+                } label: {
+                    Label(isPinned ? "取消置顶" : "置顶到导航前面",
                           systemImage: isPinned ? "pin.slash" : "pin")
                 }
             }

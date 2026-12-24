@@ -2214,11 +2214,19 @@ extension MuseTests {
     }
 
     func testPadSidebarPinAndSimplify() {
-        // 置顶展开宽、简化图标轨窄，内容让位同步收放。
-        XCTAssertEqual(PadLayout.sidebarWidth(pinned: true), 152)
-        XCTAssertEqual(PadLayout.sidebarWidth(pinned: false), 76)
-        XCTAssertLessThan(PadLayout.contentLeadingInset(pinned: false),
-                          PadLayout.contentLeadingInset(pinned: true))
+        // 置顶 = 左侧栏（内容左让位、顶部不让）；
+        // 简化 = 整栏移到顶部做顶栏（内容上让位、左边不让）。
+        // 两种形态栏都只占让出的沟槽，不压后面的界面。
+        XCTAssertEqual(PadLayout.sidebarWidth, 152)
+        XCTAssertEqual(PadLayout.contentLeadingInset(pinned: true), 172)
+        XCTAssertEqual(PadLayout.contentLeadingInset(pinned: false), 0)
+        XCTAssertEqual(PadLayout.contentTopInset(pinned: true), 0)
+        XCTAssertEqual(PadLayout.contentTopInset(pinned: false), 84)
+        // 沟槽装得下栏本身加边距呼吸。
+        XCTAssertGreaterThan(PadLayout.contentLeadingInset(pinned: true),
+                             PadLayout.sidebarWidth)
+        XCTAssertGreaterThan(PadLayout.contentTopInset(pinned: false),
+                             PadLayout.topBarHeight)
         // 长按置顶的页签排最前，后置顶的更靠前；设置不参与。
         let tabs: [AppTab] = [.now, .sources, .discover, .settings]
         XCTAssertEqual(
