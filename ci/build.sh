@@ -18,6 +18,10 @@ import base64 as b64mod
 logo=b64mod.b64decode(open('assets/logo.jpg.b64').read())
 open('App/Assets.xcassets/Logo.imageset/logo.jpg','wb').write(logo)
 open('App/Assets.xcassets/Avatar.imageset/avatar.jpg','wb').write(b64mod.b64decode(open('assets/avatar.jpg.b64').read()))
+# 个人资料「软件图标」头像：和桌面图标同一张图，单独一份 imageset
+# 才能在 App 内用 Image("AppIconArt") 显示（AppIcon 本身读不出来）。
+open('App/Assets.xcassets/AppIconArt.imageset/app-icon.jpg','wb').write(b64mod.b64decode(open('assets/icon-512.jpg.b64').read()))
+assert os.path.getsize('App/Assets.xcassets/AppIconArt.imageset/app-icon.jpg') > 0, 'app icon art empty'
 import glob as _g
 for _f in sorted(_g.glob('assets/sourceart-*.jpg.b64')):
     _name=_f[len('assets/sourceart-'):-len('.jpg.b64')]

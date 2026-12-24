@@ -3522,14 +3522,16 @@ struct LazyDestinationView<Content: View>: View {
     var body: some View { build() }
 }
 
-/// 个人资料头像：系统内置（符号/鲸鱼/Muse）或相册自定义。
-/// 自定义图只存本机 Documents，不云同步、不上传。
+/// 个人资料头像：系统内置（Muse 本人会动/软件图标/鲸鱼/符号）
+/// 或相册自定义。自定义图只存本机 Documents，不云同步、不上传。
 enum ProfileAvatar {
     static let nameKey = "profileName"
     static let kindKey = "profileAvatarKind"
     static let systemKind = "system"
     static let whaleKind = "whale"
     static let museKind = "muse"
+    /// 软件图标的图片（紫蓝 M + 星光，和桌面图标同一张）。
+    static let appIconKind = "appIcon"
     static let customKind = "custom"
 
     struct Option {
@@ -3539,14 +3541,32 @@ enum ProfileAvatar {
 
     static let builtInOptions: [Option] = [
         Option(kind: systemKind, label: "系统"),
-        Option(kind: whaleKind, label: "鲸鱼"),
         Option(kind: museKind, label: "Muse"),
+        Option(kind: appIconKind, label: "软件图标"),
+        Option(kind: whaleKind, label: "鲸鱼"),
         Option(kind: "symbol:play.fill", label: "播放"),
         Option(kind: "symbol:film.fill", label: "电影"),
         Option(kind: "symbol:star.fill", label: "星星"),
         Option(kind: "symbol:moon.fill", label: "月亮"),
         Option(kind: "symbol:music.note", label: "音乐"),
     ]
+
+    /// 只有 Muse 本人是活的：个人资料里也放会动的本人视频，
+    /// 不是一张静态图（用户 2026-12-24：「头像你动起来」）。
+    static func isAnimated(_ kind: String) -> Bool {
+        kind == museKind
+    }
+
+    /// 图片类头像对应的资产名；Muse 是其静态兜底图
+    /// （减少动态效果时用）。符号/系统/自定义返回 nil。
+    static func imageName(for kind: String) -> String? {
+        switch kind {
+        case museKind: return "Avatar"
+        case appIconKind: return "AppIconArt"
+        case whaleKind: return "Logo"
+        default: return nil
+        }
+    }
 
     /// 符号类 kind 形如 "symbol:film.fill"；其余（系统/未知）
     /// 回到系统默认 person.fill。
@@ -3598,6 +3618,56 @@ enum ProfileAvatar {
         #else
         return nil
         #endif
+    }
+}
+
+/// 个人资料里的 Muse 头像：本人视频会动，工作 / 休息 / 高兴 /
+/// 无奈每 6 秒轮换（和设置页助手形象同一套状态），再叠轻微
+/// 呼吸缩放与歪头，圆形小尺寸也一眼看得出他是活的。
+/// 助手真在思考/找片时切工作；减少动态效果时静止成静态图。
+struct AnimatedMuseProfileAvatar: View {
+    let size: CGFloat
+    @ObservedObject private var presence = MusePresence.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var figureState: AssistantFigureState = .happy
+    @State private var bobbing = false
+
+    private var effectiveState: AssistantFigureState {
+        presence.moodOverride == .working ? .working : figureState
+    }
+
+    var body: some View {
+        Group {
+            if reduceMotion {
+                Image("Avatar").resizable().scaledToFill()
+            } else {
+                AvatarVideoView(fixedMood: effectiveState.mood.rawValue)
+            }
+        }
+        .frame(width: size, height: size)
+        // 呼吸缩放 + 歪头都在圆形裁切内做，放大一点盖住
+        // 旋转露出的边，不会出现空角。
+        .scaleEffect(reduceMotion ? 1 : (bobbing ? 1.08 : 1.03))
+        .rotationEffect(.degrees(reduceMotion ? 0
+                                  : (bobbing ? 1.6 : -1.6)))
+        .task {
+            guard !reduceMotion else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(6))
+                guard presence.moodOverride != .working else { continue }
+                withAnimation(.spring(response: 0.45,
+                                      dampingFraction: 0.75)) {
+                    figureState = figureState.next
+                }
+            }
+        }
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 1.15)
+                            .repeatForever(autoreverses: true)) {
+                bobbing = true
+            }
+        }
     }
 }
 
@@ -3882,8 +3952,8 @@ struct SettingsView: View {
         #endif
     }
 
-    /// 个人头像：自定义相册图 / 鲸鱼 / Muse / 系统符号，
-    /// 统一圆形白描边，压在鲸鱼头图上也清楚。
+    /// 个人头像：自定义相册图 / 会动的 Muse 本人 / 软件图标 /
+    /// 鲸鱼 / 系统符号，统一圆形白描边，压在鲸鱼头图上也清楚。
     @ViewBuilder
     private func profileAvatar(size: CGFloat) -> some View {
         Group {
@@ -3891,10 +3961,11 @@ struct SettingsView: View {
                let customAvatarData,
                let image = customAvatarImage(customAvatarData) {
                 image.resizable().scaledToFill()
-            } else if profileAvatarKind == ProfileAvatar.whaleKind {
-                Image("Logo").resizable().scaledToFill()
-            } else if profileAvatarKind == ProfileAvatar.museKind {
-                Image("Avatar").resizable().scaledToFill()
+            } else if ProfileAvatar.isAnimated(profileAvatarKind) {
+                AnimatedMuseProfileAvatar(size: size)
+            } else if let imageName = ProfileAvatar.imageName(
+                        for: profileAvatarKind) {
+                Image(imageName).resizable().scaledToFill()
             } else {
                 ZStack {
                     Circle().fill(LinearGradient(
@@ -4032,15 +4103,16 @@ struct SettingsView: View {
         }
     }
 
-    /// 编辑页里每个系统头像的预览（不看当前选中项）。
+    /// 编辑页里每个系统头像的预览（不看当前选中项）；
+    /// Muse 预览也是会动的本人，选之前就看得出他是活的。
     @ViewBuilder
     private func profileAvatarPreview(kind: String,
                                       size: CGFloat) -> some View {
         Group {
-            if kind == ProfileAvatar.whaleKind {
-                Image("Logo").resizable().scaledToFill()
-            } else if kind == ProfileAvatar.museKind {
-                Image("Avatar").resizable().scaledToFill()
+            if ProfileAvatar.isAnimated(kind) {
+                AnimatedMuseProfileAvatar(size: size)
+            } else if let imageName = ProfileAvatar.imageName(for: kind) {
+                Image(imageName).resizable().scaledToFill()
             } else {
                 ZStack {
                     Circle().fill(LinearGradient(

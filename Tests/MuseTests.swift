@@ -1921,6 +1921,26 @@ extension MuseTests {
         XCTAssertTrue(ProfileAvatar.builtInOptions.contains {
             $0.kind == ProfileAvatar.whaleKind
         })
+        // Muse 头像是会动的本人；软件图标是新增的图片头像。
+        XCTAssertTrue(ProfileAvatar.isAnimated(ProfileAvatar.museKind))
+        XCTAssertFalse(ProfileAvatar.isAnimated(ProfileAvatar.appIconKind))
+        XCTAssertFalse(ProfileAvatar.isAnimated(ProfileAvatar.systemKind))
+        XCTAssertFalse(ProfileAvatar.isAnimated(ProfileAvatar.customKind))
+        XCTAssertEqual(ProfileAvatar.imageName(
+            for: ProfileAvatar.appIconKind), "AppIconArt")
+        XCTAssertEqual(ProfileAvatar.imageName(
+            for: ProfileAvatar.museKind), "Avatar")
+        XCTAssertEqual(ProfileAvatar.imageName(
+            for: ProfileAvatar.whaleKind), "Logo")
+        XCTAssertNil(ProfileAvatar.imageName(
+            for: ProfileAvatar.systemKind))
+        XCTAssertNil(ProfileAvatar.imageName(for: "symbol:film.fill"))
+        XCTAssertTrue(ProfileAvatar.builtInOptions.contains {
+            $0.kind == ProfileAvatar.appIconKind && $0.label == "软件图标"
+        })
+        // 每个内置选项 kind 不重复，选中态不会串。
+        let kinds = ProfileAvatar.builtInOptions.map(\.kind)
+        XCTAssertEqual(Set(kinds).count, kinds.count)
     }
 
     func testCMSURLDedupQuery() {

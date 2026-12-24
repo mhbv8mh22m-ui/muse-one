@@ -332,6 +332,9 @@ for img in data['images']:
 import base64 as b64mod, glob
 open('App/Assets.xcassets/Logo.imageset/logo.jpg','wb').write(b64mod.b64decode(open('assets/logo.jpg.b64').read()))
 open('App/Assets.xcassets/Avatar.imageset/avatar.jpg','wb').write(b64mod.b64decode(open('assets/avatar.jpg.b64').read()))
+# 个人资料「软件图标」头像：和桌面图标同一张图，单独一份 imageset
+# 才能在 App 内用 Image("AppIconArt") 显示（AppIcon 本身读不出来）。
+open('App/Assets.xcassets/AppIconArt.imageset/app-icon.jpg','wb').write(b64mod.b64decode(open('assets/icon-512.jpg.b64').read()))
 for _f in sorted(glob.glob('assets/sourceart-*.jpg.b64')):
     _name=_f[len('assets/sourceart-'):-len('.jpg.b64')]
     _out=f'App/Assets.xcassets/SourceArt-{_name}.imageset/art.jpg'
@@ -361,6 +364,7 @@ for _name,_w in [('Top Shelf Image.imageset',1920),('Top Shelf Image Wide.images
         subprocess.run(['sips','--cropToHeightWidth',str(720*_scale),str(_sw),_p,'--out',_p],check=True,capture_output=True)
 for _f in ['App/Assets.xcassets/Logo.imageset/logo.jpg',
            'App/Assets.xcassets/Avatar.imageset/avatar.jpg',
+           'App/Assets.xcassets/AppIconArt.imageset/app-icon.jpg',
            'App/avatar.mp4','App/avatar-working.mp4',
            'App/avatar-playing.mp4','App/avatar-making.mp4']:
     assert os.path.getsize(_f) > 0, f'restored asset empty: {_f}'
