@@ -2235,4 +2235,20 @@ extension MuseTests {
         XCTAssertEqual(ScrubThumbnailLogic.previewX(
             fraction: 0.5, trackWidth: 100, previewWidth: 168), 0)
     }
+
+    func testDarkModeOnAmberTextColor() {
+        // 无色主按钮：浅色深底配白字，深色白底配黑字，
+        // 不能再黑字压深底（真机反馈深色看不清）。
+        XCTAssertFalse(Theme.onAmberIsBlack(
+            isLight: true, accentLuminance: nil))
+        XCTAssertTrue(Theme.onAmberIsBlack(
+            isLight: false, accentLuminance: nil))
+        // 主题色：深色系配白字，太亮的配黑字，明暗都一样。
+        XCTAssertFalse(Theme.onAmberIsBlack(
+            isLight: false, accentLuminance: 0.30))
+        XCTAssertTrue(Theme.onAmberIsBlack(
+            isLight: false, accentLuminance: 0.80))
+        XCTAssertTrue(Theme.onAmberIsBlack(
+            isLight: true, accentLuminance: 0.80))
+    }
 }

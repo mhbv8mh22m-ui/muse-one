@@ -134,7 +134,6 @@ struct MuseApp: App {
             // 正看着的设置副页会被弹回首页（真机反馈
             // 「界面与交互里点按键老跳出」）。@AppStorage
             // 变化本身就会让 body 重算、主题色随之刷新。
-            .preferredColorScheme(.dark)
             #else
             if usePadShell {
                 PadAmbientBackground()
@@ -257,9 +256,6 @@ struct MuseApp: App {
             // 同 tvOS：不用 .id(appearance + visibleTabs) 重建，
             // 否则在「界面与交互」里改外观/拨底栏开关，
             // 导航栈被销毁、页面自动跳回设置首页。
-            .preferredColorScheme(
-                appearance == "light" ? .light
-                    : appearance == "auto" ? nil : .dark)
             #endif
             if !showSplash && !hasSeenOnboarding {
                 // 首次打开（开场动画之后）：新手引导，可跳过；
@@ -275,6 +271,12 @@ struct MuseApp: App {
                     .onTapGesture { dismissSplash() }
             }
           }
+          // 明暗钉在根视图：preferredColorScheme 只挂在
+          // TabView 上时不往子树传 environment，导航标题、
+          // 卡片、底栏会停在系统那套，出现黑底配黑字白卡
+          // （真机反馈深色看不清）。根上同时给 environment，
+          // 全窗口一套明暗；跟随系统时不覆盖、走系统。
+          .museColorScheme(appearance: appearance)
           .museReadableTextSize()
           .onChange(of: selection) { _, tab in
               visitedTabs.insert(tab)
@@ -295,6 +297,7 @@ struct MuseApp: App {
           }
           .sheet(isPresented: $showAssistant) {
               AIChatView().environmentObject(store)
+                  .museColorScheme(appearance: appearance)
           }
           .task {
               // 开场期间不启动唤醒监听（麦克风/识别引擎很重），
@@ -472,9 +475,9 @@ struct GlassTabBar: View {
                 .fill(LinearGradient(
                     colors: forward
                         ? [.clear,
-                           (Theme.isLight ? Color.white : Color.black)
+                           Theme.backgroundEdge
                                .opacity(0.55)]
-                        : [(Theme.isLight ? Color.white : Color.black)
+                        : [Theme.backgroundEdge
                                .opacity(0.55),
                            .clear],
                     startPoint: .leading, endPoint: .trailing))
@@ -614,6 +617,32 @@ private struct DropletPress: ViewModifier {
                         if pressedTab == tab { pressedTab = nil }
                     }
                 })
+        #endif
+    }
+}
+
+
+extension View {
+    /// 全窗口明暗：preferredColorScheme 管窗口/导航栏等
+    /// 系统 chrome，environment 管子树 Color.primary/材质/
+    /// 玻璃，两边一起给才不会黑底配黑字。auto 不覆盖，
+    /// 跟随系统；tvOS 恒深色影院。
+    @ViewBuilder
+    func museColorScheme(appearance: String) -> some View {
+        #if os(tvOS)
+        self.preferredColorScheme(.dark)
+            .environment(\.colorScheme, .dark)
+        #else
+        switch appearance {
+        case "dark":
+            self.preferredColorScheme(.dark)
+                .environment(\.colorScheme, .dark)
+        case "auto":
+            self.preferredColorScheme(nil)
+        default:
+            self.preferredColorScheme(.light)
+                .environment(\.colorScheme, .light)
+        }
         #endif
     }
 }

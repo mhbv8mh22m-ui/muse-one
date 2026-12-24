@@ -696,7 +696,7 @@ struct LiveNumberPadView: View {
                 }
             }
             .frame(width: 92, height: 62)
-            .background(Color.black.opacity(0.06),
+            .background(Color.primary.opacity(0.06),
                         in: RoundedRectangle(cornerRadius: 16))
             .overlay(RoundedRectangle(cornerRadius: 16)
                 .strokeBorder(Theme.amber.opacity(0.45), lineWidth: 1.2))

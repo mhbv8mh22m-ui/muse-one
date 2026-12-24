@@ -70,7 +70,13 @@ enum Theme {
     /// 跟随系统时读当前系统明暗（此前 auto 一律按浅色算，
     /// 系统深色时界面会白底配深色文字，看不清）。
     private static var systemIsDark: Bool {
-        #if canImport(UIKit)
+        #if os(iOS)
+        // 读屏幕的系统明暗，不要读 UITraitCollection.current：
+        // 它会被海报头图等强制深色的子树污染，body 在那种
+        // 上下文里求值时会误判成深色，出现黑底配黑字、
+        // 白卡片的错位（真机反馈深色看不清）。
+        return UIScreen.main.traitCollection.userInterfaceStyle == .dark
+        #elseif canImport(UIKit)
         return UITraitCollection.current.userInterfaceStyle == .dark
         #elseif canImport(AppKit)
         return NSApp?.effectiveAppearance.bestMatch(
@@ -101,14 +107,25 @@ enum Theme {
                 startPoint: .topLeading, endPoint: .bottomTrailing
             )
         }
+        // 深色不是纯黑：深海蓝灰渐变，和鲸鱼开场同一片海，
+        // 海报压上去出片，玻璃卡也有层次，不发灰不刺眼。
         return LinearGradient(
-            colors: [Color(white: 0.10),
-                     Color(white: 0.045),
-                     Color.black],
+            colors: [Color(red: 0.055, green: 0.10, blue: 0.16),
+                     Color(red: 0.030, green: 0.055, blue: 0.095),
+                     Color(red: 0.012, green: 0.022, blue: 0.042)],
             startPoint: .topLeading, endPoint: .bottomTrailing
         )
     }
-    /// 主按钮渐变：默认深灰→黑；选了主题色则主题色→深一档。
+    /// 页面底色边缘（头图融边/渐隐用）：浅色白、深色深海
+    /// 末端色，和 background 渐变对齐，不留黑边。
+    static var backgroundEdge: Color {
+        isLight ? .white
+            : Color(red: 0.012, green: 0.022, blue: 0.042)
+    }
+
+    /// 主按钮渐变：浅色深灰→黑、深色白→浅灰（苹果式反色
+    /// 主按钮）；选了主题色则主题色→深一档。压在上面的字
+    /// 一律用 onAmber，不要再写死黑字（深底黑字看不清）。
     static var amberGradient: LinearGradient {
         if AppearanceCustom.accentRGB(choice: accentName,
                                       customHex: accentCustomHex) != nil {
@@ -116,8 +133,31 @@ enum Theme {
                                   startPoint: .topLeading,
                                   endPoint: .bottomTrailing)
         }
-        return LinearGradient(colors: [Color(white: 0.32), Color(white: 0.05)],
-                       startPoint: .topLeading, endPoint: .bottomTrailing)
+        if isLight {
+            return LinearGradient(
+                colors: [Color(white: 0.32), Color(white: 0.05)],
+                startPoint: .topLeading, endPoint: .bottomTrailing)
+        }
+        return LinearGradient(
+            colors: [Color(white: 0.97), Color(white: 0.80)],
+            startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
+    /// 压在 amberGradient 上的字色：无色时浅色配白字、
+    /// 深色配黑字；主题色太亮（黄/浅粉）配黑字，其余白字。
+    static var onAmber: Color {
+        let luminance = AppearanceCustom.accentRGB(
+            choice: accentName, customHex: accentCustomHex)?.luminance
+        return onAmberIsBlack(isLight: isLight,
+                              accentLuminance: luminance)
+            ? .black : .white
+    }
+
+    /// 纯逻辑版（单测覆盖）：给定明暗与主题色亮度选字色。
+    static func onAmberIsBlack(isLight: Bool,
+                               accentLuminance: Double?) -> Bool {
+        if let accentLuminance { return accentLuminance > 0.55 }
+        return !isLight
     }
 }
 
@@ -492,7 +532,7 @@ struct PosterCard: View {
                     .minimumScaleFactor(0.75)
                     .padding(.horizontal, 6).padding(.vertical, 2)
                     .background(Theme.amberGradient, in: Capsule())
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.onAmber)
                     .padding(6)
             }
         }
@@ -702,7 +742,7 @@ struct EmptyHint: View {
                     .shadow(color: Theme.amber.opacity(0.5), radius: 16)
                 Image(systemName: "play.fill")
                     .font(.title2.bold())
-                    .foregroundStyle(.black)
+                    .foregroundStyle(Theme.onAmber)
                     .offset(x: 2)
             }
             Text(title).font(.title3.bold())
@@ -1243,7 +1283,7 @@ struct NowView: View {
                         }
                     }
                     .font(.headline)
-                    .foregroundStyle(.black)
+                    .foregroundStyle(Theme.onAmber)
                     .padding(.horizontal, 20)
                     .padding(.vertical, 11)
                     .background(Theme.amberGradient, in: Capsule())
@@ -2064,7 +2104,7 @@ struct PinnedSitePosterWall: View {
             HStack(spacing: 8) {
                 ForEach(0..<4, id: \.self) { _ in
                     RoundedRectangle(cornerRadius: 10)
-                        .fill(Color.black.opacity(0.06))
+                        .fill(Color.primary.opacity(0.06))
                         .overlay {
                             Image(systemName: "film")
                                 .foregroundStyle(.secondary)
@@ -2505,9 +2545,9 @@ struct CatalogView: View {
         .font(.subheadline.weight(.semibold))
         .padding(.horizontal, 15).padding(.vertical, 8)
         .background(selectedCategory == id ? AnyShapeStyle(Theme.amberGradient)
-                                           : AnyShapeStyle(Color.black.opacity(0.05)),
+                                           : AnyShapeStyle(Color.primary.opacity(0.05)),
                     in: Capsule())
-        .foregroundStyle(selectedCategory == id ? .black : .primary)
+        .foregroundStyle(selectedCategory == id ? Theme.onAmber : .primary)
         .buttonStyle(.droplet)
     }
 
@@ -2573,7 +2613,7 @@ struct EpisodeChip: View {
             .overlay(RoundedRectangle(cornerRadius: 10)
                 .strokeBorder(focused ? Theme.amber
                               : watched ? Theme.amber.opacity(0.6)
-                              : Color.black.opacity(0.05),
+                              : Color.primary.opacity(0.05),
                               lineWidth: focused ? 2 : 1))
             #if os(tvOS)
             .scaleEffect(focused ? 1.07 : 1)
@@ -2683,7 +2723,7 @@ struct DetailView: View {
                                     .minimumScaleFactor(0.8)
                             }
                             .font(.title3)
-                            .foregroundStyle(.black)
+                            .foregroundStyle(Theme.onAmber)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 17)
                             .background(Theme.amberGradient,
@@ -3773,7 +3813,7 @@ struct SettingsView: View {
                         .font(.title3.weight(.semibold))
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 14).padding(.vertical, 12)
-                        .background(Color.black.opacity(0.04),
+                        .background(Color.primary.opacity(0.04),
                                     in: RoundedRectangle(cornerRadius: 12))
                     VStack(alignment: .leading, spacing: 12) {
                         Text("系统头像")
@@ -4108,7 +4148,7 @@ struct SettingsView: View {
                     .shadow(color: Theme.amber.opacity(0.9), radius: 28)
                 Image(systemName: "play.fill")
                     .font(.largeTitle.bold())
-                    .foregroundStyle(.black)
+                    .foregroundStyle(Theme.onAmber)
                     .offset(x: 3)
             }
             Text("MUSE ONE")
@@ -4142,7 +4182,7 @@ struct SettingsView: View {
             .textInputAutocapitalization(.never)
             #endif
             .padding(.horizontal, 13).padding(.vertical, 12)
-            .background(Color.black.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
     }
 
     private func amberButton(_ title: String, disabled: Bool,
@@ -4435,8 +4475,8 @@ struct SettingsView: View {
         card("发现") {
             SecureField("TMDB API 密钥", text: $tmdbKey)
                 .padding(.horizontal, 14).padding(.vertical, 11)
-                .background(Color.black.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.black.opacity(0.05)))
+                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.05)))
         }
     }
 
@@ -4445,6 +4485,9 @@ struct SettingsView: View {
     private var appearanceCard: some View {
         card("外观") {
             appearancePreview
+            linkRow("配色主题", "paintpalette", colorThemeSummary) {
+                ColorThemePage()
+            }
             HStack {
                 Text("外观模式")
                 Spacer()
@@ -4600,6 +4643,18 @@ struct SettingsView: View {
         }
     }
 
+    /// 当前配色主题名（逐项微调过显示「自定」）。
+    private var colorThemeSummary: String {
+        ColorThemes.name(ColorThemes.matching(
+            accentChoice: accentChoice,
+            accentCustomHex: accentCustomHex,
+            backgroundChoice: backgroundChoice,
+            backgroundCustomHex: backgroundCustomHex,
+            iconOverridesRaw: iconColorOverrides,
+            style: uiStyle, ambient: ambientIntensity,
+            glass: glassIntensity))
+    }
+
     private var iconOverridesSummary: String {
         if let scheme = AppearanceCustom
             .matchingIconColorScheme(
@@ -4632,7 +4687,7 @@ struct SettingsView: View {
                 HStack(spacing: 10) {
                     Text("播放")
                         .font(.subheadline.bold())
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.onAmber)
                         .padding(.horizontal, 18)
                         .padding(.vertical, 8)
                         .background(Theme.amberGradient, in: Capsule())
@@ -4863,7 +4918,7 @@ struct SettingsView: View {
         card("字幕与音轨") {
             SecureField("OpenSubtitles API Key", text: $openSubtitlesKey)
                 .padding(.horizontal, 14).padding(.vertical, 11)
-                .background(Color.black.opacity(0.04),
+                .background(Color.primary.opacity(0.04),
                             in: RoundedRectangle(cornerRadius: 12))
             Divider().opacity(0.3)
         }
@@ -5355,7 +5410,7 @@ struct SettingsView: View {
                 HStack(spacing: 10) {
                     TextField("默认 Muse One", text: $nameDraft)
                         .padding(.horizontal, 13).padding(.vertical, 11)
-                        .background(Color.black.opacity(0.04),
+                        .background(Color.primary.opacity(0.04),
                                     in: RoundedRectangle(cornerRadius: 10))
                     Button("保存") {
                         assistantName = AssistantIdentity.sanitize(nameDraft)

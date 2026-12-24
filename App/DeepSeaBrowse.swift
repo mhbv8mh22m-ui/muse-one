@@ -73,7 +73,7 @@ struct DeepSeaHeroMelt: View {
     var body: some View {
         LinearGradient(
             colors: [.clear,
-                     (Theme.isLight ? Color.white : Color.black)
+                     Theme.backgroundEdge
                         .opacity(0.55)],
             startPoint: .top, endPoint: .bottom)
             .frame(height: 110)

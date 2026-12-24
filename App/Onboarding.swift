@@ -87,7 +87,7 @@ struct OnboardingView: View {
                 } label: {
                     Text(Onboarding.isLast(page) ? "开始使用" : "下一步")
                         .font(.headline)
-                        .foregroundStyle(.black)
+                        .foregroundStyle(Theme.onAmber)
                         .frame(maxWidth: 320)
                         .padding(.vertical, 15)
                         .background(Theme.amberGradient, in: Capsule())

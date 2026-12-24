@@ -231,14 +231,14 @@ struct AIChatView: View {
                     .background(
                         message.role == "user"
                             ? AnyShapeStyle(Theme.amberGradient)
-                            : AnyShapeStyle(Color.white),
+                            : AnyShapeStyle(Color.primary.opacity(0.07)),
                         in: RoundedRectangle(cornerRadius: 20))
                     .overlay(RoundedRectangle(cornerRadius: 20)
-                        .strokeBorder(Color.black.opacity(
+                        .strokeBorder(Color.primary.opacity(
                             message.role == "user" ? 0 : 0.06)))
                     .shadow(color: .black.opacity(0.06),
                             radius: 8, y: 3)
-                    .foregroundStyle(message.role == "user" ? .black : .primary)
+                    .foregroundStyle(message.role == "user" ? Theme.onAmber : .primary)
                 if message.role != "user" { Spacer() }
             }
             if !message.items.isEmpty {
@@ -283,7 +283,7 @@ struct AIChatView: View {
                     Label("接着看 \(resume.episodeTitle)",
                           systemImage: "play.fill")
                         .font(.subheadline.weight(.bold))
-                        .foregroundStyle(.black)
+                        .foregroundStyle(Theme.onAmber)
                         .padding(.horizontal, 16).padding(.vertical, 10)
                         .background(Theme.amberGradient, in: Capsule())
                 }
@@ -1232,7 +1232,7 @@ private struct HotPickCard: View {
                         .font(.caption.bold())
                         .padding(.horizontal, 6).padding(.vertical, 3)
                         .background(Theme.amber, in: Capsule())
-                        .foregroundStyle(.black)
+                        .foregroundStyle(Theme.onAmber)
                         .padding(6)
                 }
             }

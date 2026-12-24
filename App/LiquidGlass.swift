@@ -45,6 +45,14 @@ struct LiquidGlassModifier<S: Shape>: ViewModifier {
         var glass = (strong || (Theme.isLight && !onDark))
             ? Glass.regular : Glass.clear
         _ = tint
+        // 深色 strong 档（底栏/卡片/侧栏）染一层深海色：
+        // 纯 regular 在黑底上发灰、像没擦干净，染深海后
+        // 和背景同一片海，白字也更稳。浅色不动（真机夸过）。
+        if strong && !Theme.isLight && !onDark {
+            glass = glass.tint(
+                Color(red: 0.05, green: 0.10, blue: 0.16)
+                    .opacity(0.55))
+        }
         if interactive { glass = glass.interactive() }
         return glass
     }
@@ -59,13 +67,17 @@ struct LiquidGlassModifier<S: Shape>: ViewModifier {
     /// 普通档更通透，让背景海报/氛围色透进来。
     private var wash: Color {
         if reduceTransparency {
-            return Theme.isLight ? .white : Color(white: 0.12)
+            return Theme.isLight
+                ? .white
+                : Color(red: 0.07, green: 0.11, blue: 0.17)
         }
         let base = strong ? 0.62 : 0.34
         let opacity = base + intensity * (strong ? 0.18 : 0.22)
+        // 深色压深海色而不是纯黑，和背景渐变同一片海。
         return (Theme.isLight && !onDark)
             ? Color.white.opacity(opacity)
-            : Color.black.opacity(opacity * 0.72)
+            : Color(red: 0.05, green: 0.09, blue: 0.145)
+                .opacity(opacity * 0.82)
     }
 
     private func fallback(_ content: Content) -> some View {

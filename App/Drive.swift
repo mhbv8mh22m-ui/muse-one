@@ -268,7 +268,7 @@ struct DriveListView: View {
                         }
                         .foregroundStyle(Theme.amber)
                         .padding(14)
-                        .background(Color.black.opacity(0.04),
+                        .background(Color.primary.opacity(0.04),
                                     in: RoundedRectangle(cornerRadius: 16))
                         .overlay(RoundedRectangle(cornerRadius: 16)
                             .strokeBorder(Theme.amber.opacity(0.35)))
@@ -302,10 +302,10 @@ struct DriveListView: View {
                                     .foregroundStyle(.secondary)
                             }
                             .padding(14)
-                            .background(Color.black.opacity(0.04),
+                            .background(Color.primary.opacity(0.04),
                                         in: RoundedRectangle(cornerRadius: 16))
                             .overlay(RoundedRectangle(cornerRadius: 16)
-                                .strokeBorder(Color.black.opacity(0.05)))
+                                .strokeBorder(Color.primary.opacity(0.05)))
                         }
                         .buttonStyle(.droplet)
                         .contextMenu {
