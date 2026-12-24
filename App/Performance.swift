@@ -138,11 +138,17 @@ enum PosterImageLoader {
     }
 
     /// 预取下一屏海报（只暖缓存，不阻塞界面）。
+    /// 仅 Wi-Fi 缓存开着且不在 Wi-Fi 时跳过预取省流量；
+    /// 界面上真正要看的海报走 load，不受影响。
     static func prefetch(urls: [URL], maxPixel: Int = 420) {
-        for url in urls.prefix(18)
-        where cached(url: url, maxPixel: maxPixel) == nil {
-            Task.detached(priority: .utility) {
-                _ = await load(url: url, maxPixel: maxPixel)
+        let targets = Array(urls.prefix(18))
+        Task { @MainActor in
+            guard CacheSettings.canCacheNow else { return }
+            for url in targets
+            where cached(url: url, maxPixel: maxPixel) == nil {
+                Task.detached(priority: .utility) {
+                    _ = await load(url: url, maxPixel: maxPixel)
+                }
             }
         }
     }

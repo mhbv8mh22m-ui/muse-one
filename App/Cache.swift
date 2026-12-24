@@ -8,7 +8,8 @@ import WebKit
 // MARK: - Network reachability (Wi-Fi check for caching / downloads)
 
 /// Watches the current network path for the settings status row.
-/// 下载/缓存不限制网络：蜂窝、Wi-Fi 都能用。
+/// 默认不限制网络；用户在设置 → 缓存打开「仅 Wi-Fi 缓存」后，
+/// 离线下载与后台预取只在 Wi-Fi / 有线时进行，在线播放不受影响。
 @MainActor
 final class NetworkMonitor: ObservableObject {
     static let shared = NetworkMonitor()
@@ -28,6 +29,8 @@ final class NetworkMonitor: ObservableObject {
                 || path.usesInterfaceType(.wiredEthernet)
             let expensive = path.isExpensive
             let connected = path.status == .satisfied
+            CacheSettings.updateNetworkSnapshot(
+                isOnWiFiOrWired: wifiOrWired)
             Task { @MainActor in
                 self?.isOnWiFiOrWired = wifiOrWired
                 self?.isExpensive = expensive
@@ -42,6 +45,8 @@ final class NetworkMonitor: ObservableObject {
             || path.usesInterfaceType(.wiredEthernet)
         isExpensive = path.isExpensive
         isConnected = path.status == .satisfied
+        CacheSettings.updateNetworkSnapshot(
+            isOnWiFiOrWired: isOnWiFiOrWired)
     }
 
     var statusText: String {
@@ -59,6 +64,7 @@ final class NetworkMonitor: ObservableObject {
 /// - 直播缓存：直播预缓冲秒数（越大越稳、延迟越高）。
 /// 卡顿时会在设定值基础上自动再加大（见 PlaybackBufferPolicy）。
 enum CacheSettings {
+    static let wifiOnlyKey = "wifiOnlyCacheV2"
     static let limitKey = "cacheLimitMB"
     static let playbackKey = "playbackCacheSeconds"
     static let liveKey = "liveCacheSeconds"
@@ -78,6 +84,39 @@ enum CacheSettings {
     }
     static func clampedLiveSeconds(_ s: Double) -> Double {
         min(max(s, 2), 30)
+    }
+
+    /// 仅 Wi-Fi 缓存开关，默认关（保持蜂窝也能缓存的现状，
+    /// 他在设置里打开后才限制）。
+    static var wifiOnly: Bool {
+        get { UserDefaults.standard.bool(forKey: wifiOnlyKey) }
+        set { UserDefaults.standard.set(newValue, forKey: wifiOnlyKey) }
+    }
+
+    /// 纯判定（可单测）：没开开关任何网络都能缓存；
+    /// 开了只有 Wi-Fi / 有线能缓存。
+    static func canCache(wifiOnly: Bool, isOnWiFiOrWired: Bool) -> Bool {
+        !wifiOnly || isOnWiFiOrWired
+    }
+
+    // 网络状态快照（锁保护）：播放页/预取等非主线程上下文
+    // 也能同步判定，不用跨主线程等 NetworkMonitor。
+    private static let networkLock = NSLock()
+    private static var wifiOrWiredSnapshot = false
+
+    static func updateNetworkSnapshot(isOnWiFiOrWired: Bool) {
+        networkLock.lock()
+        wifiOrWiredSnapshot = isOnWiFiOrWired
+        networkLock.unlock()
+    }
+
+    /// 现在能不能做缓存/下载类动作（离线下载、海报预取、
+    /// 下一集预热）。在线播放与界面上正常加载海报不走这里。
+    static var canCacheNow: Bool {
+        networkLock.lock()
+        let onWiFi = wifiOrWiredSnapshot
+        networkLock.unlock()
+        return canCache(wifiOnly: wifiOnly, isOnWiFiOrWired: onWiFi)
     }
 
     static var limitMB: Int {
@@ -184,5 +223,124 @@ enum CacheManager {
                            ?? values?.fileSize ?? 0)
         }
         return total
+    }
+}
+
+// MARK: - 网速（缓存页测速 + 缓冲时实时显示）
+
+/// 网速测量与格式化。
+/// 测速是用户在设置 → 缓存里手动点的：从 Cloudflare 测速端点
+/// 下载一段数据计时，最多约 10 MB / 6 秒，先到先停；
+/// 不点不测，不偷偷耗流量。
+enum NetworkSpeed {
+    static let maxBytes = 10 * 1024 * 1024
+    static let maxSeconds = 6.0
+
+    /// 字节/秒 → 人话，如 "3.2 MB/s"、"512 KB/s"。
+    static func format(bytesPerSecond: Double) -> String {
+        guard bytesPerSecond.isFinite, bytesPerSecond > 0 else {
+            return "0 KB/s"
+        }
+        if bytesPerSecond >= 1024 * 1024 {
+            return String(format: "%.1f MB/s",
+                          bytesPerSecond / 1024 / 1024)
+        }
+        return String(format: "%.0f KB/s", bytesPerSecond / 1024)
+    }
+
+    /// 比特/秒（AVPlayer observedBitrate 的单位）→ 人话。
+    static func format(bitsPerSecond: Double) -> String {
+        format(bytesPerSecond: bitsPerSecond / 8)
+    }
+
+    /// 测一次下载速度，返回字节/秒。
+    static func measure() async throws -> Double {
+        guard let url = URL(string:
+            "https://speed.cloudflare.com/__down?bytes=25000000")
+        else { throw URLError(.badURL) }
+        var request = URLRequest(url: url)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.timeoutInterval = 12
+        let meter = SpeedMeter()
+        return try await meter.run(request: request)
+    }
+
+    /// 分块计数计时：首包到达才开始计时，避开建连耗时；
+    /// 到上限字节/时长就主动停，用已收字节算速度。
+    private final class SpeedMeter: NSObject,
+        URLSessionDataDelegate, @unchecked Sendable {
+        private let lock = NSLock()
+        private var received = 0
+        private var firstByteAt: Date?
+        private var continuation:
+            CheckedContinuation<Double, Error>?
+        private var session: URLSession?
+        private var finished = false
+
+        func run(request: URLRequest) async throws -> Double {
+            try await withCheckedThrowingContinuation { cont in
+                lock.lock()
+                continuation = cont
+                lock.unlock()
+                let config = URLSessionConfiguration.ephemeral
+                config.requestCachePolicy =
+                    .reloadIgnoringLocalCacheData
+                let session = URLSession(
+                    configuration: config, delegate: self,
+                    delegateQueue: nil)
+                self.session = session
+                session.dataTask(with: request).resume()
+                // 硬截止：慢网也最多等 maxSeconds + 建连余量。
+                Task { [weak self] in
+                    try? await Task.sleep(
+                        for: .seconds(NetworkSpeed.maxSeconds + 4))
+                    self?.finish(error: nil)
+                }
+            }
+        }
+
+        func urlSession(_ session: URLSession,
+                        dataTask: URLSessionDataTask,
+                        didReceive data: Data) {
+            lock.lock()
+            if firstByteAt == nil { firstByteAt = Date() }
+            received += data.count
+            let total = received
+            let elapsed = Date().timeIntervalSince(firstByteAt!)
+            lock.unlock()
+            if total >= NetworkSpeed.maxBytes
+                || elapsed >= NetworkSpeed.maxSeconds {
+                finish(error: nil)
+            }
+        }
+
+        func urlSession(_ session: URLSession,
+                        task: URLSessionTask,
+                        didCompleteWithError error: Error?) {
+            // 主动停（到上限）会报 cancelled，那不是失败，
+            // finish 里按已收字节算。
+            finish(error: error)
+        }
+
+        private func finish(error: Error?) {
+            lock.lock()
+            guard !finished else { lock.unlock(); return }
+            finished = true
+            let total = received
+            let start = firstByteAt
+            let cont = continuation
+            continuation = nil
+            lock.unlock()
+            session?.invalidateAndCancel()
+            session = nil
+            guard let cont else { return }
+            if total > 0, let start {
+                let elapsed = max(
+                    Date().timeIntervalSince(start), 0.1)
+                cont.resume(returning: Double(total) / elapsed)
+            } else {
+                cont.resume(throwing: error ?? URLError(.timedOut))
+            }
+        }
     }
 }

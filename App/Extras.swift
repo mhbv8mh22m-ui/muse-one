@@ -141,6 +141,8 @@ final class DownloadManager: ObservableObject {
     static let shared = DownloadManager()
     @Published var records: [DownloadRecord] = []
     @Published var progress: [UUID: Double] = [:]
+    /// 被「仅 Wi-Fi 缓存」拦下时的说明，下载列表页弹出来。
+    @Published var blockedMessage: String?
 
     private init() {
         if let data = UserDefaults.standard.data(forKey: "downloads"),
@@ -151,10 +153,19 @@ final class DownloadManager: ObservableObject {
         }
     }
 
+    /// 返回是否真的开始下载（被仅 Wi-Fi 开关拦下时 false，
+    /// 调用方据此给用户正确提示，不要误报「开始下载」）。
+    @discardableResult
     func download(title: String, urlString: String,
-                  headers: [String: String] = [:]) {
-        guard let url = URL(string: urlString) else { return }
-        // 蜂窝/Wi-Fi 都能下载，不做网络限制。
+                  headers: [String: String] = [:]) -> Bool {
+        guard let url = URL(string: urlString) else { return false }
+        // 仅 Wi-Fi 缓存开着且当前不是 Wi-Fi/有线：不开始，
+        // 说清原因（设置 → 缓存可关）。
+        guard CacheSettings.canCacheNow else {
+            blockedMessage = "已开启「仅 Wi-Fi 缓存」，当前是\(NetworkMonitor.shared.statusText)。连上 Wi-Fi 后再下载，或去设置 → 缓存关闭该开关。"
+            return false
+        }
+        blockedMessage = nil
         let record = DownloadRecord(
             title: title,
             fileName: UUID().uuidString + "." + (url.pathExtension.isEmpty ? "mp4" : url.pathExtension)
@@ -162,7 +173,8 @@ final class DownloadManager: ObservableObject {
         var request = URLRequest(url: url)
         for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
         let config = URLSessionConfiguration.default
-        config.allowsCellularAccess = true
+        // 开关开着时会话本身也拒绝蜂窝，覆盖下载中途 Wi-Fi 掉线。
+        config.allowsCellularAccess = !CacheSettings.wifiOnly
         let session = URLSession(configuration: config)
         let task = session.downloadTask(with: request) { [weak self] temp, _, _ in
             defer { session.finishTasksAndInvalidate() }
@@ -174,6 +186,7 @@ final class DownloadManager: ObservableObject {
             }
         }
         task.resume()
+        return true
     }
 
     func remove(_ record: DownloadRecord) {
@@ -227,5 +240,13 @@ struct DownloadsView: View {
         }
         .cinemaBackground()
         .navigationTitle("下载")
+        .alert("无法下载", isPresented: Binding(
+            get: { manager.blockedMessage != nil },
+            set: { if !$0 { manager.blockedMessage = nil } }
+        )) {
+            Button("好") { manager.blockedMessage = nil }
+        } message: {
+            Text(manager.blockedMessage ?? "")
+        }
     }
 }

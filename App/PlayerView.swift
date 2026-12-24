@@ -119,6 +119,7 @@ struct PlayerView: View {
     @State private var userPaused = false
     @State private var bufferingSince = Date()
     @State private var bufferingElapsed: Double = 0
+    @State private var bufferingSpeedText: String?
     @State private var showAudioTrackSheet = false
     @State private var companionSway = false
     @State private var durationSeconds: Double = 0
@@ -898,6 +899,9 @@ struct PlayerView: View {
                 nextURLString: nextEpisodeURLString),
               let next = nextEpisodeURLString,
               let url = URL(string: next) else { return }
+        // 仅 Wi-Fi 缓存开着且不在 Wi-Fi：先不预热下一集，
+        // 也不标记已预热，连上 Wi-Fi 后还能补上。
+        guard CacheSettings.canCacheNow else { return }
         nextPreloaded = true
         let asset = AVURLAsset(url: url)
         preloadedAsset = asset
@@ -1176,7 +1180,8 @@ struct PlayerView: View {
                 title: title,
                 isInitial: PlaybackBufferingLogic.isInitial(
                     hasStartedPlayback: hasStartedPlayback),
-                elapsedSeconds: bufferingElapsed)
+                elapsedSeconds: bufferingElapsed,
+                speedText: bufferingSpeedText)
                 .transition(.opacity.combined(
                     with: .scale(scale: 1.04)))
         }
@@ -1224,6 +1229,17 @@ struct PlayerView: View {
                 likelyToKeepUp: item.isPlaybackLikelyToKeepUp)
         // 画面真在走（rate > 0）就不算缓冲，避免闪一下。
         setBuffering(buffering && player.rate == 0)
+        // 缓冲层显示系统核实测网速（observedBitrate）；
+        // 外核拿不到这个数，不显示、不编造。
+        if isBuffering,
+           let bitrate = item.accessLog()?.events.last?
+               .observedBitrate,
+           bitrate.isFinite, bitrate > 0 {
+            bufferingSpeedText = NetworkSpeed.format(
+                bitsPerSecond: bitrate)
+        } else if !isBuffering {
+            bufferingSpeedText = nil
+        }
     }
 
     @ToolbarContentBuilder
@@ -2922,6 +2938,12 @@ extension PlayerView {
         let downloadTitle = title
         let downloadURL = urlString
         let downloadHeaders = headers
+        // 先判定再报提示，被仅 Wi-Fi 开关拦下时不要误报开始下载；
+        // DownloadManager 内部还会再查一次。
+        guard CacheSettings.canCacheNow else {
+            showPlayerToast("已开启仅 Wi-Fi 缓存，连 Wi-Fi 后再下载")
+            return
+        }
         Task { @MainActor in
             DownloadManager.shared.download(
                 title: downloadTitle, urlString: downloadURL,

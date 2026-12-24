@@ -207,6 +207,8 @@ struct PlaybackBufferingOverlay: View {
     var title: String
     var isInitial: Bool
     var elapsedSeconds: Double
+    /// 当前下载网速（系统核实测），没有就不显示。
+    var speedText: String? = nil
 
     private var label: String {
         if elapsedSeconds >= 12 {
@@ -227,6 +229,12 @@ struct PlaybackBufferingOverlay: View {
                     Text(label)
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(.white.opacity(0.82))
+                    if let speedText {
+                        Label(speedText, systemImage:
+                            "speedometer")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.6))
+                    }
                 }
             } else {
                 BufferingDotMatrix(style: style)
@@ -240,6 +248,12 @@ struct PlaybackBufferingOverlay: View {
                     Text(label)
                         .font(.subheadline)
                         .foregroundStyle(.white.opacity(0.68))
+                    if let speedText {
+                        Label(speedText, systemImage:
+                            "speedometer")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.55))
+                    }
                     if !title.isEmpty {
                         Text(title)
                             .font(.caption)

@@ -611,6 +611,39 @@ extension MuseTests {
         XCTAssertEqual(PlaybackBufferPolicy.vlcMillis(forSeconds: 30), 3000)
         XCTAssertEqual(PlaybackBufferPolicy.vlcMillis(forSeconds: 6), 1000)
         XCTAssertEqual(PlaybackBufferPolicy.vlcMillis(forSeconds: 180), 10000)
+        // 仅 Wi-Fi 缓存：关着任何网络都能缓存，开着只有
+        // Wi-Fi/有线能缓存；默认关，不改变现有行为。
+        XCTAssertTrue(CacheSettings.canCache(
+            wifiOnly: false, isOnWiFiOrWired: false))
+        XCTAssertTrue(CacheSettings.canCache(
+            wifiOnly: false, isOnWiFiOrWired: true))
+        XCTAssertFalse(CacheSettings.canCache(
+            wifiOnly: true, isOnWiFiOrWired: false))
+        XCTAssertTrue(CacheSettings.canCache(
+            wifiOnly: true, isOnWiFiOrWired: true))
+        let savedWifiOnly = UserDefaults.standard
+            .object(forKey: CacheSettings.wifiOnlyKey)
+        UserDefaults.standard.removeObject(
+            forKey: CacheSettings.wifiOnlyKey)
+        // 网速格式化：字节/秒与比特/秒两种单位。
+        XCTAssertEqual(NetworkSpeed.format(
+            bytesPerSecond: 3.2 * 1024 * 1024), "3.2 MB/s")
+        XCTAssertEqual(NetworkSpeed.format(
+            bytesPerSecond: 512 * 1024), "512 KB/s")
+        XCTAssertEqual(NetworkSpeed.format(
+            bitsPerSecond: 8 * 1024 * 1024), "1.0 MB/s")
+        XCTAssertEqual(NetworkSpeed.format(
+            bytesPerSecond: 0), "0 KB/s")
+        XCTAssertFalse(CacheSettings.wifiOnly, "默认应为关")
+        CacheSettings.wifiOnly = true
+        XCTAssertTrue(CacheSettings.wifiOnly)
+        if let savedWifiOnly {
+            UserDefaults.standard.set(
+                savedWifiOnly, forKey: CacheSettings.wifiOnlyKey)
+        } else {
+            UserDefaults.standard.removeObject(
+                forKey: CacheSettings.wifiOnlyKey)
+        }
     }
 
     func testTwoBufferStallAndPreload() {

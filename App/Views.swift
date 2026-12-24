@@ -3622,6 +3622,8 @@ struct SettingsView: View {
     @AppStorage("trailerAutoplay") private var trailerAutoplay = true
     @AppStorage("visibleTabs") private var visibleTabs = AppTab.defaultTabs
     @ObservedObject private var network = NetworkMonitor.shared
+    @AppStorage(CacheSettings.wifiOnlyKey)
+    private var wifiOnlyCache = false
     @AppStorage(CacheSettings.limitKey)
     private var cacheLimitMB = CacheSettings.defaultLimitMB
     @AppStorage(CacheSettings.playbackKey)
@@ -3629,6 +3631,8 @@ struct SettingsView: View {
     @AppStorage(CacheSettings.liveKey)
     private var liveCacheSeconds = CacheSettings.defaultLiveSeconds
     @State private var cacheSizeText = "计算中…"
+    @State private var speedText: String?
+    @State private var measuringSpeed = false
     @State private var clearingCache = false
     @State private var confirmingClearCache = false
     @ObservedObject private var parentalLock = ParentalLock.shared
@@ -5116,6 +5120,41 @@ struct SettingsView: View {
 
     private var cacheCard: some View {
         card("缓存") {
+            Toggle(isOn: $wifiOnlyCache) {
+                Label("仅 Wi-Fi 缓存", systemImage: "wifi")
+            }
+            .tint(Theme.amber)
+            HStack(spacing: 6) {
+                Image(systemName: network.isOnWiFiOrWired
+                      ? "wifi" : "antenna.radiowaves.left.and.right")
+                    .foregroundStyle(network.isOnWiFiOrWired
+                                     ? Theme.amber : .secondary)
+                Text(wifiOnlyCache
+                     ? (network.isOnWiFiOrWired
+                        ? "当前\(network.statusText)，可以缓存"
+                        : "当前\(network.statusText)，缓存已暂停，连 Wi-Fi 后恢复")
+                     : "当前\(network.statusText)，蜂窝下也能缓存")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            Text("打开后离线下载、海报预取和下一集预热只在 Wi-Fi 下进行，在线播放不受影响。")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            HStack {
+                Label("网速", systemImage: "speedometer")
+                Spacer()
+                Text(measuringSpeed ? "测速中…"
+                     : (speedText ?? "未测速"))
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Button(measuringSpeed ? "测速中" : "测速") {
+                    Task { await measureSpeed() }
+                }
+                .buttonStyle(.droplet)
+                .disabled(measuringSpeed)
+            }
+            Text("测速最多下载约 10 MB 数据，蜂窝下会耗流量。")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
             HStack {
                 Label("缓存大小", systemImage: "internaldrive")
                 Spacer()
@@ -5198,6 +5237,20 @@ struct SettingsView: View {
             Slider(value: seconds, in: range, step: step)
                 .tint(Theme.amber)
             #endif
+        }
+    }
+
+    private func measureSpeed() async {
+        measuringSpeed = true
+        defer { measuringSpeed = false }
+        do {
+            let bytesPerSecond = try await NetworkSpeed.measure()
+            let mbps = bytesPerSecond * 8 / 1_000_000
+            speedText = NetworkSpeed.format(
+                bytesPerSecond: bytesPerSecond)
+                + String(format: "（%.0f Mbps）", mbps)
+        } catch {
+            speedText = "测速失败，检查网络再试"
         }
     }
 
