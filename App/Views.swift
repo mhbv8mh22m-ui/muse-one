@@ -2734,6 +2734,7 @@ struct SearchView: View {
     /// 发现页点海报进来时带片名：直接在所有片源里搜这部。
     var initialKeyword: String = ""
     @EnvironmentObject private var store: Store
+    @Environment(\.dismiss) private var dismiss
     @State private var keyword: String
     @State private var results: [VodItem] = []
     @State private var searching: Bool
@@ -2822,12 +2823,39 @@ struct SearchView: View {
             }
             .cinemaBackground()
             .navigationTitle(initialKeyword.isEmpty ? "搜索" : "搜索片源")
+            #if os(iOS)
+            // 从发现页推入时导航栏必须露出来：发现根页隐藏了
+            // 自己的标题栏，不能连带把这页的返回键藏掉
+            // （真机反馈点海报搜片源后返回键没反应）。
+            .toolbar(initialKeyword.isEmpty ? .automatic : .visible,
+                     for: .navigationBar)
+            .navigationBarBackButtonHidden(!initialKeyword.isEmpty)
+            #endif
             .toolbar {
+                #if os(iOS)
+                if !initialKeyword.isEmpty {
+                    // 自带返回键：先停掉正在跑的搜索再返回，
+                    // 搜索中点返回也立刻退回发现页，不等结果。
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        Button {
+                            searchTask?.cancel()
+                            dismiss()
+                        } label: {
+                            Image(systemName: "chevron.left")
+                                .font(.headline.bold())
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("返回")
+                    }
+                }
+                #endif
                 // 助手固定在搜索右上角（底栏不再放助手）。
                 ToolbarItem(placement: .primaryAction) {
                     AssistantCornerButton()
                 }
             }
+            .onDisappear { searchTask?.cancel() }
             .searchable(text: $keyword, prompt: "片名")
             .task {
                 // 带片名进来立刻搜（防抖任务只管 2 字以上，

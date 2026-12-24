@@ -565,35 +565,42 @@ struct DiscoverView: View {
     }
 
     var body: some View {
+        // 修饰符必须挂在栈内根页面上，不能挂在 NavigationStack
+        // 外层：挂外层时「隐藏导航栏」会连推入的搜索页一起隐藏，
+        // 搜索页只剩一个点不动的返回箭头、标题也不出来
+        // （真机反馈发现点海报搜片源后返回键没反应）。
+        // 挂根页面只隐藏发现页自己的标题栏，推入页导航栏正常。
         NavigationStack {
             discoverStack
+                .background { discoverAmbience }
+                .navigationTitle("发现")
+                #if os(iOS)
+                // 不要标题栏：「发现」透明大字直接浮在海报墙里
+                .toolbar(.hidden, for: .navigationBar)
+                #endif
+                .assistantEdgeSwipe()
+                .sheet(isPresented: $showCustomize) {
+                    PosterWallCustomizeView(settings: wallBinding,
+                                            initialSource: source)
+                        .blurredMenuBackground()
+                }
+                .task { await heroAutoAdvance() }
+                .task(id: loadTaskID) { await load() }
+                .task(id: heroItem?.poster) { await loadPalette() }
         }
-        .background {
-            // 整页氛围色随当前海报走，光团缓慢漂移，
-            // 货架和玻璃控件折射的是活的光
-            ZStack {
-                AmbienceSpillBackground(ambience: ambience)
-                DynamicAmbientBlobs(
-                    colors: [ambience.scaled(1.4).color,
-                             Color(red: 0.15, green: 0.75, blue: 0.70),
-                             Color.blue],
-                    opacityScale: 0.8)
-            }
+    }
+
+    /// 整页氛围色随当前海报走，光团缓慢漂移，
+    /// 货架和玻璃控件折射的是活的光。
+    private var discoverAmbience: some View {
+        ZStack {
+            AmbienceSpillBackground(ambience: ambience)
+            DynamicAmbientBlobs(
+                colors: [ambience.scaled(1.4).color,
+                         Color(red: 0.15, green: 0.75, blue: 0.70),
+                         Color.blue],
+                opacityScale: 0.8)
         }
-        .navigationTitle("发现")
-        #if os(iOS)
-        // 不要标题栏：「发现」透明大字直接浮在海报墙里
-        .toolbar(.hidden, for: .navigationBar)
-        #endif
-        .assistantEdgeSwipe()
-        .sheet(isPresented: $showCustomize) {
-            PosterWallCustomizeView(settings: wallBinding,
-                                    initialSource: source)
-                .blurredMenuBackground()
-        }
-        .task { await heroAutoAdvance() }
-        .task(id: loadTaskID) { await load() }
-        .task(id: heroItem?.poster) { await loadPalette() }
     }
 
     /// Muse 一句话：只引用真实评分/年份，不编造匹配度。
