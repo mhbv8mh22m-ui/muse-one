@@ -3125,6 +3125,25 @@ extension MuseTests {
             -(1100 * 9.0 / 16.0 - 460) / 2, accuracy: 0.01)
     }
 
+    func testDiscoverPanoramaHero() {
+        // 全景大图：iPad 比手机高、都比旧版 460/520 大，
+        // 卡片大小调节仍能缩放；热度行按轮播顺序。
+        let pad = DiscoverHeroLayout.panoramaHeight(
+            isPad: true, isTV: false, isMac: false, cardScale: 1)
+        let phone = DiscoverHeroLayout.panoramaHeight(
+            isPad: false, isTV: false, isMac: false, cardScale: 1)
+        XCTAssertEqual(pad, 680, accuracy: 0.01)
+        XCTAssertEqual(phone, 600, accuracy: 0.01)
+        XCTAssertGreaterThan(
+            DiscoverHeroLayout.panoramaHeight(
+                isPad: true, isTV: false, isMac: false,
+                cardScale: 1.4), pad)
+        XCTAssertEqual(DiscoverHeroLayout.rankLabel(index: 0),
+                       "本周热度第 1")
+        XCTAssertEqual(DiscoverHeroLayout.rankLabel(index: 4),
+                       "本周热度第 5")
+    }
+
     func testDiscoverMasonryIrregularSizes() {
         // 不规律大小：高矮真的不一、同一部片稳定同高，
         // 分列不丢不重、列底尽量齐。

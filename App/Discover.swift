@@ -25,6 +25,28 @@ enum DiscoverHeroLayout {
     /// 按 2400px 解码。
     static let imageMaxPixel = PosterImageLoader.heroMaxPixel
 
+    /// 全景大图高度：整幅占屏大半，下面的热门榜单
+    /// 只露标题和海报上沿，勾着往下滑（全景效果图）。
+    /// iPad 横屏约占屏高八成，手机竖屏约七成。
+    static func panoramaHeight(isPad: Bool, isTV: Bool,
+                               isMac: Bool,
+                               cardScale: Double) -> CGFloat {
+        let base: CGFloat
+        if isTV {
+            base = 560
+        } else if isMac {
+            base = 540
+        } else {
+            base = isPad ? 680 : 600
+        }
+        return base * CGFloat(0.85 + 0.15 * cardScale)
+    }
+
+    /// 大图左下热度行：第几名就是轮播顺序，不编造。
+    static func rankLabel(index: Int) -> String {
+        "本周热度第 \(index + 1)"
+    }
+
     /// 铺满裁切的纵向焦点偏移（负数=画面上移露下部）。
     /// 竖版海报人物多在中上部，只露上部 12% 起的一段
     /// 保脸；横版剧照居中。按常见比例估算缩放后高度：
@@ -266,15 +288,19 @@ struct DiscoverView: View {
     /// 头图贴顶（含状态栏下），「发现」透明大字与控件
     /// 浮在上面。大海报整幅填满（见 DiscoverHeroLayout）。
     private var heroHeight: CGFloat {
-        let base: CGFloat
         #if os(tvOS)
-        base = 430
+        return DiscoverHeroLayout.panoramaHeight(
+            isPad: false, isTV: true, isMac: false,
+            cardScale: wall.cardScale)
         #elseif os(macOS)
-        base = 420
+        return DiscoverHeroLayout.panoramaHeight(
+            isPad: false, isTV: false, isMac: true,
+            cardScale: wall.cardScale)
         #else
-        base = PadLayout.isPad ? 460 : 520
+        return DiscoverHeroLayout.panoramaHeight(
+            isPad: PadLayout.isPad, isTV: false,
+            isMac: false, cardScale: wall.cardScale)
         #endif
-        return base * CGFloat(0.8 + 0.2 * wall.cardScale)
     }
 
     private var heroItem: DiscoverItem? {
@@ -412,73 +438,103 @@ struct DiscoverView: View {
                                         // 头图下沿融进页面氛围色，
                                         // 和下面货架没有硬边
                                         DeepSeaHeroMelt()
-                                        VStack(alignment: wall.heroStackAlignment,
-                                               spacing: 8) {
-                                            Text(item.title)
-                                                .font(.system(
-                                                    size: 46, weight: .black,
-                                                    design: .rounded))
-                                                .foregroundStyle(.white)
-                                                .multilineTextAlignment(wall.heroTextAlignment)
-                                                .lineLimit(2)
-                                                .minimumScaleFactor(0.6)
-                                                .shadow(color: .black.opacity(0.5),
-                                                        radius: 10, y: 3)
-                                                .padding(.horizontal, 18)
-                                            if let overview = item.overview,
-                                               !overview.isEmpty {
-                                                Text(overview)
-                                                    .font(.subheadline)
-                                                    .foregroundStyle(
-                                                        .white.opacity(0.88))
-                                                    .multilineTextAlignment(wall.heroTextAlignment)
-                                                    .lineLimit(2)
-                                                    .padding(.horizontal, 28)
-                                            }
-                                            // 真实评分玻璃行，不编匹配度
-                                            HStack(spacing: 8) {
-                                                if let rating = item.rating {
-                                                    Label(rating,
-                                                          systemImage: "star.fill")
-                                                        .foregroundStyle(Theme.amber)
-                                                }
-                                                if let year = item.year,
-                                                   !year.isEmpty {
-                                                    Text(year)
-                                                        .foregroundStyle(.white)
-                                                }
-                                                Text(source == "douban"
-                                                     ? "豆瓣 · \(categoryLabel(doubanCategory))"
-                                                     : "TMDB · \(categoryLabel(tmdbCategory))")
-                                                    .foregroundStyle(
-                                                        .white.opacity(0.85))
-                                            }
-                                            .font(.subheadline.bold())
-                                            .padding(.horizontal, 14)
-                                            .padding(.vertical, 7)
-                                            .liquidGlassCapsule(onDark: true)
-                                            Text(museLine(for: item))
-                                                .font(.subheadline)
-                                                .foregroundStyle(
-                                                    .white.opacity(0.92))
-                                                .multilineTextAlignment(wall.heroTextAlignment)
-                                                .lineLimit(2)
-                                                .padding(.horizontal, 24)
-                                            // 影院式双按钮：找片源 + 更多，
-                                            // 整张头图可点，进搜索找源
-                                            CineHeroActions(
-                                                primaryTitle: "找片源",
-                                                secondaryTitle: "更多")
-                                                .padding(.top, 4)
-                                        }
-                                        .frame(maxWidth: .infinity,
-                                               alignment: wall.heroAlignmentValue)
-                                        .padding(.bottom, 26)
+                                        heroInfo(index: index, item: item)
                                     }
                                   }
                                   .buttonStyle(.droplet)
                                   .accessibilityLabel("\(item.title)，点开搜索片源")
                                     .tag(index)
+    }
+
+    /// 全景大图左下信息（效果图定版）：热度行、大片名、
+    /// 豆瓣/TMDB 评分行、一句简介、找片源/更多、轮播圆点。
+    /// 全部左对齐压在预告画面上，右半边画面不挡。
+    private func heroInfo(index: Int, item: DiscoverItem) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 5) {
+                Image(systemName: "flame.fill")
+                    .foregroundStyle(Theme.amber)
+                Text(DiscoverHeroLayout.rankLabel(index: index))
+                    .foregroundStyle(.white.opacity(0.92))
+            }
+            .font(.subheadline.weight(.semibold))
+            .shadow(color: .black.opacity(0.55), radius: 6, y: 2)
+
+            Text(item.title)
+                .font(.system(size: PadLayout.isPad ? 58 : 44,
+                              weight: .black, design: .serif))
+                .foregroundStyle(.white)
+                .lineLimit(2)
+                .minimumScaleFactor(0.55)
+                .shadow(color: .black.opacity(0.55),
+                        radius: 10, y: 3)
+
+            heroRatingLine(item: item)
+
+            if let overview = item.overview, !overview.isEmpty {
+                Text(overview)
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.9))
+                    .lineLimit(1)
+                    .shadow(color: .black.opacity(0.55),
+                            radius: 6, y: 2)
+            }
+
+            CineHeroActions(primaryTitle: "找片源",
+                            secondaryTitle: "更多")
+                .padding(.top, 3)
+
+            heroDots(current: index)
+                .padding(.top, 2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, PadLayout.isPad ? 34 : 20)
+        .padding(.bottom, 30)
+    }
+
+    /// 评分行：绿「豆」标 + 分数 + 分类 + 年份，
+    /// 没有评分就不显示标，不编造分数。
+    private func heroRatingLine(item: DiscoverItem) -> some View {
+        HStack(spacing: 7) {
+            if let rating = item.rating, !rating.isEmpty {
+                Text(source == "douban" ? "豆" : "TMDB")
+                    .font(.caption.weight(.black))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(source == "douban"
+                                ? Color(red: 0.13, green: 0.62,
+                                        blue: 0.35)
+                                : Color(red: 0.05, green: 0.45,
+                                        blue: 0.75),
+                                in: RoundedRectangle(cornerRadius: 4))
+                Text(rating)
+                    .fontWeight(.bold)
+                    .foregroundStyle(.white)
+            }
+            Text(categoryLabel(currentCategoryID))
+                .foregroundStyle(.white.opacity(0.88))
+            if let year = item.year, !year.isEmpty {
+                Text("· \(year)")
+                    .foregroundStyle(.white.opacity(0.88))
+            }
+        }
+        .font(.subheadline)
+        .shadow(color: .black.opacity(0.55), radius: 6, y: 2)
+    }
+
+    /// 轮播圆点在左下（系统圆点居中，和全景版式不对），
+    /// 当前张拉长成小胶囊。
+    private func heroDots(current: Int) -> some View {
+        HStack(spacing: 6) {
+            ForEach(0..<min(wall.heroCount, sortedItems.count),
+                    id: \.self) { dot in
+                Capsule()
+                    .fill(.white.opacity(dot == current ? 0.95 : 0.45))
+                    .frame(width: dot == current ? 20 : 7, height: 7)
+            }
+        }
+        .accessibilityHidden(true)
     }
 
     @ViewBuilder
@@ -493,7 +549,7 @@ struct DiscoverView: View {
                             #if os(macOS)
                             .tabViewStyle(.automatic)
                             #else
-                            .tabViewStyle(.page(indexDisplayMode: .always))
+                            .tabViewStyle(.page(indexDisplayMode: .never))
                             #endif
                             .frame(height: heroHeight)
                             // 预告喇叭键浮在右下，点一下开声
@@ -502,7 +558,7 @@ struct DiscoverView: View {
                                     HeroTrailerMuteButton(
                                         muted: $heroTrailerMuted)
                                         .padding(.trailing, 16)
-                                        .padding(.bottom, 86)
+                                        .padding(.bottom, 34)
                                 }
                             }
                             .onChange(of: heroIndex) { _, _ in
@@ -779,20 +835,6 @@ struct DiscoverView: View {
         }
     }
 
-    /// Muse 一句话：只引用真实评分/年份，不编造匹配度。
-    private func museLine(for item: DiscoverItem) -> String {
-        if let rating = item.rating, let value = Double(rating) {
-            if value >= 8.5 {
-                return "Muse：评分 \(rating)，这部值得今晚留给它。"
-            }
-            if value >= 7.5 {
-                return "Muse：评分 \(rating)，口碑稳，想看就点海报墙找源。"
-            }
-            return "Muse：评分 \(rating)，先看看简介合不合口味。"
-        }
-        return "Muse：这部正在热播，点开海报墙就能找源开看。"
-    }
-
     /// 浮在海报墙上的头部：「发现」透明大字 + 玻璃控件。
     /// 不占布局高度，头图从屏幕最顶端开始铺；
     /// 滚动时它浮在海报上（玻璃底保证可读）。
@@ -1022,16 +1064,14 @@ struct DiscoverView: View {
                                     isPad: PadLayout.isPad))) {
             if CineBrowse.topTen(sortedItems).count >= 5 {
                 CineTop10Row(items: CineBrowse.topTen(sortedItems),
+                             title: categoryLabel(currentCategoryID),
                              scale: wall.cardScale)
-                .padding(.horizontal,
-                         DeepSeaBrowse.pagePadding(
-                            isPad: PadLayout.isPad))
             }
             ForEach(rows) { row in
                 categoryRow(row)
             }
         }
-        .padding(.top, 18)
+        .padding(.top, 6)
         .padding(.bottom, 16)
     }
 
@@ -1656,13 +1696,6 @@ struct PosterWallCustomizeView: View {
                                   range: 0...28, step: 2)
                     Picker("分类标题位置",
                            selection: $settings.titleAlignment) {
-                        Text("左").tag("leading")
-                        Text("中").tag("center")
-                        Text("右").tag("trailing")
-                    }
-                    .pickerStyle(.segmented)
-                    Picker("头图文字位置",
-                           selection: $settings.heroAlignment) {
                         Text("左").tag("leading")
                         Text("中").tag("center")
                         Text("右").tag("trailing")

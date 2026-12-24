@@ -80,112 +80,92 @@ struct CineHeroActions: View {
     }
 }
 
-/// Top 10 大数字：描边空心数字压在海报左侧，
-/// 数字越大越靠前，一眼知道今天什么最热。
-struct CineRankNumber: View {
-    let rank: Int
-    var height: CGFloat = 168
-
-    var body: some View {
-        let size = height * (rank >= 10 ? 0.62 : 0.78)
-        ZStack {
-            // 多向偏移叠出描边感，中间保持透明露出背景
-            ForEach(Array(offsets.enumerated()), id: \.offset) { _, o in
-                Text("\(rank)")
-                    .font(.system(size: size, weight: .black,
-                                  design: .rounded))
-                    .foregroundStyle(Theme.amber.opacity(0.9))
-                    .offset(x: o.width, y: o.height)
-            }
-            Text("\(rank)")
-                .font(.system(size: size, weight: .black,
-                              design: .rounded))
-                .foregroundStyle(.black.opacity(0.82))
-        }
-        .frame(width: rank >= 10 ? height * 0.92 : height * 0.55,
-               height: height, alignment: .bottomTrailing)
-        .accessibilityHidden(true)
-    }
-
-    private var offsets: [CGSize] {
-        let d: CGFloat = 2.2
-        return [CGSize(width: d, height: 0), CGSize(width: -d, height: 0),
-                CGSize(width: 0, height: d), CGSize(width: 0, height: -d),
-                CGSize(width: d, height: d), CGSize(width: -d, height: -d),
-                CGSize(width: d, height: -d), CGSize(width: -d, height: d)]
-    }
-}
-
-/// 今日热门 Top 10 横排：大数字 + 竖海报，横滑看完十部。
+/// 全景热门榜单：紧贴大图下方，标题就是当前分类
+/// （热门电影/热门剧集…），海报横排，排名大数字压在
+/// 海报左下、片名和年份排在数字右边（全景效果图）。
+/// 不再套货架盒子，和大图融成一整页。
 struct CineTop10Row: View {
     let items: [DiscoverItem]
+    var title: String = "热门电影"
     var scale: Double = 1.0
 
     private var posterHeight: CGFloat {
         #if os(tvOS)
         return 300 * scale
         #else
-        return (PadLayout.isPad ? 196 : 168) * scale
+        return (PadLayout.isPad ? 210 : 168) * scale
         #endif
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            CineRowHeader(title: "今日热门 Top 10",
-                          subtitle: "按当前热度排")
-                .padding(.horizontal, 14)
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title)
+                .font(.title2.weight(.black))
+                .padding(.horizontal, PadLayout.isPad ? 34 : 20)
+                .accessibilityAddTraits(.isHeader)
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .bottom, spacing: 14) {
+                LazyHStack(alignment: .top, spacing: 16) {
                     ForEach(Array(items.enumerated()),
                             id: \.element.id) { index, item in
                         // 值导航进发现页路径，返回清路径才弹得回
                         NavigationLink(value: item.title) {
-                            HStack(alignment: .bottom, spacing: -14) {
-                                CineRankNumber(rank: index + 1,
-                                               height: posterHeight)
-                                poster(item)
-                            }
+                            rankedCard(index: index, item: item)
                         }
                         .buttonStyle(.droplet)
                         .accessibilityLabel(
                             "第 \(index + 1) 名，\(item.title)，点开搜索片源")
                     }
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, PadLayout.isPad ? 34 : 20)
                 .padding(.vertical, 4)
             }
             .cinePeekFade()
         }
-        .padding(.vertical, 14)
-        .deepSeaShelf()
+        .padding(.vertical, 10)
+    }
+
+    private func rankedCard(index: Int,
+                            item: DiscoverItem) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            poster(item)
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                Text("\(index + 1)")
+                    .font(.system(size: 34, weight: .black,
+                                  design: .rounded))
+                    .foregroundStyle(.primary)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(item.title)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    rankedSubtitle(item)
+                }
+            }
+            .frame(width: posterHeight * 2 / 3, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder
+    private func rankedSubtitle(_ item: DiscoverItem) -> some View {
+        let parts = [item.rating.map { "★ \($0)" },
+                     item.year].compactMap { $0 }
+            .filter { !$0.isEmpty }
+        if !parts.isEmpty {
+            Text(parts.joined(separator: " · "))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
     }
 
     private func poster(_ item: DiscoverItem) -> some View {
-        ZStack(alignment: .bottomLeading) {
-            CachedPosterImage(url: URL(string: item.poster ?? "")) { image in
-                image.resizable().scaledToFill()
-            } placeholder: { Theme.amberGradient }
-            .frame(width: posterHeight * 2 / 3, height: posterHeight)
-            .clipped()
-            LinearGradient(colors: [.clear, .black.opacity(0.78)],
-                           startPoint: .center, endPoint: .bottom)
-                .allowsHitTesting(false)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.title)
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(.white)
-                    .lineLimit(2)
-                    .shadow(color: .black.opacity(0.5), radius: 4, y: 1)
-                if let rating = item.rating {
-                    Label(rating, systemImage: "star.fill")
-                        .font(.caption.bold())
-                        .foregroundStyle(Theme.amber)
-                }
-            }
-            .padding(9)
-        }
+        CachedPosterImage(url: URL(string: item.poster ?? "")) { image in
+            image.resizable().scaledToFill()
+        } placeholder: { Theme.amberGradient }
         .frame(width: posterHeight * 2 / 3, height: posterHeight)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipped()
+        .clipShape(RoundedRectangle(cornerRadius: 14,
+                                    style: .continuous))
         .shadow(color: .black.opacity(0.28), radius: 10, y: 5)
         .posterReveal(seed: item.title)
     }
