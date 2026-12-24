@@ -287,13 +287,13 @@ struct PlayerView: View {
                     .blurredMenuBackground()
             }
             .sheet(isPresented: $showAudioTrackSheet) {
-                audioTrackSheet.blurredMenuBackground()
+                audioTrackSheet.playbackGlassSheet()
             }
             .sheet(isPresented: $showSubtitleSheet) {
-                subtitleSheet.blurredMenuBackground()
+                subtitleSheet.playbackGlassSheet()
             }
             .sheet(isPresented: $showKernelInfo) {
-                kernelPickerSheet.blurredMenuBackground()
+                kernelPickerSheet.playbackGlassSheet()
             }
     }
 
@@ -945,63 +945,57 @@ struct PlayerView: View {
     }
 
     /// 助手「换音轨」打开的音轨选择（系统内核真切换）。
+    /// 透明水滴卡压在视频上，不用白色 List（iPad 真机反馈）。
     private var audioTrackSheet: some View {
-        NavigationStack {
-            List {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                PlaybackGlassHeader(title: "音轨") {
+                    showAudioTrackSheet = false
+                }
                 if useExternalKernel {
                     if vlcAudioTracks.count < 2 {
-                        Text(vlcAudioTracks.isEmpty
-                             ? "这个视频没有可切换的音轨（或还没加载出来）。"
-                             : "只有一条音轨：\(vlcAudioTracks[0].name)")
-                            .font(.body)
+                        PlaybackGlassCard {
+                            Text(vlcAudioTracks.isEmpty
+                                 ? "这个视频没有可切换的音轨（或还没加载出来）。"
+                                 : "只有一条音轨：\(vlcAudioTracks[0].name)")
+                                .font(.body)
+                        }
                     } else {
                         ForEach(vlcAudioTracks) { track in
-                            Button {
+                            PlaybackGlassRow(
+                                selected: track.isSelected) {
                                 selectVLCTrack(track)
                                 showAudioTrackSheet = false
                             } label: {
-                                HStack {
-                                    Text(track.name).font(.body)
-                                    Spacer()
-                                    if track.isSelected {
-                                        Image(systemName: "checkmark")
-                                            .foregroundStyle(Theme.amber)
-                                    }
-                                }
+                                Text(track.name).font(.body)
                             }
                         }
                     }
                 } else if audioOptions.count < 2 {
-                    Text(audioOptions.isEmpty
-                         ? "这个视频没有可切换的音轨。"
-                         : "只有一条音轨：\(selectedAudioName)")
-                        .font(.body)
+                    PlaybackGlassCard {
+                        Text(audioOptions.isEmpty
+                             ? "这个视频没有可切换的音轨。"
+                             : "只有一条音轨：\(selectedAudioName)")
+                            .font(.body)
+                    }
                 } else {
                     ForEach(audioOptions, id: \.displayName) { option in
-                        Button {
+                        PlaybackGlassRow(
+                            selected: option.displayName
+                                == selectedAudioName) {
                             selectAudio(option)
                             showAudioTrackSheet = false
                         } label: {
-                            HStack {
-                                Text(option.displayName).font(.body)
-                                Spacer()
-                                if option.displayName == selectedAudioName {
-                                    Image(systemName: "checkmark")
-                                        .foregroundStyle(Theme.amber)
-                                }
-                            }
+                            Text(option.displayName).font(.body)
                         }
                     }
                 }
             }
-            .scrollContentBackground(.hidden)
-            .navigationTitle("音轨")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { showAudioTrackSheet = false }
-                }
-            }
+            .padding(22)
         }
+        #if os(iOS)
+        .presentationDetents([.medium, .large])
+        #endif
     }
 
     /// 陪看画面只留 Muse 本人；悄悄话偶尔在他头顶飘一句就走。
@@ -1826,10 +1820,14 @@ struct PlayerView: View {
 
     /// 字幕面板（电视底部控制条「字幕」/工具栏共用逻辑）：
     /// 填地址、在线搜索、内置轨道、偏移、关闭。
+    /// 透明水滴卡，不遮视频（iPad 真机反馈）。
     private var subtitleSheet: some View {
-        NavigationStack {
-            List {
-                Button {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                PlaybackGlassHeader(title: "字幕") {
+                    showSubtitleSheet = false
+                }
+                PlaybackGlassRow {
                     showSubtitleSheet = false
                     DispatchQueue.main.asyncAfter(
                         deadline: .now() + 0.45) {
@@ -1839,7 +1837,7 @@ struct PlayerView: View {
                     Label("填字幕地址（.srt / .vtt）",
                           systemImage: "link")
                 }
-                Button {
+                PlaybackGlassRow {
                     showSubtitleSheet = false
                     DispatchQueue.main.asyncAfter(
                         deadline: .now() + 0.45) {
@@ -1850,100 +1848,93 @@ struct PlayerView: View {
                           systemImage: "magnifyingglass")
                 }
                 if useExternalKernel, vlcSubtitleTracks.count > 1 {
-                    Section("内置字幕轨") {
-                        ForEach(vlcSubtitleTracks) { track in
-                            Button {
-                                selectVLCTrack(track)
-                                showSubtitleSheet = false
-                            } label: {
-                                HStack {
-                                    Text(track.name)
-                                    Spacer()
-                                    if track.isSelected {
-                                        Image(systemName: "checkmark")
-                                            .foregroundStyle(Theme.amber)
-                                    }
-                                }
-                            }
+                    PlaybackGlassSectionTitle("内置字幕轨")
+                    ForEach(vlcSubtitleTracks) { track in
+                        PlaybackGlassRow(
+                            selected: track.isSelected) {
+                            selectVLCTrack(track)
+                            showSubtitleSheet = false
+                        } label: {
+                            Text(track.name)
                         }
                     }
                 } else if !useExternalKernel,
                           legibleOptions.count > 1 {
-                    Section("内置字幕轨") {
-                        ForEach(legibleOptions,
-                                id: \.displayName) { option in
-                            Button {
-                                selectLegible(option)
-                                showSubtitleSheet = false
-                            } label: {
-                                HStack {
-                                    Text(option.displayName)
-                                    Spacer()
-                                    if option.displayName
-                                        == selectedLegibleName {
-                                        Image(systemName: "checkmark")
-                                            .foregroundStyle(Theme.amber)
-                                    }
-                                }
-                            }
+                    PlaybackGlassSectionTitle("内置字幕轨")
+                    ForEach(legibleOptions,
+                            id: \.displayName) { option in
+                        PlaybackGlassRow(
+                            selected: option.displayName
+                                == selectedLegibleName) {
+                            selectLegible(option)
+                            showSubtitleSheet = false
+                        } label: {
+                            Text(option.displayName)
                         }
                     }
                 }
-                Section("助手翻译") {
-                    Toggle(isOn: $subtitleTranslate) {
-                        Label("用助手翻译", systemImage: "sparkles")
-                    }
-                    .onChange(of: subtitleTranslate) { _, on in
-                        if on { translateSubtitles() }
-                    }
-                    if translatingSubtitles {
-                        HStack(spacing: 8) {
-                            ProgressView()
-                            Text("助手正在翻译字幕…")
+                PlaybackGlassSectionTitle("助手翻译")
+                PlaybackGlassCard {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Toggle(isOn: $subtitleTranslate) {
+                            Label("用助手翻译",
+                                  systemImage: "sparkles")
                         }
-                    } else if !subtitleTranslateStatus.isEmpty {
-                        Text(subtitleTranslateStatus)
-                            .foregroundStyle(.secondary)
-                    }
-                    if cues.isEmpty {
-                        Text("先加载外挂字幕（填地址或在线搜索），再打开翻译。内置字幕轨读不到文字，译不了。")
-                            .foregroundStyle(.secondary)
+                        .tint(Color(red: 0.10, green: 0.50,
+                                    blue: 0.95))
+                        .onChange(of: subtitleTranslate) { _, on in
+                            if on { translateSubtitles() }
+                        }
+                        if translatingSubtitles {
+                            HStack(spacing: 8) {
+                                ProgressView()
+                                    .tint(.white)
+                                Text("助手正在翻译字幕…")
+                            }
+                        } else if !subtitleTranslateStatus.isEmpty {
+                            Text(subtitleTranslateStatus)
+                                .foregroundStyle(.white.opacity(0.72))
+                        }
+                        if cues.isEmpty {
+                            Text("先加载外挂字幕（填地址或在线搜索），再打开翻译。内置字幕轨读不到文字，译不了。")
+                                .foregroundStyle(.white.opacity(0.72))
+                        }
                     }
                 }
                 if !cues.isEmpty {
-                    Section("外挂字幕") {
-                        Button("字幕提前 0.5 秒") {
-                            subtitleOffset = max(
-                                -10, subtitleOffset - 0.5)
-                        }
-                        Button("字幕延后 0.5 秒") {
-                            subtitleOffset = min(
-                                10, subtitleOffset + 0.5)
-                        }
-                        if subtitleOffset != 0 {
-                            Button("字幕偏移归零") {
-                                subtitleOffset = 0
-                            }
-                        }
-                        Button(role: .destructive) {
-                            cues = []
-                            currentCue = ""
-                            showSubtitleSheet = false
+                    PlaybackGlassSectionTitle("外挂字幕")
+                    PlaybackGlassRow {
+                        subtitleOffset = max(-10, subtitleOffset - 0.5)
+                    } label: {
+                        Text("字幕提前 0.5 秒")
+                    }
+                    PlaybackGlassRow {
+                        subtitleOffset = min(10, subtitleOffset + 0.5)
+                    } label: {
+                        Text("字幕延后 0.5 秒")
+                    }
+                    if subtitleOffset != 0 {
+                        PlaybackGlassRow {
+                            subtitleOffset = 0
                         } label: {
-                            Label("关闭字幕",
-                                  systemImage: "captions.bubble")
+                            Text("字幕偏移归零")
                         }
+                    }
+                    PlaybackGlassRow(destructive: true) {
+                        cues = []
+                        currentCue = ""
+                        showSubtitleSheet = false
+                    } label: {
+                        Label("关闭字幕",
+                              systemImage: "captions.bubble")
                     }
                 }
             }
-            .scrollContentBackground(.hidden)
-            .navigationTitle("字幕")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { showSubtitleSheet = false }
-                }
-            }
+            .padding(22)
         }
+        #if os(iOS)
+        .presentationDetents([.medium, .large])
+        #endif
     }
 
     // MARK: - 更多原地玻璃浮层
@@ -3114,83 +3105,62 @@ extension PlayerView {
 
     /// 播放内核选择：自动 / AVPlayer / mpv / VLC，点选即换，
     /// 从当前进度接着播；选择会记住（与设置里同一项）。
+    /// 透明水滴卡压在视频上，选中蓝色明显（iPad 真机反馈：
+    /// 原白色 List 卡遮住画面）。
     var kernelPickerSheet: some View {
-        NavigationStack {
-            List {
-                Section("播放内核") {
-                    ForEach(kernelOptions, id: \.value) { option in
-                        Button {
-                            kernel = option.value
-                            kernelOverride = nil
-                            showKernelInfo = false
-                        } label: {
-                            HStack(spacing: 12) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(option.name)
-                                        .font(.body.weight(.semibold))
-                                        .foregroundStyle(.primary)
-                                    Text(option.summary)
-                                        .font(.subheadline)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                if (kernelOverride ?? kernel)
-                                    == option.value {
-                                    Image(systemName: "checkmark")
-                                        .font(.headline.bold())
-                                        .foregroundStyle(Theme.amber)
-                                }
-                            }
-                            .contentShape(Rectangle())
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                PlaybackGlassHeader(title: "播放内核") {
+                    showKernelInfo = false
+                }
+                ForEach(kernelOptions, id: \.value) { option in
+                    PlaybackGlassRow(
+                        selected: (kernelOverride ?? kernel)
+                            == option.value) {
+                        kernel = option.value
+                        kernelOverride = nil
+                        showKernelInfo = false
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(option.name)
+                                .font(.body.weight(.semibold))
+                            Text(option.summary)
+                                .font(.subheadline)
+                                .foregroundStyle(.white.opacity(0.72))
                         }
-                        .buttonStyle(.droplet)
                     }
                 }
-                Section {
-                    ForEach(srOptions, id: \.value) { option in
-                        Button {
-                            superResolution = option.value
-                        } label: {
-                            HStack(spacing: 12) {
-                                VStack(alignment: .leading,
-                                       spacing: 2) {
-                                    Text(option.name)
-                                        .font(.body.weight(.semibold))
-                                        .foregroundStyle(.primary)
-                                    Text(option.summary)
-                                        .font(.subheadline)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                if superResolution == option.value {
-                                    Image(systemName: "checkmark")
-                                        .font(.headline.bold())
-                                        .foregroundStyle(Theme.amber)
-                                }
-                            }
-                            .contentShape(Rectangle())
+                PlaybackGlassSectionTitle("SR 超分（mpv 强核）")
+                ForEach(srOptions, id: \.value) { option in
+                    PlaybackGlassRow(
+                        selected: superResolution == option.value) {
+                        superResolution = option.value
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(option.name)
+                                .font(.body.weight(.semibold))
+                            Text(option.summary)
+                                .font(.subheadline)
+                                .foregroundStyle(.white.opacity(0.72))
                         }
-                        .buttonStyle(.droplet)
                     }
-                } header: {
-                    Text("SR 超分（mpv 强核）")
-                } footer: {
-                    Text("低清和 720p 提升最明显；源已是 2K/4K 时强力档自动降档省电。切换即时生效，不用重播。")
                 }
-                Section {
-                    Text(kernelDecision.explanation)
-                    Text(PlaybackKernelRegistry.strongKernelNote)
-                } footer: {
-                    Text("换核从当前进度接着播。自动会按格式选：HLS/MP4 用 AVPlayer，怪格式用 VLC，ASS 特效字幕和杜比视界用 mpv。")
-                }
-            }
-            .scrollContentBackground(.hidden)
-            .navigationTitle("播放内核")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { showKernelInfo = false }
+                PlaybackGlassCard {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("低清和 720p 提升最明显；源已是 2K/4K 时强力档自动降档省电。切换即时生效，不用重播。")
+                            .font(.footnote)
+                            .foregroundStyle(.white.opacity(0.72))
+                        Text(kernelDecision.explanation)
+                            .font(.footnote)
+                        Text(PlaybackKernelRegistry.strongKernelNote)
+                            .font(.footnote)
+                        Text("换核从当前进度接着播。自动会按格式选：HLS/MP4 用 AVPlayer，怪格式用 VLC，ASS 特效字幕和杜比视界用 mpv。")
+                            .font(.footnote)
+                            .foregroundStyle(.white.opacity(0.72))
+                    }
                 }
             }
+            .padding(22)
         }
         #if os(iOS)
         .presentationDetents([.medium, .large])

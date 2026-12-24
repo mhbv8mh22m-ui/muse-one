@@ -186,3 +186,173 @@ extension View {
         #endif
     }
 }
+
+// MARK: - 播放页透明水滴卡
+//
+// 内核/字幕/音轨等选择卡压在视频上：不能用系统浅色
+// sheet + 白色 List 行，iPad 上会变成一大块白卡把画面
+// 遮住（真机反馈）。这里强制深色清透玻璃：视频透出来、
+// 白字可读、选中项蓝色水滴明显。开启「降低透明度」时
+// 自动加深底色保可读。
+
+struct PlaybackGlassSheetModifier: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency)
+    private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.colorScheme, .dark)
+            .foregroundStyle(.white)
+            .presentationBackground {
+                ZStack {
+                    Rectangle().fill(.ultraThinMaterial)
+                    LinearGradient(
+                        colors: [
+                            Color.black.opacity(
+                                reduceTransparency ? 0.78 : 0.42),
+                            Color(red: 0.03, green: 0.08,
+                                  blue: 0.14)
+                                .opacity(
+                                    reduceTransparency ? 0.82 : 0.34),
+                        ],
+                        startPoint: .top, endPoint: .bottom)
+                    // 顶部水滴高光，边缘聚光。
+                    LinearGradient(
+                        colors: [.white.opacity(0.16), .clear],
+                        startPoint: .top,
+                        endPoint: UnitPoint(x: 0.5, y: 0.35))
+                }
+                .environment(\.colorScheme, .dark)
+            }
+        #if os(iOS)
+            .presentationCornerRadius(30)
+            .presentationDragIndicator(.visible)
+            // 背景可交互：卡片开着也能点到后面的视频控件，
+            // 不像模态白卡把整屏锁死。
+            .presentationBackgroundInteraction(.enabled)
+        #endif
+    }
+}
+
+extension View {
+    /// 播放页选择卡：透明深色水滴玻璃（iPad/iPhone 通用）。
+    func playbackGlassSheet() -> some View {
+        modifier(PlaybackGlassSheetModifier())
+    }
+}
+
+/// 播放卡标题行：大标题 + 右上水滴关闭钮。
+struct PlaybackGlassHeader: View {
+    let title: String
+    var close: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(title)
+                .font(.title2.bold())
+                .foregroundStyle(.white)
+                .lineLimit(1)
+            Spacer()
+            Button(action: close) {
+                Image(systemName: "xmark")
+                    .font(.body.bold())
+                    .foregroundStyle(.white)
+                    .frame(width: 38, height: 38)
+                    .background(.white.opacity(0.12), in: Circle())
+                    .overlay(Circle().strokeBorder(
+                        .white.opacity(0.28), lineWidth: 1))
+            }
+            .buttonStyle(.droplet)
+            .accessibilityLabel("关闭")
+        }
+    }
+}
+
+/// 播放卡分区小标题。
+struct PlaybackGlassSectionTitle: View {
+    let title: String
+    init(_ title: String) { self.title = title }
+
+    var body: some View {
+        Text(title)
+            .font(.subheadline.bold())
+            .foregroundStyle(.white.opacity(0.72))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 6)
+    }
+}
+
+/// 播放卡里的透明玻璃行；选中时蓝色水滴 + 对勾，明显区别。
+struct PlaybackGlassRow<Label: View>: View {
+    var selected = false
+    var destructive = false
+    let action: () -> Void
+    @ViewBuilder var label: () -> Label
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                label()
+                Spacer(minLength: 8)
+                if selected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.title3)
+                        .foregroundStyle(.white)
+                }
+            }
+            .foregroundStyle(destructive ? Color.red : .white)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                RoundedRectangle(cornerRadius: 18,
+                                 style: .continuous)
+                    .fill(selected
+                          ? AnyShapeStyle(LinearGradient(
+                                colors: [
+                                    Color(red: 0.10, green: 0.45,
+                                          blue: 0.95).opacity(0.88),
+                                    Color(red: 0.05, green: 0.70,
+                                          blue: 0.95).opacity(0.72),
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing))
+                          : AnyShapeStyle(
+                                Color.white.opacity(0.09)))
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 18,
+                                 style: .continuous)
+                    .strokeBorder(
+                        selected ? Color.white.opacity(0.65)
+                                 : Color.white.opacity(0.20),
+                        lineWidth: selected ? 1.4 : 1)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 18,
+                                           style: .continuous))
+        }
+        .buttonStyle(.droplet)
+    }
+}
+
+/// 播放卡里的透明玻璃信息块（说明文字/开关等非点选行）。
+struct PlaybackGlassCard<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        content()
+            .foregroundStyle(.white)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.white.opacity(0.08),
+                        in: RoundedRectangle(cornerRadius: 18,
+                                             style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 18,
+                                 style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.18),
+                                  lineWidth: 1)
+            }
+    }
+}

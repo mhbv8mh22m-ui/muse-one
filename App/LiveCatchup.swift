@@ -296,6 +296,8 @@ struct LiveReplaySheet: View {
                             systemImage: "exclamationmark.triangle")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
+                            .listRowBackground(
+                                Color.white.opacity(0.08))
                     }
                 }
                 quickSection
@@ -304,6 +306,7 @@ struct LiveReplaySheet: View {
                 }
                 customSection
             }
+            .scrollContentBackground(.hidden)
             .navigationTitle("\(channelName) · 回放")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -311,7 +314,7 @@ struct LiveReplaySheet: View {
                 }
             }
         }
-        .blurredMenuBackground()
+        .playbackGlassSheet()
     }
 
     private var quickSection: some View {
@@ -326,6 +329,7 @@ struct LiveReplaySheet: View {
                     Label("\(minutes) 分钟前开始",
                           systemImage: "gobackward")
                 }
+                .listRowBackground(Color.white.opacity(0.08))
             }
         }
     }
@@ -357,6 +361,7 @@ struct LiveReplaySheet: View {
                         }
                     }
                 }
+                .listRowBackground(Color.white.opacity(0.08))
             }
         }
     }
@@ -368,12 +373,14 @@ struct LiveReplaySheet: View {
                 selection: $customStart,
                 in: LiveCatchupBuilder.earliest(catchup: catchup)...Date(),
                 displayedComponents: [.date, .hourAndMinute])
+                .listRowBackground(Color.white.opacity(0.08))
             Picker("看多久", selection: $customMinutes) {
                 Text("30 分钟").tag(30)
                 Text("1 小时").tag(60)
                 Text("2 小时").tag(120)
                 Text("3 小时").tag(180)
             }
+            .listRowBackground(Color.white.opacity(0.08))
             Button {
                 play(start: customStart,
                      end: customStart.addingTimeInterval(
@@ -382,6 +389,7 @@ struct LiveReplaySheet: View {
             } label: {
                 Label("开始回放", systemImage: "play.fill")
             }
+            .listRowBackground(Color.white.opacity(0.08))
         }
     }
 

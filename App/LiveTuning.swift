@@ -391,7 +391,7 @@ struct LivePlayerView: View {
             ) { number in
                 controller.tune(number: number)
             }
-            .blurredMenuBackground()
+            .playbackGlassSheet()
         }
         .sheet(isPresented: $showReplay) {
             if let entry = controller.current {
