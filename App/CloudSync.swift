@@ -35,6 +35,8 @@ final class CloudSyncManager: ObservableObject {
         "aiMemory", "assistantName", "searchHistory",
         "hdrToneMapping", "hdrEnhancement", "preferredAudioLanguage",
         "sdrToHDRBeta", "hdrToSDRBeta", "frameInterpolation",
+        // 网关地址同步到其他设备（Token 是凭据，不同步、本机填）。
+        "jarGatewayURL",
     ]
     /// KV 总量上限 1MB；单值过大时跳过并如实提示，不硬塞。
     static let maxValueBytes = 900_000

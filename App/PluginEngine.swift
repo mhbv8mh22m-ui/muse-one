@@ -37,7 +37,9 @@ enum PluginError: LocalizedError {
         case .jarUnsupported(let site, let className):
             return "「\(site)」是专有 JAR 插件（csp_\(className)），"
                 + "iOS 不能直接跑 Android 代码。"
-                + "去「设置 → 插件源」填插件网关地址后就能用；"
+                + "这台设备还没填插件网关：去「设置 → 插件源」"
+                + "填网关地址和 Token（每台设备都要填 Token，"
+                + "地址会经 iCloud 同步）；"
                 + "XBPQ 规则类和 App 接口类不用网关、直接可用。"
         }
     }

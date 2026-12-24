@@ -4285,6 +4285,9 @@ struct SettingsView: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
             SecureField("网关 Token（可选）", text: $jarGatewayToken)
+            Text("每台设备都要填 Token；地址会经 iCloud 同步到其他设备。")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
             amberButton("添加内置示例 JS 插件", disabled: false) {
                 store.addSamplePlugin()
                 message = "已添加「示例 JS 插件」，回到「现在观看」的来源列表里打开它，可以验证插件管线。"

@@ -191,15 +191,31 @@ enum JarPluginEngine {
     // MARK: 远程 JAR 网关
 
     static func gatewayURL() -> URL? {
-        let raw = UserDefaults.standard.string(forKey: "jarGatewayURL") ?? ""
-        let trimmed = raw.trimmingCharacters(in: .whitespaces)
-        guard trimmed.hasPrefix("http") else { return nil }
-        if trimmed.contains("/v1/spider/invoke") {
-            return URL(string: trimmed)
+        normalizeGatewayURL(
+            UserDefaults.standard.string(forKey: "jarGatewayURL") ?? "")
+    }
+
+    /// 地址容错：少写 https://、带空格/换行/引号都认，
+    /// 否则填了也判无效、界面只说「去填网关」，像没修复。
+    static func normalizeGatewayURL(_ raw: String) -> URL? {
+        var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return nil }
+        if !value.lowercased().hasPrefix("http://"),
+           !value.lowercased().hasPrefix("https://") {
+            value = "https://" + value
         }
-        return URL(string: trimmed.hasSuffix("/")
-            ? trimmed + "v1/spider/invoke"
-            : trimmed + "/v1/spider/invoke")
+        guard let parsed = URL(string: value),
+              let host = parsed.host, host.contains(".") else {
+            return nil
+        }
+        if value.contains("/v1/spider/invoke") {
+            return parsed
+        }
+        return URL(string: value.hasSuffix("/")
+            ? value + "v1/spider/invoke"
+            : value + "/v1/spider/invoke")
     }
 
     static func callGateway(gateway: URL, site: Site,
@@ -238,10 +254,13 @@ enum JarPluginEngine {
         ]
         var request = URLRequest(url: gateway)
         request.httpMethod = "POST"
-        request.timeoutInterval = 30
+        // 免费网关闲置会休眠，首次唤醒可能几十秒，别 30 秒就放弃。
+        request.timeoutInterval = 90
         request.setValue("application/json",
                          forHTTPHeaderField: "Content-Type")
-        let token = UserDefaults.standard.string(forKey: "jarGatewayToken") ?? ""
+        let token = (UserDefaults.standard.string(
+            forKey: "jarGatewayToken") ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         if !token.isEmpty {
             request.setValue("Bearer \(token)",
                              forHTTPHeaderField: "Authorization")

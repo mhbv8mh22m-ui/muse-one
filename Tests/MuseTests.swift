@@ -1331,6 +1331,24 @@ extension MuseTests {
             "https://cdn.example.com/s.jar")
     }
 
+    func testGatewayURLNormalization() {
+        // 少写 https:// 也要认，否则填了像没填。
+        XCTAssertEqual(
+            JarPluginEngine.normalizeGatewayURL(
+                " muse-one-gateway.onrender.com\n")?.absoluteString,
+            "https://muse-one-gateway.onrender.com/v1/spider/invoke")
+        XCTAssertEqual(
+            JarPluginEngine.normalizeGatewayURL(
+                "https://example.com/")?.absoluteString,
+            "https://example.com/v1/spider/invoke")
+        XCTAssertEqual(
+            JarPluginEngine.normalizeGatewayURL(
+                "https://example.com/v1/spider/invoke")?.absoluteString,
+            "https://example.com/v1/spider/invoke")
+        XCTAssertNil(JarPluginEngine.normalizeGatewayURL(""))
+        XCTAssertNil(JarPluginEngine.normalizeGatewayURL("not a url"))
+    }
+
     func testXBPQCategoriesAndURL() {
         let rule = ["分类": "电影$1#剧集$2",
                     "分类url": "https://example.com/vod/{cateId}-{catePg}.html"]
