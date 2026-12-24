@@ -296,8 +296,9 @@ struct PadSidebar: View {
 
 /// 简化形态：整栏拉到上面，变成居中悬浮的纯文字玻璃胶囊。
 /// 真机反馈按参考图：不要图标只要字体，左端一颗侧栏图标
-/// （点它整栏拉回左边），页签全是白字，选中项红字 +
-/// 浅灰水滴胶囊；玻璃清透，浮在海报上不压背景颜色。
+/// （点它整栏拉回左边），选中项红字 + 水滴胶囊；玻璃清透，
+/// 浮在海报上不压背景颜色。字色跟外观走：深色白字、
+/// 浅色黑字（真机反馈：浅色下白字压在白底上看不清）。
 struct PadTopBar: View {
     let tabs: [AppTab]
     @Binding var selection: AppTab
@@ -306,6 +307,30 @@ struct PadTopBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(PadLayout.pinnedKey) private var pinned = true
     @AppStorage(PadLayout.pinnedTabsKey) private var pinnedTabsRaw = ""
+    /// 外观切换时重绘顶栏字色（Theme.isLight 读存储，
+    /// 本身不触发刷新，靠这个绑定跟上）。
+    @AppStorage(AppearanceCustom.appearanceKey)
+    private var appearanceRaw = AppearanceCustom.defaultAppearance
+    private var isLight: Bool {
+        switch appearanceRaw {
+        case "light": return true
+        case "dark": return false
+        default: return Theme.isLight
+        }
+    }
+    /// 未选字/图标色：浅色黑、深色白。
+    private var idleColor: Color {
+        isLight ? Color.black.opacity(0.85)
+                : Color.white.opacity(0.78)
+    }
+    private var selectedColor: Color {
+        isLight ? Color(red: 0.85, green: 0.12, blue: 0.18)
+                : Color(red: 1.0, green: 0.27, blue: 0.34)
+    }
+    private var textShadow: Color {
+        isLight ? Color.white.opacity(0.35)
+                : Color.black.opacity(0.28)
+    }
     /// 隶变体是 iOS 可下载字体：没下载时先用系统字，
     /// 下载好自动换上，不用重启。
     @State private var libianReady = PadTopBarFont.isAvailable
@@ -336,10 +361,10 @@ struct PadTopBar: View {
         // 边缘聚光 + 按压液态形变，海报颜色透出来
         // 不发灰。之前顶栏走 softEdge 自绘磨砂档，
         // 绕开了系统玻璃，所以比自定义栏灰、没质感。
-        .liquidGlassCapsule(onDark: true)
-        // 与发现页头图控件一致按深色渲染玻璃，
-        // 压在海报上质感和自定义栏完全对齐。
-        .environment(\.colorScheme, .dark)
+        .liquidGlassCapsule(onDark: !isLight)
+        // 玻璃明暗跟外观走：深色按深色渲染压海报，
+        // 浅色按浅色渲染配黑字，不再白字压白底。
+        .environment(\.colorScheme, isLight ? .light : .dark)
         .padding(.top, 0)
         .onAppear {
             PadTopBarFont.downloadIfNeeded { libianReady = true }
@@ -358,9 +383,8 @@ struct PadTopBar: View {
         } label: {
             Image(systemName: "sidebar.left")
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.78))
-                .shadow(color: .black.opacity(0.28),
-                        radius: 3, y: 1)
+                .foregroundStyle(idleColor)
+                .shadow(color: textShadow, radius: 3, y: 1)
                 .frame(width: 36, height: 36)
                 .contentShape(Circle())
         }
@@ -377,19 +401,17 @@ struct PadTopBar: View {
                 selection = tab
             }
         } label: {
-            // 纯文字，不要图标；选中红字，未选白字，
-            // 轻阴影保亮海报上也看得清，不靠压暗玻璃。
+            // 纯文字，不要图标；选中红字，未选深色白字/
+            // 浅色黑字，轻阴影保海报上也看得清。
             Text(tab.title)
                 // 9 号隶变体；选中靠红字区分（隶变只有常规字重）。
                 .font(libianReady
                       ? .custom(PadLayout.topBarFontName, size: 16)
                       : .system(size: 15,
                                 weight: selected ? .bold : .semibold))
-                .foregroundStyle(selected
-                    ? Color(red: 1.0, green: 0.27, blue: 0.34)
-                    : Color.white.opacity(0.78))
-                .shadow(color: .black.opacity(0.28),
-                        radius: 3, y: 1)
+                .foregroundStyle(selected ? selectedColor
+                                          : idleColor)
+                .shadow(color: textShadow, radius: 3, y: 1)
                 .lineLimit(1)
                 .fixedSize()
                 .padding(.horizontal, 12)
@@ -397,12 +419,16 @@ struct PadTopBar: View {
                 .background {
                     if selected {
                         Capsule()
-                            .fill(Color.white.opacity(0.12))
+                            .fill(isLight
+                                  ? Color.black.opacity(0.07)
+                                  : Color.white.opacity(0.12))
                             .overlay {
                                 // 选中胶囊的边同样淡化，
                                 // 靠红字+淡底区分，不勾硬边。
                                 Capsule().strokeBorder(
-                                    Color.white.opacity(0.05),
+                                    isLight
+                                    ? Color.black.opacity(0.06)
+                                    : Color.white.opacity(0.05),
                                     lineWidth: 0.7)
                             }
                             .matchedGeometryEffect(
