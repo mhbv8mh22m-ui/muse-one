@@ -3346,4 +3346,15 @@ extension MuseTests {
                        "庆余年第二季")
         XCTAssertEqual(item("花朵盛开").displayTitle, "花朵盛开")
     }
+
+    func testProHeroBackgroundFitsWholeLogo() {
+        // Pro 背景图缩小到正常尺寸：1024×614 原图按屏宽完整
+        // 露出，高度只由原比例决定，不放大裁切。
+        XCTAssertEqual(ProHeroLayout.fittedHeight(width: 1024), 614,
+                       accuracy: 0.001)
+        XCTAssertEqual(ProHeroLayout.fittedHeight(width: 402),
+                       402 * 614 / 1024, accuracy: 0.001)
+        XCTAssertLessThan(ProHeroLayout.fittedHeight(width: 402), 402)
+        XCTAssertEqual(ProHeroLayout.fittedHeight(width: 0), 0)
+    }
 }

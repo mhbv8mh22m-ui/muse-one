@@ -14,6 +14,20 @@ import AppKit
 // 现有核心功能（播放、强核、源、助手基础能力）不设付费墙，
 // Pro 只加增益与个性，不锁已有功能。
 
+/// Pro 头图背景（鲸鱼 + one，原图 1024×614 横版）按原比例
+/// 完整显示：只按宽度定高，绝不 scaledToFill 放大裁切——
+/// 塞进高头图填充时鲸鱼和 one 会被放大到只剩局部。
+enum ProHeroLayout {
+    static let logoWidth: CGFloat = 1024
+    static let logoHeight: CGFloat = 614
+
+    /// 给定显示宽度，背景图完整露出的高度。
+    static func fittedHeight(width: CGFloat) -> CGFloat {
+        guard width > 0 else { return 0 }
+        return width * logoHeight / logoWidth
+    }
+}
+
 final class PointsStore: ObservableObject {
     static let shared = PointsStore()
 
@@ -248,11 +262,13 @@ struct ProPointsView: View {
         ZStack(alignment: .bottomLeading) {
             // 同海报头图：透明底框定尺寸，图片只做 overlay，
             // 免得宽幅图把卡片撑出屏幕。
-            Color.clear
+            // 背景按原比例完整露出（顶部对齐），余下深海底色，
+            // 不放大裁切鲸鱼和 one。
+            Color(red: 0.01, green: 0.10, blue: 0.20)
                 .frame(maxWidth: .infinity)
                 .frame(height: 250)
-                .overlay {
-                    Image("Logo").resizable().scaledToFill()
+                .overlay(alignment: .top) {
+                    Image("Logo").resizable().scaledToFit()
                 }
                 .clipped()
             LinearGradient(
@@ -721,7 +737,7 @@ struct ProPointsView: View {
 
 // MARK: - Pro 介绍海报
 //
-// 点「积分与 Pro」先跳出的原创海报：深海鲸鱼慢推近、光带扫过、
+// 点「积分与 Pro」先跳出的原创海报：深海鲸鱼原图完整露出、光带扫过、
 // 气泡上浮，标题/设备/权益逐个浮现。状态文案按真实账本写——
 // 体验中显示到期日，未开通就明说可用积分兑换，不冒充永久激活。
 
@@ -741,6 +757,10 @@ struct ProPosterView: View {
         ("appletv", "Apple TV", Color(red: 0.30, green: 0.70, blue: 1.0))
     ]
 
+    // 浅色版：浅蓝白底 + 深海墨字，鲸鱼图完整露出在顶部。
+    private let pageBG = Color(red: 0.94, green: 0.97, blue: 1.0)
+    private let ink = Color(red: 0.04, green: 0.10, blue: 0.20)
+
     var body: some View {
         ZStack(alignment: .topTrailing) {
             ScrollView {
@@ -749,55 +769,39 @@ struct ProPosterView: View {
                     devicesSection
                     actionsSection
                 }
-                // 钉死为屏幕宽：头图 scaledToFill 的理想宽（按高度
-                // 推的宽幅）曾把整页撑到两倍宽，左右都被裁掉。
+                // 钉死为屏幕宽，整页不被头图撑出屏幕。
                 .containerRelativeFrame(.horizontal)
             }
-            .background(Color(red: 0.015, green: 0.03, blue: 0.07)
-                .ignoresSafeArea())
+            .background(pageBG.ignoresSafeArea())
             closeButton
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(ink)
+        .environment(\.colorScheme, .light)
         .onAppear { startAnimations() }
     }
 
     // MARK: 海报头图
 
     private var hero: some View {
-        ZStack(alignment: .bottomLeading) {
-            // 用透明底框定尺寸、图片只做 overlay 填充：直接给
-            // scaledToFill 图片定高不定宽时，它会按宽幅图比例
-            // 汇报超宽的理想宽，把海报整页撑出屏幕。
-            Color.clear
-                .frame(maxWidth: .infinity)
-                .frame(height: heroHeight)
-                .overlay {
-                    Image("Logo")
-                        .resizable().scaledToFill()
-                        .scaleEffect(drift ? 1.14 : 1.04)
-                        .offset(x: drift ? -14 : 10,
-                                y: drift ? -8 : 6)
-                }
-                .clipped()
-            LinearGradient(
-                colors: [.black.opacity(0.42), .clear,
-                         Color(red: 0.015, green: 0.03, blue: 0.07)
-                            .opacity(0.96)],
-                startPoint: .top, endPoint: .bottom)
-            lightSweep
-            bubbles
+        // 背景图按原比例完整露出（正常尺寸）：横版图只按屏宽
+        // 定高，鲸鱼和 one 全部看得见，不再放大裁切；标题和
+        // 状态挪到图下方浅色底上，不压图。
+        VStack(alignment: .leading, spacing: 0) {
+            ZStack {
+                Image("Logo")
+                    .resizable().scaledToFit()
+                    .frame(maxWidth: .infinity)
+                // 下沿渐隐进浅色底，图与页面衔接不生硬。
+                LinearGradient(
+                    colors: [.clear, .clear, pageBG],
+                    startPoint: .top, endPoint: .bottom)
+                lightSweep
+                bubbles
+            }
+            .clipped()
             heroText
         }
-        .frame(height: heroHeight)
-        .clipped()
-    }
-
-    private var heroHeight: CGFloat {
-        #if os(tvOS)
-        return 620
-        #else
-        return 560
-        #endif
+        .background(pageBG)
     }
 
     private var lightSweep: some View {
@@ -822,7 +826,7 @@ struct ProPosterView: View {
                     .frame(width: bubbleSize(index),
                            height: bubbleSize(index))
                     .offset(x: bubbleX(index),
-                            y: drift ? bubbleRise(index) : 120)
+                            y: drift ? bubbleRise(index) : 70)
                     .opacity(drift ? 0.85 : 0.25)
             }
         }
@@ -837,7 +841,7 @@ struct ProPosterView: View {
         CGFloat(-170 + (index * 53) % 340)
     }
     private func bubbleRise(_ index: Int) -> CGFloat {
-        CGFloat(-240 + (index * 37) % 180)
+        CGFloat(-100 + (index * 37) % 110)
     }
 
     private var heroText: some View {
@@ -845,22 +849,21 @@ struct ProPosterView: View {
             Text("MUSE ONE PRO · 多屏通行证")
                 .font(.subheadline.weight(.bold))
                 .tracking(2)
-                .foregroundStyle(.white.opacity(0.82))
+                .foregroundStyle(ink.opacity(0.62))
                 .modifier(ProPosterReveal(appeared: appeared, delay: 0.05))
             Text("深海有光，\n好戏登场。")
                 .font(.system(size: 54, weight: .black))
                 .lineSpacing(4)
-                .shadow(color: .black.opacity(0.45), radius: 12, y: 4)
+                .shadow(color: ink.opacity(0.10), radius: 8, y: 3)
                 .modifier(ProPosterReveal(appeared: appeared, delay: 0.16))
-            Spacer(minLength: 90)
             statusBlock
                 .modifier(ProPosterReveal(appeared: appeared, delay: 0.34))
+                .padding(.top, 18)
         }
         .padding(.horizontal, 26)
-        .padding(.top, 34)
+        .padding(.top, 6)
         .padding(.bottom, 30)
-        .frame(maxWidth: .infinity, maxHeight: .infinity,
-               alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
     private var statusBlock: some View {
@@ -870,7 +873,7 @@ struct ProPosterView: View {
                 .font(.title2.weight(.black))
             Text(statusDetail)
                 .font(.body.weight(.semibold))
-                .foregroundStyle(.white.opacity(0.86))
+                .foregroundStyle(ink.opacity(0.68))
                 .lineSpacing(3)
         }
     }
@@ -899,8 +902,8 @@ struct ProPosterView: View {
                 Label(isPro ? "体验有效" : "积分兑换",
                       systemImage: "checkmark.shield")
                     .font(.subheadline.weight(.bold))
-                    .foregroundStyle(Color(red: 0.55, green: 0.95,
-                                           blue: 0.75))
+                    .foregroundStyle(Color(red: 0.05, green: 0.55,
+                                           blue: 0.35))
             }
             HStack(spacing: 10) {
                 ForEach(Array(devices.enumerated()), id: \.offset) {
@@ -912,7 +915,7 @@ struct ProPosterView: View {
                             .frame(height: 44)
                         Text(device.name)
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.88))
+                            .foregroundStyle(ink.opacity(0.78))
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
                     }
@@ -952,14 +955,15 @@ struct ProPosterView: View {
             Button(action: onContinue) {
                 Text(isPro ? "查看积分与权益" : "查看积分，兑换体验")
                     .font(.headline.weight(.black))
-                    .foregroundStyle(Color(red: 0.02, green: 0.08,
-                                           blue: 0.16))
+                    .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 16)
                     .background(
                         LinearGradient(
-                            colors: [.white,
-                                     Color(red: 0.72, green: 0.90, blue: 1)],
+                            colors: [Color(red: 0.02, green: 0.25,
+                                           blue: 0.55),
+                                     Color(red: 0.05, green: 0.45,
+                                           blue: 0.85)],
                             startPoint: .leading, endPoint: .trailing),
                         in: RoundedRectangle(cornerRadius: 16))
             }
@@ -968,7 +972,7 @@ struct ProPosterView: View {
             .modifier(ProPosterReveal(appeared: appeared, delay: 1.26))
             Text("光影之间 · 发现好电影")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.white.opacity(0.55))
+                .foregroundStyle(ink.opacity(0.50))
                 .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.top, 18)
                 .padding(.bottom, 28)
@@ -989,17 +993,17 @@ struct ProPosterView: View {
                 Text(title).font(.headline.weight(.bold))
                 Text(detail)
                     .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.68))
+                    .foregroundStyle(ink.opacity(0.62))
                     .lineSpacing(2)
             }
             Spacer()
             Image(systemName: "arrow.up.right")
                 .font(.headline.weight(.bold))
-                .foregroundStyle(.white.opacity(0.75))
+                .foregroundStyle(ink.opacity(0.45))
         }
         .padding(.vertical, 16)
         .overlay(alignment: .bottom) {
-            Rectangle().fill(.white.opacity(0.12)).frame(height: 1)
+            Rectangle().fill(ink.opacity(0.10)).frame(height: 1)
         }
         .modifier(ProPosterReveal(appeared: appeared, delay: delay))
     }
@@ -1008,6 +1012,7 @@ struct ProPosterView: View {
         Button(action: onContinue) {
             Image(systemName: "xmark")
                 .font(.headline.weight(.black))
+                .foregroundStyle(.white)
                 .frame(width: 40, height: 40)
                 .background(.black.opacity(0.38), in: Circle())
                 .overlay(Circle().strokeBorder(.white.opacity(0.22)))
