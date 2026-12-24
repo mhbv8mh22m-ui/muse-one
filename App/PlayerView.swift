@@ -2527,6 +2527,17 @@ extension PlayerView {
                 in: RoundedRectangle(cornerRadius: 20,
                                      style: .continuous),
                 selected: selected)
+            .overlay(alignment: .topTrailing) {
+                if selected {
+                    Circle()
+                        .fill(Color.white)
+                        .frame(width: 9, height: 9)
+                        .overlay(Circle().strokeBorder(
+                            Color.blue, lineWidth: 2))
+                        .offset(x: 3, y: -3)
+                }
+            }
+            .scaleEffect(selected ? 1.08 : 1)
             .contentShape(RoundedRectangle(cornerRadius: 20,
                                            style: .continuous))
         }
@@ -2610,11 +2621,24 @@ extension PlayerView {
                 in: RoundedRectangle(cornerRadius: 18,
                                      style: .continuous),
                 selected: selected)
+            .overlay(alignment: .topTrailing) {
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.caption2.weight(.black))
+                        .foregroundStyle(.white)
+                        .frame(width: 18, height: 18)
+                        .background(Color.blue, in: Circle())
+                        .overlay(Circle().strokeBorder(
+                            Color.white, lineWidth: 1.5))
+                        .offset(x: 4, y: -4)
+                }
+            }
             .contentShape(RoundedRectangle(cornerRadius: 18,
                                            style: .continuous))
         }
         .buttonStyle(.droplet)
         .accessibilityLabel(title)
+        .accessibilityValue(selected ? "已选中" : "")
     }
 
     private var railGrid: [GridItem] {
@@ -2832,7 +2856,8 @@ extension PlayerView {
                     showAudioTrackSheet = true
                 }
                 railTile("画面·\(aspectMode.label)",
-                         "aspectratio") {
+                         "aspectratio",
+                         selected: aspectMode != .fit) {
                     cycleAspectMode()
                 }
                 railTile("内核", "cpu") {

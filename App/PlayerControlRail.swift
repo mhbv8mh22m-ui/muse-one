@@ -119,11 +119,25 @@ extension View {
                                  selected: Bool = false) -> some View {
         self
             .background(
-                (selected ? Color.blue.opacity(0.38)
+                (selected ? Color.blue.opacity(0.55)
                           : Color.black.opacity(0.16)),
                 in: shape)
             .liquidGlass(in: shape, interactive: true,
                          strong: false, onDark: true)
+            // 选中必须一眼看得出：蓝水滴 + 双层亮边
+            // （外白内蓝）+ 柔光，未选只有清透玻璃。
+            .overlay {
+                if selected {
+                    shape.strokeBorder(Color.white.opacity(0.95),
+                                       lineWidth: 2)
+                    shape.strokeBorder(Color.blue.opacity(0.9),
+                                       lineWidth: 4)
+                        .blur(radius: 3)
+                }
+            }
+            .shadow(color: selected
+                    ? Color.blue.opacity(0.65) : .clear,
+                    radius: selected ? 12 : 0)
     }
 
     func playerDropletCircle(selected: Bool = false) -> some View {
