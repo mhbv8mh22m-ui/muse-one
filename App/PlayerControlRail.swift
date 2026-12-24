@@ -5,50 +5,60 @@ import MediaPlayer
 import UIKit
 #endif
 
-// MARK: - 播放控件（进度条上方一排）
+// MARK: - 播放控件（苹果原生式）
 //
-// 右侧分类轨已撤掉（用户 2026-12-24）：有用的控件直接
-// 排在进度条上方一排，图标 + 主字，一眼能找到；不常用的
-// （定时关闭 / AB 循环 / 下载 / 弹幕 / 画质 / 更多设置 /
-// 播放信息）不再占全屏画面。中央只留快退/播放/快进，
-// 顶部只留返回/标题，右下「剧集」键位置不动，控件行
-// 给它留空不重叠。按钮一律清透水滴，不用实白底。
+// 用户 2026-12-24 说一排带字胶囊太乱，改学苹果原生
+// 播放器：中央后退10/播放暂停/快进10 纯白图标无圆底，
+// 底部一条进度（已播 + 剩余时间），进度条上方只剩
+// 一行纯图标——左上下集，右字幕/倍速/画中画/投屏/
+// 全屏/更多；音轨/画面/内核/收藏/助手/锁定收进
+// 「…」菜单。右下「剧集」键位置不动，图标行给它
+// 留空。声音/亮度走左右竖滑，不放滑杆。
 
-/// 进度条上方控件行的一项，顺序即显示顺序：
-/// 先换集/倍速，再字幕/音轨/画面/内核，最后收藏/助手/
-/// 画中画/投屏/锁定/全屏。
+/// 播放控件的一项。primary 直接露在图标行，
+/// menu 收进「…」，顺序即显示顺序。
 enum PlayerProgressControl: String, CaseIterable, Identifiable {
     case previous
     case next
-    case speed
     case subtitles
+    case speed
+    case pictureInPicture
+    case airPlay
+    case fullscreen
+    case more
     case audioTrack
     case aspect
     case kernel
     case favorite
     case assistant
-    case pictureInPicture
-    case airPlay
     case lock
-    case fullscreen
 
     var id: String { rawValue }
 }
 
 enum PlayerProgressControlLogic {
-    /// 按当前能不能用过滤：没上下集/上下台就不占位，
-    /// 没影片信息（直播）不显示收藏，其余常驻。
-    static func items(hasPrevious: Bool, hasNext: Bool,
-                      hasFavorite: Bool)
+    /// 图标行直接露的：左上下集，右字幕/倍速/画中画/
+    /// 投屏/全屏/更多。没上下集/上下台就不占位。
+    static func primaryItems(hasPrevious: Bool, hasNext: Bool)
         -> [PlayerProgressControl] {
-        PlayerProgressControl.allCases.filter { item in
-            switch item {
-            case .previous: return hasPrevious
-            case .next: return hasNext
-            case .favorite: return hasFavorite
-            default: return true
+        [.previous, .next, .subtitles, .speed,
+         .pictureInPicture, .airPlay, .fullscreen, .more]
+            .filter { item in
+                switch item {
+                case .previous: return hasPrevious
+                case .next: return hasNext
+                default: return true
+                }
             }
-        }
+    }
+
+    /// 「…」菜单里的：不常用的收起来，画面才干净。
+    /// 没影片信息（直播）不显示收藏。
+    static func menuItems(hasFavorite: Bool)
+        -> [PlayerProgressControl] {
+        [.audioTrack, .aspect, .kernel, .favorite,
+         .assistant, .lock]
+            .filter { $0 != .favorite || hasFavorite }
     }
 
     static func title(for item: PlayerProgressControl,
@@ -68,6 +78,7 @@ enum PlayerProgressControlLogic {
         case .airPlay: return "投屏"
         case .lock: return "锁定"
         case .fullscreen: return isFullscreen ? "退出全屏" : "全屏"
+        case .more: return "更多"
         }
     }
 
@@ -91,26 +102,14 @@ enum PlayerProgressControlLogic {
             return isFullscreen
                 ? "arrow.down.right.and.arrow.up.left"
                 : "arrow.up.left.and.arrow.down.right"
+        case .more: return "ellipsis.circle"
         }
     }
 
-    /// 控件行右侧给右下「剧集」键留的空（剧集键位置不动，
-    /// 控件行到它左边为止，不和它叠在一起）。
+    /// 图标行右侧给右下「剧集」键留的空（剧集键位置
+    /// 不动，图标行到它左边为止，不和它叠在一起）。
     static func episodeReserve(showEpisodeButton: Bool) -> CGFloat {
         showEpisodeButton ? 92 : 0
-    }
-
-    /// 单个控件键宽度：宽屏（iPad 横屏）把一排正好铺满
-    /// 到剧集键左边，窄屏保底 54pt 横滑看全，不挤成一团。
-    static func itemWidth(containerWidth: CGFloat,
-                          itemCount: Int,
-                          showEpisodeButton: Bool) -> CGFloat {
-        guard itemCount > 0 else { return 54 }
-        let available = containerWidth - 32
-            - episodeReserve(showEpisodeButton: showEpisodeButton)
-        let fitted = (available
-            - 6 * CGFloat(itemCount - 1)) / CGFloat(itemCount)
-        return min(80, max(54, fitted))
     }
 }
 

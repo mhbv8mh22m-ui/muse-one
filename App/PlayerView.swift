@@ -983,8 +983,7 @@ struct PlayerView: View {
     }
 
     #if os(iOS)
-    /// 全屏顶部浮层：只留返回 + 标题。助手/全屏/内核等
-    /// 控件全在进度条上方一排，顶部不堆键。
+    /// 全屏顶部浮层：只留返回 + 标题，顶部不堆键。
     /// 竖屏时不显示（导航栏回来）。
     @ViewBuilder
     private var fullscreenTopBar: some View {
@@ -998,7 +997,8 @@ struct PlayerView: View {
                         .font(.headline.weight(.bold))
                         .foregroundStyle(.white)
                         .frame(width: 44, height: 44)
-                        .playerDropletCircle()
+                        .shadow(color: .black.opacity(0.6),
+                                radius: 4)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.droplet)
@@ -2694,10 +2694,10 @@ struct PlayerView: View {
 
 // MARK: - iOS 播放控件层 + 内核选择
 //
-// 右侧分类轨已撤掉（用户 2026-12-24）：有用的控件直接
-// 排在进度条上方一排，图标 + 主字一目了然；中央只留
-// 后退10/播放暂停/快进10，顶部只留返回/标题，右下
-// 「剧集」键不动。全部清透水滴，不用实白圆钮。
+// 苹果原生式控件（用户 2026-12-24：一排带字胶囊太
+// 乱）：中央后退10/播放暂停/快进10 纯白图标无圆底，
+// 底部进度条上方一行纯图标，不常用的收进「…」菜单，
+// 顶部只留返回/标题，右下「剧集」键不动。
 // 4 秒无操作自动收起，暂停时常显。
 
 extension PlayerView {
@@ -2956,34 +2956,34 @@ extension PlayerView {
 
     #if os(iOS)
     private var centerControls: some View {
-        HStack(spacing: 34) {
+        HStack(spacing: 44) {
             Button { seekRelative(-10); pokeControls() } label: {
                 Image(systemName: "gobackward.10")
-                    .font(.system(size: 26, weight: .semibold))
+                    .font(.system(size: 30, weight: .semibold))
                     .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.5), radius: 4)
-                    .frame(width: 58, height: 58)
-                    .playerDropletCircle()
+                    .shadow(color: .black.opacity(0.6), radius: 5)
+                    .frame(width: 64, height: 64)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.droplet)
             .accessibilityLabel("快退 10 秒")
             Button { togglePlayPause() } label: {
                 Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 32, weight: .bold))
+                    .font(.system(size: 44, weight: .bold))
                     .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.5), radius: 5)
-                    .frame(width: 76, height: 76)
-                    .playerDropletCircle(selected: true)
+                    .shadow(color: .black.opacity(0.6), radius: 6)
+                    .frame(width: 84, height: 84)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.droplet)
             .accessibilityLabel(isPlaying ? "暂停" : "播放")
             Button { seekRelative(10); pokeControls() } label: {
                 Image(systemName: "goforward.10")
-                    .font(.system(size: 26, weight: .semibold))
+                    .font(.system(size: 30, weight: .semibold))
                     .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.5), radius: 4)
-                    .frame(width: 58, height: 58)
-                    .playerDropletCircle()
+                    .shadow(color: .black.opacity(0.6), radius: 5)
+                    .frame(width: 64, height: 64)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.droplet)
             .accessibilityLabel("快进 10 秒")
@@ -2993,7 +2993,7 @@ extension PlayerView {
         .scaleEffect(effectivePortrait ? 0.82 : 1)
     }
 
-    /// 底部：进度条上方一排有用控件（图标 + 主字），
+    /// 底部：进度条上方一行苹果式纯图标，
     /// 下面进度条 + 时间。竖屏信息页视频块矮，控件行
     /// 不挤画面，功能在下方信息区，只留进度条。
     /// 弧形剧集打开时控件行让位，右下剧集键位置不动。
@@ -3044,12 +3044,13 @@ extension PlayerView {
                                     // 控件行在进度条上方，
                                     // 略图卡再抬高一截不压它。
                                     .offset(y: effectivePortrait
-                                            ? -132 : -196)
+                                            ? -132 : -148)
                             }
                         }
                     }
                     .frame(height: 28)
-                    Text(timeText(durationSeconds))
+                    Text("-" + timeText(max(durationSeconds
+                        - (scrubValue ?? nowSeconds), 0)))
                     if effectivePortrait {
                         portraitFullscreenButton
                     }
@@ -3075,33 +3076,30 @@ extension PlayerView {
                 .allowsHitTesting(false))
     }
 
-    /// 进度条上方控件行：只留有用的，一排横滑（窄屏滑
-    /// 一下看全），右侧给右下「剧集」键留空不重叠。
-    private var progressControlItems: [PlayerProgressControl] {
-        PlayerProgressControlLogic.items(
+    /// 苹果式图标行：左上下集，右字幕/倍速/画中画/
+    /// 投屏/全屏/更多，纯白图标无胶囊无字；不常用的
+    /// 收进「…」菜单。右侧给剧集键留空，位置不动。
+    private var progressPrimaryItems: [PlayerProgressControl] {
+        PlayerProgressControlLogic.primaryItems(
             hasPrevious: isLive
                 ? onLiveChannelStep != nil : onPrevious != nil,
             hasNext: isLive
-                ? onLiveChannelStep != nil : onEnded != nil,
-            hasFavorite: vodItem != nil)
-    }
-
-    private var progressItemWidth: CGFloat {
-        PlayerProgressControlLogic.itemWidth(
-            containerWidth: windowSize.width,
-            itemCount: progressControlItems.count,
-            showEpisodeButton: canSwipeEpisodes)
+                ? onLiveChannelStep != nil : onEnded != nil)
     }
 
     private var progressControlRow: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(progressControlItems) { item in
-                    progressControlItem(item)
-                }
+        HStack(spacing: 4) {
+            ForEach(progressPrimaryItems.filter {
+                $0 == .previous || $0 == .next
+            }) { item in
+                progressControlItem(item)
             }
-            .padding(.horizontal, 2)
-            .padding(.vertical, 2)
+            Spacer()
+            ForEach(progressPrimaryItems.filter {
+                $0 != .previous && $0 != .next
+            }) { item in
+                progressControlItem(item)
+            }
         }
         .padding(.trailing, PlayerProgressControlLogic
             .episodeReserve(showEpisodeButton: canSwipeEpisodes))
@@ -3114,37 +3112,22 @@ extension PlayerView {
     @ViewBuilder
     private func progressControlItem(
         _ item: PlayerProgressControl) -> some View {
-        if item == .speed {
-            speedProgressItem
-        } else if item == .airPlay {
-            airPlayProgressItem
-        } else {
-            progressControlButton(item)
+        switch item {
+        case .speed: speedProgressItem
+        case .airPlay: airPlayProgressItem
+        case .more: moreProgressItem
+        default: progressControlButton(item)
         }
     }
 
-    /// 控件行小水滴键：图标在上、主字在下，一眼认得出。
-    private func progressControlLabel(
-        icon: String, title: String,
-        selected: Bool = false) -> some View {
-        VStack(spacing: 3) {
-            Image(systemName: icon)
-                .font(.system(size: 18, weight: .semibold))
-                .frame(height: 22)
-            Text(title)
-                .font(.caption2.weight(.bold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-        }
-        .foregroundStyle(.white)
-        .shadow(color: .black.opacity(0.45), radius: 3)
-        .frame(width: progressItemWidth, height: 50)
-        .playerDroplet(
-            in: RoundedRectangle(cornerRadius: 16,
-                                 style: .continuous),
-            selected: selected)
-        .contentShape(RoundedRectangle(cornerRadius: 16,
-                                       style: .continuous))
+    /// 纯图标键：白图标 + 阴影，44pt 点按区，无底无字。
+    private func progressIconLabel(icon: String) -> some View {
+        Image(systemName: icon)
+            .font(.system(size: 20, weight: .semibold))
+            .foregroundStyle(.white)
+            .shadow(color: .black.opacity(0.6), radius: 4)
+            .frame(width: 44, height: 40)
+            .contentShape(Rectangle())
     }
 
     private func progressControlButton(
@@ -3153,23 +3136,41 @@ extension PlayerView {
             for: item, isLive: isLive,
             isFullscreen: isFullscreen,
             isFavorite: progressFavoriteOn)
-        let selected = (item == .favorite && progressFavoriteOn)
-            || (item == .aspect && aspectMode != .fit)
         return Button {
             performProgressControl(item)
-            // 锁定后只剩解锁键，不再唤起控件计时。
-            if item != .lock { pokeControls() }
+            pokeControls()
         } label: {
-            progressControlLabel(
-                icon: PlayerProgressControlLogic.icon(
-                    for: item, isFullscreen: isFullscreen,
-                    isFavorite: progressFavoriteOn),
-                title: title, selected: selected)
+            progressIconLabel(icon: PlayerProgressControlLogic
+                .icon(for: item, isFullscreen: isFullscreen,
+                      isFavorite: progressFavoriteOn))
         }
         .buttonStyle(.droplet)
-        .accessibilityLabel(item == .aspect
-            ? "画面，当前\(aspectMode.label)，点按切换" : title)
-        .accessibilityValue(selected ? "已选中" : "")
+        .accessibilityLabel(title)
+    }
+
+    /// 「…」菜单：音轨/画面/内核/收藏/助手/锁定收这里。
+    private var moreProgressItem: some View {
+        Menu {
+            ForEach(PlayerProgressControlLogic.menuItems(
+                hasFavorite: vodItem != nil)) { item in
+                Button {
+                    performProgressControl(item)
+                    if item != .lock { pokeControls() }
+                } label: {
+                    Label(PlayerProgressControlLogic.title(
+                        for: item, isLive: isLive,
+                        isFullscreen: isFullscreen,
+                        isFavorite: progressFavoriteOn),
+                        systemImage: PlayerProgressControlLogic
+                            .icon(for: item,
+                                  isFullscreen: isFullscreen,
+                                  isFavorite: progressFavoriteOn))
+                }
+            }
+        } label: {
+            progressIconLabel(icon: "ellipsis.circle")
+        }
+        .accessibilityLabel("更多")
     }
 
     private func performProgressControl(
@@ -3181,8 +3182,8 @@ extension PlayerView {
         case .next:
             if isLive { onLiveChannelStep?(1) }
             else { onEnded?() }
-        case .speed, .airPlay:
-            break // 倍速走菜单、投屏走系统选择器，单独渲染。
+        case .speed, .airPlay, .more:
+            break // 倍速/投屏/更多走菜单，单独渲染。
         case .subtitles:
             showSubtitleSheet = true
         case .audioTrack:
@@ -3205,7 +3206,7 @@ extension PlayerView {
         }
     }
 
-    /// 倍速键：上面直接显示当前倍速，点开选档。
+    /// 倍速键：直接显示当前倍速（如 1×），点开选档。
     private var speedProgressItem: some View {
         Menu {
             ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0],
@@ -3224,41 +3225,22 @@ extension PlayerView {
                 }
             }
         } label: {
-            VStack(spacing: 3) {
-                Text(String(format: "%g×", rate))
-                    .font(.system(size: 16, weight: .bold))
-                    .frame(height: 22)
-                Text("倍速")
-                    .font(.caption2.weight(.bold))
-            }
-            .foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.45), radius: 3)
-            .frame(width: progressItemWidth, height: 50)
-            .playerDroplet(
-                in: RoundedRectangle(cornerRadius: 16,
-                                     style: .continuous),
-                selected: rate != 1.0)
-            .contentShape(RoundedRectangle(cornerRadius: 16,
-                                           style: .continuous))
+            Text(String(format: "%g×", rate))
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.6), radius: 4)
+                .frame(width: 44, height: 40)
+                .contentShape(Rectangle())
         }
         .accessibilityLabel("倍速，当前 \(String(format: "%g", rate)) 倍")
     }
 
-    /// 投屏键：系统 AirPlay 选择器嵌进同款小水滴键。
+    /// 投屏键：系统 AirPlay 选择器，纯图标。
     private var airPlayProgressItem: some View {
-        VStack(spacing: 3) {
-            AirPlayRoutePicker()
-                .frame(width: 30, height: 22)
-            Text("投屏")
-                .font(.caption2.weight(.bold))
-        }
-        .foregroundStyle(.white)
-        .shadow(color: .black.opacity(0.45), radius: 3)
-        .frame(width: progressItemWidth, height: 50)
-        .playerDroplet(
-            in: RoundedRectangle(cornerRadius: 16,
-                                 style: .continuous))
-        .accessibilityLabel("投屏 AirPlay")
+        AirPlayRoutePicker()
+            .frame(width: 44, height: 40)
+            .shadow(color: .black.opacity(0.6), radius: 4)
+            .accessibilityLabel("投屏 AirPlay")
     }
 
     /// 竖屏页进度条右端全屏键：点它在当前方向铺满，

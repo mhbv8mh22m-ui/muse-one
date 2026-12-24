@@ -2738,35 +2738,30 @@ extension MuseTests {
     }
 
     func testPlayerProgressControlsAndDeviceStatus() {
-        // 进度条上方只留有用控件，顺序固定；右侧分类轨
-        // 已撤，定时/AB/下载/弹幕/画质/更多不再占全屏。
-        XCTAssertEqual(PlayerProgressControlLogic.items(
-            hasPrevious: true, hasNext: true, hasFavorite: true),
-            [.previous, .next, .speed, .subtitles, .audioTrack,
-             .aspect, .kernel, .favorite, .assistant,
-             .pictureInPicture, .airPlay, .lock, .fullscreen])
-        // 没上下集、没收藏（直播）时不占位，其余常驻。
-        XCTAssertEqual(PlayerProgressControlLogic.items(
-            hasPrevious: false, hasNext: false, hasFavorite: false),
-            [.speed, .subtitles, .audioTrack, .aspect, .kernel,
-             .assistant, .pictureInPicture, .airPlay, .lock,
-             .fullscreen])
-        // 控件行给右下剧集键留空，剧集键位置不动。
+        // 苹果式：图标行只露上下集 + 字幕/倍速/画中画/
+        // 投屏/全屏/更多，不常用的收进「…」菜单。
+        XCTAssertEqual(PlayerProgressControlLogic.primaryItems(
+            hasPrevious: true, hasNext: true),
+            [.previous, .next, .subtitles, .speed,
+             .pictureInPicture, .airPlay, .fullscreen, .more])
+        XCTAssertEqual(PlayerProgressControlLogic.primaryItems(
+            hasPrevious: false, hasNext: false),
+            [.subtitles, .speed, .pictureInPicture, .airPlay,
+             .fullscreen, .more])
+        XCTAssertEqual(PlayerProgressControlLogic.menuItems(
+            hasFavorite: true),
+            [.audioTrack, .aspect, .kernel, .favorite,
+             .assistant, .lock])
+        // 直播没收藏，菜单里不占位。
+        XCTAssertEqual(PlayerProgressControlLogic.menuItems(
+            hasFavorite: false),
+            [.audioTrack, .aspect, .kernel, .assistant, .lock])
+        // 图标行给右下剧集键留空，剧集键位置不动。
         XCTAssertEqual(PlayerProgressControlLogic
             .episodeReserve(showEpisodeButton: true), 92)
         XCTAssertEqual(PlayerProgressControlLogic
             .episodeReserve(showEpisodeButton: false), 0)
-        // iPad 横屏一排正好铺满到剧集键左边，手机保底横滑。
-        XCTAssertEqual(PlayerProgressControlLogic.itemWidth(
-            containerWidth: 1180, itemCount: 13,
-            showEpisodeButton: true), 76, accuracy: 0.1)
-        XCTAssertEqual(PlayerProgressControlLogic.itemWidth(
-            containerWidth: 844, itemCount: 13,
-            showEpisodeButton: true), 54)
-        XCTAssertEqual(PlayerProgressControlLogic.itemWidth(
-            containerWidth: 390, itemCount: 13,
-            showEpisodeButton: true), 54)
-        // 主字随直播/全屏/收藏状态变，一眼看懂。
+        // 菜单主字随直播/全屏/收藏状态变。
         XCTAssertEqual(PlayerProgressControlLogic.title(
             for: .previous, isLive: true, isFullscreen: true,
             isFavorite: false), "上一台")
@@ -2779,6 +2774,9 @@ extension MuseTests {
         XCTAssertEqual(PlayerProgressControlLogic.title(
             for: .favorite, isLive: false, isFullscreen: true,
             isFavorite: true), "已收藏")
+        XCTAssertEqual(PlayerProgressControlLogic.title(
+            for: .more, isLive: false, isFullscreen: true,
+            isFavorite: false), "更多")
         // 右上角电量：0...1 转百分比，未知不显示，低电量提醒。
         XCTAssertEqual(PlayerDeviceStatusLogic.batteryPercent(
             level: 0.29), 29)
