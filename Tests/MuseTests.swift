@@ -3356,5 +3356,12 @@ extension MuseTests {
                        402 * 614 / 1024, accuracy: 0.001)
         XCTAssertLessThan(ProHeroLayout.fittedHeight(width: 402), 402)
         XCTAssertEqual(ProHeroLayout.fittedHeight(width: 0), 0)
+        // 积分金色：深底亮金、浅底深金，都是暖金不是灰白。
+        XCTAssertGreaterThan(ProPalette.pointsGoldRGB.red,
+                             ProPalette.pointsGoldRGB.blue + 0.5)
+        XCTAssertGreaterThan(ProPalette.pointsGoldDeepRGB.red,
+                             ProPalette.pointsGoldDeepRGB.blue + 0.5)
+        XCTAssertLessThan(ProPalette.pointsGoldDeepRGB.red,
+                          ProPalette.pointsGoldRGB.red)
     }
 }

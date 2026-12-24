@@ -28,6 +28,22 @@ enum ProHeroLayout {
     }
 }
 
+/// 积分专属金色：余额、进度、兑换价、明细正分统一用它，
+/// 深底用亮金、浅底用深金，保证都看得清。
+enum ProPalette {
+    static let pointsGoldRGB = (red: 1.0, green: 0.72, blue: 0.20)
+    static let pointsGoldDeepRGB = (red: 0.82, green: 0.50, blue: 0.04)
+    static var pointsGold: Color {
+        Color(red: pointsGoldRGB.red, green: pointsGoldRGB.green,
+              blue: pointsGoldRGB.blue)
+    }
+    static var pointsGoldDeep: Color {
+        Color(red: pointsGoldDeepRGB.red,
+              green: pointsGoldDeepRGB.green,
+              blue: pointsGoldDeepRGB.blue)
+    }
+}
+
 final class PointsStore: ObservableObject {
     static let shared = PointsStore()
 
@@ -304,18 +320,21 @@ struct ProPointsView: View {
                         .font(.system(size: 44, weight: .black,
                                       design: .rounded))
                         .monospacedDigit()
+                        .foregroundStyle(ProPalette.pointsGold)
                     Text("积分").font(.headline.weight(.bold))
+                        .foregroundStyle(ProPalette.pointsGold)
                     Spacer()
                     VStack(alignment: .trailing, spacing: 2) {
                         Text(points.levelName)
                             .font(.headline.weight(.bold))
+                            .foregroundStyle(ProPalette.pointsGold)
                         Text(levelHint)
                             .font(.caption)
                             .foregroundStyle(.white.opacity(0.85))
                     }
                 }
                 ProgressView(value: points.levelProgress)
-                    .tint(.white)
+                    .tint(ProPalette.pointsGold)
             }
             .foregroundStyle(.white)
             .padding(18)
@@ -623,11 +642,15 @@ struct ProPointsView: View {
                     } label: {
                         Text("\(option.cost) 积分")
                             .font(.subheadline.weight(.bold))
+                            .foregroundStyle(
+                                points.balance >= option.cost
+                                    ? ProPalette.pointsGoldDeep
+                                    : Color.secondary)
                             .padding(.horizontal, 12).padding(.vertical, 7)
                             .background(
-                                Color.primary.opacity(
+                                ProPalette.pointsGold.opacity(
                                     points.balance >= option.cost
-                                        ? 0.12 : 0.05),
+                                        ? 0.22 : 0.08),
                                 in: Capsule())
                     }
                     .buttonStyle(.droplet)
@@ -706,6 +729,9 @@ struct ProPointsView: View {
                              ? "+\(entry.delta)" : "\(entry.delta)")
                             .font(.headline.weight(.bold))
                             .monospacedDigit()
+                            .foregroundStyle(entry.delta >= 0
+                                ? ProPalette.pointsGoldDeep
+                                : Color.secondary)
                     }
                     .padding(.vertical, 3)
                 }
@@ -902,8 +928,7 @@ struct ProPosterView: View {
                 Label(isPro ? "体验有效" : "积分兑换",
                       systemImage: "checkmark.shield")
                     .font(.subheadline.weight(.bold))
-                    .foregroundStyle(Color(red: 0.05, green: 0.55,
-                                           blue: 0.35))
+                    .foregroundStyle(ProPalette.pointsGoldDeep)
             }
             HStack(spacing: 10) {
                 ForEach(Array(devices.enumerated()), id: \.offset) {
