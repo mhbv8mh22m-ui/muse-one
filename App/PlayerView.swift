@@ -28,18 +28,40 @@ struct PlayerView: View {
     var onLiveFailure: (() -> Bool)?
     /// 直播时遥控上下键直接换台（少按几下，不用开数字键盘）。
     var onLiveChannelStep: ((Int) -> Void)?
+    /// 竖屏播放页入口（点播详情选集进来）：上面视频、下面
+    /// 评分/缓存/换源/收藏/简介/选集，点全屏再横屏。
+    /// 直播与无选集上下文不走竖屏页。
+    var startsInPortrait: Bool = false
+    /// 竖屏页选集/换线路：交回 ResolvePlayView 解析新地址。
+    var onSelectEpisode: ((Episode) -> Void)?
+    /// 全屏/竖屏模式变化回调：换集重建播放页时保持当前模式，
+    /// 全屏连播不掉回竖屏页。
+    var onFullscreenChange: ((Bool) -> Void)?
 
     @EnvironmentObject private var store: Store
     @Environment(\.dismiss) private var dismiss
     /// iOS 全屏：进播放页默认自动横屏全屏，点右上角按钮
     /// 可退出到竖屏（导航栏/菜单回来），再点重新全屏。
     @State private var isFullscreen = true
+    /// 竖屏播放页当前是否展开（全屏时收起，退出全屏回来）。
+    @State private var portraitMode = true
+    /// 竖屏页助手底部输入条：点右上角全透明助手出现，
+    /// 不用时自动收回（见 scheduleAssistantBarRetract）。
+    @State private var showAssistantBar = false
+    @State private var assistantInput = ""
+    @State private var assistantPrompt: String?
+    @State private var assistantBarTask: Task<Void, Never>?
+    @StateObject private var assistantVoice = VoiceInput()
+    @FocusState private var assistantInputFocused: Bool
     /// 锁竖屏兜底：横屏请求被系统拒绝、窗口仍竖屏时，
     /// 把整个播放界面手动旋转 90° 铺满（见
     /// ManualLandscapeRotation）。非 iOS 恒为 false。
     @State private var manualLandscape = false
     @State private var manualRotationDegrees: Double = 90
     @State private var windowSize: CGSize = .zero
+    /// 竖屏页视频要让开状态栏（全屏则铺满整屏）。
+    @State private var windowSafeTop: CGFloat = 0
+    @State private var windowSafeBottom: CGFloat = 0
     @State private var orientationCheckTask: Task<Void, Never>?
     /// 直播换台会重建 PlayerView；用序号防旧页消失时误恢复
     /// 竖屏/底栏（新页出现会递增，旧页的延迟恢复自动作废）。
@@ -204,6 +226,18 @@ struct PlayerView: View {
         kernelDecision.choice == .strong
     }
 
+    /// 当前是否竖屏播放页（iOS 点播）：视频在上、信息在下。
+    private var effectivePortrait: Bool {
+        #if os(iOS)
+        return portraitMode && PortraitPlayerLogic
+            .shouldUsePortrait(
+                startsInPortrait: startsInPortrait,
+                isLive: isLive, hasVodItem: vodItem != nil)
+        #else
+        return false
+        #endif
+    }
+
     var body: some View {
         GeometryReader { geo in
             playerBody
@@ -216,7 +250,15 @@ struct PlayerView: View {
                     manualLandscape ? manualRotationDegrees : 0))
                 .position(x: geo.size.width / 2,
                           y: geo.size.height / 2)
-                .onAppear { windowSize = geo.size }
+                .onAppear {
+                    windowSize = geo.size
+                    windowSafeTop = geo.safeAreaInsets.top
+                    windowSafeBottom = geo.safeAreaInsets.bottom
+                }
+                .onChange(of: geo.safeAreaInsets) { _, insets in
+                    windowSafeTop = insets.top
+                    windowSafeBottom = insets.bottom
+                }
                 .onChange(of: geo.size) { _, size in
                     windowSize = size
                     // 窗口真转成横屏了（没锁/解锁）：撤掉
@@ -232,6 +274,20 @@ struct PlayerView: View {
     // 拆成三段分别 type-check：整条修饰链太长，
     // 编译器会在 playerBody 处超时（Release #17）。
     private var playerStage1: some View {
+        Group {
+            if effectivePortrait {
+                portraitLayout
+            } else {
+                fullscreenLayout
+            }
+        }
+        .onReceive(Timer.publish(every: 0.25, on: .main,
+                                 in: .common).autoconnect()) { _ in
+            refreshBufferingState()
+        }
+    }
+
+    private var fullscreenLayout: some View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             #if !os(iOS)
@@ -239,10 +295,6 @@ struct PlayerView: View {
             #endif
             .overlay { bufferingOverlay }
             .overlay(alignment: .top) { stallBannerView }
-            .onReceive(Timer.publish(every: 0.25, on: .main,
-                                     in: .common).autoconnect()) { _ in
-                refreshBufferingState()
-            }
             #if os(tvOS)
             // 全屏沉浸：无导航栏，底部控制条浮在画面上，
             // 6 秒无操作自动收起只剩细进度线。
@@ -282,6 +334,255 @@ struct PlayerView: View {
             #endif
     }
 
+    // MARK: 竖屏播放页
+
+    /// 竖屏页：上面 16:9 视频（让开状态栏），下面滚动信息区
+    /// （评分/缓存/换源/收藏/简介/选集）；助手全透明浮在
+    /// 视频右上角，点开底部输入框+话筒，不用自动收回。
+    @ViewBuilder
+    private var portraitLayout: some View {
+        #if os(iOS)
+        VStack(spacing: 0) {
+            portraitVideoBox
+            ScrollView {
+                if let vodItem {
+                    PortraitPlayerInfo(
+                        item: vodItem,
+                        currentEpisode: episode,
+                        isFavorite: store.isFavorite(vodItem),
+                        onSelectEpisode: onSelectEpisode,
+                        onDownload: { downloadCurrent() },
+                        onToggleFavorite: {
+                            store.toggleFavorite(vodItem)
+                        })
+                }
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .padding(.top, windowSafeTop)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .cinemaBackground()
+        // 只忽略容器安全区（自己用 windowSafeTop 让状态栏），
+        // 键盘安全区保留，输入条会被键盘顶起来不被盖住。
+        .ignoresSafeArea(.container)
+        .statusBarHidden(false)
+        .toolbar(.hidden, for: .navigationBar)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if showAssistantBar {
+                portraitAssistantBar
+                    .transition(.move(edge: .bottom)
+                        .combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.35, dampingFraction: 0.86),
+                   value: showAssistantBar)
+        .onChange(of: assistantVoice.transcript) { _, transcript in
+            if assistantVoice.listening {
+                assistantInput = transcript
+            }
+        }
+        .onChange(of: assistantInput) { _, _ in
+            scheduleAssistantBarRetract()
+        }
+        .onChange(of: assistantInputFocused) { _, _ in
+            scheduleAssistantBarRetract()
+        }
+        #else
+        fullscreenLayout
+        #endif
+    }
+
+    #if os(iOS)
+    private var portraitVideoBox: some View {
+        ZStack {
+            Color.black
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            bufferingOverlay
+            playerControlsOverlay
+            // 顶部：左返回、右全透明助手；不压标题，
+            // 片名在视频下方信息区。
+            VStack {
+                HStack(alignment: .top) {
+                    Button { dismiss() } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.headline.weight(.bold))
+                            .foregroundStyle(.white)
+                            .shadow(color: .black.opacity(0.7),
+                                    radius: 4)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.droplet)
+                    .accessibilityLabel("返回")
+                    Spacer()
+                    portraitAssistantButton
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 8)
+            .padding(.top, 6)
+            VStack {
+                stallBannerView
+                Spacer()
+            }
+            seekHintView
+            VStack {
+                Spacer()
+                subtitleOverlay
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .aspectRatio(16 / 9, contentMode: .fit)
+        .clipped()
+    }
+
+    /// 助手本人全透明浮在视频右上角：无底、无边框、无阴影块，
+    /// 只留他本人小小一个，不妨碍画面；点开底部输入条。
+    private var portraitAssistantButton: some View {
+        Button {
+            toggleAssistantBar()
+        } label: {
+            AvatarVideoView(
+                fixedMood: companionEmotion.mood.rawValue)
+                .frame(width: 46, height: 46)
+                .clipShape(Circle())
+                .opacity(showAssistantBar ? 1 : 0.92)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.droplet)
+        .accessibilityLabel(showAssistantBar
+                            ? "收起助手输入框"
+                            : "叫\(assistantName)，打开输入框")
+    }
+
+    /// 底部输入条：输入框 + 话筒 + 发送；不用自动收回。
+    private var portraitAssistantBar: some View {
+        HStack(spacing: 10) {
+            TextField(assistantVoice.listening
+                      ? "正在听… \(assistantVoice.transcript)"
+                      : "跟\(assistantName)说点什么…",
+                      text: $assistantInput)
+                .font(.body)
+                .focused($assistantInputFocused)
+                .submitLabel(.send)
+                .onSubmit { submitAssistantInput() }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .liquidGlass(cornerRadius: 24, interactive: true,
+                             strong: true)
+            Button {
+                assistantVoice.toggle { text in
+                    handleAssistantText(text)
+                }
+                scheduleAssistantBarRetract()
+            } label: {
+                Image(systemName: assistantVoice.listening
+                      ? "mic.fill" : "mic")
+                    .font(.title2)
+                    .foregroundStyle(assistantVoice.listening
+                                     ? .red : Theme.amber)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.droplet)
+            .accessibilityLabel(assistantVoice.listening
+                                ? "说完了" : "语音输入")
+            Button {
+                submitAssistantInput()
+            } label: {
+                Image(systemName: "arrow.up.circle.fill")
+                    .font(.title2)
+                    .foregroundStyle(Theme.amber)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.droplet)
+            .disabled(assistantInput
+                .trimmingCharacters(in: .whitespaces).isEmpty)
+            .accessibilityLabel("发送")
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+        .padding(.bottom, max(windowSafeBottom, 10))
+        .background(.ultraThinMaterial)
+    }
+
+    private func toggleAssistantBar() {
+        withAnimation(.spring(response: 0.35,
+                              dampingFraction: 0.86)) {
+            showAssistantBar.toggle()
+        }
+        if showAssistantBar {
+            scheduleAssistantBarRetract()
+        } else {
+            assistantBarTask?.cancel()
+            assistantInputFocused = false
+        }
+    }
+
+    /// 不用自动收回：6 秒没打字/没听/框里没字就收；
+    /// 正在用就再等一轮，不打断。
+    private func scheduleAssistantBarRetract() {
+        assistantBarTask?.cancel()
+        guard showAssistantBar else { return }
+        assistantBarTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(6))
+            guard !Task.isCancelled, showAssistantBar else { return }
+            if PortraitPlayerLogic.assistantBarShouldRetract(
+                isFocused: assistantInputFocused,
+                isListening: assistantVoice.listening,
+                input: assistantInput) {
+                withAnimation(.easeInOut(duration: 0.3)) {
+                    showAssistantBar = false
+                }
+            } else {
+                scheduleAssistantBarRetract()
+            }
+        }
+    }
+
+    private func submitAssistantInput() {
+        let text = assistantInput
+        assistantInput = ""
+        assistantInputFocused = false
+        handleAssistantText(text)
+    }
+
+    /// 底部输入条的快速指令就地执行（暂停/继续/上下集/快进），
+    /// 其余问题打开助手页自动发送，视频在后面继续播。
+    private func handleAssistantText(_ raw: String) {
+        let text = raw.trimmingCharacters(
+            in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        if text.contains("暂停") {
+            if isPlaying { togglePlayPause() }
+            showPlayerToast("已暂停")
+        } else if text.contains("继续") || text.contains("播放") {
+            if !isPlaying { togglePlayPause() }
+            showPlayerToast("继续播放")
+        } else if text.contains("下一集") {
+            onEnded?()
+            showPlayerToast("下一集")
+        } else if text.contains("上一集") {
+            onPrevious?()
+            showPlayerToast("上一集")
+        } else if text.contains("快进") {
+            seekRelative(30)
+        } else if text.contains("快退")
+                    || text.contains("退回") {
+            seekRelative(-30)
+        } else {
+            assistantPrompt = text
+            showCompanionChat = true
+        }
+        withAnimation(.easeInOut(duration: 0.3)) {
+            showAssistantBar = false
+        }
+        assistantBarTask?.cancel()
+    }
+    #endif
+
     private var playerStage2: some View {
         playerStage1
             // 「更多」原地玻璃浮层：压在画面上滑入，不跳转、
@@ -313,9 +614,10 @@ struct PlayerView: View {
                 .blurredMenuBackground()
             }
             .sheet(isPresented: $showCompanionChat) {
-                AIChatView()
+                AIChatView(initialPrompt: assistantPrompt)
                     .environmentObject(store)
                     .blurredMenuBackground()
+                    .onDisappear { assistantPrompt = nil }
             }
             .sheet(isPresented: $showAudioTrackSheet) {
                 audioTrackSheet.playbackGlassSheet()
@@ -432,7 +734,12 @@ struct PlayerView: View {
                 Self.appearanceSeq += 1
                 UserDefaults.standard.set(
                     true, forKey: "musePlayerActive")
-                if isFullscreen {
+                if effectivePortrait {
+                    // 竖屏播放页：不自动横屏，视频在上信息在下，
+                    // 点视频右下全屏键再横屏铺满。
+                    isFullscreen = false
+                    PlayerOrientation.setPortrait()
+                } else if isFullscreen {
                     PlayerOrientation.setLandscape()
                     scheduleManualLandscapeCheck()
                 }
@@ -681,6 +988,12 @@ struct PlayerView: View {
     private func setFullscreen(_ fullscreen: Bool) {
         isFullscreen = fullscreen
         if fullscreen {
+            // 进全屏收起竖屏页与助手输入条，横屏铺满。
+            portraitMode = false
+            showAssistantBar = false
+            assistantBarTask?.cancel()
+            assistantInputFocused = false
+            resumePosition = nowSeconds
             PlayerOrientation.setLandscape()
             scheduleManualLandscapeCheck()
         } else {
@@ -688,8 +1001,15 @@ struct PlayerView: View {
             withAnimation(.easeInOut(duration: 0.3)) {
                 manualLandscape = false
             }
+            // 退出全屏回竖屏播放页（入口允许时）。
+            if startsInPortrait, !isLive, vodItem != nil {
+                portraitMode = true
+                resumePosition = nowSeconds
+            }
             PlayerOrientation.setPortrait()
         }
+        onFullscreenChange?(fullscreen)
+        pokeControls()
     }
 
     /// 请求横屏后等系统转完再检查：窗口还是竖屏说明
@@ -2423,7 +2743,12 @@ extension PlayerView {
                         Spacer()
                         bottomControls
                     }
-                    rightControlRail(container: geo.size)
+                    // 竖屏页视频只有 16:9 一块：右侧分类轨
+                    // 收起，功能在下方信息区（缓存/收藏/换源/
+                    // 选集）与全屏里，不挤画面。
+                    if !effectivePortrait {
+                        rightControlRail(container: geo.size)
+                    }
                 }
             }
             // 双指捏合放大画面（1–3 倍），捏回 1 倍自动吸附
@@ -2515,6 +2840,8 @@ extension PlayerView {
             .accessibilityLabel("快进 10 秒")
         }
         .shadow(color: .black.opacity(0.5), radius: 8)
+        // 竖屏页视频块矮，中央键略缩小不挤进度条。
+        .scaleEffect(effectivePortrait ? 0.82 : 1)
     }
 
     /// 底部只留进度条 + 时间（直播无进度时只留一条淡渐变
@@ -2576,21 +2903,46 @@ extension PlayerView {
                         Label("AB", systemImage: "repeat")
                             .font(.caption.bold())
                     }
+                    if effectivePortrait {
+                        portraitFullscreenButton
+                    }
                 }
                 .font(.subheadline.monospacedDigit().weight(.semibold))
                 .foregroundStyle(.white)
                 .shadow(color: .black.opacity(0.55), radius: 3)
+            } else if effectivePortrait {
+                HStack {
+                    Spacer()
+                    portraitFullscreenButton
+                }
+                .foregroundStyle(.white)
             }
         }
         .padding(.leading, 16)
-        // 右侧给分类轨留位，进度条不钻到轨下面。
-        .padding(.trailing, 84)
+        // 全屏右侧给分类轨留位；竖屏页无轨，只留边距。
+        .padding(.trailing, effectivePortrait ? 12 : 84)
         .padding(.top, 22)
         .padding(.bottom, 12)
         .background(
             LinearGradient(colors: [.clear, .black.opacity(0.5)],
                            startPoint: .top, endPoint: .bottom)
                 .allowsHitTesting(false))
+    }
+
+    /// 竖屏页进度条右端全屏键：点它横屏铺满，
+    /// 全屏里退出全屏再回竖屏页。
+    private var portraitFullscreenButton: some View {
+        Button { setFullscreen(true) } label: {
+            Image(systemName:
+                "arrow.up.left.and.arrow.down.right")
+                .font(.headline.weight(.semibold))
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.55), radius: 3)
+                .frame(width: 40, height: 36)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.droplet)
+        .accessibilityLabel("全屏播放")
     }
 
     // MARK: 右侧分类轨 + 展开面板

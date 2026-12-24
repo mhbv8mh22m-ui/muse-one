@@ -2685,4 +2685,63 @@ extension MuseTests {
             itemReady: true, bufferEmpty: false,
             waiting: false, likelyToKeepUp: true))
     }
+
+    func testPortraitPlayerLogic() {
+        // 竖屏页只给点播且有影片信息的入口，直播保持全屏。
+        XCTAssertTrue(PortraitPlayerLogic.shouldUsePortrait(
+            startsInPortrait: true, isLive: false,
+            hasVodItem: true))
+        XCTAssertFalse(PortraitPlayerLogic.shouldUsePortrait(
+            startsInPortrait: true, isLive: true,
+            hasVodItem: true))
+        XCTAssertFalse(PortraitPlayerLogic.shouldUsePortrait(
+            startsInPortrait: false, isLive: false,
+            hasVodItem: true))
+        XCTAssertFalse(PortraitPlayerLogic.shouldUsePortrait(
+            startsInPortrait: true, isLive: false,
+            hasVodItem: false))
+        // 助手输入条：不用才收回，打字/听写/有字不打断。
+        XCTAssertTrue(PortraitPlayerLogic
+            .assistantBarShouldRetract(
+                isFocused: false, isListening: false, input: ""))
+        XCTAssertFalse(PortraitPlayerLogic
+            .assistantBarShouldRetract(
+                isFocused: true, isListening: false, input: ""))
+        XCTAssertFalse(PortraitPlayerLogic
+            .assistantBarShouldRetract(
+                isFocused: false, isListening: true, input: ""))
+        XCTAssertFalse(PortraitPlayerLogic
+            .assistantBarShouldRetract(
+                isFocused: false, isListening: false,
+                input: "暂停"))
+        // 豆瓣评分解析：条目页 v:average 抠得出，坏数据不编造。
+        XCTAssertEqual(PortraitPlayerLogic.doubanRating(
+            fromHTML: "<strong property=\"v:average\"> 8.0 </strong>"),
+            "8.0")
+        XCTAssertNil(PortraitPlayerLogic.doubanRating(
+            fromHTML: "<strong property=\"v:average\"></strong>"))
+        XCTAssertNil(PortraitPlayerLogic.doubanRating(
+            fromHTML: "没有评分"))
+        // 评分匹配：同名+同年优先，模糊同名不对年不认。
+        XCTAssertEqual(PortraitPlayerLogic.bestRatingIndex(
+            titles: ["庆余年", "庆余年2"],
+            years: ["2019", "2024"],
+            wantedTitle: "庆余年2", wantedYear: "2024"), 1)
+        XCTAssertNil(PortraitPlayerLogic.bestRatingIndex(
+            titles: ["庆余年外传"], years: ["2020"],
+            wantedTitle: "庆余年", wantedYear: "2019"))
+        // 换线路找同一集：先集名，再位置兜底。
+        let episodes = [
+            Episode(sourceName: "线路2", title: "第1集",
+                    urlString: "a"),
+            Episode(sourceName: "线路2", title: "第2集",
+                    urlString: "b"),
+        ]
+        XCTAssertEqual(PortraitPlayerLogic.matchingEpisode(
+            in: episodes, currentTitle: "第2集",
+            currentIndex: 0)?.urlString, "b")
+        XCTAssertEqual(PortraitPlayerLogic.matchingEpisode(
+            in: episodes, currentTitle: "不存在",
+            currentIndex: 1)?.urlString, "b")
+    }
 }

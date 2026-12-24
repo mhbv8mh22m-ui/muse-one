@@ -6183,6 +6183,8 @@ struct ResolvePlayView: View {
 
     @State private var resolved: APIClient.PlayResult?
     @State private var error: String?
+    /// 用户切到全屏后换集/连播保持全屏，不掉回竖屏页。
+    @State private var preferFullscreen = false
 
     var body: some View {
         Group {
@@ -6200,7 +6202,16 @@ struct ResolvePlayView: View {
                     headers: resolved.headers,
                     nextEpisodeURLString: nextEpisode?.urlString,
                     onEnded: { playNext() },
-                    onPrevious: { playPrevious() }
+                    onPrevious: { playPrevious() },
+                    // 点播默认竖屏播放页：视频在上、评分/缓存/
+                    // 换源/收藏/简介/选集在下，点全屏再横屏。
+                    startsInPortrait: !preferFullscreen,
+                    onSelectEpisode: { selected in
+                        episode = selected
+                    },
+                    onFullscreenChange: { fullscreen in
+                        preferFullscreen = fullscreen
+                    }
                 )
                 .id(episode.urlString)
               }
