@@ -708,12 +708,15 @@ struct StyledIcon: View {
 struct IconColorSchemePicker: View {
     @Binding var overridesRaw: String
     var onPick: (() -> Void)? = nil
+    var showsTitle = true
 
     var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-        Text("图标配色")
-            .font(.headline)
-            .padding(.horizontal, 4)
+        if showsTitle {
+            Text("图标配色")
+                .font(.headline)
+                .padding(.horizontal, 4)
+        }
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 10) {
                 ForEach(AppearanceCustom.iconColorSchemes) {

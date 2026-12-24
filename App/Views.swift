@@ -3754,6 +3754,8 @@ struct SettingsView: View {
     private var iconStyle = AppearanceCustom.defaultIconStyle
     @AppStorage("glassIntensity") private var glassIntensity = 0.5
     @AppStorage("uiStyle") private var uiStyle = "glass"
+    // 外观页收纳：默认全收，点哪项只展开哪项。
+    @State private var expandedAppearance: String?
     @AppStorage("tmdbKey") private var tmdbKey = ""
     @AppStorage("trailerAutoplay") private var trailerAutoplay = true
     @AppStorage("visibleTabs") private var visibleTabs = AppTab.defaultTabs
@@ -4814,51 +4816,50 @@ struct SettingsView: View {
     private var appearanceCard: some View {
         card("外观") {
             appearancePreview
-            linkRow("配色主题", "paintpalette", colorThemeSummary) {
+            // 收纳行：只留主字和箭头，右侧不放小字；
+            // 点哪项只展开哪项，再点收回，不再满屏堆选项。
+            linkRow("配色主题", "paintpalette") {
                 ColorThemePage()
             }
-            HStack {
-                Text("外观模式")
-                Spacer()
+            appearanceSection("mode", "外观模式") {
                 Picker("", selection: $appearance) {
                     Text("深色").tag("dark")
                     Text("浅色").tag("light")
                     Text("跟随系统").tag("auto")
                 }
-                .pickerStyle(.menu)
-                .tint(Theme.amber)
+                .pickerStyle(.segmented)
             }
-            HStack {
-                Text("界面风格")
-                Spacer()
-                Picker("", selection: $uiStyle) {
+            appearanceSection("style", "界面风格") {
+                VStack(spacing: 0) {
                     ForEach(AppearanceCustom.styleChoices,
                             id: \.id) { style in
-                        Text(style.name).tag(style.id)
+                        appearanceChoiceRow(style.name,
+                                            selected: uiStyle == style.id) {
+                            uiStyle = style.id
+                        }
                     }
                 }
-                .pickerStyle(.menu)
-                .tint(Theme.amber)
             }
-            iconStylePicker
-            colorChoiceRow(
-                title: "主题色",
-                choices: AppearanceCustom.accentChoices,
-                selection: $accentChoice,
-                customHex: $accentCustomHex)
-            colorChoiceRow(
-                title: "背景色",
-                choices: AppearanceCustom.backgroundChoices,
-                selection: $backgroundChoice,
-                customHex: $backgroundCustomHex)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("玻璃强度")
-                    Spacer()
-                    Text("\(Int(glassIntensity * 100))%")
-                        .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(Theme.amber)
-                }
+            appearanceSection("iconStyle", "图标样式") {
+                iconStylePicker
+            }
+            appearanceSection("accent", "主题色") {
+                colorChoiceRow(
+                    title: "主题色",
+                    choices: AppearanceCustom.accentChoices,
+                    selection: $accentChoice,
+                    customHex: $accentCustomHex,
+                    showsHeader: false)
+            }
+            appearanceSection("background", "背景色") {
+                colorChoiceRow(
+                    title: "背景色",
+                    choices: AppearanceCustom.backgroundChoices,
+                    selection: $backgroundChoice,
+                    customHex: $backgroundCustomHex,
+                    showsHeader: false)
+            }
+            appearanceSection("glass", "玻璃强度") {
                 #if os(tvOS)
                 TVStepper(value: $glassIntensity, range: 0...1, step: 0.1)
                 #else
@@ -4866,14 +4867,7 @@ struct SettingsView: View {
                     .tint(Theme.amber)
                 #endif
             }
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("氛围强度")
-                    Spacer()
-                    Text("\(Int(ambientIntensity * 100))%")
-                        .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(Theme.amber)
-                }
+            appearanceSection("ambient", "氛围强度") {
                 #if os(tvOS)
                 TVStepper(value: $ambientIntensity, range: 0...1, step: 0.1)
                 #else
@@ -4881,10 +4875,12 @@ struct SettingsView: View {
                     .tint(Theme.amber)
                 #endif
             }
-            IconColorSchemePicker(
-                overridesRaw: $iconColorOverrides)
-            linkRow("图标颜色（逐个微调）", "paintpalette",
-                    iconOverridesSummary) {
+            appearanceSection("iconScheme", "图标配色") {
+                IconColorSchemePicker(
+                    overridesRaw: $iconColorOverrides,
+                    showsTitle: false)
+            }
+            linkRow("图标颜色（逐个微调）", "paintpalette") {
                 IconColorSettingsView()
             }
             Button("恢复默认外观") {
@@ -4896,21 +4892,67 @@ struct SettingsView: View {
                 ambientIntensity = AppearanceCustom.defaultAmbient
                 iconColorOverrides = ""
                 iconStyle = AppearanceCustom.defaultIconStyle
+                expandedAppearance = nil
             }
             .foregroundStyle(Theme.amber)
+            .padding(.top, 4)
         }
+        .animation(.easeInOut(duration: 0.22),
+                   value: expandedAppearance)
+    }
+
+    /// 外观收纳行：主字 + 上下箭头，展开内容在行下方。
+    private func appearanceSection<Content: View>(
+        _ id: String, _ title: String,
+        @ViewBuilder content: @escaping () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                expandedAppearance =
+                    expandedAppearance == id ? nil : id
+            } label: {
+                HStack {
+                    Text(title).fontWeight(.semibold)
+                    Spacer()
+                    Image(systemName: expandedAppearance == id
+                          ? "chevron.up" : "chevron.down")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.droplet)
+            .accessibilityLabel(title)
+            if expandedAppearance == id {
+                content()
+            }
+        }
+    }
+
+    private func appearanceChoiceRow(_ title: String,
+                                     selected: Bool,
+                                     action: @escaping () -> Void)
+        -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title)
+                    .fontWeight(selected ? .bold : .regular)
+                Spacer()
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(Theme.amber)
+                }
+            }
+            .padding(.vertical, 9)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.droplet)
     }
 
     /// 图标样式：六款带预览横滑自己挑，默认原生线条。
     private var iconStylePicker: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("图标样式")
-                Spacer()
-                Text(AppearanceCustom.iconStyleName(iconStyle))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
                     ForEach(AppearanceCustom.iconStyleChoices,
@@ -4972,29 +5014,6 @@ struct SettingsView: View {
         }
     }
 
-    /// 当前配色主题名（逐项微调过显示「自定」）。
-    private var colorThemeSummary: String {
-        ColorThemes.name(ColorThemes.matching(
-            accentChoice: accentChoice,
-            accentCustomHex: accentCustomHex,
-            backgroundChoice: backgroundChoice,
-            backgroundCustomHex: backgroundCustomHex,
-            iconOverridesRaw: iconColorOverrides,
-            style: uiStyle, ambient: ambientIntensity,
-            glass: glassIntensity))
-    }
-
-    private var iconOverridesSummary: String {
-        if let scheme = AppearanceCustom
-            .matchingIconColorScheme(
-                overridesRaw: iconColorOverrides) {
-            return AppearanceCustom.iconColorSchemeName(scheme)
-        }
-        let count = AppearanceCustom
-            .parseIconOverrides(iconColorOverrides).count
-        return "自定义 · 已单独选 \(count) 个"
-    }
-
     /// 外观实时预览：背景渐变 + 主题色按钮 + 玻璃卡，
     /// 改任何一项立刻能看到效果，不用退出设置去猜。
     private var appearancePreview: some View {
@@ -5043,16 +5062,12 @@ struct SettingsView: View {
         title: String,
         choices: [ThemeColorChoice],
         selection: Binding<String>,
-        customHex: Binding<String>
+        customHex: Binding<String>,
+        showsHeader: Bool = true
     ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
+            if showsHeader {
                 Text(title)
-                Spacer()
-                Text(choices.first { $0.id == selection.wrappedValue }?.name
-                     ?? "")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 12) {
