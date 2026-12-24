@@ -3644,11 +3644,21 @@ struct SettingsView: View {
         // 其余图标仍无色。不加观看统计（用户明确去掉过）。
         VStack(spacing: 0) {
             ZStack(alignment: .topLeading) {
+                // 头图原图是 1024×614 的横版（整条鲸鱼 + one）。
+                // iPad 卡片很宽，若 scaledToFill 只会截出中间一条，
+                // 鲸鱼头尾和 one 都被裁掉、分不清是什么。改成深海
+                // 渐变打底 + 整图 scaledToFit 完整显示，两侧留的
+                // 深海底和原图同色系，看起来是一整片海。
+                LinearGradient(
+                    colors: [Color(red: 0.01, green: 0.14, blue: 0.42),
+                             Color(red: 0.00, green: 0.05, blue: 0.24)],
+                    startPoint: .top, endPoint: .bottom)
                 Image("Logo")
-                    .resizable().scaledToFill()
-                    .frame(maxWidth: .infinity)
-                    .frame(height: profileBannerHeight, alignment: .top)
-                    .clipped()
+                    .resizable().scaledToFit()
+                    .frame(maxWidth: .infinity,
+                           maxHeight: profileBannerHeight)
+                    .frame(maxWidth: .infinity,
+                           maxHeight: .infinity, alignment: .center)
                 LinearGradient(
                     colors: [.black.opacity(0.28), .clear,
                              .black.opacity(0.30)],
@@ -3708,9 +3718,11 @@ struct SettingsView: View {
 
     private var profileBannerHeight: CGFloat {
         #if os(tvOS)
-        return 250
+        return 300
         #else
-        return 205
+        // iPad 卡片宽，头图加高让整条鲸鱼显示得大而完整；
+        // 手机宽度和原图比例接近，保持原高。
+        return PadLayout.isPad ? 300 : 205
         #endif
     }
 
