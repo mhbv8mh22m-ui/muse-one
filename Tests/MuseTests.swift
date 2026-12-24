@@ -1882,6 +1882,15 @@ extension MuseTests {
         XCTAssertFalse(TrailerRevealPolicy.shouldHide(state: 3))
         XCTAssertGreaterThan(
             TrailerRevealPolicy.revealDelayMilliseconds, 0)
+        // 从播放页返回：小头像同一个形象复用播放器接着播，
+        // 不重建（重建会先黑屏、大图盖住现在播放页）；
+        // 换形象才新建。
+        XCTAssertTrue(AvatarVideoPolicy.shouldReuse(
+            current: "avatar-working", next: "avatar-working"))
+        XCTAssertFalse(AvatarVideoPolicy.shouldReuse(
+            current: "avatar-working", next: "avatar"))
+        XCTAssertFalse(AvatarVideoPolicy.shouldReuse(
+            current: nil, next: "avatar"))
     }
 
     func testSourceCardPaletteStable() {

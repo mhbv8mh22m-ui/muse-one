@@ -6928,6 +6928,85 @@ struct TVStepper: View {
     }
 }
 
+/// 头像视频复用判定：从播放页返回「现在播放」时，右上角
+/// 小头像若每次 onAppear 都新建播放器，首帧出来前会先黑
+/// 一下；同一个形象直接接着播，不重建。
+enum AvatarVideoPolicy {
+    static func shouldReuse(current: String?, next: String) -> Bool {
+        current == next
+    }
+}
+
+#if os(macOS)
+private final class AvatarPlayerNSView: NSView {
+    override func makeBackingLayer() -> CALayer { AVPlayerLayer() }
+    var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.masksToBounds = true
+        layer?.backgroundColor = CGColor(gray: 1, alpha: 1)
+        playerLayer.videoGravity = .resizeAspectFill
+        playerLayer.backgroundColor = CGColor(gray: 1, alpha: 1)
+    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+}
+
+private struct AvatarVideoLayer: NSViewRepresentable {
+    let player: AVPlayer
+
+    func makeNSView(context: Context) -> AvatarPlayerNSView {
+        let view = AvatarPlayerNSView(frame: .zero)
+        view.playerLayer.player = player
+        return view
+    }
+
+    func updateNSView(_ view: AvatarPlayerNSView, context: Context) {
+        if view.playerLayer.player !== player {
+            view.playerLayer.player = player
+        }
+    }
+}
+#else
+/// layerClass 即 AVPlayerLayer：画面层严格等于头像小框。
+/// 以前用 SwiftUI VideoPlayer（整套 AVKit 播放器控件），从
+/// 播放页返回时它的画面会失控撑满整屏——先黑屏、然后
+/// Muse 工作大图盖住「现在播放」（真机反馈）。小头像只
+/// 需要一层画面，不要播放器控件。
+private final class AvatarPlayerUIView: UIView {
+    override class var layerClass: AnyClass { AVPlayerLayer.self }
+    var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .white
+        clipsToBounds = true
+        isUserInteractionEnabled = false
+        layer.masksToBounds = true
+        playerLayer.videoGravity = .resizeAspectFill
+        playerLayer.backgroundColor = CGColor(gray: 1, alpha: 1)
+    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+}
+
+private struct AvatarVideoLayer: UIViewRepresentable {
+    let player: AVPlayer
+
+    func makeUIView(context: Context) -> AvatarPlayerUIView {
+        let view = AvatarPlayerUIView(frame: .zero)
+        view.playerLayer.player = player
+        return view
+    }
+
+    func updateUIView(_ view: AvatarPlayerUIView, context: Context) {
+        if view.playerLayer.player !== player {
+            view.playerLayer.player = player
+        }
+    }
+}
+#endif
+
 /// The living Muse: looping avatar video (the character itself moves,
 /// like in the chat interface), muted and cropped to a circle.
 struct AvatarVideoView: View {
@@ -6937,20 +7016,24 @@ struct AvatarVideoView: View {
     @ObservedObject private var presence = MusePresence.shared
     @State private var player: AVQueuePlayer?
     @State private var looper: AVPlayerLooper?
+    @State private var currentResource: String?
     /// Muse's moods: idle （发呆）, working （工作）, playing （玩耍）, making.
     private let moods = ["avatar", "avatar-working", "avatar-playing",
                          "avatar", "avatar-making", "avatar-playing"]
     @State private var moodIndex = 0
 
     var body: some View {
-        Group {
+        // 静态形象常垫在视频下面：首帧没出来、换形象、从
+        // 播放页返回的瞬间都先露出他本人，绝不先黑屏。
+        ZStack {
+            Color.white
+            Image("Avatar").resizable().scaledToFill()
             if let player {
-                VideoPlayer(player: player)
-                    .disabled(true)
-            } else {
-                Image("Avatar").resizable().scaledToFill()
+                AvatarVideoLayer(player: player)
             }
         }
+        .clipped()
+        .allowsHitTesting(false)
         .onAppear { playMood() }
         .onChange(of: fixedMood) { _, _ in playMood() }
         .onChange(of: presence.mood) { _, _ in
@@ -6974,12 +7057,21 @@ struct AvatarVideoView: View {
         let resource = fixedMood
             ?? presence.moodOverride?.rawValue
             ?? moods[moodIndex]
+        // 同一个形象接着播：返回页面时不新建播放器，
+        // 不给黑屏和大图留出现的机会。
+        if AvatarVideoPolicy.shouldReuse(current: currentResource,
+                                        next: resource),
+           let player {
+            player.play()
+            return
+        }
         guard let url = Bundle.main.url(forResource: resource,
                                         withExtension: "mp4") else { return }
         let item = AVPlayerItem(url: url)
         let queue = AVQueuePlayer()
         queue.isMuted = true
         looper = AVPlayerLooper(player: queue, templateItem: item)
+        currentResource = resource
         player = queue
         queue.play()
     }
