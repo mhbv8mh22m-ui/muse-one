@@ -3067,4 +3067,10 @@ extension MuseTests {
         XCTAssertTrue(transformed.contains("homePage"))
         XCTAssertFalse(transformed.contains("import cheerio"))
     }
+
+    func testRedGreenToggleTrackColor() {
+        // 底部栏开关：选中绿轨，未选中红轨。
+        XCTAssertTrue(RedGreenToggleLogic.trackIsGreen(isOn: true))
+        XCTAssertFalse(RedGreenToggleLogic.trackIsGreen(isOn: false))
+    }
 }

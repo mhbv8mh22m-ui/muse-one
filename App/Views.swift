@@ -270,6 +270,65 @@ extension ButtonStyle where Self == DropletButtonStyle {
     static var droplet: DropletButtonStyle { DropletButtonStyle() }
 }
 
+// MARK: - 红绿开关
+
+/// 底部栏开关的轨道颜色判定：选中绿色、未选中红色。
+/// 单独抽出来锁单测，避免以后又被主题色染回黑色。
+enum RedGreenToggleLogic {
+    static func trackIsGreen(isOn: Bool) -> Bool { isOn }
+}
+
+/// 系统 Toggle 只能给选中态上色，未选中轨道恒为灰色；
+/// 用户要未选中也明确红色，所以底部栏这组开关用自绘样式：
+/// 选中绿轨、未选中红轨，白圆钮照常左右滑。
+struct RedGreenToggleStyle: ToggleStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 12) {
+            configuration.label
+            Spacer(minLength: 12)
+            // 用 Button 承载开关：iPhone/iPad 点按、TV 遥控聚焦
+            // 选中都能切换，不会因自绘样式丢掉焦点。
+            Button {
+                guard isEnabled else { return }
+                if reduceMotion {
+                    configuration.isOn.toggle()
+                } else {
+                    withAnimation(.spring(response: 0.28,
+                                          dampingFraction: 0.82)) {
+                        configuration.isOn.toggle()
+                    }
+                }
+            } label: {
+                Capsule()
+                    .fill(RedGreenToggleLogic.trackIsGreen(
+                        isOn: configuration.isOn) ? Color.green : Color.red)
+                    .frame(width: 51, height: 31)
+                    .overlay {
+                        Circle()
+                            .fill(.white)
+                            .frame(width: 27, height: 27)
+                            .shadow(color: .black.opacity(0.18),
+                                    radius: 2, y: 1)
+                            .offset(x: configuration.isOn ? 10 : -10)
+                    }
+                    .opacity(isEnabled ? 1 : 0.55)
+                    .frame(width: 51, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("开关")
+            .accessibilityValue(configuration.isOn ? "已开启" : "已关闭")
+        }
+    }
+}
+
+extension ToggleStyle where Self == RedGreenToggleStyle {
+    static var redGreen: RedGreenToggleStyle { RedGreenToggleStyle() }
+}
+
 private struct DropletPressLabel<Label: View>: View {
     let isPressed: Bool
     @ViewBuilder let label: () -> Label
@@ -5188,7 +5247,8 @@ struct SettingsView: View {
                 )) {
                     Label(tab.title, systemImage: tab.icon)
                 }
-                .tint(Theme.amber)
+                // 选中绿、未选中红，一眼分清哪几个在底栏里。
+                .toggleStyle(.redGreen)
                 .disabled(tab == .settings)
             }
         }
