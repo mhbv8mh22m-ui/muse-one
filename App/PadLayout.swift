@@ -1,4 +1,5 @@
 import SwiftUI
+import CoreText
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -18,6 +19,8 @@ enum PadLayout {
     /// （真机反馈：不要图标只要字体，像参考图那样浮在
     /// 海报上、玻璃透出背景颜色、不压海报色），高度 44（再缩小一圈）。
     static let topBarHeight: CGFloat = 44
+    /// 顶栏字体：9 号隶变体（隶变-简，系统可下载字体）。
+    static let topBarFontName = "STLibian-SC-Regular"
     /// 内容区给导航栏硬让出的空间（真机反馈：只靠
     /// safeAreaPadding 时设置副页的 List 会钻到左栏底下，
     /// 左边文字被遮。改成给 TabView 本身加 padding 缩小
@@ -303,6 +306,9 @@ struct PadTopBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(PadLayout.pinnedKey) private var pinned = true
     @AppStorage(PadLayout.pinnedTabsKey) private var pinnedTabsRaw = ""
+    /// 隶变体是 iOS 可下载字体：没下载时先用系统字，
+    /// 下载好自动换上，不用重启。
+    @State private var libianReady = PadTopBarFont.isAvailable
 
     private var mainTabs: [AppTab] {
         PadSidebarOrder.ordered(tabs, pinnedRaw: pinnedTabsRaw)
@@ -332,6 +338,9 @@ struct PadTopBar: View {
                             onDark: true, clear: true,
                             softEdge: true)
         .padding(.top, 0)
+        .onAppear {
+            PadTopBarFont.downloadIfNeeded { libianReady = true }
+        }
     }
 
     /// 回到左侧栏（与侧栏里「简化为顶栏」互为开关），
@@ -368,8 +377,11 @@ struct PadTopBar: View {
             // 纯文字，不要图标；选中红字，未选白字，
             // 轻阴影保亮海报上也看得清，不靠压暗玻璃。
             Text(tab.title)
-                .font(.system(size: 15,
-                              weight: selected ? .bold : .semibold))
+                // 9 号隶变体；选中靠红字区分（隶变只有常规字重）。
+                .font(libianReady
+                      ? .custom(PadLayout.topBarFontName, size: 16)
+                      : .system(size: 15,
+                                weight: selected ? .bold : .semibold))
                 .foregroundStyle(selected
                     ? Color(red: 1.0, green: 0.27, blue: 0.34)
                     : Color.white.opacity(0.78))
@@ -416,5 +428,35 @@ struct PadTopBar: View {
         }
         .accessibilityLabel(tab.title)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
+    }
+}
+
+/// 顶栏隶变体（9 号）的可用性与下载。
+/// iOS 上隶变-简是可下载字体，设备上没下过时
+/// Font.custom 会静默退回系统字；这里主动向系统
+/// 申请下载，下好回调换字。失败就一直用系统字，
+/// 不报错、不挡界面。
+enum PadTopBarFont {
+    static var isAvailable: Bool {
+        #if canImport(UIKit)
+        return UIFont(name: PadLayout.topBarFontName, size: 16) != nil
+        #else
+        return true
+        #endif
+    }
+
+    static func downloadIfNeeded(onReady: @escaping () -> Void) {
+        guard !isAvailable else { onReady(); return }
+        let descriptor = CTFontDescriptorCreateWithAttributes(
+            [kCTFontNameAttribute: PadLayout.topBarFontName]
+                as CFDictionary)
+        CTFontDescriptorMatchFontDescriptorsWithProgressHandler(
+            [descriptor] as CFArray, nil
+        ) { state, _ in
+            if state == .didFinish {
+                DispatchQueue.main.async { onReady() }
+            }
+            return true
+        }
     }
 }
