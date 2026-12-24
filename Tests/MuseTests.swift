@@ -1989,6 +1989,36 @@ extension MuseTests {
             selectedIndex: 4, currentFirstIndex: 2, tabCount: 5), 0)
     }
 
+    func testKeyboardBottomBarPolicy() {
+        // 键盘升起：底栏收起、内容留白归零，不悬在键盘上方。
+        XCTAssertFalse(KeyboardBarPolicy.shouldShowBottomBar(
+            keyboardVisible: true, playerActive: false,
+            usePadShell: false))
+        XCTAssertEqual(KeyboardBarPolicy.bottomClearance(
+            keyboardVisible: true, playerActive: false,
+            usePadShell: false, tabBarHidden: false), 0)
+        // 键盘落下：底栏回来、留白恢复。
+        XCTAssertTrue(KeyboardBarPolicy.shouldShowBottomBar(
+            keyboardVisible: false, playerActive: false,
+            usePadShell: false))
+        XCTAssertEqual(KeyboardBarPolicy.bottomClearance(
+            keyboardVisible: false, playerActive: false,
+            usePadShell: false, tabBarHidden: false), 68)
+        XCTAssertEqual(KeyboardBarPolicy.bottomClearance(
+            keyboardVisible: false, playerActive: false,
+            usePadShell: false, tabBarHidden: true), 14)
+        // 播放全屏 / iPad 侧栏照旧不显示底栏。
+        XCTAssertFalse(KeyboardBarPolicy.shouldShowBottomBar(
+            keyboardVisible: false, playerActive: true,
+            usePadShell: false))
+        XCTAssertFalse(KeyboardBarPolicy.shouldShowBottomBar(
+            keyboardVisible: false, playerActive: false,
+            usePadShell: true))
+        XCTAssertEqual(KeyboardBarPolicy.bottomClearance(
+            keyboardVisible: false, playerActive: false,
+            usePadShell: true, tabBarHidden: false), 18)
+    }
+
     func testPadLayoutShellAndColumns() {
         // iPad 大窗用侧栏外壳；分屏小窗/手机回底栏。
         XCTAssertTrue(PadLayout.useShell(isPad: true, width: 1180))

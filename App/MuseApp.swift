@@ -34,6 +34,9 @@ struct MuseApp: App {
     /// 底栏滚动隐藏（真机反馈底栏太大）：下滑浏览时收起，
     /// 上滑或点底部小把手唤回。
     @State private var tabBarHidden = false
+    /// 键盘升起时底栏收起、内容留白归零（真机反馈底栏被
+    /// 键盘顶到半空且键盘收不掉，见 KeyboardDismiss.swift）。
+    @State private var keyboardVisible = false
     /// 当前窗口宽度：iPad 大屏用左侧导航轨，分屏小窗回底栏。
     @State private var windowWidth: CGFloat =
         PadLayout.isPad ? 1024 : 0
@@ -69,9 +72,11 @@ struct MuseApp: App {
         #if os(tvOS)
         return 110
         #else
-        if playerActive { return 0 }
-        if usePadShell { return 18 }
-        return tabBarHidden ? 14 : 68
+        return KeyboardBarPolicy.bottomClearance(
+            keyboardVisible: keyboardVisible,
+            playerActive: playerActive,
+            usePadShell: usePadShell,
+            tabBarHidden: tabBarHidden)
         #endif
     }
 
@@ -189,8 +194,13 @@ struct MuseApp: App {
                 }
             }
             .overlay(alignment: .bottom) {
-                if playerActive || usePadShell {
-                    // 播放全屏：底栏和把手都不出现，不挡画面。
+              Group {
+                if !KeyboardBarPolicy.shouldShowBottomBar(
+                    keyboardVisible: keyboardVisible,
+                    playerActive: playerActive,
+                    usePadShell: usePadShell) {
+                    // 播放全屏 / iPad 侧栏 / 键盘升起：底栏和
+                    // 把手都不出现（键盘时不悬在键盘上方）。
                     EmptyView()
                 } else if tabBarHidden {
                     // 收起后留一个小把手，点它唤回底栏。
@@ -211,6 +221,8 @@ struct MuseApp: App {
                         .transition(.move(edge: .bottom)
                             .combined(with: .opacity))
                 }
+              }
+              .museAnchoredToScreenBottom()
             }
             // 滚动隐藏底栏：手指上滑（往下浏览）收起，下滑
             // （回看上方）唤回。simultaneous 不抢滚动/点按；
@@ -219,7 +231,8 @@ struct MuseApp: App {
                 DragGesture(minimumDistance: 28)
                     .onChanged { value in
                         let dy = value.translation.height
-                        guard !usePadShell,
+                        // 键盘升起时纵向拖动是收键盘，不动底栏状态。
+                        guard !usePadShell, !keyboardVisible,
                               abs(dy) > abs(value.translation.width)
                         else { return }
                         if dy < -28, !tabBarHidden {
@@ -236,6 +249,9 @@ struct MuseApp: App {
                     })
             // 边缘滑动返回：不用返回键，左边缘右滑回上一页（见 SwipeBack.swift）。
             .background(SwipeBackEnabler())
+            // 键盘「完成」按钮 + 下滑收键盘，全 App 输入框统一装。
+            .background(KeyboardDismissEnabler())
+            .museTrackKeyboard(visible: $keyboardVisible)
             .environmentObject(store)
             .tint(Theme.amber)
             // 同 tvOS：不用 .id(appearance + visibleTabs) 重建，
