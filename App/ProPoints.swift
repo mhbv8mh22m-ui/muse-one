@@ -246,10 +246,14 @@ struct ProPointsView: View {
 
     private var heroCard: some View {
         ZStack(alignment: .bottomLeading) {
-            Image("Logo")
-                .resizable().scaledToFill()
+            // 同海报头图：透明底框定尺寸，图片只做 overlay，
+            // 免得宽幅图把卡片撑出屏幕。
+            Color.clear
                 .frame(maxWidth: .infinity)
                 .frame(height: 250)
+                .overlay {
+                    Image("Logo").resizable().scaledToFill()
+                }
                 .clipped()
             LinearGradient(
                 colors: [.black.opacity(0.15), .clear,
@@ -745,6 +749,9 @@ struct ProPosterView: View {
                     devicesSection
                     actionsSection
                 }
+                // 钉死为屏幕宽：头图 scaledToFill 的理想宽（按高度
+                // 推的宽幅）曾把整页撑到两倍宽，左右都被裁掉。
+                .containerRelativeFrame(.horizontal)
             }
             .background(Color(red: 0.015, green: 0.03, blue: 0.07)
                 .ignoresSafeArea())
@@ -758,12 +765,19 @@ struct ProPosterView: View {
 
     private var hero: some View {
         ZStack(alignment: .bottomLeading) {
-            Image("Logo")
-                .resizable().scaledToFill()
+            // 用透明底框定尺寸、图片只做 overlay 填充：直接给
+            // scaledToFill 图片定高不定宽时，它会按宽幅图比例
+            // 汇报超宽的理想宽，把海报整页撑出屏幕。
+            Color.clear
                 .frame(maxWidth: .infinity)
                 .frame(height: heroHeight)
-                .scaleEffect(drift ? 1.14 : 1.04)
-                .offset(x: drift ? -14 : 10, y: drift ? -8 : 6)
+                .overlay {
+                    Image("Logo")
+                        .resizable().scaledToFill()
+                        .scaleEffect(drift ? 1.14 : 1.04)
+                        .offset(x: drift ? -14 : 10,
+                                y: drift ? -8 : 6)
+                }
                 .clipped()
             LinearGradient(
                 colors: [.black.opacity(0.42), .clear,
