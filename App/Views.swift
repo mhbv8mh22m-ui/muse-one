@@ -6541,6 +6541,7 @@ struct SettingsView: View {
 /// Muse 的不同：顶部耳语卡记得你看到哪，前情回顾不剧透。
 struct PlaybackHistoryView: View {
     @EnvironmentObject private var store: Store
+    @Environment(\.dismiss) private var dismiss
     @State private var confirmingClear = false
     @State private var query = ""
     @State private var sort = "recent"
@@ -6585,8 +6586,14 @@ struct PlaybackHistoryView: View {
     var body: some View {
         Group {
             if store.history.isEmpty {
-                EmptyHint(title: "还没有播放历史",
-                          message: "看过的影片会自动记在这里，点一下就能接着看。")
+                VStack(alignment: .leading, spacing: 14) {
+                    header
+                    EmptyHint(title: "还没有播放历史",
+                              message: "看过的影片会自动记在这里，点一下就能接着看。")
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, 8)
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 14) {
@@ -6619,7 +6626,24 @@ struct PlaybackHistoryView: View {
         .background { AmbienceSpillBackground(ambience: ambience) }
         .navigationTitle("播放历史")
         #if os(iOS)
+        // 隐藏系统导航栏换大标题顶栏，代价是系统返回键
+        // 和边缘滑动一起没了（真机反馈：设置里进历史
+        // 出不去）。返回键改自带在 header 左上，滑动
+        // 返回由全屏手势统一处理，这里再留左边缘兜底。
         .toolbar(.hidden, for: .navigationBar)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 24)
+                .onEnded { value in
+                    guard PortraitPlayerLogic.shouldSwipeBack(
+                        startX: Double(value.startLocation.x),
+                        translationWidth:
+                            Double(value.translation.width),
+                        translationHeight:
+                            Double(value.translation.height))
+                    else { return }
+                    dismiss()
+                }
+        )
         #endif
         .navigationDestination(isPresented: Binding(
             get: { resumeEntry != nil },
@@ -6659,9 +6683,18 @@ struct PlaybackHistoryView: View {
         #endif
     }
 
-    /// 大标题 + 玻璃胶囊工具栏（排序 / 清空）。
+    /// 返回键 + 大标题 + 玻璃胶囊工具栏（排序 / 清空）。
     private var header: some View {
-        HStack(alignment: .center) {
+        HStack(alignment: .center, spacing: 10) {
+            Button { dismiss() } label: {
+                Image(systemName: "chevron.left")
+                    .font(.headline.weight(.bold))
+                    .frame(width: 40, height: 40)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.droplet)
+            .liquidGlassCircle()
+            .accessibilityLabel("返回")
             Text("播放历史")
                 .font(.system(size: 34, weight: .black, design: .rounded))
             Spacer()
