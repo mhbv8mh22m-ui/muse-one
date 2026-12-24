@@ -11,6 +11,13 @@ struct DiscoverItem: Identifiable {
     /// 横版剧照（TMDB backdrop）；横排卡片优先用它，
     /// 没有时拿竖版海报裁切。
     var backdrop: String? = nil
+
+    /// 点开找片源时带过去：找片源页拿海报 / 剧照
+    /// 做整屏背景、预告接着播，小卡浮在上面。
+    var sourceContext: SourceSearchContext {
+        SourceSearchContext(title: title, poster: poster,
+                            backdrop: backdrop, year: year)
+    }
 }
 
 /// 发现头图尺寸（真机反馈：大海报要填满，不要
@@ -252,7 +259,7 @@ struct DiscoverView: View {
     /// 搜索页返回键清路径弹回发现根页。普通
     /// NavigationLink(destination:) 不进路径，清路径
     /// 弹不回去——真机黑屏页返回键点了没反应就是这个。
-    @State private var navPath: [String] = []
+    @State private var navPath: [SourceSearchContext] = []
 
     private var wall: PosterWallSettings {
         PosterWallSettings.decode(customJSON)
@@ -405,7 +412,7 @@ struct DiscoverView: View {
 
     // 拆小 body，防 SwiftUI 表达式 type-check 超时（Release #14）。
     private func heroPage(index: Int, item: DiscoverItem) -> some View {
-                                  NavigationLink(value: item.title) {
+                                  NavigationLink(value: item.sourceContext) {
                                     ZStack(alignment: .bottom) {
                                         heroImageLayer(item: item)
                                         // 当前大海报自己播预告：
@@ -602,7 +609,7 @@ struct DiscoverView: View {
     }
 
     private func listRow(index: Int, item: DiscoverItem) -> some View {
-        NavigationLink(value: item.title) {
+        NavigationLink(value: item.sourceContext) {
             listRowLabel(item: item)
         }
         .buttonStyle(.droplet)
@@ -696,7 +703,7 @@ struct DiscoverView: View {
 
     private func gridCell(index: Int, item: DiscoverItem,
                           aspectRatio: CGFloat = 2 / 3) -> some View {
-        NavigationLink(value: item.title) {
+        NavigationLink(value: item.sourceContext) {
             DiscoverCard(item: item, aspectRatio: aspectRatio)
         }
         .buttonStyle(.droplet)
@@ -811,9 +818,11 @@ struct DiscoverView: View {
                                             initialSource: source)
                         .blurredMenuBackground()
                 }
-                .navigationDestination(for: String.self) { title in
-                    SearchView(initialKeyword: title,
-                               onBack: { navPath.removeAll() })
+                .navigationDestination(
+                    for: SourceSearchContext.self) { context in
+                    SearchView(initialKeyword: context.title,
+                               onBack: { navPath.removeAll() },
+                               context: context)
                         .environmentObject(store)
                 }
                 .task { await heroAutoAdvance() }
@@ -1083,7 +1092,7 @@ struct DiscoverView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: wall.cardSpacing) {
                     ForEach(row.items) { item in
-                        NavigationLink(value: item.title) {
+                        NavigationLink(value: item.sourceContext) {
                             DiscoverRowCard(item: item,
                                             scale: wall.cardScale)
                         }

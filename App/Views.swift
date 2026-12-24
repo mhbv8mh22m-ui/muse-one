@@ -2789,6 +2789,35 @@ struct DetailView: View {
 
 // MARK: - Global search
 
+/// 点海报找片源时带进来的片子信息：片名之外还有
+/// 海报 / 横版剧照 / 年份，找片源页拿它做整屏背景，
+/// 预告在背景里接着播，小卡片浮在上面找源，
+/// 两边互不影响（用户定版）。
+struct SourceSearchContext: Hashable {
+    var title: String
+    var poster: String? = nil
+    var backdrop: String? = nil
+    var year: String? = nil
+
+    /// 背景优先横版剧照，没有用竖版海报铺满。
+    var backgroundURLString: String? { backdrop ?? poster }
+}
+
+/// 找片源小卡尺寸（用户定版：卡片缩小、透明，
+/// 后面依然是海报背景）。纯逻辑，单测覆盖。
+enum AutoSourceCardLayout {
+    /// 卡里小海报宽，旧版 86，缩到 40。
+    static let posterWidth: CGFloat = 40
+    /// iPad 卡片封顶宽，不横贯整屏挡预告。
+    static let padCardMaxWidth: CGFloat = 540
+    /// 片源列表展开最高，列表在卡里滚，
+    /// 不把卡撑满屏、不盖住背景预告。
+    static let listMaxHeight: CGFloat = 220
+    /// 从大海报点进来预告接着播的等待，
+    /// 远小于顶部大海报先看海报的 1.2 秒。
+    static let trailerResumeDelayMilliseconds = 150
+}
+
 struct SearchView: View {
     /// 发现页点海报进来时带片名：直接在所有片源里搜这部。
     var initialKeyword: String = ""
@@ -2797,6 +2826,9 @@ struct SearchView: View {
     /// 的导航栈里不可靠，改走路径清零、一点必退；
     /// 没给时才用 dismiss 兜底。
     var onBack: (() -> Void)? = nil
+    /// 点进来的那部片（海报 / 年份），做背景海报
+    /// 和预告；普通搜索没有，照旧纯背景。
+    var context: SourceSearchContext? = nil
     @EnvironmentObject private var store: Store
     @Environment(\.dismiss) private var dismiss
     @State private var keyword: String
@@ -2813,6 +2845,10 @@ struct SearchView: View {
     @State private var showSourceList = false
     @State private var searching: Bool
     @State private var searched: Bool
+    /// 背景预告静音 / 是否已播起来（喇叭键显隐）。
+    /// 找源、展开列表都不碰它，预告照播。
+    @State private var trailerMuted = true
+    @State private var trailerPlaying = false
 
     /// 从发现页带片名进来且没改关键词：只认同名精确结果。
     /// 自己改了关键词就回到普通搜索，不再过滤。
@@ -2834,10 +2870,28 @@ struct SearchView: View {
             displayResults, elapsedBySiteKey: elapsedBySiteKey)
     }
 
+    /// 点海报进来且没改片名：整屏海报 + 预告做背景，
+    /// 小透明卡浮在上面。自己改了关键词回到普通搜索，
+    /// 背景撤掉，不拿旧片海报配新片名。
+    private var showsPosterBackdrop: Bool {
+        !initialKeyword.isEmpty && isPreciseSearch
+    }
+
+    /// 背景图：点进来带的剧照 / 海报优先；
+    /// 没带（换源入口等）等最优源回来用它的海报，
+    /// 再没有就深海底，不留白屏。
+    private var backdropURLString: String? {
+        context?.backgroundURLString
+            ?? rankedSources.first?.pic
+            ?? results.first?.pic
+    }
+
     init(initialKeyword: String = "",
-         onBack: (() -> Void)? = nil) {
+         onBack: (() -> Void)? = nil,
+         context: SourceSearchContext? = nil) {
         self.initialKeyword = initialKeyword
         self.onBack = onBack
+        self.context = context
         _keyword = State(initialValue: initialKeyword)
         _searching = State(initialValue: !initialKeyword.isEmpty)
         _searched = State(initialValue: !initialKeyword.isEmpty)
@@ -2894,24 +2948,48 @@ struct SearchView: View {
                         .padding()
                     }
                 } else if searching && displayResults.isEmpty {
-                    ScrollView {
-                        PosterWallSkeleton(
-                            label: isPreciseSearch
-                                ? "寻找片源…"
-                                : "正在所有来源中搜索…")
-                            .padding(.top, 12)
+                    if showsPosterBackdrop {
+                        // 找源时只在底部浮一张小透明卡，
+                        // 背景海报 / 预告照常露、照常播。
+                        bottomSourceCard {
+                            HStack(spacing: 10) {
+                                ProgressView()
+                                    .tint(.white)
+                                Text("寻找片源…")
+                                    .font(.headline)
+                                Spacer(minLength: 0)
+                            }
+                        }
+                    } else {
+                        ScrollView {
+                            PosterWallSkeleton(
+                                label: "正在所有来源中搜索…")
+                                .padding(.top, 12)
+                        }
                     }
                 } else if searched && displayResults.isEmpty {
-                    if isPreciseSearch && !showRelated
-                        && !relatedResults.isEmpty {
-                        VStack(spacing: 4) {
-                            EmptyHint(title: "没有同名片源",
-                                      message: "看看相关结果。")
-                            Button("相关结果") {
-                                showRelated = true
+                    if showsPosterBackdrop {
+                        bottomSourceCard {
+                            HStack(spacing: 10) {
+                                Text(!showRelated
+                                     && !relatedResults.isEmpty
+                                     ? "没有同名片源" : "没有找到")
+                                    .font(.headline)
+                                Spacer(minLength: 0)
+                                if !showRelated
+                                    && !relatedResults.isEmpty {
+                                    Button("相关结果") {
+                                        showRelated = true
+                                    }
+                                    .font(.headline)
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 9)
+                                    .liquidGlassCapsule(
+                                        onDark: true, clear: true)
+                                    .buttonStyle(.droplet)
+                                }
                             }
-                            .font(.headline)
-                            .buttonStyle(.droplet)
                         }
                     } else {
                         EmptyHint(title: "没有找到",
@@ -2962,6 +3040,22 @@ struct SearchView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity,
                    alignment: .top)
+            // 背景独立一层：找源状态、卡片展开收起
+            // 都不重建它，预告不中断；普通搜索照旧
+            // 影院底。喇叭键浮在右上、顶栏下面，
+            // 不和底部小卡抢位置。
+            .background {
+                if showsPosterBackdrop {
+                    posterTrailerBackground
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if showsPosterBackdrop && trailerPlaying {
+                    HeroTrailerMuteButton(muted: $trailerMuted)
+                        .padding(.trailing, 16)
+                        .padding(.top, 10)
+                }
+            }
             .cinemaBackground()
             .navigationTitle(initialKeyword.isEmpty ? "搜索" : "搜索片源")
             #if os(iOS)
@@ -3027,58 +3121,104 @@ struct SearchView: View {
     }
 
 
-    /// 全自动片源（用户定版）：进来就自动搜全部源，
-    /// 最快最好的直接显示成推荐卡，点「立即播放」就播，
-    /// 点「片源列表」才展开全部源按快慢好坏排的列表，
-    /// 不用用户先在一墙同名海报里自己挑。
-    private var autoSourceContent: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                if searching {
-                    HStack(spacing: 8) {
-                        ProgressView()
-                        Text("寻找片源…")
-                            .font(.headline)
-                        Spacer()
-                    }
+    /// 整屏背景：海报铺满打底，预告在上面接着播
+    /// （静音、循环，喇叭键开声）。只压上下两道
+    /// 淡淡的暗，中间画面不挡；查不到预告 / 没填
+    /// TMDB 密钥就安静是海报。这一层不随找源状态
+    /// 重建，展开片源列表预告也不停。
+    private var posterTrailerBackground: some View {
+        GeometryReader { geo in
+            ZStack {
+                Color.black
+                CachedPosterImage(
+                    url: backdropURLString
+                        .flatMap(URL.init(string:)),
+                    maxPixel: PosterImageLoader.heroMaxPixel
+                ) { image in
+                    Color.clear
+                        .frame(width: geo.size.width,
+                               height: geo.size.height)
+                        .overlay {
+                            image.resizable().scaledToFill()
+                                .frame(width: geo.size.width,
+                                       height: geo.size.height)
+                        }
+                        .clipped()
+                } placeholder: {
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.03, green: 0.08,
+                                  blue: 0.14),
+                            Color.black,
+                        ],
+                        startPoint: .top, endPoint: .bottom)
                 }
+                HeroTrailerOverlay(
+                    title: initialKeyword,
+                    year: context?.year,
+                    isActive: true,
+                    muted: trailerMuted,
+                    posterDelayMilliseconds:
+                        AutoSourceCardLayout
+                            .trailerResumeDelayMilliseconds
+                ) { _, playing in
+                    trailerPlaying = playing
+                }
+                .frame(width: geo.size.width,
+                       height: geo.size.height)
+                .clipped()
+                LinearGradient(
+                    colors: [.black.opacity(0.45), .clear],
+                    startPoint: .top, endPoint: .center)
+                LinearGradient(
+                    colors: [.clear, .black.opacity(0.55)],
+                    startPoint: .center, endPoint: .bottom)
+            }
+            .frame(width: geo.size.width,
+                   height: geo.size.height)
+            .clipped()
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    /// 底部小透明卡外壳：卡缩小贴底，纯透明玻璃，
+    /// 后面的海报 / 预告透出来；白字带轻阴影可读。
+    /// iPad 封顶宽居中，不横贯整屏。
+    private func bottomSourceCard<Content: View>(
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack {
+            Spacer(minLength: 0)
+            content()
+                .padding(12)
+                .frame(maxWidth: PadLayout.isPad
+                       ? AutoSourceCardLayout.padCardMaxWidth
+                       : .infinity)
+                .liquidGlass(cornerRadius: 22,
+                             onDark: true, clear: true)
+                .environment(\.colorScheme, .dark)
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.35),
+                        radius: 6, y: 2)
+        }
+        .padding(.horizontal, 14)
+        .padding(.bottom, 14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// 全自动片源（用户定版）：进来就自动搜全部源，
+    /// 最快最好的直接显示，点「播放」就播，点
+    /// 「片源」展开全部源列表。整张卡缩小、透明，
+    /// 浮在海报 / 预告背景底部，互不影响。
+    private var autoSourceContent: some View {
+        bottomSourceCard {
+            VStack(alignment: .leading, spacing: 10) {
                 if let best = rankedSources.first {
-                    bestSourceCard(best)
-                    HStack(spacing: 10) {
-                        NavigationLink {
-                            AutoPlayBestView(item: best)
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "play.fill")
-                                Text("播放").fontWeight(.bold)
-                            }
-                            .font(.title3)
-                            .foregroundStyle(.black)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 16)
-                            .background(.white, in: Capsule())
-                        }
-                        .buttonStyle(.droplet)
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.25)) {
-                                showSourceList.toggle()
-                            }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "list.bullet")
-                                Text("片源").fontWeight(.semibold)
-                                Image(systemName: showSourceList
-                                      ? "chevron.up" : "chevron.down")
-                                    .font(.caption.bold())
-                            }
-                            .font(.title3)
-                            .padding(.horizontal, 22)
-                            .padding(.vertical, 16)
-                            .liquidGlassCapsule()
-                        }
-                        .buttonStyle(.droplet)
-                    }
+                    bestSourceRow(best)
                     if showSourceList {
+                        Divider().overlay(.white.opacity(0.25))
                         sourceList
                     }
                 }
@@ -3087,87 +3227,138 @@ struct SearchView: View {
                         showRelated.toggle()
                         showSourceList = false
                     }
-                    .font(.headline)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.9))
                     .buttonStyle(.droplet)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
                 }
             }
-            .padding(16)
+            .animation(.easeInOut(duration: 0.25),
+                       value: showSourceList)
         }
     }
 
-    private func bestSourceCard(_ item: VodItem) -> some View {
-        HStack(alignment: .top, spacing: 14) {
+    /// 小卡一行：小海报 + 源名 / 画质 + 播放 / 片源。
+    /// 不再大海报大按钮占半屏。
+    private func bestSourceRow(_ item: VodItem) -> some View {
+        HStack(spacing: 10) {
             CachedPosterImage(
                 url: item.pic.flatMap(URL.init(string:))) { image in
                 OriginalPosterImage(image: image)
             } placeholder: {
-                Color.secondary.opacity(0.15)
+                Color.white.opacity(0.15)
                     .aspectRatio(2 / 3, contentMode: .fill)
             }
-            .frame(width: 86)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            VStack(alignment: .leading, spacing: 8) {
+            .frame(width: AutoSourceCardLayout.posterWidth)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+            .onTapGesture {
+                withAnimation(.easeInOut(duration: 0.25)) {
+                    showSourceList.toggle()
+                }
+            }
+            VStack(alignment: .leading, spacing: 3) {
                 Text(item.siteName)
-                    .font(.title2.weight(.bold))
+                    .font(.headline.weight(.bold))
                     .lineLimit(1)
-                if let quality = AutoSourcePicker.qualityLabel(item) {
-                    Text(quality)
-                        .font(.headline)
-                        .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    if searching {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(.white)
+                    }
+                    if let quality =
+                        AutoSourcePicker.qualityLabel(item) {
+                        Text(quality)
+                            .font(.subheadline)
+                            .foregroundStyle(.white.opacity(0.85))
+                    }
                 }
             }
             Spacer(minLength: 0)
-        }
-        .padding(14)
-        .liquidGlass(cornerRadius: 20)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            withAnimation(.easeInOut(duration: 0.25)) {
-                showSourceList.toggle()
+            NavigationLink {
+                AutoPlayBestView(item: item)
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "play.fill")
+                    Text("播放").fontWeight(.bold)
+                }
+                .font(.headline)
+                .foregroundStyle(.black)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
+                .background(.white, in: Capsule())
             }
+            .buttonStyle(.droplet)
+            Button {
+                withAnimation(.easeInOut(duration: 0.25)) {
+                    showSourceList.toggle()
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text("片源").fontWeight(.semibold)
+                    Image(systemName: showSourceList
+                          ? "chevron.up" : "chevron.down")
+                        .font(.caption.bold())
+                }
+                .font(.headline)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .liquidGlassCapsule(onDark: true, clear: true)
+            }
+            .buttonStyle(.droplet)
+            .accessibilityLabel(showSourceList
+                                ? "收起片源" : "展开片源")
         }
-        .accessibilityLabel(
-            "\(item.siteName)，点开片源")
     }
 
-    /// 全部片源列表：按综合分从高到低排，名次、源名、
-    /// 响应速度和画质一眼看清，点哪行进哪行详情选集。
+    /// 全部片源列表：在小卡里滚（封顶高），行与行
+    /// 之间只用细分隔，不再每行一张实卡挡背景；
+    /// 按综合分排，名次、源名、画质，点行进详情。
     private var sourceList: some View {
-        VStack(spacing: 8) {
-            ForEach(Array(rankedSources.enumerated()),
-                    id: \.element.id) { index, item in
-                NavigationLink {
-                    DetailView(item: item)
-                } label: {
-                    HStack(spacing: 12) {
-                        Text("\(index + 1)")
-                            .font(.title3.weight(.black))
-                            .foregroundStyle(index == 0
-                                             ? .yellow : .secondary)
-                            .frame(width: 30)
-                        Text(item.siteName)
-                            .font(.title3.weight(.semibold))
-                            .lineLimit(1)
-                        Spacer(minLength: 0)
-                        if let quality =
-                            AutoSourcePicker.qualityLabel(item) {
-                            Text(quality)
-                                .font(.headline)
-                                .foregroundStyle(.secondary)
+        ScrollView {
+            VStack(spacing: 0) {
+                ForEach(Array(rankedSources.enumerated()),
+                        id: \.element.id) { index, item in
+                    NavigationLink {
+                        DetailView(item: item)
+                    } label: {
+                        HStack(spacing: 10) {
+                            Text("\(index + 1)")
+                                .font(.headline.weight(.black))
+                                .foregroundStyle(index == 0
+                                                 ? .yellow : .white.opacity(0.7))
+                                .frame(width: 26)
+                            Text(item.siteName)
+                                .font(.body.weight(.semibold))
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
+                            if let quality =
+                                AutoSourcePicker.qualityLabel(item) {
+                                Text(quality)
+                                    .font(.subheadline)
+                                    .foregroundStyle(
+                                        .white.opacity(0.8))
+                            }
+                            Image(systemName: "chevron.right")
+                                .font(.caption.bold())
+                                .foregroundStyle(.white.opacity(0.6))
                         }
-                        Image(systemName: "chevron.right")
-                            .font(.caption.bold())
-                            .foregroundStyle(.secondary)
+                        .padding(.vertical, 9)
+                        .contentShape(Rectangle())
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 14)
-                    .liquidGlass(cornerRadius: 16)
+                    .buttonStyle(.droplet)
+                    if index < rankedSources.count - 1 {
+                        Divider()
+                            .overlay(.white.opacity(0.18))
+                            .padding(.leading, 36)
+                    }
                 }
-                .buttonStyle(.droplet)
             }
         }
+        .frame(maxHeight: AutoSourceCardLayout.listMaxHeight)
+        .scrollBounceBehavior(.basedOnSize)
     }
 
     /// 滑动返回动作：先停搜索再清路径弹回发现页，
@@ -3181,43 +3372,52 @@ struct SearchView: View {
         }
     }
 
-    /// 推入模式自带顶栏：左上返回键保留（用户定版：
-    /// 返回键和全屏滑动返回都要），标题和助手照常；
-    /// 搜索框不靠系统导航栏。
+    /// 推入模式自带顶栏：一行紧凑透明（返回键 +
+    /// 搜索框 + 助手），浮在海报 / 预告上不挡画面；
+    /// 返回键保留，全屏滑动返回同时可用。改了片名
+    /// 背景撤掉后，顶栏跟着回普通玻璃配色。
     private var pushedHeader: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 10) {
-                Button { goBack() } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.headline.weight(.bold))
-                        .frame(width: 40, height: 40)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.droplet)
-                .liquidGlassCircle()
-                .accessibilityLabel("返回")
-                Text("搜索片源")
-                    .font(.headline.bold())
-                Spacer()
-                AssistantCornerButton()
+        HStack(spacing: 10) {
+            Button { goBack() } label: {
+                Image(systemName: "chevron.left")
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(showsPosterBackdrop
+                                     ? .white : .primary)
+                    .frame(width: 40, height: 40)
+                    .contentShape(Circle())
             }
+            .buttonStyle(.droplet)
+            .liquidGlassCircle(onDark: showsPosterBackdrop)
+            .accessibilityLabel("返回")
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(showsPosterBackdrop
+                                     ? .white.opacity(0.8)
+                                     : .secondary)
                 TextField("片名", text: $keyword)
+                    .foregroundStyle(showsPosterBackdrop
+                                     ? .white : .primary)
+                    .tint(showsPosterBackdrop ? .white : nil)
                     .submitLabel(.search)
                     .onSubmit { startSearch() }
                 if searching {
                     ProgressView()
+                        .controlSize(.small)
+                        .tint(showsPosterBackdrop ? .white : nil)
                 }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            .liquidGlassCapsule()
+            .liquidGlassCapsule(onDark: showsPosterBackdrop,
+                                clear: showsPosterBackdrop)
+            AssistantCornerButton(onDark: showsPosterBackdrop)
         }
         .padding(.horizontal, 14)
         .padding(.top, 6)
-        .padding(.bottom, 10)
+        .padding(.bottom, 8)
+        .shadow(color: showsPosterBackdrop
+                ? .black.opacity(0.35) : .clear,
+                radius: 6, y: 2)
     }
 
     private func startSearch() {

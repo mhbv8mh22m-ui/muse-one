@@ -582,7 +582,7 @@ struct PortraitPlayerInfo: View {
     @State private var selectedSource: String?
     @State private var showSourceSheet = false
     /// 换源弹窗导航路径：搜索页返回直接清路径回换源页。
-    @State private var sourceNavPath: [String] = []
+    @State private var sourceNavPath: [SourceSearchContext] = []
     @State private var episodeArtwork: [Int: EpisodeArtwork] = [:]
 
     private var groups: [(source: String, episodes: [Episode])] {
@@ -964,15 +964,19 @@ struct PortraitPlayerInfo: View {
                     }
                 }
                 Section("换片源") {
-                    NavigationLink(value: item.title) {
+                    NavigationLink(value: SourceSearchContext(
+                        title: item.title, poster: item.pic,
+                        year: item.year)) {
                         Label("在其他片源里精确找《\(item.title)》",
                               systemImage: "magnifyingglass")
                     }
                 }
             }
-            .navigationDestination(for: String.self) { title in
-                SearchView(initialKeyword: title,
-                           onBack: { sourceNavPath.removeAll() })
+            .navigationDestination(
+                for: SourceSearchContext.self) { context in
+                SearchView(initialKeyword: context.title,
+                           onBack: { sourceNavPath.removeAll() },
+                           context: context)
             }
             .navigationTitle("换源")
             #if os(iOS)

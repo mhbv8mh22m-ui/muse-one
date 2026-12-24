@@ -428,6 +428,11 @@ struct HeroTrailerOverlay: View {
     let year: String?
     let isActive: Bool
     let muted: Bool
+    /// 海报先露多久再淡入预告。顶部大海报用默认
+    /// 1.2 秒看清海报；找片源页是从大海报点进来的，
+    /// 预告要接着播，只等一瞬就淡入，不重新等。
+    var posterDelayMilliseconds: Int =
+        HeroTrailerPolicy.posterDelayMilliseconds
     /// (片名, 是否正在播)：父视图靠片名分辨是哪张在播，
     /// 旧页停播通知不会误关新页的喇叭键。
     let onPlayingChange: (String, Bool) -> Void
@@ -472,7 +477,7 @@ struct HeroTrailerOverlay: View {
         async let lookup = TrailerLookup.youtubeKey(
             title: title, year: year, apiKey: tmdbKey)
         try? await Task.sleep(
-            for: .milliseconds(HeroTrailerPolicy.posterDelayMilliseconds))
+            for: .milliseconds(posterDelayMilliseconds))
         guard !Task.isCancelled else { return }
         let key = await lookup
         guard let key, !Task.isCancelled else { return }

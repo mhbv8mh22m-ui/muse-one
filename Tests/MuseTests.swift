@@ -919,6 +919,34 @@ extension MuseTests {
             .contains("1080P"))
     }
 
+    func testAutoSourceSmallTransparentCardOverBackdrop() {
+        // 卡片缩小、透明浮在海报 / 预告背景上：
+        // 小海报、iPad 封顶宽、列表在卡里滚，
+        // 都不许再长回占半屏的大卡。
+        XCTAssertLessThan(AutoSourceCardLayout.posterWidth, 60)
+        XCTAssertLessThanOrEqual(
+            AutoSourceCardLayout.padCardMaxWidth, 560)
+        XCTAssertLessThanOrEqual(
+            AutoSourceCardLayout.listMaxHeight, 260)
+        // 从大海报点进来预告接着播，不重新等 1.2 秒。
+        XCTAssertLessThan(
+            AutoSourceCardLayout.trailerResumeDelayMilliseconds,
+            HeroTrailerPolicy.posterDelayMilliseconds)
+        // 背景优先横版剧照，没有退竖版海报。
+        XCTAssertEqual(
+            SourceSearchContext(title: "流浪地球",
+                                poster: "p.jpg",
+                                backdrop: "b.jpg")
+                .backgroundURLString, "b.jpg")
+        XCTAssertEqual(
+            SourceSearchContext(title: "流浪地球",
+                                poster: "p.jpg")
+                .backgroundURLString, "p.jpg")
+        XCTAssertNil(
+            SourceSearchContext(title: "流浪地球")
+                .backgroundURLString)
+    }
+
     func testCueLookupBinarySearch() {
         let cues = (0..<1000).map {
             (start: Double($0 * 3), end: Double($0 * 3 + 2),

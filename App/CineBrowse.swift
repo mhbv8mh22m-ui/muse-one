@@ -108,7 +108,7 @@ struct CineTop10Row: View {
                     ForEach(Array(items.enumerated()),
                             id: \.element.id) { index, item in
                         // 值导航进发现页路径，返回清路径才弹得回
-                        NavigationLink(value: item.title) {
+                        NavigationLink(value: item.sourceContext) {
                             rankedCard(index: index, item: item)
                         }
                         .buttonStyle(.droplet)
