@@ -18,6 +18,15 @@ struct LiquidGlassModifier<S: Shape>: ViewModifier {
     var strong: Bool = false
     /// 压在视频/海报等深色画面上时强制深色玻璃，不跟随主题。
     var onDark: Bool = false
+    /// 纯透明档（iPad 小顶栏）：只留清透折射和边缘高光，
+    /// 几乎不压底色，后面的海报/界面直接透出来。
+    var clear: Bool = false
+    /// 边缘淡化（iPad 纯文字顶栏真机反馈：边缘有点明显）：
+    /// 系统 glassEffect 的边缘聚光压不下去，所以这一档
+    /// 不走系统玻璃，改走自绘回退并把描边/内高光/下沿
+    /// 亮线/投影全部压淡，只留一层若有若无的玻璃感，
+    /// 不在海报上勾出一圈硬边。
+    var softEdge: Bool = false
 
     @Environment(\.accessibilityReduceTransparency)
     private var reduceTransparency
@@ -29,7 +38,7 @@ struct LiquidGlassModifier<S: Shape>: ViewModifier {
 
     func body(content: Content) -> some View {
         if #available(iOS 26.0, tvOS 26.0, macOS 26.0, *),
-           !reduceTransparency {
+           !reduceTransparency, !softEdge {
             content.glassEffect(systemGlass, in: shape)
         } else {
             fallback(content)
@@ -42,7 +51,8 @@ struct LiquidGlassModifier<S: Shape>: ViewModifier {
         // 白底上 clear 会被系统压成深灰，黑字根本看不清（真机
         // 反馈），所以浅色底一律 regular 无色玻璃，strong 档
         // （底栏/卡片）同样 regular 保可读；tint 不带颜色。
-        var glass = (strong || (Theme.isLight && !onDark))
+        var glass = clear ? Glass.clear
+            : (strong || (Theme.isLight && !onDark))
             ? Glass.regular : Glass.clear
         _ = tint
         // 深色 strong 档（底栏/卡片/侧栏）染一层深海色：
@@ -59,6 +69,7 @@ struct LiquidGlassModifier<S: Shape>: ViewModifier {
 
     private var material: Material {
         if reduceTransparency { return .regularMaterial }
+        if clear { return .ultraThinMaterial }
         return intensity < 0.33 ? .ultraThinMaterial
             : intensity < 0.66 ? .thinMaterial : .regularMaterial
     }
@@ -71,6 +82,10 @@ struct LiquidGlassModifier<S: Shape>: ViewModifier {
                 ? .white
                 : Color(red: 0.07, green: 0.11, blue: 0.17)
         }
+        // 纯透明档几乎不压底色（真机反馈：不压背景
+        // 海报颜色），只留材质折射和边缘高光像玻璃；
+        // 白字可读靠文字轻阴影，不靠压暗海报。
+        if clear { return Color.black.opacity(0.03) }
         let base = strong ? 0.62 : 0.34
         let opacity = base + intensity * (strong ? 0.18 : 0.22)
         // 深色压深海色而不是纯黑，和背景渐变同一片海。
@@ -87,43 +102,60 @@ struct LiquidGlassModifier<S: Shape>: ViewModifier {
             .background {
                 // 水滴内芯：中心微亮、边缘渐透，像一颗清水珠。
                 shape.fill(RadialGradient(
-                    colors: [.white.opacity(strong ? 0.20 : 0.30),
+                    colors: [.white.opacity(
+                                strong ? 0.20
+                                : softEdge ? 0.03
+                                : clear ? 0.06 : 0.30),
                              .white.opacity(0.04), .clear],
                     center: UnitPoint(x: 0.5, y: 0.38),
                     startRadius: 2, endRadius: 160))
             }
             // 镜面高光描边：顶部最亮、两侧渐隐、底部微反光，
-            // 这是液态玻璃「边缘聚光」的关键一笔。
+            // 这是液态玻璃「边缘聚光」的关键一笔。softEdge
+            // 档整体压到约三分之一、线更细，边缘若有若无。
             .overlay {
                 shape.stroke(
                     LinearGradient(
-                        colors: [
+                        colors: softEdge ? [
+                            .white.opacity(0.22),
+                            .white.opacity(0.06),
+                            .white.opacity(0.10),
+                            .white.opacity(0.12),
+                        ] : [
                             .white.opacity(Theme.isLight && !onDark ? 0.95 : 0.65),
                             .white.opacity(0.18),
                             .white.opacity(0.55),
                             .white.opacity(Theme.isLight && !onDark ? 0.45 : 0.30),
                         ],
                         startPoint: .top, endPoint: .bottom),
-                    lineWidth: 1.2)
+                    lineWidth: softEdge ? 0.7 : 1.2)
             }
             // 顶部内高光：像光打在玻璃上沿的一层薄亮面。
+            // softEdge 档压淡并拉长渐变，不留横向硬线。
             .overlay {
                 shape.fill(
                     LinearGradient(
-                        colors: [.white.opacity(Theme.isLight && !onDark ? 0.38 : 0.16),
+                        colors: [.white.opacity(
+                                    softEdge ? 0.07
+                                    : Theme.isLight && !onDark ? 0.38 : 0.16),
                                  .clear],
                         startPoint: .top,
-                        endPoint: UnitPoint(x: 0.5, y: 0.42)))
+                        endPoint: UnitPoint(
+                            x: 0.5, y: softEdge ? 0.58 : 0.42)))
                     .allowsHitTesting(false)
             }
-            .shadow(color: .black.opacity(Theme.isLight && !onDark ? 0.10 : 0.38),
-                    radius: strong ? 20 : 14, y: 7)
-            // 底部折射亮线：水滴下沿聚光。
+            .shadow(color: .black.opacity(
+                        softEdge ? 0.16
+                        : Theme.isLight && !onDark ? 0.10 : 0.38),
+                    radius: strong ? 20 : softEdge ? 10 : 14,
+                    y: softEdge ? 4 : 7)
+            // 底部折射亮线：水滴下沿聚光，softEdge 档压淡。
             .overlay {
                 shape.stroke(LinearGradient(
-                    colors: [.clear, .white.opacity(0.35)],
+                    colors: [.clear,
+                             .white.opacity(softEdge ? 0.10 : 0.35)],
                     startPoint: .center, endPoint: .bottom),
-                    lineWidth: 1)
+                    lineWidth: softEdge ? 0.7 : 1)
                     .allowsHitTesting(false)
             }
     }
@@ -135,10 +167,14 @@ extension View {
                                tint: Color? = nil,
                                interactive: Bool = false,
                                strong: Bool = false,
-                               onDark: Bool = false) -> some View {
+                               onDark: Bool = false,
+                               clear: Bool = false,
+                               softEdge: Bool = false) -> some View {
         modifier(LiquidGlassModifier(shape: shape, tint: tint,
                                      interactive: interactive,
-                                     strong: strong, onDark: onDark))
+                                     strong: strong, onDark: onDark,
+                                     clear: clear,
+                                     softEdge: softEdge))
     }
 
     /// 液态玻璃圆角卡片。
@@ -146,21 +182,25 @@ extension View {
                      tint: Color? = nil,
                      interactive: Bool = false,
                      strong: Bool = false,
-                     onDark: Bool = false) -> some View {
+                     onDark: Bool = false,
+                     clear: Bool = false) -> some View {
         liquidGlass(in: RoundedRectangle(cornerRadius: cornerRadius,
                                          style: .continuous),
                     tint: tint, interactive: interactive,
-                    strong: strong, onDark: onDark)
+                    strong: strong, onDark: onDark, clear: clear)
     }
 
     /// 液态玻璃胶囊（按钮/chip/浮层控件）。
     func liquidGlassCapsule(tint: Color? = nil,
                             interactive: Bool = true,
                             strong: Bool = false,
-                            onDark: Bool = false) -> some View {
+                            onDark: Bool = false,
+                            clear: Bool = false,
+                            softEdge: Bool = false) -> some View {
         liquidGlass(in: Capsule(), tint: tint,
                     interactive: interactive, strong: strong,
-                    onDark: onDark)
+                    onDark: onDark, clear: clear,
+                    softEdge: softEdge)
     }
 
     /// 液态玻璃圆钮。

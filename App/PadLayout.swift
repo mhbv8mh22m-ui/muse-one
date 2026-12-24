@@ -14,16 +14,20 @@ import UIKit
 enum PadLayout {
     /// 侧栏展开宽度（图标+文字横排，不挤）。
     static let sidebarWidth: CGFloat = 152
-    /// 简化后整栏移到顶部做顶栏的高度。
-    static let topBarHeight: CGFloat = 62
+    /// 简化后整栏移到顶部：居中悬浮的纯文字玻璃胶囊
+    /// （真机反馈：不要图标只要字体，像参考图那样浮在
+    /// 海报上、玻璃透出背景颜色、不压海报色），高度 44（再缩小一圈）。
+    static let topBarHeight: CGFloat = 44
     /// 内容区给导航栏硬让出的空间（真机反馈：只靠
     /// safeAreaPadding 时设置副页的 List 会钻到左栏底下，
     /// 左边文字被遮。改成给 TabView 本身加 padding 缩小
     /// 它的框，栏只待在让出的沟槽里，永不压内容）。
     /// 展开：左沟槽 = 12 边距 + 152 侧栏 + 8 呼吸。
     static let contentLeadingInset: CGFloat = 172
-    /// 简化：顶沟槽 = 10 边距 + 62 顶栏 + 12 呼吸。
-    static let contentTopInset: CGFloat = 84
+    /// 简化：纯文字玻璃胶囊直接浮在内容（海报）上方，
+    /// 内容不留沟槽——玻璃是清透的，背景海报颜色原样
+    /// 透出来，不被栏压暗/染色（真机反馈按参考图做）。
+    static let contentTopInset: CGFloat = 0
     /// 侧栏是否固定展开（置顶）与置顶页签的存储键。
     /// 置顶 = 左侧栏；简化（取消置顶）= 整栏移到顶部。
     static let pinnedKey = "padSidebarPinned"
@@ -287,17 +291,16 @@ struct PadSidebar: View {
     }
 }
 
-/// 简化形态：整栏拉到上面做顶栏。品牌位在左、页签横排
-/// 可滑、设置与「回到侧栏」钉在右。内容区在顶栏下方
-/// 硬让位（见 PadLayout.contentTopInset），不压界面。
+/// 简化形态：整栏拉到上面，变成居中悬浮的纯文字玻璃胶囊。
+/// 真机反馈按参考图：不要图标只要字体，左端一颗侧栏图标
+/// （点它整栏拉回左边），页签全是白字，选中项红字 +
+/// 浅灰水滴胶囊；玻璃清透，浮在海报上不压背景颜色。
 struct PadTopBar: View {
     let tabs: [AppTab]
     @Binding var selection: AppTab
     var onAssistant: () -> Void
     @Namespace private var droplet
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage(AppearanceCustom.iconColorsKey)
-    private var iconColorOverrides = ""
     @AppStorage(PadLayout.pinnedKey) private var pinned = true
     @AppStorage(PadLayout.pinnedTabsKey) private var pinnedTabsRaw = ""
 
@@ -307,54 +310,32 @@ struct PadTopBar: View {
     private var hasSettings: Bool { tabs.contains(.settings) }
 
     var body: some View {
-        HStack(spacing: 10) {
-            brand
-            Divider().frame(height: 30)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    ForEach(mainTabs) { tab in
-                        pill(tab)
-                    }
-                }
-                .padding(.horizontal, 2)
+        HStack(spacing: 2) {
+            expandButton
+            ForEach(mainTabs) { tab in
+                pill(tab)
             }
-            .scrollBounceBehavior(.basedOnSize)
             if hasSettings {
                 pill(.settings)
             }
-            expandButton
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
         .frame(height: PadLayout.topBarHeight)
-        .liquidGlass(cornerRadius: 24, strong: true)
-        .padding(.horizontal, 12)
-        .padding(.top, 10)
+        // 整排按理想宽展开，胶囊跟着变宽，不压缩文字。
+        .fixedSize(horizontal: true, vertical: false)
+        // 纯透明清透玻璃：不压实底、不染色，后面的
+        // 海报颜色原样透出来；边缘淡化（真机反馈边缘
+        // 有点明显），只留若有若无的一层玻璃感，
+        // 不在海报上勾硬边。
+        .liquidGlassCapsule(interactive: true,
+                            onDark: true, clear: true,
+                            softEdge: true)
+        .padding(.top, 0)
     }
 
-    private var brand: some View {
-        Button(action: onAssistant) {
-            HStack(spacing: 8) {
-                AvatarVideoView()
-                    .frame(width: 36, height: 36)
-                    .clipShape(Circle())
-                    .overlay {
-                        Circle().strokeBorder(
-                            Color.primary.opacity(0.14), lineWidth: 1)
-                    }
-                Text("Muse One")
-                    .font(.system(size: 15, weight: .bold,
-                                  design: .rounded))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .fixedSize()
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("打开 Muse 助手")
-    }
-
-    /// 回到左侧栏（与侧栏里「简化为顶栏」互为开关）。
+    /// 回到左侧栏（与侧栏里「简化为顶栏」互为开关），
+    /// 参考图左端那颗侧栏图标。
     private var expandButton: some View {
         Button {
             withAnimation(reduceMotion ? nil
@@ -363,21 +344,13 @@ struct PadTopBar: View {
                 pinned = true
             }
         } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "sidebar.left")
-                    .font(.system(size: 14, weight: .semibold))
-                Text("侧栏")
-                    .font(.system(size: 13, weight: .semibold))
-                    .lineLimit(1)
-                    .fixedSize()
-            }
-            .foregroundStyle(Color.blue)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background {
-                Capsule().fill(Color.primary.opacity(0.06))
-            }
-            .contentShape(Capsule())
+            Image(systemName: "sidebar.left")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.78))
+                .shadow(color: .black.opacity(0.28),
+                        radius: 3, y: 1)
+                .frame(width: 36, height: 36)
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("展开为左侧栏")
@@ -385,11 +358,6 @@ struct PadTopBar: View {
 
     private func pill(_ tab: AppTab) -> some View {
         let selected = selection == tab
-        let custom = AppearanceCustom.iconColor(
-            slot: "tab.\(tab.rawValue)",
-            overridesRaw: iconColorOverrides,
-            isLight: Theme.isLight)
-        let tint = selected ? (custom ?? .blue) : (custom ?? .primary)
         return Button {
             withAnimation(reduceMotion ? nil
                           : .spring(response: 0.42,
@@ -397,33 +365,36 @@ struct PadTopBar: View {
                 selection = tab
             }
         } label: {
-            HStack(spacing: 7) {
-                StyledIcon(base: tab.icon, color: tint, size: 17)
-                    .symbolEffect(.bounce, value: selected)
-                Text(tab.title)
-                    .font(.system(size: 14,
-                                  weight: selected ? .bold : .semibold))
-                    .foregroundStyle(selected ? tint : .primary)
-                    .lineLimit(1)
-                    .fixedSize()
-                if tab != .settings,
-                   PadSidebarOrder.pinnedTabs(raw: pinnedTabsRaw)
-                    .contains(tab) {
-                    Image(systemName: "pin.fill")
-                        .font(.system(size: 8, weight: .bold))
-                        .foregroundStyle(Color.blue.opacity(0.8))
+            // 纯文字，不要图标；选中红字，未选白字，
+            // 轻阴影保亮海报上也看得清，不靠压暗玻璃。
+            Text(tab.title)
+                .font(.system(size: 15,
+                              weight: selected ? .bold : .semibold))
+                .foregroundStyle(selected
+                    ? Color(red: 1.0, green: 0.27, blue: 0.34)
+                    : Color.white.opacity(0.78))
+                .shadow(color: .black.opacity(0.28),
+                        radius: 3, y: 1)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 12)
+                .frame(height: 36)
+                .background {
+                    if selected {
+                        Capsule()
+                            .fill(Color.white.opacity(0.12))
+                            .overlay {
+                                // 选中胶囊的边同样淡化，
+                                // 靠红字+淡底区分，不勾硬边。
+                                Capsule().strokeBorder(
+                                    Color.white.opacity(0.05),
+                                    lineWidth: 0.7)
+                            }
+                            .matchedGeometryEffect(
+                                id: "padTopDroplet", in: droplet)
+                    }
                 }
-            }
-            .padding(.horizontal, 13)
-            .padding(.vertical, 9)
-            .background {
-                if selected {
-                    TabDropletPill()
-                        .matchedGeometryEffect(id: "padTopDroplet",
-                                               in: droplet)
-                }
-            }
-            .contentShape(Capsule())
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .contextMenu {
