@@ -595,6 +595,20 @@ enum AutoSourcePicker {
         return nil
     }
 
+    /// 片源列表只显示名称和分辨率：分辨率只认源标注的
+    /// 数字档（4K/1080P/720P/480P），蓝光/高清这类
+    /// 不是分辨率的字不显示，没标注返回 nil 不编造。
+    static func resolutionLabel(_ item: VodItem) -> String? {
+        let text = qualityText(item)
+        if text.contains("4k") || text.contains("2160") {
+            return "4K"
+        }
+        if text.contains("1080") { return "1080P" }
+        if text.contains("720") { return "720P" }
+        if text.contains("480") { return "480P" }
+        return nil
+    }
+
     static func speedLabel(_ elapsed: Double?) -> String? {
         guard let elapsed else { return nil }
         if elapsed < 1 {

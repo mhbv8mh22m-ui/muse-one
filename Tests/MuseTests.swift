@@ -917,6 +917,23 @@ extension MuseTests {
         XCTAssertNil(AutoSourcePicker.speedLabel(nil))
         XCTAssertTrue(AutoSourcePicker.reason(fastHD, elapsed: 0.32)
             .contains("1080P"))
+        // 片源列表只显示名称和分辨率：只认数字档，
+        // 蓝光/高清不是分辨率不显示，没标注不编造。
+        XCTAssertEqual(
+            AutoSourcePicker.resolutionLabel(fastHD), "1080P")
+        XCTAssertEqual(
+            AutoSourcePicker.resolutionLabel(slow4K), "4K")
+        XCTAssertEqual(AutoSourcePicker.resolutionLabel(
+            VodItem(siteKey: "g", siteName: "720源",
+                    vodId: "7", title: "流浪地球",
+                    remarks: "720P")), "720P")
+        XCTAssertNil(AutoSourcePicker.resolutionLabel(
+            VodItem(siteKey: "h", siteName: "蓝光源",
+                    vodId: "8", title: "流浪地球",
+                    remarks: "蓝光")))
+        XCTAssertNil(AutoSourcePicker.resolutionLabel(
+            VodItem(siteKey: "i", siteName: "无标注",
+                    vodId: "9", title: "流浪地球")))
     }
 
     func testAutoSourceSmallTransparentCardOverBackdrop() {

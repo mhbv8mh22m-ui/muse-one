@@ -3369,32 +3369,22 @@ struct SearchView: View {
                             NavigationLink {
                                 AutoPlayBestView(item: item)
                             } label: {
+                                // 只显示名称和分辨率，
+                                // 不带名次、速度、图标。
                                 HStack(spacing: 10) {
-                                    Text("\(index + 1)")
-                                        .font(.headline
-                                            .weight(.black))
-                                        .foregroundStyle(
-                                            index == 0
-                                            ? .yellow
-                                            : .white.opacity(0.7))
-                                        .frame(width: 26)
                                     Text(item.siteName)
                                         .font(.body
                                             .weight(.semibold))
                                         .lineLimit(1)
                                     Spacer(minLength: 0)
-                                    if let quality =
+                                    if let resolution =
                                         AutoSourcePicker
-                                            .qualityLabel(item) {
-                                        Text(quality)
+                                            .resolutionLabel(item) {
+                                        Text(resolution)
                                             .font(.subheadline)
                                             .foregroundStyle(
                                                 .white.opacity(0.8))
                                     }
-                                    Image(systemName: "play.fill")
-                                        .font(.caption.bold())
-                                        .foregroundStyle(
-                                            .white.opacity(0.7))
                                 }
                                 .padding(.horizontal, 14)
                                 .frame(height:
@@ -3407,7 +3397,7 @@ struct SearchView: View {
                                 Divider()
                                     .overlay(
                                         .white.opacity(0.18))
-                                    .padding(.leading, 50)
+                                    .padding(.leading, 14)
                             }
                         }
                     }
