@@ -1312,6 +1312,42 @@ extension MuseTests {
         XCTAssertLessThan(gentle[0].rate, lively[0].rate)
         XCTAssertLessThan(gentle[0].pitch, lively[0].pitch)
     }
+
+    func testSpeechNumbersAndEmotionHints() {
+        // 数字按人话念：时间、集数、小数、时长。
+        let spoken = SpeechProsodyPlanner.spokenText(
+            "看到 06:20 了，第01集评分 8.5 分，全长 90分钟。")
+        XCTAssertTrue(spoken.contains("6分20秒"))
+        XCTAssertTrue(spoken.contains("第1集"))
+        XCTAssertTrue(spoken.contains("8点5"))
+        XCTAssertTrue(spoken.contains("一个半小时"))
+        XCTAssertFalse(spoken.contains(":"))
+        // 感叹号虽被压平，兴奋情绪不能丢。
+        let excited = SpeechProsodyPlanner.plan("这部片子太棒了！")
+        XCTAssertEqual(excited[0].emotion, .excited)
+        XCTAssertFalse(excited[0].text.contains("！"))
+        // 换行列表项之间有停顿，不连成一串。
+        let lines = SpeechProsodyPlanner.plan("第一部不错\n第二部也行")
+        XCTAssertTrue(lines[0].text.contains("不错。"))
+    }
+
+    func testNeuralChunksAndCooldown() {
+        // 第一段短先出声，后面段更长保连贯；拼回去不丢字。
+        let text = String(
+            repeating: "今晚我们一起看一部轻松的电影吧，慢慢看不着急。",
+            count: 12)
+        let chunks = NeuralVoiceProvider.chunks(text)
+        XCTAssertGreaterThan(chunks.count, 1)
+        XCTAssertLessThanOrEqual(chunks[0].count, 110)
+        XCTAssertEqual(chunks.joined(), text)
+        // 密钥问题锁久，网络抖动只短暂退避。
+        XCTAssertEqual(NeuralVoiceProvider.cooldownSeconds(
+            for: NeuralVoiceError.http(401)), 1800)
+        XCTAssertEqual(NeuralVoiceProvider.cooldownSeconds(
+            for: NeuralVoiceError.http(503)), 120)
+        XCTAssertLessThan(NeuralVoiceProvider.cooldownSeconds(
+            for: URLError(.timedOut)), 1800)
+    }
 }
 
 extension MuseTests {

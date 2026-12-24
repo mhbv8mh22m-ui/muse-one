@@ -1144,7 +1144,12 @@ struct AIChatView: View {
                     guard !ready.isEmpty else { return }
                     let speaker = speech
                     Task { @MainActor in
-                        for sentence in ready { speaker.enqueue(sentence) }
+                        // 最后一句后面没有下文，不再等攒句，
+                        // 说完就收尾，不拖一拍。
+                        for sentence in ready {
+                            speaker.enqueue(sentence,
+                                            coalesce: !final)
+                        }
                     }
                 }
                 for try await line in bytes.lines {
@@ -1274,8 +1279,8 @@ final class SpeechReply: ObservableObject {
     }
 
     /// 排队接着说（流式回复逐句朗读，不打断上一句）。
-    func enqueue(_ text: String) {
-        EmotionalSpeech.shared.enqueue(text)
+    func enqueue(_ text: String, coalesce: Bool = true) {
+        EmotionalSpeech.shared.enqueue(text, coalesce: coalesce)
     }
 
     func stop() {

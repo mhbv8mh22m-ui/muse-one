@@ -82,6 +82,10 @@ enum SpeechProsodyPlanner {
 
     static func plan(_ raw: String,
                      style: VoiceStyle = .natural) -> [SpeechSegment] {
+        // 情绪先从原文判断：口语化会把感叹号压成句号、
+        // 省略号改成停顿，之后再判断就丢了兴奋/悬念。
+        let emotionHints = splitSentences(normalize(raw))
+            .map { emotion(of: $0) }
         var text = spokenText(raw)
         var truncated = false
         if text.count > 650 {
@@ -100,23 +104,43 @@ enum SpeechProsodyPlanner {
         // 合并短句：一句一个 utterance 会每句重新起调、句间硬停，
         // 听起来就是一字一顿的播音腔。合并后系统自己处理句内停顿，
         // 语调像真人一口气说完一段话。
-        var chunks: [[String]] = []
-        for sentence in sentences {
+        // 每句带上自己的情绪再合并，避免清洗标点后情绪丢失。
+        let tagged: [(text: String, emotion: SpeechEmotion)] =
+            sentences.enumerated().map { index, sentence in
+                let hint = index < emotionHints.count
+                    && (emotionHints.count == sentences.count
+                        || truncated)
+                    ? emotionHints[index] : emotion(of: sentence)
+                return (sentence, hint)
+            }
+        var chunks: [[(text: String, emotion: SpeechEmotion)]] = []
+        for item in tagged {
             if var last = chunks.last,
-               last.joined().count + sentence.count <= breathLength {
-                last.append(sentence)
+               last.map(\.text).joined().count + item.text.count
+                   <= breathLength {
+                last.append(item)
                 chunks[chunks.count - 1] = last
             } else {
-                chunks.append([sentence])
+                chunks.append([item])
             }
         }
         return chunks.enumerated().map { index, chunk in
-            let emotions = chunk.map { emotion(of: $0) }
+            let emotions = chunk.map(\.emotion)
             // 情绪取这一口气里最明显的那句（安慰/兴奋优先于平淡）。
             let dominant = emotions.first { $0 != .warm } ?? .warm
             var rate = style.baseRate
             var pitch = style.basePitch
-            var volume: Float = 0.92
+            var volume: Float = 0.96
+            // 真人说话的自然起伏：开头稍慢把人带进来，
+            // 长段中段略快，结尾放慢收住；音调逐段轻轻
+            // 下落（自然语调下倾），不再每段一个调子念到底。
+            let chunkLength = chunk.map(\.text).joined().count
+            if index == 0 { rate -= 0.006 }
+            if chunkLength > 72 { rate += 0.006 }
+            if index == chunks.count - 1, chunks.count > 1 {
+                rate -= 0.008
+            }
+            pitch -= Float(min(index, 4)) * 0.003
             let scale = style.emotionScale
             // 只微动语速、音量和音调。大幅改调会有电子味，
             // 完全不动又像念稿；这里控制在人耳只感到情绪、
@@ -128,25 +152,34 @@ enum SpeechProsodyPlanner {
                 rate -= 0.004 * scale
                 pitch += 0.008 * scale
             case .excited:
-                rate += 0.012 * scale; volume = 0.95
+                rate += 0.012 * scale; volume = 0.98
                 pitch += 0.012 * scale
             case .comfort:
-                rate -= 0.02 * scale; volume = 0.89
+                rate -= 0.02 * scale; volume = 0.92
                 pitch -= 0.018 * scale
             case .apologetic:
-                rate -= 0.012 * scale; volume = 0.91
+                rate -= 0.012 * scale; volume = 0.94
                 pitch -= 0.01 * scale
             case .suspense:
-                rate -= 0.012 * scale; volume = 0.91
+                rate -= 0.012 * scale; volume = 0.94
                 pitch -= 0.008 * scale
             }
+            // 段间停顿按情绪走：问完留一拍等反应，
+            // 安慰时停久一点，平述短停换气即可。
+            let pause: TimeInterval
+            switch dominant {
+            case .question: pause = 0.24
+            case .comfort, .apologetic: pause = 0.2
+            case .suspense: pause = 0.18
+            default: pause = 0.12
+            }
             return SpeechSegment(
-                text: chunk.joined(),
+                text: chunk.map(\.text).joined(),
                 emotion: dominant,
                 rate: min(max(rate, 0.4), 0.58),
                 pitch: min(max(pitch, 0.9), 1.15),
                 volume: volume,
-                delayBefore: index == 0 ? 0 : 0.14)
+                delayBefore: index == 0 ? 0 : pause)
         }
     }
 
@@ -188,13 +221,13 @@ enum SpeechProsodyPlanner {
             // 正是系统音色听着像机器人念稿的主要原因。
             if "。！？!?\n".contains(ch),
                current.trimmingCharacters(in: .whitespacesAndNewlines)
-                   .count >= 22 {
+                   .count >= 14 {
                 ready.append(current)
                 current = ""
             }
         }
         // 一直没有句号的长句：攒够长度就在逗号处先开口。
-        if current.count >= 52,
+        if current.count >= 44,
            let cut = current.lastIndex(where: { "，、".contains($0) }) {
             ready.append(String(current[...cut]))
             current = String(current[current.index(after: cut)...])
@@ -208,8 +241,14 @@ enum SpeechProsodyPlanner {
         var current = ""
         for ch in text {
             if ch == "\n" {
-                if !current.trimmingCharacters(in: .whitespaces).isEmpty {
-                    result.append(current)
+                let line = current
+                    .trimmingCharacters(in: .whitespaces)
+                if !line.isEmpty {
+                    // 换行就是一口气结束：补句号留停顿，
+                    // 不然列表项会连成一串念。
+                    result.append(
+                        "。！？!?".contains(line.last ?? "。")
+                            ? line : line + "。")
                 }
                 current = ""
                 continue
@@ -232,9 +271,60 @@ enum SpeechProsodyPlanner {
             .filter { !$0.isEmpty }
     }
 
+    /// 数字按人说话的方式念：时间、集数、小数、时长。
+    /// 系统音色直接念「06:20」「第01集」会念成怪调子，
+    /// 这是听着不像真人的一个大头。
+    static func spokenNumbers(_ raw: String) -> String {
+        var text = raw
+        // 片长 01:23:45 -> 1小时23分；进度从 06:20 -> 6分20秒。
+        // 同样是冒号，语境不同念法不同，念错最出戏。
+        text = regexReplace(
+            text,
+            pattern: "(时长|全长|片长)\\s*(\\d{1,2}):(\\d{2}):\\d{2}",
+            template: "$1$2小时$3分")
+        text = regexReplace(
+            text,
+            pattern: "(从|看到|进度|播到|播放到)\\s*(\\d{1,2}):(\\d{2})",
+            template: "$1$2分$3秒")
+        text = regexReplace(
+            text, pattern: "(^|[^0-9])0([0-9])分",
+            template: "$1$2分")
+        // 06:20 / 6:20:30 -> 6点20分（秒不念，聊天没人报秒）
+        text = regexReplace(
+            text, pattern: "(\\d{1,2}):(\\d{2})(?::\\d{2})?",
+            template: "$1点$2分")
+        text = regexReplace(
+            text, pattern: "(^|[^0-9])0([0-9])点",
+            template: "$1$2点")
+        text = regexReplace(
+            text, pattern: "(^|[^0-9])0点", template: "$1零点")
+        text = regexReplace(text, pattern: "点00分", template: "点整")
+        text = regexReplace(
+            text, pattern: "点0(\\d)分", template: "点$1分")
+        text = regexReplace(
+            text, pattern: "(^|[^0-9])0([0-9])小时",
+            template: "$1$2小时")
+        // 第01集 -> 第1集；第 03 话同理
+        text = regexReplace(
+            text, pattern: "第\\s*0+(\\d+)\\s*(集|话|季|期)",
+            template: "第$1$2")
+        // 1.5小时 / 8.5分：小数点念「点」，别停成两截
+        text = regexReplace(
+            text, pattern: "(\\d+)\\.(\\d+)",
+            template: "$1点$2")
+        // 90分钟以上的大时长换算成小时，聊天里更顺口
+        // 只处理整十的，避免念错。
+        for (from, to) in [("120分钟", "两小时"),
+                           ("90分钟", "一个半小时"),
+                           ("60分钟", "一小时")] {
+            text = text.replacingOccurrences(of: from, with: to)
+        }
+        return text
+    }
+
     /// 书面回复先改成口语再念：客服腔的词换成朋友聊天的话。
     static func spokenText(_ raw: String) -> String {
-        var text = normalize(raw)
+        var text = spokenNumbers(normalize(raw))
         let colloquial: [(String, String)] = [
             ("为您", "给你"), ("您", "你"),
             ("请稍等", "稍等我一下"), ("请稍候", "稍等我一下"),
@@ -272,6 +362,16 @@ enum SpeechProsodyPlanner {
             .replacingOccurrences(of: "、", with: "，")
         text = regexReplace(text, pattern: "，{2,}", template: "，")
         text = regexReplace(text, pattern: "，。", template: "。")
+        // 长句在转折/承接词前留一口停顿，真人说话会在
+        // 这里换气；没有停顿一口气念完最像播音。
+        for word in ["但是", "不过", "所以", "然后", "其实",
+                     "另外", "对了"] {
+            text = regexReplace(
+                text,
+                pattern: "([^，。！？、；：\\s]{8,})" + word,
+                template: "$1，" + word)
+        }
+        text = regexReplace(text, pattern: "，{2,}", template: "，")
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -357,6 +457,9 @@ enum NeuralVoiceProvider: Equatable {
             + "句尾语调自然落下，问句只在结尾轻轻上扬。"
             + "带一点真实的笑意和呼吸感，情绪克制，像真人随口说出来。"
             + "片名和数字说清楚，但不要一字一顿。"
+            + "不要念标点符号，不要每句都用同一个语调收尾，"
+            + "长句中间自然换气，偶尔带一点思考时的轻停顿，"
+            + "像边想边说，而不是背好的稿子。"
         switch style {
         case .gentle: text += "声音再放轻、放慢一点，温柔些。"
         case .natural: break
@@ -391,6 +494,59 @@ enum NeuralVoiceProvider: Equatable {
 
 enum NeuralVoiceError: Error {
     case unsupported, http(Int), empty, badResponse
+}
+
+extension NeuralVoiceProvider {
+    /// 自然语音分段：第一段短，先出声接话；后面段长一点，
+    /// 语调连贯。整段一次合成要等全部生成完才开口，
+    /// 长回复会先沉默好几秒，最不像真人对话。
+    static func chunks(_ text: String) -> [String] {
+        let sentences = SpeechProsodyPlanner.splitSentences(text)
+        var result: [String] = []
+        var current = ""
+        for sentence in sentences {
+            let limit = result.isEmpty ? 90 : 220
+            if !current.isEmpty,
+               current.count + sentence.count > limit {
+                result.append(current)
+                current = sentence
+            } else {
+                current += sentence
+            }
+            // 单句本身超长：在逗号处切开，别整句等合成。
+            while current.count > (result.isEmpty ? 110 : 260),
+                  let cut = current.lastIndex(
+                    where: { "，、".contains($0) }),
+                  current.distance(from: current.startIndex,
+                                   to: cut) > 30 {
+                result.append(String(current[...cut]))
+                current = String(
+                    current[current.index(after: cut)...])
+            }
+        }
+        if !current.isEmpty { result.append(current) }
+        return result
+    }
+
+    /// 失败后多久不再重试自然语音。密钥/模型问题锁久一点，
+    /// 网络抖动只短暂退避——旧版任何失败都锁半小时，
+    /// 一次断网就半小时只能听系统音色。
+    static func cooldownSeconds(for error: Error) -> TimeInterval {
+        if let voiceError = error as? NeuralVoiceError {
+            switch voiceError {
+            case .http(let code):
+                switch code {
+                case 400, 401, 403, 404: return 1800
+                case 429: return 600
+                case 500...599: return 120
+                default: return 60
+                }
+            case .unsupported: return 1800
+            case .empty, .badResponse: return 120
+            }
+        }
+        return 90
+    }
 }
 
 /// 自然语音来源：可以跟随助手接口，也可以单独接一家语音。
@@ -435,6 +591,7 @@ final class EmotionalSpeech: NSObject, ObservableObject {
     private var systemContinuation: CheckedContinuation<Void, Never>?
     private var systemUtterance: AVSpeechUtterance?
     private var playerContinuation: CheckedContinuation<Void, Never>?
+    private var neuralTask: Task<Data, Error>?
 
     override init() {
         super.init()
@@ -478,22 +635,35 @@ final class EmotionalSpeech: NSObject, ObservableObject {
 
     private func score(_ voice: AVSpeechSynthesisVoice) -> Int {
         var value = 0
-        if voice.language == "zh-CN" { value += 30 }
-        else if voice.language == "zh-Hans-CN" { value += 28 }
+        // 口音比音质档位更重要：他说普通话，宁可用普通话
+        // 普通音色，也不要被台/粤口音的优质音色抢走默认。
+        if voice.language == "zh-CN" { value += 60 }
+        else if voice.language == "zh-Hans-CN" { value += 56 }
+        else if voice.language.hasPrefix("zh-Hans") { value += 40 }
         switch voice.quality {
-        case .premium: value += 60
-        case .enhanced: value += 40
+        case .premium: value += 50
+        case .enhanced: value += 34
         default: break
         }
         let lowered = voice.name.lowercased()
         let identifier = voice.identifier.lowercased()
+        // Siri 声线是系统里最接近真人对话的一档，优先。
         if lowered.contains("siri") || identifier.contains("siri") {
-            value += 18
+            value += 26
+        }
+        // 已知顺耳的普通话音色（增强版下载后会出现）。
+        for name in ["tingting", "ting-ting", "婷婷", "meijia",
+                     "美佳", "li-mu", "lili", "莉莉"] {
+            if lowered.contains(name) || identifier.contains(name) {
+                value += 12
+                break
+            }
         }
         // 搞怪/个人声音不适合当助手默认音色。
         if lowered.contains("novelty") || lowered.contains("personal")
-            || identifier.contains("novelty") {
-            value -= 100
+            || identifier.contains("novelty")
+            || identifier.contains("personal") {
+            value -= 120
         }
         // 紧凑版最像机器人，明确排到最后。
         if identifier.contains("compact") { value -= 35 }
@@ -620,12 +790,16 @@ final class EmotionalSpeech: NSObject, ObservableObject {
                 // 流式回复的短句先等一小会儿，把紧跟着来的
                 // 下一句并成一口气再念。只等 0.35 秒，
                 // 换来的是语调连贯，不再一句一顿。
-                if item.coalesce, item.text.count < 72 {
-                    try? await Task.sleep(
-                        nanoseconds: 350_000_000)
+                // 等待按长度走：已经够一口气就立刻开口，
+                // 短句才多等一会儿攒下一句。接话快，
+                // 又不一句一顿。
+                if item.coalesce, item.text.count < 48 {
+                    let wait: UInt64 = item.text.count < 24
+                        ? 320_000_000 : 170_000_000
+                    try? await Task.sleep(nanoseconds: wait)
                     guard gen == self.generation else { return }
                 }
-                while item.coalesce, item.text.count < 96,
+                while item.coalesce, item.text.count < 120,
                       let next = self.queue.first,
                       next.style == item.style,
                       next.forceNeural == item.forceNeural,
@@ -651,6 +825,8 @@ final class EmotionalSpeech: NSObject, ObservableObject {
         processing = false
         player?.stop()
         player = nil
+        neuralTask?.cancel()
+        neuralTask = nil
         synthesizer.stopSpeaking(at: .immediate)
         resumeSystem()
         resumePlayer()
@@ -664,18 +840,69 @@ final class EmotionalSpeech: NSObject, ObservableObject {
             await speakSystem(spoken, style: style)
             return
         }
-        do {
-            let data = try await synthesizeNeural(
-                config: config, text: spoken, style: style)
-            guard gen == generation else { return }
-            try await play(data)
-        } catch {
-            guard gen == generation else { return }
-            // 合成失败（没开通语音/额度/网络）：记冷却，落回系统音色，
-            // 不能让助手哑掉，也不能每句都先等一轮失败。
-            markCooldown(config)
-            await speakSystem(spoken, style: style)
+        await speakNeural(config: config, text: spoken,
+                          style: style, generation: gen)
+    }
+
+    /// 分段合成、边播边预取下一段：段与段之间不再沉默等待，
+    /// 这是接近 ChatGPT 语音连贯感的关键。中途失败只把
+    /// 没说完的后半段落回系统音色，不从头重复。
+    private func speakNeural(config: NaturalVoiceConfig,
+                             text: String, style: VoiceStyle,
+                             generation gen: Int) async {
+        var input = text
+        if input.count > 900 {
+            let head = String(input.prefix(900))
+            if let cut = head.lastIndex(
+                where: { "。！？!?".contains($0) }) {
+                input = String(head[...cut]) + "剩下的，我写在上面了。"
+            } else {
+                input = head
+            }
         }
+        let chunks = NeuralVoiceProvider.chunks(input)
+        guard !chunks.isEmpty else { return }
+        var index = 0
+        var task = Task<Data, Error> {
+            try await self.synthesizeNeural(
+                config: config, text: chunks[0], style: style)
+        }
+        neuralTask = task
+        while index < chunks.count {
+            let data: Data
+            do {
+                data = try await task.value
+            } catch {
+                guard gen == generation else { return }
+                markCooldown(config, error: error)
+                await speakSystem(
+                    chunks[index...].joined(), style: style)
+                return
+            }
+            index += 1
+            if index < chunks.count {
+                let next = chunks[index]
+                task = Task<Data, Error> {
+                    try await self.synthesizeNeural(
+                        config: config, text: next, style: style)
+                }
+                neuralTask = task
+            }
+            guard gen == generation else {
+                task.cancel()
+                return
+            }
+            do {
+                try await play(data)
+            } catch {
+                guard gen == generation else { return }
+                await speakSystem(
+                    chunks[(index - 1)...].joined(), style: style)
+                return
+            }
+            guard gen == generation else { return }
+        }
+        neuralTask = nil
     }
 
     private func speakSystem(_ spoken: String,
@@ -742,7 +969,7 @@ final class EmotionalSpeech: NSObject, ObservableObject {
         playerContinuation = nil
     }
 
-    // MARK: 失败冷却（同一配置半小时内不重复白等）
+    // MARK: 失败冷却（按失败原因退避，不重复白等）
 
     private func cooldownKey(_ config: NaturalVoiceConfig) -> String {
         let host = URL(string: config.endpoint)?.host ?? config.endpoint
@@ -752,9 +979,12 @@ final class EmotionalSpeech: NSObject, ObservableObject {
         let until = UserDefaults.standard.double(forKey: cooldownKey(config))
         return Date().timeIntervalSince1970 < until
     }
-    private func markCooldown(_ config: NaturalVoiceConfig) {
+    private func markCooldown(_ config: NaturalVoiceConfig,
+                              error: Error) {
+        let seconds = NeuralVoiceProvider.cooldownSeconds(for: error)
+        guard seconds > 0 else { return }
         UserDefaults.standard.set(
-            Date().timeIntervalSince1970 + 1800,
+            Date().timeIntervalSince1970 + seconds,
             forKey: cooldownKey(config))
     }
 
@@ -763,15 +993,7 @@ final class EmotionalSpeech: NSObject, ObservableObject {
     private func synthesizeNeural(config: NaturalVoiceConfig,
                                   text: String,
                                   style: VoiceStyle) async throws -> Data {
-        var input = text
-        if input.count > 600 {
-            let head = String(input.prefix(600))
-            if let cut = head.lastIndex(where: { "。！？!?".contains($0) }) {
-                input = String(head[...cut]) + "剩下的，我写在上面了。"
-            } else {
-                input = head
-            }
-        }
+        let input = text
         let emotion = SpeechProsodyPlanner.splitSentences(input)
             .map { SpeechProsodyPlanner.emotion(of: $0) }
             .first { $0 != .warm } ?? .warm
