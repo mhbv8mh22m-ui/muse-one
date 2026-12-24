@@ -923,6 +923,23 @@ struct NowView: View {
                         continueRow
                     }
 
+                    // 置顶源：观看历史（继续观看）下面直接露
+                    // 出来并展开海报墙，不用先去点播源页找；
+                    // 和源页共用同一张卡（点源名进完整海报
+                    // 墙、海报点开进详情、图钉可取消置顶）。
+                    // 没置顶源时整段不占位。
+                    if !store.pinnedSites.isEmpty {
+                        sectionTitle("置顶源",
+                                     subtitle: "\(store.pinnedSites.count) 个")
+                        ForEach(store.pinnedSites) { site in
+                            PinnedSitePosterWall(
+                                site: site,
+                                warehouseName: store
+                                    .warehouseName(forSiteKey: site.key))
+                                .padding(.horizontal, 10)
+                        }
+                    }
+
                     // 今晚推荐：有历史时也直接给一排玻璃卡，
                     // 不用点进助手才知道今晚看什么。
                     if tonightPicks.count > 1 {
