@@ -2547,29 +2547,36 @@ extension MuseTests {
                        WebDAVPreset.all.count)
     }
 
-    func testBottomTabBarDragReveal() {
-        // 不超过 5 个不拖动；超过 5 个藏侧边、拖动才露。
-        XCTAssertFalse(BottomTabBarLayout.isScrollable(tabCount: 4))
-        XCTAssertFalse(BottomTabBarLayout.isScrollable(tabCount: 5))
-        XCTAssertTrue(BottomTabBarLayout.isScrollable(tabCount: 6))
-        XCTAssertTrue(BottomTabBarLayout.isScrollable(tabCount: 10))
-        // 已露出的选中项不跳位。
-        XCTAssertEqual(BottomTabBarLayout.firstIndexToReveal(
-            selectedIndex: 3, currentFirstIndex: 0, tabCount: 8), 0)
-        XCTAssertEqual(BottomTabBarLayout.firstIndexToReveal(
-            selectedIndex: 6, currentFirstIndex: 3, tabCount: 8), 3)
-        // 藏在右边：滑到它落在最右一格；藏在左边：滑到它在最左。
-        XCTAssertEqual(BottomTabBarLayout.firstIndexToReveal(
-            selectedIndex: 7, currentFirstIndex: 0, tabCount: 8), 3)
-        XCTAssertEqual(BottomTabBarLayout.firstIndexToReveal(
-            selectedIndex: 5, currentFirstIndex: 0, tabCount: 8), 1)
-        XCTAssertEqual(BottomTabBarLayout.firstIndexToReveal(
-            selectedIndex: 0, currentFirstIndex: 3, tabCount: 8), 0)
-        XCTAssertEqual(BottomTabBarLayout.firstIndexToReveal(
-            selectedIndex: 2, currentFirstIndex: 3, tabCount: 8), 2)
-        // 不可拖时永远从头露。
-        XCTAssertEqual(BottomTabBarLayout.firstIndexToReveal(
-            selectedIndex: 4, currentFirstIndex: 2, tabCount: 5), 0)
+    func testBottomTabBarMoreOverflow() {
+        // 不超过 5 个：全部直达，没有「更多」。
+        let five: [AppTab] = [.now, .sources, .discover, .live, .settings]
+        XCTAssertFalse(BottomTabBarLayout.hasMore(tabCount: 4))
+        XCTAssertFalse(BottomTabBarLayout.hasMore(tabCount: 5))
+        XCTAssertEqual(BottomTabBarLayout.primaryTabs(five), five)
+        XCTAssertTrue(BottomTabBarLayout.overflowTabs(five).isEmpty)
+        XCTAssertFalse(BottomTabBarLayout.isSelectionInMore(
+            .settings, tabs: five))
+
+        // 超过 5 个：前 4 个直达，第 5 格「更多」，
+        // 其余按原顺序收进「更多」。
+        let eight: [AppTab] = [.now, .sources, .discover, .settings,
+                               .live, .search, .favorites, .drive]
+        XCTAssertTrue(BottomTabBarLayout.hasMore(tabCount: 6))
+        XCTAssertTrue(BottomTabBarLayout.hasMore(tabCount: 10))
+        XCTAssertEqual(BottomTabBarLayout.primaryTabs(eight),
+                       [.now, .sources, .discover, .settings])
+        XCTAssertEqual(BottomTabBarLayout.overflowTabs(eight),
+                       [.live, .search, .favorites, .drive])
+        // 当前页在「更多」里时「更多」格亮选中；直达页不亮。
+        XCTAssertTrue(BottomTabBarLayout.isSelectionInMore(
+            .search, tabs: eight))
+        XCTAssertFalse(BottomTabBarLayout.isSelectionInMore(
+            .discover, tabs: eight))
+        // 刚好 6 个也收：前 4 直达 + 更多里 2 个。
+        let six = Array(eight.prefix(6))
+        XCTAssertEqual(BottomTabBarLayout.primaryTabs(six).count, 4)
+        XCTAssertEqual(BottomTabBarLayout.overflowTabs(six),
+                       [.live, .search])
     }
 
     func testKeyboardBottomBarPolicy() {

@@ -7199,12 +7199,17 @@ struct TabBarItem: View {
     /// 底栏水滴滑动的命名空间；不传则水滴原地出现。
     var droplet: Namespace.ID? = nil
     var pressed = false
+    /// 「更多」格借用本样式时覆盖图标/标题（它不是真页签，
+    /// 也不吃某个页签的逐个选色）。
+    var iconOverride: String? = nil
+    var titleOverride: String? = nil
     @Environment(\.isFocused) private var focused
     @AppStorage(AppearanceCustom.iconColorsKey)
     private var iconColorOverrides = ""
 
     private var iconColor: Color? {
-        AppearanceCustom.iconColor(
+        guard iconOverride == nil else { return nil }
+        return AppearanceCustom.iconColor(
             slot: "tab.\(tab.rawValue)",
             overridesRaw: iconColorOverrides,
             isLight: Theme.isLight)
@@ -7216,14 +7221,14 @@ struct TabBarItem: View {
     var body: some View {
         VStack(spacing: 1) {
             StyledIcon(
-                base: tab.icon,
+                base: iconOverride ?? tab.icon,
                 color: selected ? selectedColor
                     : iconColor ?? Color.primary.opacity(
                         focused ? 1 : 0.92),
                 size: 20)
                 .symbolEffect(.bounce, value: selected)
                 .frame(height: 26)
-            Text(tab.title)
+            Text(titleOverride ?? tab.title)
                 .font(.system(size: 11, weight: .semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)

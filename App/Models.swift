@@ -37,6 +37,40 @@ enum AppTab: String, CaseIterable, Identifiable {
     static let defaultTabs = "now,sources,discover,settings"
 }
 
+/// 底栏布局规则（纯逻辑，单测覆盖）：不超过 5 个图标时
+/// 全部直达；超过 5 个时前 4 个直达，第 5 格固定「更多」，
+/// 其余图标收进「更多」里点选（真机反馈，不再左右拖动露出）。
+enum BottomTabBarLayout {
+    /// 底栏一排最多露出的格数（含「更多」）。
+    static let maxVisibleCount = 5
+    /// 超过上限时仍直达的图标数，最后一格留给「更多」。
+    static let directCountWhenOverflow = 4
+
+    static func hasMore(tabCount: Int) -> Bool {
+        tabCount > maxVisibleCount
+    }
+
+    /// 直接摆在底栏上的页签（保持用户开启的先后顺序）。
+    static func primaryTabs(_ tabs: [AppTab]) -> [AppTab] {
+        hasMore(tabCount: tabs.count)
+            ? Array(tabs.prefix(directCountWhenOverflow))
+            : tabs
+    }
+
+    /// 收进「更多」的页签；不超过 5 个时为空。
+    static func overflowTabs(_ tabs: [AppTab]) -> [AppTab] {
+        hasMore(tabCount: tabs.count)
+            ? Array(tabs.dropFirst(directCountWhenOverflow))
+            : []
+    }
+
+    /// 当前页在「更多」里时，「更多」格亮选中水滴。
+    static func isSelectionInMore(_ selection: AppTab,
+                                  tabs: [AppTab]) -> Bool {
+        overflowTabs(tabs).contains(selection)
+    }
+}
+
 
 // MARK: - TVBox subscription models
 

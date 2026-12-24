@@ -339,35 +339,9 @@ struct MuseApp: App {
 }
 
 
-/// 底栏布局规则（纯逻辑，单测覆盖）：一屏最多露 5 个图标，
-/// 超过 5 个的先藏在侧边，左右来回拖动才出现。
-enum BottomTabBarLayout {
-    static let visibleCount = 5
-
-    static func isScrollable(tabCount: Int) -> Bool {
-        tabCount > visibleCount
-    }
-
-    /// 选中项不在当前露出的 5 个里时，第一个露出图标应挪到哪：
-    /// 选中在左边就把它挪到最左，在右边就让它落在最右一格；
-    /// 已露出则原地不动（点可见图标不跳位）。
-    static func firstIndexToReveal(selectedIndex: Int,
-                                   currentFirstIndex: Int,
-                                   tabCount: Int) -> Int {
-        guard isScrollable(tabCount: tabCount) else { return 0 }
-        let maxFirst = tabCount - visibleCount
-        let first = min(max(currentFirstIndex, 0), maxFirst)
-        if selectedIndex < first { return max(selectedIndex, 0) }
-        if selectedIndex >= first + visibleCount {
-            return min(selectedIndex - visibleCount + 1, maxFirst)
-        }
-        return first
-    }
-}
-
-/// Custom glass bottom bar. 图标不超过 5 个时一排均分；
-/// 超过 5 个时只露 5 个，其余藏在侧边，左右拖动底栏
-/// 来回滑才出现（边缘渐隐 + 小箭头提示那边还有）。
+/// Custom glass bottom bar. 图标不超过 5 个时一排均分直达；
+/// 超过 5 个时前 4 个直达，第 5 格固定「更多」，其余图标
+/// 收进「更多」面板里点选（真机反馈，取代左右拖动露出）。
 struct GlassTabBar: View {
     let tabs: [AppTab]
     @Binding var selection: AppTab
@@ -376,55 +350,32 @@ struct GlassTabBar: View {
     /// 选中水滴滑动命名空间 + 当前按住的格（压扁回弹）。
     @Namespace private var dropletNS
     @State private var pressedTab: AppTab?
+    /// 「更多」面板是否打开。
+    @State private var showMore = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// 当前露出的第一个图标（拖动时随滚动更新）。
-    @State private var firstVisible: AppTab?
 
-    private var scrollable: Bool {
-        BottomTabBarLayout.isScrollable(tabCount: tabs.count)
+    private var primaryTabs: [AppTab] {
+        BottomTabBarLayout.primaryTabs(tabs)
     }
 
-    private var firstIndex: Int {
-        guard let firstVisible,
-              let index = tabs.firstIndex(of: firstVisible)
-        else { return 0 }
-        return index
+    private var overflowTabs: [AppTab] {
+        BottomTabBarLayout.overflowTabs(tabs)
     }
 
-    private var canDragBack: Bool { scrollable && firstIndex > 0 }
-    private var canDragForward: Bool {
-        scrollable
-            && firstIndex + BottomTabBarLayout.visibleCount < tabs.count
+    private var hasMore: Bool { !overflowTabs.isEmpty }
+
+    /// 当前页收在「更多」里时，「更多」格亮选中水滴。
+    private var selectionInMore: Bool {
+        BottomTabBarLayout.isSelectionInMore(selection, tabs: tabs)
     }
 
     var body: some View {
-        Group {
-            if scrollable {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .center, spacing: 0) {
-                        ForEach(tabs) { tab in
-                            tabButton(tab)
-                                // 每格正好占可见宽的 1/5：
-                                // 第 6 个起完整藏在侧边，拖动才露。
-                                .containerRelativeFrame(
-                                    .horizontal,
-                                    count: BottomTabBarLayout.visibleCount,
-                                    spacing: 0)
-                                .id(tab)
-                        }
-                    }
-                    .scrollTargetLayout()
-                }
-                // 拖动按图标格吸附，松手不会停在半个图标上。
-                .scrollTargetBehavior(.viewAligned)
-                .scrollPosition(id: $firstVisible, anchor: .leading)
-                .scrollBounceBehavior(.basedOnSize)
-            } else {
-                HStack(alignment: .center, spacing: 0) {
-                    ForEach(tabs) { tab in
-                        tabButton(tab)
-                    }
-                }
+        HStack(alignment: .center, spacing: 0) {
+            ForEach(primaryTabs) { tab in
+                tabButton(tab)
+            }
+            if hasMore {
+                moreButton
             }
         }
         // 点哪格水滴滑到哪格：弹簧带一点过冲，途中拉长，
@@ -440,20 +391,6 @@ struct GlassTabBar: View {
         // 液态玻璃底栏：strong 档底色更实，标签清楚可读，
         // 边缘聚光+通透层次跟 iOS 26/27 系统底栏一致。
         .liquidGlass(cornerRadius: 28, interactive: true, strong: true)
-        .overlay {
-            // 哪边还藏着图标，哪边边缘渐隐 + 小箭头；
-            // 拖到头那边的提示自动消失。不挡点按/拖动。
-            if scrollable {
-                HStack(spacing: 0) {
-                    if canDragBack { edgeHint(forward: false) }
-                    Spacer(minLength: 0)
-                    if canDragForward { edgeHint(forward: true) }
-                }
-                .allowsHitTesting(false)
-                .animation(.easeInOut(duration: 0.2),
-                           value: firstVisible)
-            }
-        }
         .padding(.horizontal, 14)
         .padding(.bottom, 4)
         // tvOS：底栏是一个焦点区，遥控下键稳定落到这里。
@@ -465,76 +402,38 @@ struct GlassTabBar: View {
         .onAppear {
             breathe = true
             spin = false
-            revealSelection(animated: false)
         }
-        .onChange(of: selection) { _, _ in
-            revealSelection(animated: true)
-        }
+        // 图标减到 5 个以内时「更多」消失，面板别悬着。
         .onChange(of: tabs) { _, _ in
-            revealSelection(animated: false)
+            if !hasMore { showMore = false }
+        }
+        .sheet(isPresented: $showMore) {
+            BottomMoreTabsView(tabs: overflowTabs,
+                               selection: $selection)
         }
     }
 
-    /// 选中项被藏在侧边时（比如从别处切过去），
-    /// 把底栏滑到能看见它；已露出则不动。
-    private func revealSelection(animated: Bool) {
-        guard scrollable,
-              let selectedIndex = tabs.firstIndex(of: selection)
-        else { return }
-        let target = BottomTabBarLayout.firstIndexToReveal(
-            selectedIndex: selectedIndex,
-            currentFirstIndex: firstIndex,
-            tabCount: tabs.count)
-        guard target != firstIndex || firstVisible == nil else { return }
-        if animated {
-            withAnimation(.spring(response: 0.35,
-                                  dampingFraction: 0.85)) {
-                firstVisible = tabs[target]
-            }
-        } else {
-            firstVisible = tabs[target]
+    /// 第 5 格「更多」：点开面板选收起来的图标。
+    private var moreButton: some View {
+        Button {
+            showMore = true
+        } label: {
+            TabBarItem(tab: overflowTabs.first ?? .now,
+                       selected: selectionInMore,
+                       droplet: dropletNS,
+                       iconOverride: "ellipsis",
+                       titleOverride: "更多")
+                .contentShape(Rectangle())
         }
-    }
-
-    private func edgeHint(forward: Bool) -> some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .fill(LinearGradient(
-                    colors: forward
-                        ? [.clear,
-                           Theme.backgroundEdge
-                               .opacity(0.55)]
-                        : [Theme.backgroundEdge
-                               .opacity(0.55),
-                           .clear],
-                    startPoint: .leading, endPoint: .trailing))
-            Image(systemName: forward ? "chevron.right" : "chevron.left")
-                .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(Color.primary.opacity(0.45))
-                .offset(x: forward ? 4 : -4)
-        }
-        .frame(width: 22)
-        .frame(maxHeight: .infinity)
-        .transition(.opacity)
+        .buttonStyle(.plain)
+        .accessibilityLabel("更多")
+        .accessibilityHint("打开其余底栏图标")
     }
 
     @ViewBuilder
     private func tabButton(_ tab: AppTab) -> some View {
         if tab == .assistant {
             assistantButton
-        } else if scrollable {
-            // 可拖动时不用按下即切：手指一落就切页的话，
-            // 想拖底栏看藏起来的图标会先误切到按住的那个。
-            // 走普通 Button，点按松手才切，拖动只滚动不切页。
-            Button {
-                selection = tab
-            } label: {
-                TabBarItem(tab: tab, selected: selection == tab,
-                           droplet: dropletNS,
-                           pressed: pressedTab == tab)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
         } else {
             Button {
                 selection = tab
@@ -555,39 +454,124 @@ struct GlassTabBar: View {
     }
 
     private var assistantButton: some View {
-        Group {
-            if scrollable {
-                Button {
-                    selection = .assistant
-                } label: {
-                    AssistantTabLabel(selected: selection == .assistant,
-                                      breathe: breathe, spin: spin,
-                                      droplet: dropletNS,
-                                      pressed: pressedTab == .assistant)
-                        .frame(maxWidth: .infinity)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            } else {
-                Button {
-                    selection = .assistant
-                } label: {
-                    AssistantTabLabel(selected: selection == .assistant,
-                                      breathe: breathe, spin: spin,
-                                      droplet: dropletNS,
-                                      pressed: pressedTab == .assistant)
-                        .frame(maxWidth: .infinity)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .pressToSelect {
-                    if selection != .assistant { selection = .assistant }
-                }
-                .dropletPress(.assistant, pressed: $pressedTab)
-            }
+        Button {
+            selection = .assistant
+        } label: {
+            AssistantTabLabel(selected: selection == .assistant,
+                              breathe: breathe, spin: spin,
+                              droplet: dropletNS,
+                              pressed: pressedTab == .assistant)
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .pressToSelect {
+            if selection != .assistant { selection = .assistant }
+        }
+        .dropletPress(.assistant, pressed: $pressedTab)
+    }
+}
+
+/// 「更多」面板：收起来的底栏图标网格点选，选中带对勾，
+/// 点哪项切哪页并收起面板。
+struct BottomMoreTabsView: View {
+    let tabs: [AppTab]
+    @Binding var selection: AppTab
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage(AppearanceCustom.iconColorsKey)
+    private var iconColorOverrides = ""
+
+    private var columns: [GridItem] {
+        [GridItem(.adaptive(minimum: 84), spacing: 12)]
     }
 
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("更多")
+                .font(.title3.weight(.bold))
+            LazyVGrid(columns: columns, spacing: 12) {
+                ForEach(tabs) { tab in
+                    moreItem(tab)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity,
+               alignment: .topLeading)
+        .background(Theme.background.ignoresSafeArea())
+        #if os(iOS)
+        .presentationDetents([.height(sheetHeight)])
+        .presentationDragIndicator(.visible)
+        #endif
+    }
+
+    /// 面板高度随行数走：3 列一排，收几个露几排，
+    /// 不撑满半屏。
+    private var sheetHeight: CGFloat {
+        let rows = max(1, Int(ceil(Double(tabs.count) / 3.0)))
+        return CGFloat(92 + rows * 96)
+    }
+
+    private func moreItem(_ tab: AppTab) -> some View {
+        let selected = selection == tab
+        let customColor = AppearanceCustom.iconColor(
+            slot: "tab.\(tab.rawValue)",
+            overridesRaw: iconColorOverrides,
+            isLight: Theme.isLight)
+        return Button {
+            selection = tab
+            dismiss()
+        } label: {
+            VStack(spacing: 6) {
+                StyledIcon(base: tab.icon,
+                           color: selected
+                               ? (customColor ?? .blue)
+                               : customColor
+                                   ?? Color.primary.opacity(0.92),
+                           size: 24)
+                    .frame(height: 30)
+                Text(tab.title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .foregroundStyle(selected
+                        ? (customColor ?? .blue)
+                        : Color.primary.opacity(0.92))
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 84)
+            .background {
+                RoundedRectangle(cornerRadius: 18,
+                                 style: .continuous)
+                    .fill(selected
+                          ? Color.blue.opacity(
+                              Theme.isLight ? 0.14 : 0.24)
+                          : Color.primary.opacity(0.06))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 18,
+                                         style: .continuous)
+                            .strokeBorder(selected
+                                ? Color.blue.opacity(0.45)
+                                : Color.primary.opacity(0.10),
+                                lineWidth: 1)
+                    }
+            }
+            .overlay(alignment: .topTrailing) {
+                if selected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(.blue)
+                        .padding(6)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 18,
+                                           style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(tab.title)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+    }
 }
 
 
