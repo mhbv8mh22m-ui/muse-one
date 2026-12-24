@@ -5286,17 +5286,12 @@ struct SettingsView: View {
                 Label("仅 Wi-Fi 缓存", systemImage: "wifi")
             }
             .tint(Theme.amber)
-            HStack(spacing: 6) {
-                Image(systemName: network.isOnWiFiOrWired
-                      ? "wifi" : "antenna.radiowaves.left.and.right")
-                    .foregroundStyle(network.isOnWiFiOrWired
-                                     ? Theme.amber : .secondary)
-                Text(wifiOnlyCache
-                     ? (network.isOnWiFiOrWired
-                        ? "当前\(network.statusText)，可以缓存"
-                        : "当前\(network.statusText)，缓存已暂停，连 Wi-Fi 后恢复")
-                     : "当前\(network.statusText)，蜂窝下也能缓存")
-                    .font(.subheadline).foregroundStyle(.secondary)
+            // 不再常显网络状态行；只在仅 Wi-Fi 开着且
+            // 缓存被暂停时提醒一句，免得不知道为什么没缓存。
+            if wifiOnlyCache, !network.isOnWiFiOrWired {
+                InlineConfirmStatus(
+                    text: "缓存已暂停，连 Wi-Fi 后恢复。",
+                    succeeded: false)
             }
             Text("打开后离线下载、海报预取和下一集预热只在 Wi-Fi 下进行，在线播放不受影响。")
                 .font(.subheadline)
@@ -5314,7 +5309,7 @@ struct SettingsView: View {
                 .buttonStyle(.droplet)
                 .disabled(measuringSpeed)
             }
-            Text("测速最多下载约 10 MB 数据，蜂窝下会耗流量。")
+            Text("测速最多下载约 10 MB 数据，会耗流量。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             HStack {

@@ -173,7 +173,7 @@ final class DownloadManager: ObservableObject {
         var request = URLRequest(url: url)
         for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
         let config = URLSessionConfiguration.default
-        // 开关开着时会话本身也拒绝蜂窝，覆盖下载中途 Wi-Fi 掉线。
+        // 开关开着时会话本身也拒绝移动网络，覆盖下载中途 Wi-Fi 掉线。
         config.allowsCellularAccess = !CacheSettings.wifiOnly
         let session = URLSession(configuration: config)
         let task = session.downloadTask(with: request) { [weak self] temp, _, _ in

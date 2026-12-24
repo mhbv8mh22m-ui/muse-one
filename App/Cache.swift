@@ -52,7 +52,7 @@ final class NetworkMonitor: ObservableObject {
     var statusText: String {
         if !isConnected { return "无网络" }
         if isOnWiFiOrWired { return "Wi-Fi / 有线网络" }
-        return isExpensive ? "蜂窝 / 计费网络" : "其他网络"
+        return isExpensive ? "移动网络" : "其他网络"
     }
 }
 
@@ -86,7 +86,7 @@ enum CacheSettings {
         min(max(s, 2), 30)
     }
 
-    /// 仅 Wi-Fi 缓存开关，默认关（保持蜂窝也能缓存的现状，
+    /// 仅 Wi-Fi 缓存开关，默认关（保持移动网络也能缓存的现状，
     /// 他在设置里打开后才限制）。
     static var wifiOnly: Bool {
         get { UserDefaults.standard.bool(forKey: wifiOnlyKey) }
