@@ -25,6 +25,51 @@ enum DiscoverHeroLayout {
     static let imageMaxPixel = PosterImageLoader.heroMaxPixel
 }
 
+/// 不规律大小海报墙：每张卡高矮不一、错落排布，
+/// 但海报本身仍按原比例完整显示、不裁切（空边垫
+/// 深色渐变，同海报墙）。高矮由片子 id 稳定决定，
+/// 同一部片每次打开都在同一个高度，不会跳来跳去；
+/// 分列时把下一张放进当前最矮的一列，列底尽量齐。
+enum DiscoverMasonryLayout {
+    /// 卡片高宽比（高 ÷ 宽）：从接近横版到标准竖版
+    /// 海报（1.5）都有，错落感就来自这里。
+    static let heightRatios: [CGFloat] = [
+        1.5, 1.02, 1.3, 0.84, 1.42,
+        1.16, 0.96, 1.5, 1.24, 0.9,
+    ]
+
+    static func heightRatio(id: String, index: Int) -> CGFloat {
+        // 稳定哈希（不用 Swift 的 hashValue，每次启动会变）
+        var hash = 5381
+        for byte in id.utf8 {
+            hash = (hash &* 33) &+ Int(byte)
+        }
+        let slot = Int((hash &+ index).magnitude
+            % UInt(heightRatios.count))
+        return heightRatios[slot]
+    }
+
+    static func aspectRatio(id: String, index: Int) -> CGFloat {
+        1 / heightRatio(id: id, index: index)
+    }
+
+    /// 贪心分列：逐张放进当前总高最矮的一列，
+    /// 返回每列的下标（列内保持原顺序）。
+    static func columns(ids: [String],
+                        columnCount: Int) -> [[Int]] {
+        let count = max(1, columnCount)
+        var columns = Array(repeating: [Int](), count: count)
+        var heights = Array(repeating: CGFloat(0), count: count)
+        for (index, id) in ids.enumerated() {
+            let target = heights.enumerated()
+                .min { $0.element < $1.element }?.offset ?? 0
+            columns[target].append(index)
+            heights[target] += heightRatio(id: id, index: index)
+        }
+        return columns
+    }
+}
+
 /// 分类横排的一行：一类一个标题，卡片横滑。
 struct DiscoverRow: Identifiable {
     var id: String
@@ -470,6 +515,8 @@ struct DiscoverView: View {
             categoryRows
         } else if layout == "list" {
             listLayout
+        } else if layout == "masonry" {
+            masonryLayout
         } else {
             gridLayout
         }
@@ -542,13 +589,56 @@ struct DiscoverView: View {
         .padding(.bottom, 6)
     }
 
-    private func gridCell(index: Int, item: DiscoverItem) -> some View {
+    /// 不规律大小：错落列排布，每张卡高矮不一。
+    /// 列数跟大海报档走（手机 2 列、iPad 4 列），
+    /// 卡片大小调节照常增减列数。
+    private var masonryColumnCount: Int {
+        #if os(tvOS)
+        return 4
+        #elseif os(macOS)
+        return 4
+        #else
+        return PadLayout.discoverColumns(
+            base: 2, cardScale: wall.cardScale,
+            isPad: PadLayout.isPad)
+        #endif
+    }
+
+    private var masonryLayout: some View {
+        let columns = DiscoverMasonryLayout.columns(
+            ids: sortedItems.map { $0.id },
+            columnCount: masonryColumnCount)
+        return HStack(alignment: .top,
+                      spacing: wall.cardSpacing) {
+            ForEach(Array(columns.enumerated()),
+                    id: \.offset) { _, indices in
+                LazyVStack(spacing: wall.cardSpacing) {
+                    ForEach(indices, id: \.self) { index in
+                        gridCell(
+                            index: index,
+                            item: sortedItems[index],
+                            aspectRatio: DiscoverMasonryLayout
+                                .aspectRatio(
+                                    id: sortedItems[index].id,
+                                    index: index))
+                    }
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .padding(.horizontal, max(2, wall.wallPadding - 10))
+        .padding(.top, 2)
+        .padding(.bottom, 6)
+    }
+
+    private func gridCell(index: Int, item: DiscoverItem,
+                          aspectRatio: CGFloat = 2 / 3) -> some View {
         NavigationLink {
             SearchView(initialKeyword: item.title,
                                                onBack: { navPath = NavigationPath() })
                 .environmentObject(store)
         } label: {
-            DiscoverCard(item: item)
+            DiscoverCard(item: item, aspectRatio: aspectRatio)
         }
         .buttonStyle(.droplet)
         .accessibilityLabel("\(item.title)，点开搜索片源")
@@ -788,6 +878,7 @@ struct DiscoverView: View {
                          ("grid2", "大海报"),
                          ("grid3", "三列"),
                          ("grid4", "四列"),
+                         ("masonry", "不规律大小"),
                          ("list", "列表")],
                         id: \.0) { value, label in
                     Button {
@@ -816,6 +907,7 @@ struct DiscoverView: View {
         case "grid2": return "大海报"
         case "grid3": return "三列"
         case "grid4": return "四列"
+        case "masonry": return "不规律大小"
         case "list": return "列表"
         default: return "横排"
         }
@@ -1339,15 +1431,28 @@ enum DiscoverFeed {
 /// all configured sources for this title.
 struct DiscoverCard: View {
     let item: DiscoverItem
+    /// 卡片宽高比：默认标准海报 2:3；不规律大小
+    /// 布局逐张传入不同比例，海报仍原比例完整
+    /// 显示、不裁切，空边垫深色渐变。
+    var aspectRatio: CGFloat = 2 / 3
     @Environment(\.isFocused) private var focused
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
             CachedPosterImage(url: URL(string: item.poster ?? "")) { image in
-                OriginalPosterImage(image: image)
+                ZStack {
+                    LinearGradient(
+                        colors: [Theme.amberDeep.opacity(0.55),
+                                 Color.black.opacity(0.85)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing)
+                    image.resizable().scaledToFit()
+                }
+                .aspectRatio(aspectRatio, contentMode: .fit)
+                .clipped()
             } placeholder: {
                 Theme.amberGradient
-                    .aspectRatio(2 / 3, contentMode: .fill)
+                    .aspectRatio(aspectRatio, contentMode: .fill)
             }
             LinearGradient(colors: [.clear, .black.opacity(0.78)],
                            startPoint: .center, endPoint: .bottom)
@@ -1477,6 +1582,9 @@ struct DiscoverRowCard: View {
 struct PosterWallCustomizeView: View {
     @Binding var settings: PosterWallSettings
     @AppStorage("posterParticles") private var posterParticles = true
+    /// 与发现页上边控制栏共用同一个布局选择，
+    /// 在这里选了那边同步，反之亦然。
+    @AppStorage("discoverLayout") private var layout = "rows"
     @State private var editSource: String
     @State private var newName = ""
     @State private var addStatus: String?
@@ -1496,15 +1604,34 @@ struct PosterWallCustomizeView: View {
             List {
                 Section("预览") {
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: settings.cardSpacing) {
-                            ForEach(0..<4, id: \.self) { _ in
+                        // 不规律大小时预览也错落高矮，
+                        // 选之前先看到大概样子。
+                        HStack(alignment: .bottom,
+                               spacing: settings.cardSpacing) {
+                            ForEach(0..<4, id: \.self) { index in
                                 RoundedRectangle(cornerRadius: 12)
                                     .fill(Theme.amberGradient)
-                                    .frame(width: 124 * settings.cardScale,
-                                           height: 70 * settings.cardScale)
+                                    .frame(
+                                        width: 124 * settings.cardScale,
+                                        height: previewHeight(index))
                             }
                         }
                         .padding(.vertical, 4)
+                    }
+                }
+                Section("海报布局") {
+                    Picker("海报布局", selection: $layout) {
+                        Text("分类横排").tag("rows")
+                        Text("大海报").tag("grid2")
+                        Text("三列").tag("grid3")
+                        Text("四列").tag("grid4")
+                        Text("不规律大小").tag("masonry")
+                        Text("列表").tag("list")
+                    }
+                    if layout == "masonry" {
+                        Text("每张海报高矮不一、错落排布，海报本身不裁切。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
                 }
                 Section("海报氛围粒子") {
@@ -1587,6 +1714,15 @@ struct PosterWallCustomizeView: View {
                 }
             }
         }
+    }
+
+    private func previewHeight(_ index: Int) -> CGFloat {
+        guard layout == "masonry" else {
+            return 70 * settings.cardScale
+        }
+        let ratios = DiscoverMasonryLayout.heightRatios
+        return 62 * settings.cardScale
+            * ratios[index % ratios.count]
     }
 
     private var groupedCategories:

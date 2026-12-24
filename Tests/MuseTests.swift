@@ -2874,6 +2874,38 @@ extension MuseTests {
             DiscoverHeroLayout.imageMaxPixel, 2400)
     }
 
+    func testDiscoverMasonryIrregularSizes() {
+        // 不规律大小：高矮真的不一、同一部片稳定同高，
+        // 分列不丢不重、列底尽量齐。
+        let ids = (0..<40).map { "movie-\($0)" }
+        let ratios = ids.enumerated().map {
+            DiscoverMasonryLayout.heightRatio(
+                id: $0.element, index: $0.offset)
+        }
+        XCTAssertGreaterThan(Set(ratios).count, 3)
+        XCTAssertEqual(
+            DiscoverMasonryLayout.heightRatio(
+                id: "movie-7", index: 7),
+            DiscoverMasonryLayout.heightRatio(
+                id: "movie-7", index: 7))
+        XCTAssertTrue(ratios.allSatisfy { $0 >= 0.8 && $0 <= 1.5 })
+        let columns = DiscoverMasonryLayout.columns(
+            ids: ids, columnCount: 2)
+        XCTAssertEqual(columns.count, 2)
+        XCTAssertEqual(columns.flatMap { $0 }.sorted(),
+                       Array(0..<40))
+        let heights = columns.map { column in
+            column.reduce(CGFloat(0)) {
+                $0 + DiscoverMasonryLayout.heightRatio(
+                    id: ids[$1], index: $1)
+            }
+        }
+        XCTAssertLessThan(abs(heights[0] - heights[1]), 1.6)
+        XCTAssertEqual(
+            DiscoverMasonryLayout.columns(
+                ids: ids, columnCount: 0).count, 1)
+    }
+
     func testEpisodeSwipeLogic() {
         // 横屏上滑开选集、下滑收起；短滑/横滑不误触。
         XCTAssertEqual(EpisodeSwipeLogic.action(
