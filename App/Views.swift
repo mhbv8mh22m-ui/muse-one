@@ -3656,6 +3656,9 @@ struct SettingsView: View {
     private var aiSystemVoiceIdentifier = ""
     @State private var voiceKeyDraft = ""
     @State private var voiceKeySaved = !AIKeyStore.loadVoiceKey().isEmpty
+    @State private var runningVoice = false
+    @State private var voiceRunStatus: String?
+    @State private var voiceRunSucceeded: Bool?
     @AppStorage("jarGatewayURL") private var jarGatewayURL = ""
     @AppStorage("jarGatewayToken") private var jarGatewayToken = ""
     @StateObject private var speechPreview = SpeechReply()
@@ -5283,12 +5286,14 @@ struct SettingsView: View {
             if assistantEnabled {
                 connectionCard
                 modelCard
+                voiceKeyCard
                 saveAIButton
             }
             nameMemoryCard
         }
         .onAppear {
             aiKey = AIKeyStore.load()
+            voiceKeySaved = !AIKeyStore.loadVoiceKey().isEmpty
             if !aiDraftLoaded {
                 aiServerDraft = AIConnection.serverBase(fromEndpoint: aiEndpoint)
                 aiKeyDraft = aiKey
@@ -5515,6 +5520,203 @@ struct SettingsView: View {
                             .foregroundStyle(.primary)
                     }
                 }
+            }
+        }
+    }
+
+    /// 大模型语音：聊天模型没语音（如 DeepSeek）时，
+    /// 在助手页直接填一把 OpenAI/千问语音密钥，点「运行」
+    /// 真合成一句播出来验通，不用去「语音与唤醒」里翻。
+    private var voiceKeyCard: some View {
+        card("大模型语音") {
+            connectionRow("语音来源", "waveform") {
+                Menu {
+                    ForEach(NaturalVoiceSource.allCases) { source in
+                        Button {
+                            aiNaturalVoiceSource = source.rawValue
+                            aiNaturalVoiceName =
+                                source == .qwen ? "Serena" : "marin"
+                            voiceRunStatus = nil
+                            voiceRunSucceeded = nil
+                        } label: {
+                            if aiNaturalVoiceSource == source.rawValue {
+                                Label(source.label,
+                                      systemImage: "checkmark")
+                            } else { Text(source.label) }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(NaturalVoiceSource(
+                            rawValue: aiNaturalVoiceSource)?.label
+                            ?? "跟随助手")
+                            .fontWeight(.semibold)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption.bold())
+                    }
+                    .foregroundStyle(.primary)
+                }
+            }
+            if aiNaturalVoiceSource == "openAI"
+                || aiNaturalVoiceSource == "qwen" {
+                Divider().opacity(0.3)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 12) {
+                        Image(systemName: "key")
+                            .foregroundStyle(.primary)
+                            .frame(width: 28)
+                        Text("语音密钥").fontWeight(.semibold)
+                        if voiceKeySaved {
+                            Text("已保存")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.green)
+                        }
+                    }
+                    SecureField(voiceKeySaved
+                                ? "已保存，填新的可替换"
+                                : (aiNaturalVoiceSource == "openAI"
+                                   ? "填 OpenAI 语音密钥"
+                                   : "填千问语音密钥"),
+                                text: $voiceKeyDraft)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                        .focused($aiFieldFocused)
+                        .submitLabel(.done)
+                        .onSubmit { runVoiceKey() }
+                        .padding(.horizontal, 13).padding(.vertical, 12)
+                        .background(Color.primary.opacity(0.04),
+                                    in: RoundedRectangle(cornerRadius: 10))
+                }
+            }
+            Divider().opacity(0.3)
+            HStack(spacing: 10) {
+                if aiNaturalVoiceSource == "openAI"
+                    || aiNaturalVoiceSource == "qwen" {
+                    Button {
+                        saveVoiceKey()
+                    } label: {
+                        Label(voiceKeySaved ? "更新密钥" : "保存密钥",
+                              systemImage: "key")
+                            .fontWeight(.semibold)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 13)
+                            .background(Color.primary.opacity(0.08),
+                                        in: RoundedRectangle(
+                                            cornerRadius: 12))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.droplet)
+                    .disabled(voiceKeyDraft
+                        .trimmingCharacters(
+                            in: .whitespacesAndNewlines).isEmpty)
+                }
+                Button {
+                    runVoiceKey()
+                } label: {
+                    HStack(spacing: 8) {
+                        if runningVoice {
+                            ProgressView()
+                        } else {
+                            Image(systemName: "play.fill")
+                        }
+                        Text(runningVoice ? "运行中…" : "运行")
+                            .fontWeight(.bold)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 13)
+                    .background(Theme.amber,
+                                in: RoundedRectangle(cornerRadius: 12))
+                    .foregroundStyle(Theme.isLight
+                                     ? Color.white : Color.black)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.droplet)
+                .disabled(runningVoice)
+            }
+            if let voiceRunStatus {
+                Label(voiceRunStatus,
+                      systemImage: runningVoice
+                          ? "hourglass"
+                          : (voiceRunSucceeded == true
+                             ? "checkmark.circle.fill"
+                             : "exclamationmark.triangle.fill"))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(runningVoice
+                                     ? Color.secondary
+                                     : (voiceRunSucceeded == true
+                                        ? Color.green : Color.red))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel(voiceRunStatus)
+            }
+            Text(voiceKeyHint)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var voiceKeyHint: String {
+        switch aiNaturalVoiceSource {
+        case "openAI":
+            return "聊天继续用现在的模型，声音单独走 OpenAI，按量计费、不用会员。填好点「运行」，听到声音就是通了。密钥只存这台设备的钥匙串。"
+        case "qwen":
+            return "聊天继续用现在的模型，声音单独走千问，按量计费。填好点「运行」，听到声音就是通了。密钥只存这台设备的钥匙串。"
+        case "system":
+            return "用手机系统音色，不用填密钥。点「运行」听一下。"
+        default:
+            return "跟随上面的助手接口发声。当前模型没有语音（如 DeepSeek）时，选 OpenAI 或千问，再填一把语音密钥。"
+        }
+    }
+
+    private func saveVoiceKey() {
+        let key = voiceKeyDraft
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return }
+        AIKeyStore.saveVoiceKey(key)
+        voiceKeySaved = !AIKeyStore.loadVoiceKey().isEmpty
+        voiceKeyDraft = ""
+        aiFieldFocused = false
+        voiceRunSucceeded = true
+        voiceRunStatus = "语音密钥已保存，点「运行」听一下。"
+    }
+
+    /// 「运行」：先保存框里的新密钥、打开语音回复，
+    /// 再真合成一句播出来；成败都显示在按钮下方。
+    private func runVoiceKey() {
+        guard !runningVoice else { return }
+        if !voiceKeyDraft
+            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            AIKeyStore.saveVoiceKey(voiceKeyDraft)
+            voiceKeySaved = !AIKeyStore.loadVoiceKey().isEmpty
+            voiceKeyDraft = ""
+        }
+        aiFieldFocused = false
+        aiVoiceReply = true
+        aiNeuralVoice = true
+        if aiNaturalVoiceSource == "system" {
+            EmotionalSpeech.shared.speak(
+                "嗯，我在呢。这个是手机系统音色。",
+                forceSystem: true)
+            voiceRunSucceeded = true
+            voiceRunStatus = "系统音色运行中。"
+            return
+        }
+        runningVoice = true
+        voiceRunSucceeded = nil
+        voiceRunStatus = "正在运行语音…"
+        Task { @MainActor in
+            do {
+                let name = try await EmotionalSpeech.shared
+                    .runVoiceTest()
+                runningVoice = false
+                voiceRunSucceeded = true
+                voiceRunStatus = "运行成功，\(name) 已接通。"
+            } catch {
+                runningVoice = false
+                voiceRunSucceeded = false
+                voiceRunStatus = "运行失败：\(error.localizedDescription)"
             }
         }
     }
@@ -5757,30 +5959,20 @@ struct SettingsView: View {
                     // 换来源时音色切到该家默认，免得选择对不上。
                     aiNaturalVoiceName = source == "qwen" ? "Serena" : "marin"
                 }
-                // 聊天模型没有语音（如 DeepSeek）时，单独填一把
-                // OpenAI/千问语音密钥，就能用自然对话声。
+                // 语音密钥统一在助手页填（设置 → 助手 →
+                // 大模型语音），那里有密钥框和「运行」键，
+                // 这里不再重复一个框，免得两处填对不上。
                 if aiNaturalVoiceSource == "openAI"
                     || aiNaturalVoiceSource == "qwen" {
-                    SecureField(voiceKeySaved
-                                ? "语音密钥已保存，填新的可替换"
-                                : "填语音密钥", text: $voiceKeyDraft)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    Button {
-                        AIKeyStore.saveVoiceKey(voiceKeyDraft)
-                        voiceKeySaved = !AIKeyStore.loadVoiceKey().isEmpty
-                        voiceKeyDraft = ""
-                    } label: {
-                        Label(voiceKeySaved ? "更新语音密钥" : "保存语音密钥",
-                              systemImage: "key")
-                    }
-                    .buttonStyle(.droplet)
-                    .disabled(voiceKeyDraft
-                        .trimmingCharacters(in: .whitespaces).isEmpty)
-                    Text(aiNaturalVoiceSource == "openAI"
-                         ? "聊天继续用现在的模型，声音单独走 OpenAI 自然语音，按量计费。"
-                         : "聊天继续用现在的模型，声音单独走千问自然语音，按量计费。")
+                    Text(voiceKeySaved
+                         ? "语音密钥已保存。更换或试听：设置 → 助手 → 大模型语音，点「运行」。"
+                         : "还没填语音密钥：设置 → 助手 → 大模型语音，填好点「运行」。")
                         .font(.footnote).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .onAppear {
+                            voiceKeySaved =
+                                !AIKeyStore.loadVoiceKey().isEmpty
+                        }
                 }
                 Picker(selection: $aiNaturalVoiceName) {
                     if aiNaturalVoiceSource == "qwen" {

@@ -1438,6 +1438,16 @@ extension MuseTests {
         XCTAssertLessThan(NeuralVoiceProvider.cooldownSeconds(
             for: URLError(.timedOut)), 1800)
     }
+
+    func testVoiceRunErrorMessages() {
+        // 「运行」失败要说人话显示在按钮下方，不报英文裸错误。
+        XCTAssertTrue(NeuralVoiceError.notConfigured
+            .localizedDescription.contains("语音密钥"))
+        XCTAssertTrue(NeuralVoiceError.http(401)
+            .localizedDescription.contains("密钥"))
+        XCTAssertTrue(NeuralVoiceError.http(429)
+            .localizedDescription.contains("429"))
+    }
 }
 
 extension MuseTests {

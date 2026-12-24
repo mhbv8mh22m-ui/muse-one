@@ -492,8 +492,29 @@ enum NeuralVoiceProvider: Equatable {
     }
 }
 
-enum NeuralVoiceError: Error {
-    case unsupported, http(Int), empty, badResponse
+enum NeuralVoiceError: Error, LocalizedError {
+    case unsupported, http(Int), empty, badResponse, notConfigured
+
+    var errorDescription: String? {
+        switch self {
+        case .notConfigured:
+            return "还没填语音密钥。填 OpenAI 或千问的语音密钥，再点运行。"
+        case .unsupported:
+            return "这个语音来源不支持合成，换 OpenAI 或千问再试。"
+        case .http(let code):
+            switch code {
+            case 400: return "语音服务拒绝了请求（400），检查密钥和账号开通情况。"
+            case 401, 403: return "语音密钥不对或没权限（\(code)），检查后重新填。"
+            case 404: return "语音模型没找到（404），账号可能还没开通语音。"
+            case 429: return "语音服务限流或余额不足（429），稍后再试。"
+            default: return "语音服务返回错误（\(code)），稍后再试。"
+            }
+        case .empty:
+            return "语音服务没返回声音，稍后再试。"
+        case .badResponse:
+            return "语音服务返回看不懂，稍后再试。"
+        }
+    }
 }
 
 extension NeuralVoiceProvider {
@@ -758,6 +779,25 @@ final class EmotionalSpeech: NSObject, ObservableObject {
         guard let voice = bestVoice else { return "系统音色" }
         return "\(voice.name) · "
             + Self.systemVoiceQualityLabel(voice)
+    }
+
+    /// 「运行」键：真合成一句并播出来，成功才算通。
+    /// 不走失败冷却（刚换的密钥要立刻验），失败把原因抛给
+    /// 设置页显示在按钮下方，不悄悄落回系统音色冒充成功。
+    func runVoiceTest(
+        text: String = "嗯，我在呢。语音已经接通，以后就用这个声音陪你看。"
+    ) async throws -> String {
+        guard let config = naturalConfig else {
+            throw NeuralVoiceError.notConfigured
+        }
+        stop()
+        let data = try await synthesizeNeural(
+            config: config, text: text, style: .current)
+        try await play(data)
+        deactivateSession()
+        let voice = config.provider == .qwen ? qwenVoice : openAIVoice
+        return "\(config.provider.label) · "
+            + Self.voiceDisplayName(voice)
     }
 
     // MARK: 发声（排队 + 打断）
