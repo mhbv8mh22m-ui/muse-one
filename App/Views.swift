@@ -3544,6 +3544,7 @@ enum ProfileAvatar {
         Option(kind: museKind, label: "Muse"),
         Option(kind: appIconKind, label: "软件图标"),
         Option(kind: whaleKind, label: "鲸鱼"),
+        Option(kind: "symbol:play.fill", label: "播放"),
         Option(kind: "symbol:film.fill", label: "电影"),
         Option(kind: "symbol:star.fill", label: "星星"),
         Option(kind: "symbol:moon.fill", label: "月亮"),
@@ -3570,9 +3571,6 @@ enum ProfileAvatar {
     /// 符号类 kind 形如 "symbol:film.fill"；其余（系统/未知）
     /// 回到系统默认 person.fill。
     static func symbol(for kind: String) -> String {
-        // 「播放」头像已去掉（2026-12-24）：旧存档选过它也
-        // 回到系统头像，不再露出那个三角。
-        if kind == "symbol:play.fill" { return "person.fill" }
         let prefix = "symbol:"
         guard kind.hasPrefix(prefix) else { return "person.fill" }
         let name = String(kind.dropFirst(prefix.count))
@@ -5016,8 +5014,9 @@ struct SettingsView: View {
         }
     }
 
-    /// 外观实时预览：背景渐变 + 主题色按钮 + 玻璃卡，
+    /// 外观实时预览：背景渐变 + 主题色图标 + 玻璃卡，
     /// 改任何一项立刻能看到效果，不用退出设置去猜。
+    /// Muse One 那一栏不放「播放」胶囊（2026-12-24 用户要求去掉）。
     private var appearancePreview: some View {
         ZStack {
             Theme.background
@@ -5035,12 +5034,6 @@ struct SettingsView: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 HStack(spacing: 10) {
-                    Text("播放")
-                        .font(.subheadline.bold())
-                        .foregroundStyle(Theme.onAmber)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 8)
-                        .background(Theme.amberGradient, in: Capsule())
                     Image(systemName: "heart.fill")
                         .foregroundStyle(Theme.amber)
                     Image(systemName: "star.fill")
