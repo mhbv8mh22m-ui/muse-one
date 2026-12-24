@@ -5,55 +5,112 @@ import MediaPlayer
 import UIKit
 #endif
 
-// MARK: - 播放控件右侧分类轨
+// MARK: - 播放控件（进度条上方一排）
 //
-// 控件不再一排白圆钮铺在底部：右侧一条水滴分类轨
-// （播放 / 音画 / 工具），点哪类就在轨左侧展开哪类的
-// 透明水滴面板。中央只留快退/播放/快进，底部只留进度条，
-// 顶部只留返回/标题。按钮一律清透水滴（clear 玻璃 +
-// 白图标），不再用实白底——真机反馈白色看着不舒服。
+// 右侧分类轨已撤掉（用户 2026-12-24）：有用的控件直接
+// 排在进度条上方一排，图标 + 主字，一眼能找到；不常用的
+// （定时关闭 / AB 循环 / 下载 / 弹幕 / 画质 / 更多设置 /
+// 播放信息）不再占全屏画面。中央只留快退/播放/快进，
+// 顶部只留返回/标题，右下「剧集」键位置不动，控件行
+// 给它留空不重叠。按钮一律清透水滴，不用实白底。
 
-enum PlayerControlCategory: String, CaseIterable, Identifiable {
-    case playback
-    case audioVideo
-    case tools
+/// 进度条上方控件行的一项，顺序即显示顺序：
+/// 先换集/倍速，再字幕/音轨/画面/内核，最后收藏/助手/
+/// 画中画/投屏/锁定/全屏。
+enum PlayerProgressControl: String, CaseIterable, Identifiable {
+    case previous
+    case next
+    case speed
+    case subtitles
+    case audioTrack
+    case aspect
+    case kernel
+    case favorite
+    case assistant
+    case pictureInPicture
+    case airPlay
+    case lock
+    case fullscreen
 
     var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .playback: return "播放"
-        case .audioVideo: return "音画"
-        case .tools: return "工具"
-        }
-    }
-
-    var icon: String {
-        switch self {
-        case .playback: return "play.circle"
-        case .audioVideo: return "slider.horizontal.3"
-        case .tools: return "wrench.and.screwdriver"
-        }
-    }
 }
 
-enum PlayerControlRailLogic {
-    /// 点已展开的分类收起面板，点别的分类切换过去。
-    static func toggled(current: PlayerControlCategory?,
-                        tapped: PlayerControlCategory)
-        -> PlayerControlCategory? {
-        current == tapped ? nil : tapped
+enum PlayerProgressControlLogic {
+    /// 按当前能不能用过滤：没上下集/上下台就不占位，
+    /// 没影片信息（直播）不显示收藏，其余常驻。
+    static func items(hasPrevious: Bool, hasNext: Bool,
+                      hasFavorite: Bool)
+        -> [PlayerProgressControl] {
+        PlayerProgressControl.allCases.filter { item in
+            switch item {
+            case .previous: return hasPrevious
+            case .next: return hasNext
+            case .favorite: return hasFavorite
+            default: return true
+            }
+        }
     }
 
-    /// 面板宽度：横屏给足 292，竖屏窄机也不能挤出屏幕
-    /// （右侧分类轨约占 76pt）。
-    static func panelWidth(containerWidth: CGFloat) -> CGFloat {
-        min(292, max(208, containerWidth - 96))
+    static func title(for item: PlayerProgressControl,
+                      isLive: Bool, isFullscreen: Bool,
+                      isFavorite: Bool) -> String {
+        switch item {
+        case .previous: return isLive ? "上一台" : "上一集"
+        case .next: return isLive ? "下一台" : "下一集"
+        case .speed: return "倍速"
+        case .subtitles: return "字幕"
+        case .audioTrack: return "音轨"
+        case .aspect: return "画面"
+        case .kernel: return "内核"
+        case .favorite: return isFavorite ? "已收藏" : "收藏"
+        case .assistant: return "助手"
+        case .pictureInPicture: return "画中画"
+        case .airPlay: return "投屏"
+        case .lock: return "锁定"
+        case .fullscreen: return isFullscreen ? "退出全屏" : "全屏"
+        }
     }
 
-    /// 面板最大高度：上下给顶部标题和底部进度条留位。
-    static func panelMaxHeight(containerHeight: CGFloat) -> CGFloat {
-        max(220, containerHeight - 148)
+    static func icon(for item: PlayerProgressControl,
+                     isFullscreen: Bool,
+                     isFavorite: Bool) -> String {
+        switch item {
+        case .previous: return "backward.end.fill"
+        case .next: return "forward.end.fill"
+        case .speed: return "gauge.with.dots.needle.50percent"
+        case .subtitles: return "captions.bubble"
+        case .audioTrack: return "waveform"
+        case .aspect: return "aspectratio"
+        case .kernel: return "cpu"
+        case .favorite: return isFavorite ? "heart.fill" : "heart"
+        case .assistant: return "person.crop.circle"
+        case .pictureInPicture: return "pip.enter"
+        case .airPlay: return "airplayvideo"
+        case .lock: return "lock.open.fill"
+        case .fullscreen:
+            return isFullscreen
+                ? "arrow.down.right.and.arrow.up.left"
+                : "arrow.up.left.and.arrow.down.right"
+        }
+    }
+
+    /// 控件行右侧给右下「剧集」键留的空（剧集键位置不动，
+    /// 控件行到它左边为止，不和它叠在一起）。
+    static func episodeReserve(showEpisodeButton: Bool) -> CGFloat {
+        showEpisodeButton ? 92 : 0
+    }
+
+    /// 单个控件键宽度：宽屏（iPad 横屏）把一排正好铺满
+    /// 到剧集键左边，窄屏保底 54pt 横滑看全，不挤成一团。
+    static func itemWidth(containerWidth: CGFloat,
+                          itemCount: Int,
+                          showEpisodeButton: Bool) -> CGFloat {
+        guard itemCount > 0 else { return 54 }
+        let available = containerWidth - 32
+            - episodeReserve(showEpisodeButton: showEpisodeButton)
+        let fitted = (available
+            - 6 * CGFloat(itemCount - 1)) / CGFloat(itemCount)
+        return min(80, max(54, fitted))
     }
 }
 
@@ -209,21 +266,6 @@ enum EpisodeArcLogic {
     }
 }
 
-/// AB 循环判定：A、B 都设好且 B 在 A 之后才算数；
-/// 播到 B 点（容差 0.35 秒，定时器 1 秒一跳不漏）跳回 A。
-enum PlayerLoopLogic {
-    static func isArmed(a: Double?, b: Double?) -> Bool {
-        guard let a, let b else { return false }
-        return b > a + 1
-    }
-
-    static func shouldLoop(now: Double, a: Double?,
-                           b: Double?) -> Bool {
-        guard isArmed(a: a, b: b), let b else { return false }
-        return now >= b - 0.35
-    }
-}
-
 /// 全屏右上角手机状态：系统状态栏全屏时隐藏，
 /// 这里补一颗小小的时钟 + 电量，不挡画面。
 enum PlayerDeviceStatusLogic {
@@ -245,15 +287,6 @@ enum PlayerDeviceStatusLogic {
     }
 }
 
-/// 定时关闭档位（分钟），0 = 关闭。
-enum PlayerSleepTimerLogic {
-    static let options = [0, 15, 30, 45, 60, 90]
-
-    static func label(minutes: Int) -> String {
-        minutes == 0 ? "关闭" : "\(minutes) 分钟"
-    }
-}
-
 #if os(iOS)
 /// AirPlay / 投屏选择器（系统路由面板）。系统核可投画面，
 /// VLC/强核至少能把声音送到 AirPlay 设备。
@@ -270,7 +303,7 @@ struct AirPlayRoutePicker: UIViewRepresentable {
                       context: Context) {}
 }
 
-/// 隐藏的系统音量设定器：工具面板已删音量滑杆，
+/// 隐藏的系统音量设定器：控件行不放音量滑杆，
 /// 左半屏竖滑时靠它把整机音量写进去（三核都生效，
 /// 不像 player.volume 只管系统核）。本体 1×1 近乎
 /// 全透明、不拦点按，系统音量 HUD 由它一并压住。

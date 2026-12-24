@@ -186,8 +186,6 @@ struct PlayerView: View {
     @State private var showControls = true
     @State private var controlsLocked = false
     @State private var controlsHideTask: Task<Void, Never>?
-    /// 右侧分类轨当前展开的分类（播放/音画/工具），nil = 收起。
-    @State private var controlCategory: PlayerControlCategory?
     /// 上滑/右下「剧集」弧形选集面板（下滑/点外/关闭钮收起）。
     @State private var showEpisodePanel = false
     @State private var episodePanelSource: String?
@@ -206,11 +204,6 @@ struct PlayerView: View {
     /// 弧形选集海报墙的每集剧照（TMDB 对号取，取不到用海报）。
     @State private var episodeArtwork: [Int: EpisodeArtwork] = [:]
     @AppStorage("tmdbKey") private var tmdbKey = ""
-    /// 定时关闭（分钟，0 = 关）与 AB 循环点。
-    @State private var sleepMinutes = 0
-    @State private var sleepTask: Task<Void, Never>?
-    @State private var loopPointA: Double?
-    @State private var loopPointB: Double?
     /// 屏幕亮度（右半屏竖滑调节，与系统亮度同步）。
     @State private var screenBrightness: Double = 0.5
     /// 整机音量（左半屏竖滑调节，经隐藏设定器写入）。
@@ -408,7 +401,7 @@ struct PlayerView: View {
                        value: showControls)
             // 视频画面里不放助手（2026-12-24 用户要求两个都
             // 不要）：陪看形象只留 tvOS/Mac，iOS 助手在竖屏页
-            // 缓存/收藏/换源那行，全屏走工具类里的助手入口。
+            // 缓存/收藏/换源那行，全屏走进度条上方控件行的助手键。
             .overlay(alignment: .topLeading) { kernelBadge }
             #endif
             .toolbar { playerToolbar }
@@ -718,20 +711,6 @@ struct PlayerView: View {
                     stallLevel = 0
                     player?.currentItem?.preferredPeakBitRate = 0
                 }
-                // AB 循环：播到 B 点跳回 A（三核都走相对 seek）。
-                if PlayerLoopLogic.shouldLoop(
-                    now: nowSeconds, a: loopPointA, b: loopPointB),
-                   let loopPointA {
-                    if useExternalKernel {
-                        commandCenter.send(
-                            .seek(loopPointA - nowSeconds))
-                    } else {
-                        player?.seek(to: CMTime(
-                            seconds: loopPointA,
-                            preferredTimescale: 600))
-                    }
-                    nowSeconds = loopPointA
-                }
                 syncPresence()
             }
             .onChange(of: commandCenter.last) { _, envelope in
@@ -743,9 +722,6 @@ struct PlayerView: View {
                 setBuffering(true)
                 pinchScale = 1
                 pinchBaseScale = nil
-                // 换集/换台后旧 AB 点没意义，清掉防乱跳。
-                loopPointA = nil
-                loopPointB = nil
             }
             .onChange(of: kernelDecision.choice) { _, choice in
                 // 换核（手动/自动/卡顿自救）：停旧核、起新核，
@@ -1008,7 +984,7 @@ struct PlayerView: View {
 
     #if os(iOS)
     /// 全屏顶部浮层：只留返回 + 标题。助手/全屏/内核等
-    /// 控件全归到右侧分类轨（播放/音画/工具），顶部不堆键。
+    /// 控件全在进度条上方一排，顶部不堆键。
     /// 竖屏时不显示（导航栏回来）。
     @ViewBuilder
     private var fullscreenTopBar: some View {
@@ -1456,8 +1432,8 @@ struct PlayerView: View {
             #if os(tvOS)
             .padding(.bottom, 190)
             #elseif os(iOS)
-            // 右侧是分类轨：陪看往左让一格，控件出现时再
-            // 上移避开底部进度条，不和轨/进度叠。
+            // 控件出现时陪看上移，避开进度条上方控件行
+            // 与右下剧集键，不和它们叠。
             .padding(.trailing, showControls && !controlsLocked ? 84 : 0)
             .padding(.bottom, showControls && !controlsLocked ? 92 : 0)
             #endif
@@ -2718,11 +2694,11 @@ struct PlayerView: View {
 
 // MARK: - iOS 播放控件层 + 内核选择
 //
-// 控件全在右边、按类归好（用户 2026-12-24）：右侧水滴
-// 分类轨（播放/音画/工具）点开透明面板；中央只留后退10/
-// 播放暂停/快进10，底部只留进度条，顶部只留返回/标题。
-// 全部清透水滴，不用实白圆钮。4 秒无操作自动收起，
-// 面板展开时不收，暂停时常显。
+// 右侧分类轨已撤掉（用户 2026-12-24）：有用的控件直接
+// 排在进度条上方一排，图标 + 主字一目了然；中央只留
+// 后退10/播放暂停/快进10，顶部只留返回/标题，右下
+// 「剧集」键不动。全部清透水滴，不用实白圆钮。
+// 4 秒无操作自动收起，暂停时常显。
 
 extension PlayerView {
     @ViewBuilder
@@ -2740,11 +2716,10 @@ extension PlayerView {
                         .onChanged { value in
                             // 触摸调节：左半屏竖滑调声音、
                             // 右半屏竖滑调亮度（上滑变大）。
-                            // 锁定/选集开着/分类面板开着时
-                            // 不抢手势，选集走右下「剧集」键。
+                            // 锁定/选集开着时不抢手势，
+                            // 选集走右下「剧集」键。
                             guard !controlsLocked,
-                                  !showEpisodePanel,
-                                  controlCategory == nil
+                                  !showEpisodePanel
                             else { return }
                             if touchAdjustKind == nil {
                                 guard TouchAdjustLogic
@@ -2858,12 +2833,6 @@ extension PlayerView {
                         }
                         Spacer()
                         bottomControls
-                    }
-                    // 竖屏页视频只有 16:9 一块：右侧分类轨
-                    // 收起，功能在下方信息区（缓存/收藏/换源/
-                    // 选集）与全屏里，不挤画面。
-                    if !effectivePortrait, !showEpisodePanel {
-                        rightControlRail(container: geo.size)
                     }
                 }
                 // 右下角「剧集」呼出键：点开弧形选集，
@@ -2986,30 +2955,6 @@ extension PlayerView {
     }
 
     #if os(iOS)
-    private var infoChips: some View {
-        HStack(spacing: 6) {
-            Text(Date(), format: .dateTime.hour().minute())
-            Text(kernelDecision.formatLabel)
-            Text(kernelDecision.choice.rawValue)
-            if let size = player?.currentItem?.presentationSize,
-               size.width > 0 {
-                Text("\(Int(size.height))P")
-            }
-            if useStrongKernel, superResolution != "off" {
-                Text(superResolution == "strong" ? "SR 强力" : "SR")
-            }
-            if aspectMode != .fit { Text(aspectMode.label) }
-            if pinchScale > 1.02 {
-                Text(String(format: "%.1f×", pinchScale))
-            }
-            if isLive { Text("直播") }
-        }
-        .font(.caption.bold())
-        .foregroundStyle(.white)
-        .padding(.horizontal, 10).padding(.vertical, 5)
-        .playerDropletCapsule()
-    }
-
     private var centerControls: some View {
         HStack(spacing: 34) {
             Button { seekRelative(-10); pokeControls() } label: {
@@ -3048,10 +2993,15 @@ extension PlayerView {
         .scaleEffect(effectivePortrait ? 0.82 : 1)
     }
 
-    /// 底部只留进度条 + 时间（直播无进度时只留一条淡渐变
-    /// 托底）。所有功能键都在右侧分类轨里。
+    /// 底部：进度条上方一排有用控件（图标 + 主字），
+    /// 下面进度条 + 时间。竖屏信息页视频块矮，控件行
+    /// 不挤画面，功能在下方信息区，只留进度条。
+    /// 弧形剧集打开时控件行让位，右下剧集键位置不动。
     private var bottomControls: some View {
         VStack(spacing: 8) {
+            if !effectivePortrait, !showEpisodePanel {
+                progressControlRow
+            }
             if !isLive && durationSeconds > 0 {
                 HStack(spacing: 10) {
                     Text(timeText(scrubValue ?? nowSeconds))
@@ -3091,22 +3041,15 @@ extension PlayerView {
                         .overlay(alignment: .topLeading) {
                             if isScrubbing {
                                 scrubPreview(trackWidth: geo.size.width)
-                                    .offset(y: -132)
+                                    // 控件行在进度条上方，
+                                    // 略图卡再抬高一截不压它。
+                                    .offset(y: effectivePortrait
+                                            ? -132 : -196)
                             }
                         }
                     }
                     .frame(height: 28)
                     Text(timeText(durationSeconds))
-                    if sleepMinutes > 0 {
-                        Label("\(sleepMinutes)分",
-                              systemImage: "moon.zzz.fill")
-                            .font(.caption.bold())
-                    }
-                    if PlayerLoopLogic.isArmed(
-                        a: loopPointA, b: loopPointB) {
-                        Label("AB", systemImage: "repeat")
-                            .font(.caption.bold())
-                    }
                     if effectivePortrait {
                         portraitFullscreenButton
                     }
@@ -3123,15 +3066,199 @@ extension PlayerView {
             }
         }
         .padding(.leading, 16)
-        // 全屏右侧给分类轨留位；竖屏页无轨，只留边距。
-        .padding(.trailing, effectivePortrait ? 12
-                    : (canSwipeEpisodes ? 116 : 84))
-        .padding(.top, 22)
+        .padding(.trailing, effectivePortrait ? 12 : 16)
+        .padding(.top, 16)
         .padding(.bottom, 12)
         .background(
-            LinearGradient(colors: [.clear, .black.opacity(0.5)],
+            LinearGradient(colors: [.clear, .black.opacity(0.55)],
                            startPoint: .top, endPoint: .bottom)
                 .allowsHitTesting(false))
+    }
+
+    /// 进度条上方控件行：只留有用的，一排横滑（窄屏滑
+    /// 一下看全），右侧给右下「剧集」键留空不重叠。
+    private var progressControlItems: [PlayerProgressControl] {
+        PlayerProgressControlLogic.items(
+            hasPrevious: isLive
+                ? onLiveChannelStep != nil : onPrevious != nil,
+            hasNext: isLive
+                ? onLiveChannelStep != nil : onEnded != nil,
+            hasFavorite: vodItem != nil)
+    }
+
+    private var progressItemWidth: CGFloat {
+        PlayerProgressControlLogic.itemWidth(
+            containerWidth: windowSize.width,
+            itemCount: progressControlItems.count,
+            showEpisodeButton: canSwipeEpisodes)
+    }
+
+    private var progressControlRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(progressControlItems) { item in
+                    progressControlItem(item)
+                }
+            }
+            .padding(.horizontal, 2)
+            .padding(.vertical, 2)
+        }
+        .padding(.trailing, PlayerProgressControlLogic
+            .episodeReserve(showEpisodeButton: canSwipeEpisodes))
+    }
+
+    private var progressFavoriteOn: Bool {
+        vodItem.map { store.isFavorite($0) } ?? false
+    }
+
+    @ViewBuilder
+    private func progressControlItem(
+        _ item: PlayerProgressControl) -> some View {
+        if item == .speed {
+            speedProgressItem
+        } else if item == .airPlay {
+            airPlayProgressItem
+        } else {
+            progressControlButton(item)
+        }
+    }
+
+    /// 控件行小水滴键：图标在上、主字在下，一眼认得出。
+    private func progressControlLabel(
+        icon: String, title: String,
+        selected: Bool = false) -> some View {
+        VStack(spacing: 3) {
+            Image(systemName: icon)
+                .font(.system(size: 18, weight: .semibold))
+                .frame(height: 22)
+            Text(title)
+                .font(.caption2.weight(.bold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .foregroundStyle(.white)
+        .shadow(color: .black.opacity(0.45), radius: 3)
+        .frame(width: progressItemWidth, height: 50)
+        .playerDroplet(
+            in: RoundedRectangle(cornerRadius: 16,
+                                 style: .continuous),
+            selected: selected)
+        .contentShape(RoundedRectangle(cornerRadius: 16,
+                                       style: .continuous))
+    }
+
+    private func progressControlButton(
+        _ item: PlayerProgressControl) -> some View {
+        let title = PlayerProgressControlLogic.title(
+            for: item, isLive: isLive,
+            isFullscreen: isFullscreen,
+            isFavorite: progressFavoriteOn)
+        let selected = (item == .favorite && progressFavoriteOn)
+            || (item == .aspect && aspectMode != .fit)
+        return Button {
+            performProgressControl(item)
+            // 锁定后只剩解锁键，不再唤起控件计时。
+            if item != .lock { pokeControls() }
+        } label: {
+            progressControlLabel(
+                icon: PlayerProgressControlLogic.icon(
+                    for: item, isFullscreen: isFullscreen,
+                    isFavorite: progressFavoriteOn),
+                title: title, selected: selected)
+        }
+        .buttonStyle(.droplet)
+        .accessibilityLabel(item == .aspect
+            ? "画面，当前\(aspectMode.label)，点按切换" : title)
+        .accessibilityValue(selected ? "已选中" : "")
+    }
+
+    private func performProgressControl(
+        _ item: PlayerProgressControl) {
+        switch item {
+        case .previous:
+            if isLive { onLiveChannelStep?(-1) }
+            else { onPrevious?() }
+        case .next:
+            if isLive { onLiveChannelStep?(1) }
+            else { onEnded?() }
+        case .speed, .airPlay:
+            break // 倍速走菜单、投屏走系统选择器，单独渲染。
+        case .subtitles:
+            showSubtitleSheet = true
+        case .audioTrack:
+            showAudioTrackSheet = true
+        case .aspect:
+            cycleAspectMode()
+        case .kernel:
+            showKernelInfo = true
+        case .favorite:
+            if let vodItem { store.toggleFavorite(vodItem) }
+        case .assistant:
+            showCompanionChat = true
+        case .pictureInPicture:
+            startPictureInPicture()
+        case .lock:
+            controlsLocked = true
+            controlsHideTask?.cancel()
+        case .fullscreen:
+            setFullscreen(!isFullscreen)
+        }
+    }
+
+    /// 倍速键：上面直接显示当前倍速，点开选档。
+    private var speedProgressItem: some View {
+        Menu {
+            ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0],
+                    id: \.self) { value in
+                Button {
+                    rate = value
+                    if isPlaying { player?.rate = Float(value) }
+                    pokeControls()
+                } label: {
+                    if rate == value {
+                        Label("\(value, specifier: "%g")×",
+                              systemImage: "checkmark")
+                    } else {
+                        Text("\(value, specifier: "%g")×")
+                    }
+                }
+            }
+        } label: {
+            VStack(spacing: 3) {
+                Text(String(format: "%g×", rate))
+                    .font(.system(size: 16, weight: .bold))
+                    .frame(height: 22)
+                Text("倍速")
+                    .font(.caption2.weight(.bold))
+            }
+            .foregroundStyle(.white)
+            .shadow(color: .black.opacity(0.45), radius: 3)
+            .frame(width: progressItemWidth, height: 50)
+            .playerDroplet(
+                in: RoundedRectangle(cornerRadius: 16,
+                                     style: .continuous),
+                selected: rate != 1.0)
+            .contentShape(RoundedRectangle(cornerRadius: 16,
+                                           style: .continuous))
+        }
+        .accessibilityLabel("倍速，当前 \(String(format: "%g", rate)) 倍")
+    }
+
+    /// 投屏键：系统 AirPlay 选择器嵌进同款小水滴键。
+    private var airPlayProgressItem: some View {
+        VStack(spacing: 3) {
+            AirPlayRoutePicker()
+                .frame(width: 30, height: 22)
+            Text("投屏")
+                .font(.caption2.weight(.bold))
+        }
+        .foregroundStyle(.white)
+        .shadow(color: .black.opacity(0.45), radius: 3)
+        .frame(width: progressItemWidth, height: 50)
+        .playerDroplet(
+            in: RoundedRectangle(cornerRadius: 16,
+                                 style: .continuous))
+        .accessibilityLabel("投屏 AirPlay")
     }
 
     /// 竖屏页进度条右端全屏键：点它在当前方向铺满，
@@ -3161,7 +3288,6 @@ extension PlayerView {
     private func openEpisodePanel() {
         guard canSwipeEpisodes else { return }
         episodePanelSource = episode?.sourceName
-        controlCategory = nil
         controlsHideTask?.cancel()
         showControls = true
         focusCurrentEpisode()
@@ -3527,355 +3653,7 @@ extension PlayerView {
         return item.title
     }
 
-    // MARK: 右侧分类轨 + 展开面板
-
-    /// 右侧一条水滴分类轨；点分类在轨左侧展开透明面板。
-    private func rightControlRail(container: CGSize) -> some View {
-        HStack(alignment: .center, spacing: 10) {
-            Spacer(minLength: 0)
-            if let category = controlCategory {
-                categoryPanel(category, container: container)
-                    .transition(.move(edge: .trailing)
-                        .combined(with: .opacity))
-            }
-            VStack(spacing: 10) {
-                ForEach(PlayerControlCategory.allCases) { category in
-                    categoryRailButton(category)
-                }
-            }
-        }
-        .padding(.trailing, 12)
-        .padding(.top, isFullscreen ? 62 : 14)
-        .padding(.bottom, 74)
-        .frame(maxWidth: .infinity, maxHeight: .infinity,
-               alignment: .trailing)
-    }
-
-    private func categoryRailButton(
-        _ category: PlayerControlCategory) -> some View {
-        let selected = controlCategory == category
-        return Button {
-            withAnimation(.spring(response: 0.38,
-                                  dampingFraction: 0.78)) {
-                controlCategory = PlayerControlRailLogic.toggled(
-                    current: controlCategory, tapped: category)
-            }
-            pokeControls()
-        } label: {
-            VStack(spacing: 3) {
-                Image(systemName: category.icon)
-                    .font(.system(size: 20, weight: .semibold))
-                Text(category.title)
-                    .font(.caption2.weight(.bold))
-            }
-            .foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.45), radius: 3)
-            .frame(width: 54, height: 58)
-            .playerDroplet(
-                in: RoundedRectangle(cornerRadius: 20,
-                                     style: .continuous),
-                selected: selected)
-            .overlay(alignment: .topTrailing) {
-                if selected {
-                    Circle()
-                        .fill(Color.white)
-                        .frame(width: 9, height: 9)
-                        .overlay(Circle().strokeBorder(
-                            Color.blue, lineWidth: 2))
-                        .offset(x: 3, y: -3)
-                }
-            }
-            .scaleEffect(selected ? 1.08 : 1)
-            .contentShape(RoundedRectangle(cornerRadius: 20,
-                                           style: .continuous))
-        }
-        .buttonStyle(.droplet)
-        .accessibilityLabel("\(category.title)控件")
-        .accessibilityValue(selected ? "已展开" : "未展开")
-    }
-
-    private func categoryPanel(_ category: PlayerControlCategory,
-                               container: CGSize) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: category.icon)
-                Text(category.title)
-                    .font(.headline)
-                Spacer()
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        controlCategory = nil
-                    }
-                    pokeControls()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.caption.weight(.bold))
-                        .frame(width: 30, height: 30)
-                        .playerDropletCircle()
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.droplet)
-                .accessibilityLabel("收起\(category.title)面板")
-            }
-            .padding(.horizontal, 14)
-            .padding(.top, 12)
-            .padding(.bottom, 8)
-            ScrollView(showsIndicators: false) {
-                Group {
-                    if category == .playback {
-                        playbackPanel
-                    } else if category == .audioVideo {
-                        audioVideoPanel
-                    } else {
-                        toolsPanel
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 14)
-            }
-        }
-        .foregroundStyle(.white)
-        .frame(width: PlayerControlRailLogic.panelWidth(
-            containerWidth: container.width))
-        .frame(maxHeight: PlayerControlRailLogic.panelMaxHeight(
-            containerHeight: container.height))
-        .playerDroplet(
-            in: RoundedRectangle(cornerRadius: 26,
-                                 style: .continuous))
-        .shadow(color: .black.opacity(0.4), radius: 20, y: 8)
-    }
-
-    /// 面板里的水滴小格：图标 + 主字，选中态蓝色水滴。
-    private func railTile(_ title: String, _ icon: String,
-                          selected: Bool = false,
-                          action: @escaping () -> Void) -> some View {
-        Button {
-            action()
-            pokeControls()
-        } label: {
-            VStack(spacing: 5) {
-                Image(systemName: icon)
-                    .font(.system(size: 19, weight: .semibold))
-                Text(title)
-                    .font(.caption.weight(.semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-            .foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.45), radius: 3)
-            .frame(maxWidth: .infinity)
-            .frame(height: 60)
-            .playerDroplet(
-                in: RoundedRectangle(cornerRadius: 18,
-                                     style: .continuous),
-                selected: selected)
-            .overlay(alignment: .topTrailing) {
-                if selected {
-                    Image(systemName: "checkmark")
-                        .font(.caption2.weight(.black))
-                        .foregroundStyle(.white)
-                        .frame(width: 18, height: 18)
-                        .background(Color.blue, in: Circle())
-                        .overlay(Circle().strokeBorder(
-                            Color.white, lineWidth: 1.5))
-                        .offset(x: 4, y: -4)
-                }
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 18,
-                                           style: .continuous))
-        }
-        .buttonStyle(.droplet)
-        .accessibilityLabel(title)
-        .accessibilityValue(selected ? "已选中" : "")
-    }
-
-    private var railGrid: [GridItem] {
-        [GridItem(.flexible(), spacing: 8),
-         GridItem(.flexible(), spacing: 8),
-         GridItem(.flexible(), spacing: 8)]
-    }
-
-    // 播放类：换台/上下集、倍速、AB 循环、定时、收藏、下载。
-    // 选集不在这里，移出到右下角「剧集」键。
-    private var playbackPanel: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            LazyVGrid(columns: railGrid, spacing: 8) {
-                if isLive, let onLiveChannelStep {
-                    railTile("上一台", "chevron.up") {
-                        onLiveChannelStep(-1)
-                    }
-                    railTile("下一台", "chevron.down") {
-                        onLiveChannelStep(1)
-                    }
-                } else {
-                    // 「选集」已移出播放面板：右下角常驻
-                    // 「剧集」键点开弧形选集（2026-12-24
-                    // 用户要求），面板里不再重复放。
-                    if onPrevious != nil {
-                        railTile("上一集", "backward.end.fill") {
-                            onPrevious?()
-                        }
-                    }
-                    if onEnded != nil {
-                        railTile("下一集", "forward.end.fill") {
-                            onEnded?()
-                        }
-                    }
-                }
-                speedTile
-                sleepTile
-                if let vodItem {
-                    railTile(store.isFavorite(vodItem)
-                             ? "已收藏" : "收藏",
-                             store.isFavorite(vodItem)
-                             ? "heart.fill" : "heart",
-                             selected: store.isFavorite(vodItem)) {
-                        store.toggleFavorite(vodItem)
-                    }
-                }
-                if !isLive {
-                    railTile("下载", "arrow.down.circle") {
-                        downloadCurrent()
-                    }
-                }
-            }
-            if !isLive {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("AB 循环")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(.white.opacity(0.65))
-                    HStack(spacing: 8) {
-                        railTile(loopPointA.map {
-                            "A \(timeText($0))"
-                        } ?? "设 A 点", "a.circle",
-                                 selected: loopPointA != nil) {
-                            loopPointA = nowSeconds
-                            if let b = loopPointB, b <= nowSeconds {
-                                loopPointB = nil
-                            }
-                            showPlayerToast("A 点 \(timeText(nowSeconds))")
-                        }
-                        railTile(loopPointB.map {
-                            "B \(timeText($0))"
-                        } ?? "设 B 点", "b.circle",
-                                 selected: loopPointB != nil) {
-                            if let a = loopPointA,
-                               nowSeconds > a + 1 {
-                                loopPointB = nowSeconds
-                                showPlayerToast(
-                                    "AB 循环 \(timeText(a))–\(timeText(nowSeconds))")
-                            } else {
-                                showPlayerToast("先设 A 点，再到后面设 B 点")
-                            }
-                        }
-                        railTile("清除", "xmark.circle") {
-                            loopPointA = nil
-                            loopPointB = nil
-                            showPlayerToast("AB 循环已清除")
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private var speedTile: some View {
-        Menu {
-            ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0],
-                    id: \.self) { value in
-                Button {
-                    rate = value
-                    if isPlaying { player?.rate = Float(value) }
-                    pokeControls()
-                } label: {
-                    if rate == value {
-                        Label("\(value, specifier: "%g")×",
-                              systemImage: "checkmark")
-                    } else {
-                        Text("\(value, specifier: "%g")×")
-                    }
-                }
-            }
-        } label: {
-            VStack(spacing: 5) {
-                Text(String(format: "%g×", rate))
-                    .font(.system(size: 17, weight: .bold))
-                Text("倍速")
-                    .font(.caption.weight(.semibold))
-            }
-            .foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.45), radius: 3)
-            .frame(maxWidth: .infinity)
-            .frame(height: 60)
-            .playerDroplet(
-                in: RoundedRectangle(cornerRadius: 18,
-                                     style: .continuous),
-                selected: rate != 1.0)
-            .contentShape(RoundedRectangle(cornerRadius: 18,
-                                           style: .continuous))
-        }
-        .accessibilityLabel("倍速")
-    }
-
-    private var sleepTile: some View {
-        Menu {
-            ForEach(PlayerSleepTimerLogic.options, id: \.self) {
-                minutes in
-                Button {
-                    setSleepTimer(minutes: minutes)
-                } label: {
-                    if sleepMinutes == minutes {
-                        Label(PlayerSleepTimerLogic.label(
-                            minutes: minutes),
-                              systemImage: "checkmark")
-                    } else {
-                        Text(PlayerSleepTimerLogic.label(
-                            minutes: minutes))
-                    }
-                }
-            }
-        } label: {
-            VStack(spacing: 5) {
-                Image(systemName: "moon.zzz")
-                    .font(.system(size: 19, weight: .semibold))
-                Text(sleepMinutes > 0
-                     ? "定时 \(sleepMinutes)分" : "定时关闭")
-                    .font(.caption.weight(.semibold))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.45), radius: 3)
-            .frame(maxWidth: .infinity)
-            .frame(height: 60)
-            .playerDroplet(
-                in: RoundedRectangle(cornerRadius: 18,
-                                     style: .continuous),
-                selected: sleepMinutes > 0)
-            .contentShape(RoundedRectangle(cornerRadius: 18,
-                                           style: .continuous))
-        }
-        .accessibilityLabel("定时关闭")
-    }
-
-    private func setSleepTimer(minutes: Int) {
-        sleepMinutes = minutes
-        sleepTask?.cancel()
-        sleepTask = nil
-        pokeControls()
-        guard minutes > 0 else {
-            showPlayerToast("定时关闭已取消")
-            return
-        }
-        showPlayerToast("\(minutes) 分钟后自动暂停")
-        sleepTask = Task { @MainActor in
-            try? await Task.sleep(
-                for: .seconds(Double(minutes) * 60))
-            guard !Task.isCancelled else { return }
-            sleepMinutes = 0
-            if isPlaying { togglePlayPause() }
-            showPlayerToast("定时到，已暂停")
-        }
-    }
+    // MARK: 下载（竖屏信息页缓存键共用）
 
     private func downloadCurrent() {
         let lower = urlString.lowercased()
@@ -3898,96 +3676,6 @@ extension PlayerView {
                 headers: downloadHeaders)
         }
         showPlayerToast("开始下载，进度在下载列表里看")
-    }
-
-    // 音画类：字幕、音轨、画面、内核、弹幕、画质，附播放信息。
-    private var audioVideoPanel: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            LazyVGrid(columns: railGrid, spacing: 8) {
-                railTile("字幕", "captions.bubble") {
-                    controlCategory = nil
-                    showSubtitleSheet = true
-                }
-                railTile("音轨", "waveform") {
-                    controlCategory = nil
-                    showAudioTrackSheet = true
-                }
-                railTile("画面·\(aspectMode.label)",
-                         "aspectratio",
-                         selected: aspectMode != .fit) {
-                    cycleAspectMode()
-                }
-                railTile("内核", "cpu") {
-                    controlCategory = nil
-                    showKernelInfo = true
-                }
-                railTile(danmaku.isEmpty ? "弹幕" : "弹幕已开",
-                         danmaku.isEmpty
-                         ? "text.bubble" : "text.bubble.fill",
-                         selected: !danmaku.isEmpty) {
-                    controlCategory = nil
-                    showDanmakuPrompt = true
-                }
-                railTile("画质", "sparkles") {
-                    controlCategory = nil
-                    openMorePanel()
-                }
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                Text("播放信息")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.white.opacity(0.65))
-                infoChips
-                Text(kernelDecision.explanation)
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.75))
-            }
-        }
-    }
-
-    // 工具类：画中画、投屏、全屏、锁定、助手、更多设置。
-    // 声音/亮度不在面板放滑杆，改屏幕竖滑（左声音右亮度）。
-    // 视频画面里不放助手形象，陪看开关不在 iOS 出现。
-    private var toolsPanel: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            LazyVGrid(columns: railGrid, spacing: 8) {
-                railTile("画中画", "pip.enter") {
-                    startPictureInPicture()
-                }
-                VStack(spacing: 5) {
-                    AirPlayRoutePicker()
-                        .frame(width: 30, height: 26)
-                    Text("投屏")
-                        .font(.caption.weight(.semibold))
-                }
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity)
-                .frame(height: 60)
-                .playerDroplet(
-                    in: RoundedRectangle(cornerRadius: 18,
-                                         style: .continuous))
-                .accessibilityLabel("投屏 AirPlay")
-                railTile(isFullscreen ? "退出全屏" : "全屏",
-                         isFullscreen
-                         ? "arrow.down.right.and.arrow.up.left"
-                         : "arrow.up.left.and.arrow.down.right") {
-                    setFullscreen(!isFullscreen)
-                }
-                railTile("锁定", "lock.open.fill") {
-                    controlCategory = nil
-                    controlsLocked = true
-                    controlsHideTask?.cancel()
-                }
-                railTile("助手", "person.crop.circle") {
-                    controlCategory = nil
-                    showCompanionChat = true
-                }
-                railTile("更多设置", "ellipsis.circle") {
-                    controlCategory = nil
-                    openMorePanel()
-                }
-            }
-        }
     }
 
     /// 拖进度略图卡：目标位置画面 + 时间，跟随滑块移动。
@@ -4080,7 +3768,6 @@ extension PlayerView {
         controlsBeforeTap = showControls
         withAnimation(.easeInOut(duration: 0.2)) {
             showControls.toggle()
-            if !showControls { controlCategory = nil }
         }
         if showControls {
             pokeControls()
@@ -4095,8 +3782,8 @@ extension PlayerView {
         controlsHideTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(4))
             guard !Task.isCancelled, isPlaying, !controlsLocked,
-                  scrubValue == nil, !showEpisodePanel,
-                  controlCategory == nil else { return }
+                  scrubValue == nil, !showEpisodePanel
+            else { return }
             withAnimation(.easeInOut(duration: 0.25)) {
                 showControls = false
             }

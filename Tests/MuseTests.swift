@@ -2737,46 +2737,48 @@ extension MuseTests {
             isLight: true, accentLuminance: 0.80))
     }
 
-    func testPlayerControlRailCategoriesAndLoop() {
-        // 右侧三类齐全，点同类收起、点别类切换。
-        XCTAssertEqual(PlayerControlCategory.allCases.map(\.title),
-                       ["播放", "音画", "工具"])
-        XCTAssertEqual(PlayerControlRailLogic.toggled(
-            current: nil, tapped: .playback), .playback)
-        XCTAssertNil(PlayerControlRailLogic.toggled(
-            current: .playback, tapped: .playback))
-        XCTAssertEqual(PlayerControlRailLogic.toggled(
-            current: .playback, tapped: .tools), .tools)
-        // 面板宽度：横屏给足、竖屏窄机不挤出、极窄有下限。
-        XCTAssertEqual(PlayerControlRailLogic.panelWidth(
-            containerWidth: 844), 292)
-        XCTAssertEqual(PlayerControlRailLogic.panelWidth(
-            containerWidth: 390), 292)
-        XCTAssertEqual(PlayerControlRailLogic.panelWidth(
-            containerWidth: 320), 224)
-        XCTAssertEqual(PlayerControlRailLogic.panelWidth(
-            containerWidth: 200), 208)
-        XCTAssertEqual(PlayerControlRailLogic.panelMaxHeight(
-            containerHeight: 390), 242)
-        XCTAssertEqual(PlayerControlRailLogic.panelMaxHeight(
-            containerHeight: 200), 220)
-        // AB 循环：没设全/B 不在 A 后不触发，到 B 点触发。
-        XCTAssertFalse(PlayerLoopLogic.shouldLoop(
-            now: 100, a: nil, b: 90))
-        XCTAssertFalse(PlayerLoopLogic.shouldLoop(
-            now: 100, a: 90, b: 80))
-        XCTAssertFalse(PlayerLoopLogic.shouldLoop(
-            now: 89, a: 60, b: 90))
-        XCTAssertTrue(PlayerLoopLogic.shouldLoop(
-            now: 89.8, a: 60, b: 90))
-        XCTAssertTrue(PlayerLoopLogic.shouldLoop(
-            now: 95, a: 60, b: 90))
-        // 定时关闭档位含关闭与常用分钟。
-        XCTAssertEqual(PlayerSleepTimerLogic.options.first, 0)
-        XCTAssertTrue(PlayerSleepTimerLogic.options.contains(30))
-        XCTAssertEqual(PlayerSleepTimerLogic.label(minutes: 0), "关闭")
-        XCTAssertEqual(PlayerSleepTimerLogic.label(minutes: 45),
-                       "45 分钟")
+    func testPlayerProgressControlsAndDeviceStatus() {
+        // 进度条上方只留有用控件，顺序固定；右侧分类轨
+        // 已撤，定时/AB/下载/弹幕/画质/更多不再占全屏。
+        XCTAssertEqual(PlayerProgressControlLogic.items(
+            hasPrevious: true, hasNext: true, hasFavorite: true),
+            [.previous, .next, .speed, .subtitles, .audioTrack,
+             .aspect, .kernel, .favorite, .assistant,
+             .pictureInPicture, .airPlay, .lock, .fullscreen])
+        // 没上下集、没收藏（直播）时不占位，其余常驻。
+        XCTAssertEqual(PlayerProgressControlLogic.items(
+            hasPrevious: false, hasNext: false, hasFavorite: false),
+            [.speed, .subtitles, .audioTrack, .aspect, .kernel,
+             .assistant, .pictureInPicture, .airPlay, .lock,
+             .fullscreen])
+        // 控件行给右下剧集键留空，剧集键位置不动。
+        XCTAssertEqual(PlayerProgressControlLogic
+            .episodeReserve(showEpisodeButton: true), 92)
+        XCTAssertEqual(PlayerProgressControlLogic
+            .episodeReserve(showEpisodeButton: false), 0)
+        // iPad 横屏一排正好铺满到剧集键左边，手机保底横滑。
+        XCTAssertEqual(PlayerProgressControlLogic.itemWidth(
+            containerWidth: 1180, itemCount: 13,
+            showEpisodeButton: true), 76, accuracy: 0.1)
+        XCTAssertEqual(PlayerProgressControlLogic.itemWidth(
+            containerWidth: 844, itemCount: 13,
+            showEpisodeButton: true), 54)
+        XCTAssertEqual(PlayerProgressControlLogic.itemWidth(
+            containerWidth: 390, itemCount: 13,
+            showEpisodeButton: true), 54)
+        // 主字随直播/全屏/收藏状态变，一眼看懂。
+        XCTAssertEqual(PlayerProgressControlLogic.title(
+            for: .previous, isLive: true, isFullscreen: true,
+            isFavorite: false), "上一台")
+        XCTAssertEqual(PlayerProgressControlLogic.title(
+            for: .previous, isLive: false, isFullscreen: true,
+            isFavorite: false), "上一集")
+        XCTAssertEqual(PlayerProgressControlLogic.title(
+            for: .fullscreen, isLive: false, isFullscreen: true,
+            isFavorite: false), "退出全屏")
+        XCTAssertEqual(PlayerProgressControlLogic.title(
+            for: .favorite, isLive: false, isFullscreen: true,
+            isFavorite: true), "已收藏")
         // 右上角电量：0...1 转百分比，未知不显示，低电量提醒。
         XCTAssertEqual(PlayerDeviceStatusLogic.batteryPercent(
             level: 0.29), 29)
