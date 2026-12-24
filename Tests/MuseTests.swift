@@ -3082,6 +3082,21 @@ extension MuseTests {
         XCTAssertLessThan(middle.x, top.x)
         XCTAssertLessThan(middle.x, bottom.x)
         XCTAssertEqual(EpisodeArcLogic.autoHideSeconds, 2)
+        // 「剧集」键移出播放面板常驻右下：点播有影片就给，
+        // 历史续播没换集回调/没选集也给（现拉+就地解析），
+        // 不再点选集就返回；直播与竖屏信息页不给。
+        XCTAssertTrue(EpisodeArcLogic.shouldShowButton(
+            isLive: false, hasVodItem: true,
+            isPortraitInfo: false))
+        XCTAssertFalse(EpisodeArcLogic.shouldShowButton(
+            isLive: true, hasVodItem: true,
+            isPortraitInfo: false))
+        XCTAssertFalse(EpisodeArcLogic.shouldShowButton(
+            isLive: false, hasVodItem: false,
+            isPortraitInfo: false))
+        XCTAssertFalse(EpisodeArcLogic.shouldShowButton(
+            isLive: false, hasVodItem: true,
+            isPortraitInfo: true))
     }
 }
 

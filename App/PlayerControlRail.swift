@@ -139,6 +139,16 @@ enum EpisodeArcLogic {
     /// 无操作自动收回秒数。
     static let autoHideSeconds = 2.0
 
+    /// 右下「剧集」键常驻条件：点播 + 有影片信息即可，
+    /// 不要求入口带换集回调/自带选集（历史续播常缺，
+    /// 缺了现拉详情、就地解析，绝不点选集就返回）。
+    /// 直播没选集、竖屏信息页下方已有选集，不显示。
+    static func shouldShowButton(isLive: Bool,
+                                 hasVodItem: Bool,
+                                 isPortraitInfo: Bool) -> Bool {
+        !isLive && hasVodItem && !isPortraitInfo
+    }
+
     static func clampedFocus(_ focus: Int, count: Int) -> Int {
         guard count > 0 else { return 0 }
         return min(max(focus, 0), count - 1)

@@ -196,6 +196,13 @@ struct PlayerView: View {
     @State private var episodeFocusIndex = 0
     @State private var episodeArcHideTask: Task<Void, Never>?
     @State private var episodeArcDragStart: Int?
+    /// 历史/继续观看进来时影片可能没带选集（playURL 为空）：
+    /// 点「剧集」时现拉详情补齐，不再点选集就返回。
+    @State private var fetchedVodItem: VodItem?
+    @State private var episodePanelLoading = false
+    /// 入口没给换集回调（历史续播）时选中的集：就地解析播放，
+    /// 不退出播放页返回详情。
+    @State private var fallbackEpisode: Episode?
     /// 弧形选集海报墙的每集剧照（TMDB 对号取，取不到用海报）。
     @State private var episodeArtwork: [Int: EpisodeArtwork] = [:]
     @AppStorage("tmdbKey") private var tmdbKey = ""
@@ -270,14 +277,22 @@ struct PlayerView: View {
         #endif
     }
 
-    /// 弧形选集是否可用：点播、有选集、入口能换集；
+    /// 选集用的影片：优先用现拉详情补齐的那份。
+    private var episodeItem: VodItem? {
+        fetchedVodItem ?? vodItem
+    }
+
+    /// 右下「剧集」键是否常驻：只要是点播且有影片信息就给，
+    /// 不再要求入口带换集回调或自带选集——历史/继续观看
+    /// 进来时这两样常缺，旧条件把键藏掉、面板里点「选集」
+    /// 还直接返回（2026-12-24 真机反馈）。选集已从播放
+    /// 面板移出到这里，点开弧形选集，缺选集现拉详情补齐。
     /// 竖屏信息页下方已有选集，直播没有选集，都不走弧形。
-    /// 全屏时不分横竖都能呼出，免得竖屏全屏没法选集。
     private var canSwipeEpisodes: Bool {
         #if os(iOS)
-        return !effectivePortrait && !isLive
-            && onSelectEpisode != nil
-            && !(vodItem?.episodeGroups.isEmpty ?? true)
+        return EpisodeArcLogic.shouldShowButton(
+            isLive: isLive, hasVodItem: vodItem != nil,
+            isPortraitInfo: effectivePortrait)
         #else
         return false
         #endif
@@ -676,6 +691,15 @@ struct PlayerView: View {
             }
             .sheet(isPresented: $showSubtitleSheet) {
                 subtitleSheet.playbackGlassSheet()
+            }
+            // 历史续播入口没给换集回调：弧形选集点哪集，
+            // 就地解析播放哪集，不返回详情页。
+            .sheet(item: $fallbackEpisode) { selected in
+                if let episodeItem {
+                    ResolvePlayView(item: episodeItem,
+                                    episode: selected)
+                        .environmentObject(store)
+                }
             }
     }
 
@@ -2881,7 +2905,9 @@ extension PlayerView {
                                 ? "收起剧集" : "打开剧集选集")
                         }
                         .padding(.trailing, 14)
-                        .padding(.bottom, 14)
+                        // 抬到进度条上方，右下角一眼能看见，
+                        // 不和底部进度条挤在一起。
+                        .padding(.bottom, 64)
                     }
                 }
                 // 触摸调节胶囊：小透明、不挡画面，
@@ -3138,19 +3164,43 @@ extension PlayerView {
         controlCategory = nil
         controlsHideTask?.cancel()
         showControls = true
-        // 焦点先落在正在播放那集（中间最大），
-        // 前后集沿弧线往两个角变小排开。
+        focusCurrentEpisode()
+        withAnimation(.spring(response: 0.42,
+                              dampingFraction: 0.82)) {
+            showEpisodePanel = true
+        }
+        scheduleEpisodeArcHide()
+        // 没带选集（历史续播常见）就现拉详情补齐，
+        // 面板先开、拉到自动出卡，不返回、不装死。
+        if orderedPanelEpisodes.isEmpty {
+            Task { await fetchEpisodeGroupsIfNeeded() }
+        }
+    }
+
+    /// 焦点落在正在播放那集（中间最大）。
+    private func focusCurrentEpisode() {
         let episodes = orderedPanelEpisodes
         episodeFocusIndex = episodes.firstIndex {
             $0.title == episode?.title
                 && ($0.sourceName.isEmpty
                     || $0.sourceName == episode?.sourceName)
         } ?? 0
-        withAnimation(.spring(response: 0.42,
-                              dampingFraction: 0.82)) {
-            showEpisodePanel = true
+    }
+
+    private func fetchEpisodeGroupsIfNeeded() async {
+        guard let vodItem, episodeItem?.episodeGroups.isEmpty ?? true,
+              !episodePanelLoading,
+              let site = store.site(forKey: vodItem.siteKey)
+        else { return }
+        episodePanelLoading = true
+        defer { episodePanelLoading = false }
+        if let full = try? await APIClient.detail(
+            site: site, vodId: vodItem.vodId),
+           !full.episodeGroups.isEmpty {
+            fetchedVodItem = full
+            focusCurrentEpisode()
+            scheduleEpisodeArcHide()
         }
-        scheduleEpisodeArcHide()
     }
 
     private func closeEpisodePanel() {
@@ -3177,7 +3227,7 @@ extension PlayerView {
 
     private var episodePanelGroup:
         (source: String, episodes: [Episode])? {
-        guard let groups = vodItem?.episodeGroups,
+        guard let groups = episodeItem?.episodeGroups,
               !groups.isEmpty else { return nil }
         if let episodePanelSource,
            let group = groups.first(where: {
@@ -3216,9 +3266,19 @@ extension PlayerView {
                     }
                 }
                 episodeArcTools(group: group)
+            } else {
+                // 选集还没拉到：明说在获取，不空白装死。
+                Text(episodePanelLoading
+                     ? "正在获取剧集…" : "这个来源没有返回剧集")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.55), radius: 3)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .playerDropletCapsule()
             }
         }
-        .task(id: vodItem?.id ?? "") {
+        .task(id: episodeItem?.id ?? "") {
             await loadEpisodeArtwork()
         }
         // 沿弧线上下滑动找集：上滑看后面的集。
@@ -3257,7 +3317,7 @@ extension PlayerView {
         VStack {
             Spacer()
             HStack(spacing: 8) {
-                if let groups = vodItem?.episodeGroups,
+                if let groups = episodeItem?.episodeGroups,
                    groups.count > 1 {
                     Menu {
                         ForEach(groups, id: \.source) { candidate in
@@ -3325,7 +3385,7 @@ extension PlayerView {
     /// 每集剧照只取一次（换片时 task id 变化重取）；
     /// 取不到海报卡用影片海报兜底，不挡选集。
     private func loadEpisodeArtwork() async {
-        guard let vodItem else { return }
+        guard let vodItem = episodeItem else { return }
         let maxEpisode = vodItem.episodeGroups
             .flatMap(\.episodes)
             .compactMap {
@@ -3346,7 +3406,7 @@ extension PlayerView {
                 && ($0.sourceName.isEmpty
                     || $0.sourceName == item.sourceName)
         } ?? false
-        let watched = vodItem.map {
+        let watched = episodeItem.map {
             store.savedPosition(itemTitle: $0.title,
                                 episode: item) > 5
         } ?? false
@@ -3356,13 +3416,20 @@ extension PlayerView {
             distance: offset, containerHeight: container.height)
         let center = EpisodeArcLogic.center(
             offset: offset, container: container)
-        let imageURL = (artwork?.stillURL ?? vodItem?.pic)
+        let imageURL = (artwork?.stillURL ?? episodeItem?.pic)
             .flatMap(URL.init(string:))
         return Button {
             episodeArcHideTask?.cancel()
             showEpisodePanel = false
-            // 真点播：交回入口解析这一集地址并播放。
-            onSelectEpisode?(item)
+            // 真点播：有换集回调交回入口解析播放；
+            // 没有（历史续播）就地解析这一集，
+            // 绝不点选集就返回详情。
+            if let onSelectEpisode {
+                onSelectEpisode(item)
+            } else {
+                if isPlaying { togglePlayPause() }
+                fallbackEpisode = item
+            }
             pokeControls()
         } label: {
             ZStack(alignment: .bottomLeading) {
@@ -3628,7 +3695,8 @@ extension PlayerView {
          GridItem(.flexible(), spacing: 8)]
     }
 
-    // 播放类：选集/换台、倍速、AB 循环、定时、收藏、下载。
+    // 播放类：换台/上下集、倍速、AB 循环、定时、收藏、下载。
+    // 选集不在这里，移出到右下角「剧集」键。
     private var playbackPanel: some View {
         VStack(alignment: .leading, spacing: 12) {
             LazyVGrid(columns: railGrid, spacing: 8) {
@@ -3640,15 +3708,9 @@ extension PlayerView {
                         onLiveChannelStep(1)
                     }
                 } else {
-                    railTile("选集", "list.bullet") {
-                        // 弧形剧集（右下呼出同款，横竖全屏都能用），
-                        // 不再退出播放回详情；无换集入口时才返回。
-                        if canSwipeEpisodes {
-                            openEpisodePanel()
-                        } else {
-                            dismiss()
-                        }
-                    }
+                    // 「选集」已移出播放面板：右下角常驻
+                    // 「剧集」键点开弧形选集（2026-12-24
+                    // 用户要求），面板里不再重复放。
                     if onPrevious != nil {
                         railTile("上一集", "backward.end.fill") {
                             onPrevious?()
