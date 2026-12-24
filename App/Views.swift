@@ -3009,9 +3009,10 @@ struct SearchView: View {
             .navigationTitle(initialKeyword.isEmpty ? "搜索" : "搜索片源")
             #if os(iOS)
             // 从发现页推入时不用系统导航栏：根页隐藏标题栏
-            // 会连带把这页标题和搜索框藏掉，只剩返回/助手
-            // 两个胶囊浮在黑屏上（真机录屏）。改自带顶栏
-            // （返回+标题+助手+搜索框），一点必退、内容必露。
+            // 会连带把这页标题和搜索框藏掉，只剩胶囊浮在
+            // 黑屏上（真机录屏）。改自带顶栏（标题+助手+
+            // 搜索框，左上不放返回键、左边缘滑动返回），
+            // 内容必露。
             .toolbar(initialKeyword.isEmpty ? .automatic : .hidden,
                      for: .navigationBar)
             .navigationBarBackButtonHidden(!initialKeyword.isEmpty)
@@ -3019,6 +3020,26 @@ struct SearchView: View {
             .safeAreaInset(edge: .top) {
                 if !initialKeyword.isEmpty { pushedHeader }
             }
+            // 推入模式不放左上返回键（用户要求），改左边缘
+            // 向右滑动返回：与竖屏播放页同一判定（边缘 32pt
+            // 内起手、右滑过 90pt、横向明显大于竖向），
+            // 不误触海报墙上下滚动和点按；系统边缘手势
+            // （SwipeBackEnabler）同时保留，哪个先触发都回
+            // 发现页。simultaneous 不抢滚动和点按。
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 24)
+                    .onEnded { value in
+                        guard !initialKeyword.isEmpty,
+                              PortraitPlayerLogic.shouldSwipeBack(
+                                  startX: Double(value.startLocation.x),
+                                  translationWidth:
+                                      Double(value.translation.width),
+                                  translationHeight:
+                                      Double(value.translation.height))
+                        else { return }
+                        goBack()
+                    }
+            )
             .toolbar {
                 // 助手固定在搜索右上角（底栏不再放助手）；
                 // 推入模式助手在自带顶栏里，不重复放。
@@ -3049,27 +3070,23 @@ struct SearchView: View {
             }
     }
 
-    /// 推入模式自带顶栏：返回键先停搜索再清路径弹回
-    /// 发现页，标题和搜索框不靠系统导航栏。
+    /// 滑动返回动作：先停搜索再清路径弹回发现页，
+    /// 没给 onBack 时用 dismiss 兜底。
+    private func goBack() {
+        searchTask?.cancel()
+        if let onBack {
+            onBack()
+        } else {
+            dismiss()
+        }
+    }
+
+    /// 推入模式自带顶栏：左上不放返回键（用户要求取消，
+    /// 改左边缘滑动返回），只留标题和助手；搜索框不靠
+    /// 系统导航栏。
     private var pushedHeader: some View {
         VStack(spacing: 10) {
             HStack(spacing: 10) {
-                Button {
-                    searchTask?.cancel()
-                    if let onBack {
-                        onBack()
-                    } else {
-                        dismiss()
-                    }
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.headline.bold())
-                        .frame(width: 44, height: 44)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.droplet)
-                .liquidGlassCapsule()
-                .accessibilityLabel("返回发现")
                 Text("搜索片源")
                     .font(.headline.bold())
                 Spacer()
