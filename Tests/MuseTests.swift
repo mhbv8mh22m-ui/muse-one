@@ -1891,6 +1891,27 @@ extension MuseTests {
             current: "avatar-working", next: "avatar"))
         XCTAssertFalse(AvatarVideoPolicy.shouldReuse(
             current: nil, next: "avatar"))
+        // 全屏滑动返回：任意位置右滑返回，左边缘归系统
+        // 跟手返回不重复退；竖滑/左滑/根页面不触发；
+        // 滑太短不退，短滑甩快也退。
+        XCTAssertTrue(FullSwipeBackLogic.isEdgeStart(x: 10))
+        XCTAssertFalse(FullSwipeBackLogic.isEdgeStart(x: 200))
+        XCTAssertTrue(FullSwipeBackLogic.shouldBegin(
+            velocityX: 300, velocityY: 40, canGoBack: true))
+        XCTAssertFalse(FullSwipeBackLogic.shouldBegin(
+            velocityX: 300, velocityY: 40, canGoBack: false))
+        XCTAssertFalse(FullSwipeBackLogic.shouldBegin(
+            velocityX: -300, velocityY: 0, canGoBack: true))
+        XCTAssertFalse(FullSwipeBackLogic.shouldBegin(
+            velocityX: 120, velocityY: 300, canGoBack: true))
+        XCTAssertTrue(FullSwipeBackLogic.shouldPop(
+            translationX: 140, translationY: 20, velocityX: 200))
+        XCTAssertTrue(FullSwipeBackLogic.shouldPop(
+            translationX: 60, translationY: 5, velocityX: 900))
+        XCTAssertFalse(FullSwipeBackLogic.shouldPop(
+            translationX: 50, translationY: 5, velocityX: 200))
+        XCTAssertFalse(FullSwipeBackLogic.shouldPop(
+            translationX: 140, translationY: 200, velocityX: 200))
     }
 
     func testSourceCardPaletteStable() {
