@@ -2608,6 +2608,21 @@ extension MuseTests {
         XCTAssertEqual(PlayerSleepTimerLogic.label(minutes: 0), "关闭")
         XCTAssertEqual(PlayerSleepTimerLogic.label(minutes: 45),
                        "45 分钟")
+        // 右上角电量：0...1 转百分比，未知不显示，低电量提醒。
+        XCTAssertEqual(PlayerDeviceStatusLogic.batteryPercent(
+            level: 0.29), 29)
+        XCTAssertEqual(PlayerDeviceStatusLogic.batteryPercent(
+            level: 1), 100)
+        XCTAssertEqual(PlayerDeviceStatusLogic.batteryPercent(
+            level: 0), 0)
+        XCTAssertNil(PlayerDeviceStatusLogic.batteryPercent(
+            level: -1))
+        XCTAssertTrue(PlayerDeviceStatusLogic.isLowBattery(
+            percent: 20))
+        XCTAssertFalse(PlayerDeviceStatusLogic.isLowBattery(
+            percent: 21))
+        XCTAssertFalse(PlayerDeviceStatusLogic.isLowBattery(
+            percent: nil))
     }
 
     func testBufferingAnimationStylesAndLogic() {

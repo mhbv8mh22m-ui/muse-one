@@ -266,6 +266,15 @@ struct PlayerView: View {
             // 退出全屏按钮的点按全被它吃掉、点了没反应。
             .overlay { playerControlsOverlay }
             .overlay(alignment: .top) { fullscreenTopBar }
+            // 全屏状态栏隐藏，右上角补小时钟 + 电量；
+            // 控件收起/锁定时也常显，不拦点按。
+            .overlay(alignment: .topTrailing) {
+                if isFullscreen {
+                    PlayerDeviceStatusView()
+                        .padding(.top, 10)
+                        .padding(.trailing, 12)
+                }
+            }
             .overlay(alignment: .bottomTrailing) { companionOverlay }
             .overlay(alignment: .topLeading) { kernelBadge }
             #endif
@@ -662,7 +671,9 @@ struct PlayerView: View {
                     .shadow(color: .black.opacity(0.6), radius: 4)
                 Spacer()
             }
-            .padding(.horizontal, 14)
+            .padding(.leading, 14)
+            // 右上角小时钟/电量胶囊占位，标题不钻到它底下。
+            .padding(.trailing, 132)
             .padding(.top, 10)
         }
     }

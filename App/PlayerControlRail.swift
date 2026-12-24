@@ -72,6 +72,21 @@ enum PlayerLoopLogic {
     }
 }
 
+/// 全屏右上角手机状态：系统状态栏全屏时隐藏，
+/// 这里补一颗小小的时钟 + 电量，不挡画面。
+enum PlayerDeviceStatusLogic {
+    /// UIDevice.batteryLevel 是 0...1，未知时为 -1。
+    static func batteryPercent(level: Float) -> Int? {
+        guard level >= 0 else { return nil }
+        return min(100, max(0, Int((level * 100).rounded())))
+    }
+
+    static func isLowBattery(percent: Int?) -> Bool {
+        guard let percent else { return false }
+        return percent <= 20
+    }
+}
+
 /// 定时关闭档位（分钟），0 = 关闭。
 enum PlayerSleepTimerLogic {
     static let options = [0, 15, 30, 45, 60, 90]
@@ -109,6 +124,85 @@ struct SystemVolumeSlider: UIViewRepresentable {
 
     func updateUIView(_ uiView: MPVolumeView,
                       context: Context) {}
+}
+
+/// 全屏右上角小状态胶囊：手机时钟 + 电量百分比。
+/// 控件收起/锁定时也常显（只是看，不拦点按）；
+/// 充电时电量旁带小闪电，低电量变红提醒。
+struct PlayerDeviceStatusView: View {
+    @State private var now = Date()
+    @State private var batteryLevel: Float = -1
+    @State private var batteryState: UIDevice.BatteryState = .unknown
+
+    private var percent: Int? {
+        PlayerDeviceStatusLogic.batteryPercent(level: batteryLevel)
+    }
+
+    private var isCharging: Bool {
+        batteryState == .charging || batteryState == .full
+    }
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Text(now, format: .dateTime.hour().minute())
+            if let percent {
+                Text("\(percent)%")
+                    .foregroundStyle(
+                        PlayerDeviceStatusLogic.isLowBattery(
+                            percent: percent) && !isCharging
+                            ? Color.red : Color.white)
+                Image(systemName: "battery.100percent",
+                      variableValue: Double(percent) / 100)
+                    .font(.system(size: 13))
+                    .foregroundStyle(
+                        PlayerDeviceStatusLogic.isLowBattery(
+                            percent: percent) && !isCharging
+                            ? Color.red : Color.white)
+                if isCharging {
+                    Image(systemName: "bolt.fill")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(.green)
+                }
+            }
+        }
+        .font(.system(size: 11, weight: .semibold))
+        .monospacedDigit()
+        .foregroundStyle(.white)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .playerDropletCapsule()
+        .shadow(color: .black.opacity(0.35), radius: 3)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityText)
+        .onAppear { refresh() }
+        .onReceive(Timer.publish(every: 15, on: .main,
+                                 in: .common).autoconnect()) { _ in
+            refresh()
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: UIDevice.batteryLevelDidChangeNotification)) { _ in
+            refresh()
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: UIDevice.batteryStateDidChangeNotification)) { _ in
+            refresh()
+        }
+    }
+
+    private var accessibilityText: String {
+        let time = now.formatted(date: .omitted, time: .shortened)
+        guard let percent else { return "时间 \(time)" }
+        return "时间 \(time)，电量 \(percent)%"
+            + (isCharging ? "，充电中" : "")
+    }
+
+    private func refresh() {
+        now = Date()
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        batteryLevel = UIDevice.current.batteryLevel
+        batteryState = UIDevice.current.batteryState
+    }
 }
 #endif
 
