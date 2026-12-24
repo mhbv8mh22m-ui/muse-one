@@ -254,15 +254,8 @@ struct TrailerHeroView: View {
         .overlay(LinearGradient(
             colors: [.clear, .black.opacity(0.55)],
             startPoint: .center, endPoint: .bottom))
-        .overlay(alignment: .bottomLeading) {
-            Text(item.title)
-                .font(.largeTitle.weight(.black))
-                .foregroundStyle(.white)
-                .lineLimit(2)
-                .shadow(color: .black.opacity(0.5), radius: 6, y: 2)
-                .padding(14)
-                .padding(.trailing, 52)
-        }
+        // 头图上不再压片名：导航栏和海报旁已有标题，
+        // 再压一遍大字又大又乱（真机反馈），画面干净。
         .overlay(alignment: .bottomTrailing) {
             if showTrailer {
                 Button {

@@ -299,6 +299,32 @@ struct VodItem: Codable, Identifiable, Hashable {
 
     var id: String { siteKey + "-" + vodId }
 
+    /// 详情页干净片名：有些源把标题写成 SEO 长串
+    /// （「2026 美国,芬兰动画片《愤怒的小鸟3》完整版_
+    /// 在线云点播_视频高清下载-韩片网」），原样大字
+    /// 显示又大又乱。有《》只取书名号里；没有就砍掉
+    /// 下划线后的杂尾和「完整版/在线观看」类后缀。
+    /// 只管显示，搜索/历史仍用原 title。
+    var displayTitle: String {
+        let raw = title.trimmingCharacters(in: .whitespaces)
+        if let open = raw.firstIndex(of: "《"),
+           let close = raw[open...].firstIndex(of: "》") {
+            let inside = raw[raw.index(after: open)..<close]
+                .trimmingCharacters(in: .whitespaces)
+            if !inside.isEmpty { return inside }
+        }
+        var name = raw.components(separatedBy: "_").first ?? raw
+        for suffix in ["完整版", "在线观看", "在线播放",
+                       "高清下载", "免费观看"] {
+            if let range = name.range(of: suffix) {
+                name = String(name[..<range.lowerBound])
+            }
+        }
+        name = name.trimmingCharacters(
+            in: CharacterSet(charactersIn: " -·|"))
+        return name.isEmpty ? raw : name
+    }
+
     var metaLine: String {
         [year, area, typeName, remarks]
             .compactMap { $0 }

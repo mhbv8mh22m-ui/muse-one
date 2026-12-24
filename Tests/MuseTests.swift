@@ -3247,4 +3247,19 @@ extension MuseTests {
         XCTAssertTrue(RedGreenToggleLogic.trackIsGreen(isOn: true))
         XCTAssertFalse(RedGreenToggleLogic.trackIsGreen(isOn: false))
     }
+
+    func testDetailDisplayTitleCleansSEOTitle() {
+        // 详情字体太乱：SEO 长标题只留干净片名。
+        func item(_ title: String) -> VodItem {
+            VodItem(siteKey: "s", siteName: "源",
+                    vodId: "1", title: title)
+        }
+        XCTAssertEqual(
+            item("2026 美国,芬兰动画片《愤怒的小鸟3》完整版_在线云点播_视频高清下载-韩片网")
+                .displayTitle,
+            "愤怒的小鸟3")
+        XCTAssertEqual(item("庆余年第二季_在线观看").displayTitle,
+                       "庆余年第二季")
+        XCTAssertEqual(item("花朵盛开").displayTitle, "花朵盛开")
+    }
 }

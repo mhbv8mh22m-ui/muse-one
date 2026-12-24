@@ -2707,24 +2707,32 @@ struct DetailView: View {
                         Color.secondary.opacity(0.15)
                             .aspectRatio(2 / 3, contentMode: .fill)
                     }
-                    .frame(width: 138)
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
-                    .shadow(color: .black.opacity(0.6), radius: 12, y: 8)
+                    .frame(width: 112)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .shadow(color: .black.opacity(0.6), radius: 10, y: 6)
 
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(item.title).font(.title.weight(.black))
-                            .lineSpacing(2)
+                    VStack(alignment: .leading, spacing: 7) {
+                        // 干净片名 + 收小一档：长 SEO 标题
+                        // 原样大字显示又大又乱（真机反馈）。
+                        Text(item.displayTitle)
+                            .font(.title3.weight(.bold))
+                            .lineLimit(2)
                         if !item.metaLine.isEmpty {
                             Text(item.metaLine)
-                                .font(.subheadline)
+                                .font(.footnote)
                                 .foregroundStyle(.secondary)
+                                .lineLimit(2)
                         }
                         if let director = item.director, !director.isEmpty {
-                            Text("导演：\(director)").font(.subheadline)
+                            Text("导演：\(director)")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
                         }
                         if let actor = item.actor, !actor.isEmpty {
                             Text("主演：\(actor)")
-                                .font(.subheadline)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
                                 .lineLimit(2)
                         }
                         Button {
@@ -2743,9 +2751,9 @@ struct DetailView: View {
 
                 if let content = item.content?.strippedHTML, !content.isEmpty {
                     Text(content)
-                        .font(.body)
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .lineSpacing(4)
+                        .lineSpacing(3)
                         .padding(.horizontal, 12)
                 }
 
@@ -2785,7 +2793,7 @@ struct DetailView: View {
                     ForEach(item.episodeGroups, id: \.source) { group in
                         VStack(alignment: .leading, spacing: 10) {
                             HStack {
-                                Text(group.source).font(.title3.weight(.black))
+                                Text(group.source).font(.headline.weight(.bold))
                                 Spacer()
                                 Button(reversed ? "正序" : "倒序") {
                                     reversed.toggle()
@@ -2826,7 +2834,7 @@ struct DetailView: View {
             .padding(.bottom, 18)
         }
         .cinemaBackground()
-        .navigationTitle(item.title)
+        .navigationTitle(item.displayTitle)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
