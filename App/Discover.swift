@@ -13,6 +13,18 @@ struct DiscoverItem: Identifiable {
     var backdrop: String? = nil
 }
 
+/// 发现头图尺寸（真机反馈：竖版海报撑满整屏宽会
+/// 放大裁切、失真发糊）。没有横版剧照时，海报按
+/// 原比例完整显示并封顶：豆瓣中图 540px、TMDB
+/// w500 显示 240pt 宽接近原尺寸，不再硬放大。
+enum DiscoverHeroLayout {
+    static let posterMaxWidth: CGFloat = 240
+    static let posterMaxHeight: CGFloat = 360
+    /// 头图取图上限：默认 420 像素小图撑大图必糊，
+    /// 头图单独按大图加载（横版剧照另走 w1280）。
+    static let imageMaxPixel = 1100
+}
+
 /// 分类横排的一行：一类一个标题，卡片横滑。
 struct DiscoverRow: Identifiable {
     var id: String
@@ -189,9 +201,9 @@ struct DiscoverView: View {
     @State private var particleShake: Double = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// 沉浸式头图（真机反馈）：大海报填满上部，
-    /// 手机 480 高贴顶铺满（含状态栏下），「发现」透明大字
-    /// 与控件浮在海报上；电视保持大图。
+    /// 头图贴顶（含状态栏下），「发现」透明大字与控件
+    /// 浮在上面。竖版海报不再撑满整屏（见
+    /// DiscoverHeroLayout），高度相应收一点。
     private var heroHeight: CGFloat {
         let base: CGFloat
         #if os(tvOS)
@@ -199,7 +211,7 @@ struct DiscoverView: View {
         #elseif os(macOS)
         base = 420
         #else
-        base = PadLayout.isPad ? 480 : 560
+        base = PadLayout.isPad ? 460 : 520
         #endif
         return base * CGFloat(0.8 + 0.2 * wall.cardScale)
     }
@@ -274,6 +286,43 @@ struct DiscoverView: View {
     }
 
 
+    /// 头图图层：有横版剧照（TMDB backdrop）才铺满；
+    /// 只有竖版海报（豆瓣）时按原比例完整显示、封顶
+    /// 尺寸，背景用同图重模糊压暗做氛围——模糊层
+    /// 不当画面看，海报本身不裁切、不放大失真。
+    private func heroImageLayer(item: DiscoverItem) -> some View {
+        CachedPosterImage(
+            url: URL(string: item.backdrop ?? item.poster ?? ""),
+            maxPixel: DiscoverHeroLayout.imageMaxPixel
+        ) { image in
+            ZStack {
+                image.resizable().scaledToFill()
+                    .frame(maxWidth: .infinity)
+                    .frame(height: heroHeight)
+                    .clipped()
+                    .blur(radius: item.backdrop == nil ? 34 : 0)
+                    .overlay(Color.black.opacity(
+                        item.backdrop == nil ? 0.42 : 0))
+                if item.backdrop == nil {
+                    image.resizable().scaledToFit()
+                        .frame(
+                            maxWidth: DiscoverHeroLayout.posterMaxWidth,
+                            maxHeight: DiscoverHeroLayout.posterMaxHeight)
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                        .shadow(color: .black.opacity(0.45),
+                                radius: 18, y: 8)
+                        .padding(.top, 44)
+                        .frame(maxWidth: .infinity,
+                               maxHeight: .infinity,
+                               alignment: .top)
+                }
+            }
+        } placeholder: { Theme.amberGradient }
+        .frame(maxWidth: .infinity)
+        .frame(height: heroHeight)
+        .clipped()
+    }
+
     // 拆小 body，防 SwiftUI 表达式 type-check 超时（Release #14）。
     private func heroPage(index: Int, item: DiscoverItem) -> some View {
                                   NavigationLink {
@@ -282,12 +331,7 @@ struct DiscoverView: View {
                                         .environmentObject(store)
                                   } label: {
                                     ZStack(alignment: .bottom) {
-                                        CachedPosterImage(url: URL(string: item.poster ?? "")) { image in
-                                            image.resizable().scaledToFill()
-                                        } placeholder: { Theme.amberGradient }
-                                        .frame(maxWidth: .infinity)
-                                        .frame(height: heroHeight)
-                                        .clipped()
+                                        heroImageLayer(item: item)
                                         LinearGradient(
                                             colors: [.clear, .black.opacity(0.82)],
                                             startPoint: .center, endPoint: .bottom)
@@ -459,7 +503,8 @@ struct DiscoverView: View {
     private func listRowLabel(item: DiscoverItem) -> some View {
         HStack(spacing: 12) {
             CachedPosterImage(url: URL(string: item.poster ?? "")) { image in
-                image.resizable().scaledToFill()
+                // 原比例完整显示，不裁切（同海报墙）。
+                OriginalPosterImage(image: image)
             } placeholder: { Theme.amberGradient }
             .frame(width: 84 * wall.cardScale,
                    height: 120 * wall.cardScale)
@@ -1133,7 +1178,9 @@ struct DiscoverView: View {
                 year: String(($0.releaseDate ?? $0.firstAirDate ?? "").prefix(4)),
                 overview: $0.overview,
                 backdrop: $0.backdropPath.map {
-                    "https://image.tmdb.org/t/p/w780\($0)"
+                    // 头图要铺满屏宽，w780 在 iPad 上会糊，
+                    // 剧照走 w1280（横排小卡共用，缓存只存一份）。
+                    "https://image.tmdb.org/t/p/w1280\($0)"
                 }
             )
             }
@@ -1368,7 +1415,22 @@ struct DiscoverRowCard: View {
             CachedPosterImage(
                 url: URL(string: item.backdrop ?? item.poster ?? "")
             ) { image in
-                image.resizable().scaledToFill()
+                if item.backdrop != nil {
+                    // 横版剧照铺满横卡，比例对得上。
+                    image.resizable().scaledToFill()
+                } else {
+                    // 只有竖版海报：原比例完整显示，
+                    // 两侧深色垫底，不裁切放大。
+                    ZStack {
+                        LinearGradient(
+                            colors: [Theme.amberDeep.opacity(0.55),
+                                     Color.black.opacity(0.85)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing)
+                        OriginalPosterImage(image: image)
+                            .frame(height: cardSize.height)
+                    }
+                }
             } placeholder: { Theme.amberGradient }
             .frame(width: cardSize.width, height: cardSize.height)
             .clipped()

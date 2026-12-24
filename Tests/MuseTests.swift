@@ -2806,6 +2806,21 @@ extension MuseTests {
             fromTitle: "预告"))
     }
 
+    func testDiscoverHeroPosterNotUpscaled() {
+        // 发现头图竖版海报封顶接近原图尺寸，不撑满整屏；
+        // 取图上限要够大图用，不能拿 420 小图撑头图。
+        XCTAssertLessThanOrEqual(
+            DiscoverHeroLayout.posterMaxWidth, 260)
+        XCTAssertLessThanOrEqual(
+            DiscoverHeroLayout.posterMaxHeight, 390)
+        XCTAssertEqual(
+            DiscoverHeroLayout.posterMaxHeight
+                / DiscoverHeroLayout.posterMaxWidth,
+            1.5, accuracy: 0.01)
+        XCTAssertGreaterThanOrEqual(
+            DiscoverHeroLayout.imageMaxPixel, 900)
+    }
+
     func testEpisodeSwipeLogic() {
         // 横屏上滑开选集、下滑收起；短滑/横滑不误触。
         XCTAssertEqual(EpisodeSwipeLogic.action(
