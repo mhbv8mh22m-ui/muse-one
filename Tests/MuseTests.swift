@@ -1912,6 +1912,65 @@ extension MuseTests {
             .iconColorSchemeName("unknown"), "跟随主题")
     }
 
+    func testColorThemePresets() {
+        // 配色主题整套一键换：经典默认不变，其余每款
+        // 主题色/背景色/图标配色齐全且能被反推认出。
+        XCTAssertEqual(ColorThemes.presets.count, 15)
+        XCTAssertEqual(
+            Set(ColorThemes.presets.map(\.id)).count, 15)
+        let classic = ColorThemes.preset(ColorThemes.classicID)
+        XCTAssertNotNil(classic)
+        XCTAssertNil(classic?.accentHex)
+        XCTAssertNil(classic?.backgroundHex)
+        XCTAssertTrue(classic?.iconPalette.isEmpty ?? false)
+        // 默认设置 = 经典。
+        XCTAssertEqual(ColorThemes.matching(
+            accentChoice: "mono", accentCustomHex: "#0A84FF",
+            backgroundChoice: "default",
+            backgroundCustomHex: "#F5F0E8",
+            iconOverridesRaw: "", style: "glass",
+            ambient: 0.5, glass: 0.5), "classic")
+        for preset in ColorThemes.presets
+        where preset.id != ColorThemes.classicID {
+            XCTAssertNotNil(preset.accentHex.flatMap {
+                ThemeRGB.parse(hex: $0) }, preset.id)
+            XCTAssertNotNil(preset.backgroundHex.flatMap {
+                ThemeRGB.parse(hex: $0) }, preset.id)
+            XCTAssertFalse(preset.iconPalette.isEmpty, preset.id)
+            for hex in preset.iconPalette {
+                XCTAssertNotNil(ThemeRGB.parse(hex: hex),
+                                "\(preset.id) \(hex)")
+            }
+            let overrides = ColorThemes.iconOverrides(for: preset)
+            XCTAssertEqual(overrides.count,
+                           AppearanceCustom.iconSlots.count,
+                           preset.id)
+            // 套上这款的全部设置后能认出是它（高亮选中）。
+            XCTAssertEqual(ColorThemes.matching(
+                accentChoice: "custom",
+                accentCustomHex: preset.accentHex ?? "",
+                backgroundChoice: "custom",
+                backgroundCustomHex: preset.backgroundHex ?? "",
+                iconOverridesRaw: AppearanceCustom
+                    .serializeIconOverrides(overrides),
+                style: preset.style, ambient: preset.ambient,
+                glass: preset.glass), preset.id)
+        }
+        // 逐项微调过（改氛围）就不再是那一款 → 自定。
+        let whale = ColorThemes.preset("whale")!
+        XCTAssertNil(ColorThemes.matching(
+            accentChoice: "custom",
+            accentCustomHex: whale.accentHex ?? "",
+            backgroundChoice: "custom",
+            backgroundCustomHex: whale.backgroundHex ?? "",
+            iconOverridesRaw: AppearanceCustom
+                .serializeIconOverrides(
+                    ColorThemes.iconOverrides(for: whale)),
+            style: whale.style, ambient: 0.9, glass: whale.glass))
+        XCTAssertEqual(ColorThemes.name(nil), "自定")
+        XCTAssertEqual(ColorThemes.name("whale"), "深海鲸鱼")
+    }
+
     func testIconStylesSelectable() {
         // 六款图标样式，默认原生线条，id 不重复。
         XCTAssertEqual(AppearanceCustom.iconStyleChoices.count, 6)
