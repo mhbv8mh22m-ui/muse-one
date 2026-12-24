@@ -115,7 +115,7 @@ struct SystemVolumeSlider: UIViewRepresentable {
 extension View {
     /// 播放控件水滴面：清透玻璃 + 一层极淡黑底保白图标
     /// 在亮画面上也读得出，绝不用实白底。
-    func playerDroplet<S: Shape>(in shape: S,
+    func playerDroplet<S: InsettableShape>(in shape: S,
                                  selected: Bool = false) -> some View {
         self
             .background(
