@@ -4861,7 +4861,7 @@ struct SettingsView: View {
         testing = true
         speedResults = []
         speedDone = 0
-        // CMS 32 路 / 插件 8 路分道探活、相同源只测一次；
+        // CMS 32 路 / 插件 4 路分道探活、相同源只测一次；
         // 结果攒批进界面（24 个或 120ms 刷一次），
         // 几百个源逐个 append 会把整页重排几百轮。
         var pending: [(site: Site, result: SiteProbe.Result)] = []

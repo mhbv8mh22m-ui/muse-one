@@ -15,45 +15,99 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
- * JAR spider worker：JSON Lines 协议，常驻一个站点实例。
- * 第一行 init {className, ext, siteKey, sandbox}，
- * 之后每行 {action, arguments}，回 {ok, result|error}。
+ * JAR spider worker：JSON Lines 协议，一个 JVM 服务同一 JAR 的全部站点。
+ * 每行请求带 id 与站点身份 {className, ext, siteKey, sandbox}，
+ * 回复 {id, ok, result|error}；不同站并行执行（线程池），
+ * 同一站实例串行（spider 一般非线程安全）。
+ * 旧协议（先 init 一行、之后只带 action）仍兼容。
  * 转换后的 spider jar 已在 classpath 里（父加载器优先，
  * 宿主垫片覆盖 JAR 自带的 catvod 类）。
  */
 public class WorkerMain {
     private static final Gson GSON = new Gson();
-    private Object spider;
+    private final Map<String, Object> spiders = new ConcurrentHashMap<>();
+    private volatile Object legacySpider;
+    private static volatile boolean hostInitialized;
 
     public static void main(String[] args) throws Exception {
         WorkerMain worker = new WorkerMain();
+        ExecutorService pool = Executors.newFixedThreadPool(8, r -> {
+            Thread t = new Thread(r, "jar-spider");
+            t.setDaemon(true);
+            return t;
+        });
         BufferedReader reader = new BufferedReader(
                 new InputStreamReader(System.in, StandardCharsets.UTF_8));
         String line;
         while ((line = reader.readLine()) != null) {
             if (line.isBlank()) continue;
             JsonObject payload = JsonParser.parseString(line).getAsJsonObject();
-            JsonObject reply = new JsonObject();
-            try {
-                if (worker.spider == null) {
-                    worker.init(payload);
-                    reply.addProperty("ok", true);
-                } else {
-                    String result = worker.call(payload);
-                    reply.addProperty("ok", true);
-                    reply.addProperty("result", result == null ? "{}" : result);
-                }
-            } catch (Throwable e) {
-                Throwable cause = e instanceof InvocationTargetException
-                        && e.getCause() != null ? e.getCause() : e;
-                System.err.println("[jar-worker] " + cause);
-                reply.addProperty("ok", false);
-                reply.addProperty("error", "JAR 源出错: " + describe(cause));
+            pool.submit(() -> worker.handle(payload));
+        }
+    }
+
+    private void handle(JsonObject payload) {
+        JsonObject reply = new JsonObject();
+        if (payload.has("id")) reply.add("id", payload.get("id"));
+        try {
+            Object spider = null;
+            if (payload.has("className")
+                    && !payload.get("className").isJsonNull()) {
+                spider = spiderFor(payload);
+                legacySpider = spider;
+            } else {
+                spider = legacySpider;
             }
+            if (payload.has("action")
+                    && !payload.get("action").isJsonNull()) {
+                if (spider == null) {
+                    throw new IllegalStateException("spider 未初始化");
+                }
+                String result;
+                synchronized (spider) {
+                    result = call(spider, payload);
+                }
+                reply.addProperty("ok", true);
+                reply.addProperty("result", result == null ? "{}" : result);
+            } else {
+                reply.addProperty("ok", true);
+            }
+        } catch (Throwable e) {
+            Throwable cause = e instanceof InvocationTargetException
+                    && e.getCause() != null ? e.getCause() : e;
+            System.err.println("[jar-worker] " + cause);
+            reply.addProperty("ok", false);
+            reply.addProperty("error", "JAR 源出错: " + describe(cause));
+        }
+        synchronized (System.out) {
             System.out.println(GSON.toJson(reply));
             System.out.flush();
+        }
+    }
+
+    private Object spiderFor(JsonObject payload) throws Exception {
+        String className = payload.get("className").getAsString();
+        String ext = payload.has("ext") && !payload.get("ext").isJsonNull()
+                ? payload.get("ext").getAsString() : "";
+        String siteKey = payload.has("siteKey")
+                && !payload.get("siteKey").isJsonNull()
+                ? payload.get("siteKey").getAsString() : "";
+        String identity = className + "|" + siteKey + "|" + ext;
+        Object existing = spiders.get(identity);
+        if (existing != null) return existing;
+        synchronized (spiders) {
+            existing = spiders.get(identity);
+            if (existing != null) return existing;
+            if (spiders.size() > 128) spiders.clear();
+            Object created = init(payload);
+            spiders.put(identity, created);
+            return created;
         }
     }
 
@@ -68,7 +122,7 @@ public class WorkerMain {
         return msg == null || msg.isEmpty() ? name : name + ": " + msg;
     }
 
-    private void init(JsonObject payload) throws Exception {
+    private Object init(JsonObject payload) throws Exception {
         String className = payload.get("className").getAsString();
         String ext = payload.has("ext") && !payload.get("ext").isJsonNull()
                 ? payload.get("ext").getAsString() : "";
@@ -80,17 +134,26 @@ public class WorkerMain {
         Context context = new Context(sandbox);
 
         // JAR 的 Init.init(Context)：普通 JAR 做初始化，
-        // 加固 JAR 靠它解密；失败不阻断，继续尝试实例化。
-        try {
-            Class<?> initClass = Class.forName("com.github.catvod.spider.Init");
-            Method init = initClass.getMethod("init", Context.class);
-            init.invoke(null, context);
-        } catch (Throwable ignored) {
-            // 没有 Init 或初始化失败时走普通路径
+        // 加固 JAR 靠它解密；一个 JVM 只做一次，失败不阻断。
+        if (!hostInitialized) {
+            synchronized (WorkerMain.class) {
+                if (!hostInitialized) {
+                    hostInitialized = true;
+                    try {
+                        Class<?> initClass = Class.forName(
+                                "com.github.catvod.spider.Init");
+                        Method init = initClass.getMethod(
+                                "init", Context.class);
+                        init.invoke(null, context);
+                    } catch (Throwable ignored) {
+                        // 没有 Init 或初始化失败时走普通路径
+                    }
+                }
+            }
         }
 
         Class<?> cls = Class.forName("com.github.catvod.spider." + className);
-        spider = cls.getDeclaredConstructor().newInstance();
+        Object spider = cls.getDeclaredConstructor().newInstance();
         try {
             Field field = findField(cls, "siteKey");
             if (field != null) {
@@ -111,9 +174,10 @@ public class WorkerMain {
             if (e.getCause() instanceof Exception) throw (Exception) e.getCause();
             throw e;
         }
+        return spider;
     }
 
-    private String call(JsonObject payload) throws Exception {
+    private String call(Object spider, JsonObject payload) throws Exception {
         String action = payload.get("action").getAsString();
         JsonObject args = payload.has("arguments")
                 && payload.get("arguments").isJsonObject()
@@ -123,11 +187,11 @@ public class WorkerMain {
             case "home": {
                 boolean filter = !args.has("filter")
                         || args.get("filter").getAsBoolean();
-                String result = invokeString(cls, "homeContent",
+                String result = invokeString(spider, cls, "homeContent",
                         new Class<?>[]{boolean.class}, filter);
                 if (!hasList(result)) {
                     try {
-                        String videos = invokeString(cls, "homeVideoContent",
+                        String videos = invokeString(spider, cls, "homeVideoContent",
                                 new Class<?>[]{});
                         if (hasList(videos)) result = merge(result, videos);
                     } catch (Throwable ignored) {
@@ -145,7 +209,7 @@ public class WorkerMain {
                                         : entry.getValue().toString());
                     }
                 }
-                return invokeString(cls, "categoryContent",
+                return invokeString(spider, cls, "categoryContent",
                         new Class<?>[]{String.class, String.class,
                                 boolean.class, HashMap.class},
                         str(args, "tid"), str(args, "page", "1"),
@@ -162,15 +226,15 @@ public class WorkerMain {
                     return (String) three.invoke(spider, keyword, quick,
                             str(args, "page", "1"));
                 }
-                return invokeString(cls, "searchContent",
+                return invokeString(spider, cls, "searchContent",
                         new Class<?>[]{String.class, boolean.class},
                         keyword, quick);
             }
             case "detail":
-                return invokeString(cls, "detailContent",
+                return invokeString(spider, cls, "detailContent",
                         new Class<?>[]{List.class}, strList(args, "ids"));
             case "play":
-                return invokeString(cls, "playerContent",
+                return invokeString(spider, cls, "playerContent",
                         new Class<?>[]{String.class, String.class, List.class},
                         str(args, "flag"), str(args, "id"),
                         strList(args, "vipFlags"));
@@ -179,7 +243,7 @@ public class WorkerMain {
         }
     }
 
-    private String invokeString(Class<?> cls, String name,
+    private String invokeString(Object spider, Class<?> cls, String name,
                                 Class<?>[] types, Object... values)
             throws Exception {
         Method method = findMethod(cls, name, types);

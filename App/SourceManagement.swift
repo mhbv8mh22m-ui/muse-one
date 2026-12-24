@@ -563,7 +563,7 @@ struct DetectSitesView: View {
                 among: all, server: store.dohServer)
             guard gen == generation else { return }
         }
-        // 统一快速探活：CMS 32 路 / 插件 8 路分道并行、
+        // 统一快速探活：CMS 32 路 / 插件 4 路分道并行、
         // 相同源只测一次、单源单请求短超时。
         await SiteProbe.probeAll(sites: all, work: { site in
             if let host = URL(string: site.api)?.host,

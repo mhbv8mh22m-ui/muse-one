@@ -238,6 +238,19 @@ enum JarPluginEngine {
         return URL(string: text + "/health")
     }
 
+    /// 批量探活前先唤醒网关：免费网关闲置休眠，首次调用
+    /// 光唤醒就可能几十秒；不先唤醒，第一批插件源会把
+    /// 唤醒时间算进自己的探活截止，整排误判超时。
+    /// 没填网关直接返回；唤醒失败也不拦探活（各源自己报）。
+    static func warmGateway() async {
+        guard let invoke = gatewayURL(),
+              let health = gatewayHealthURL(for: invoke) else { return }
+        var request = URLRequest(url: health)
+        request.timeoutInterval = 50
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        _ = try? await URLSession.shared.data(for: request)
+    }
+
     /// 点「确定保存」后当场验一下网关通不通，结果显示在
     /// 按钮下方；免费网关休眠唤醒慢，给足 45 秒。
     static func checkGatewayHealth(rawURL: String) async -> Bool {

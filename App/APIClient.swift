@@ -499,7 +499,7 @@ extension APIClient {
 
 // MARK: - 源探活（测速/检测共用）
 
-/// 统一探活：CMS 与插件分两条并发道（32 / 8）并行跑、
+/// 统一探活：CMS 与插件分两条并发道（32 / 4）并行跑、
 /// 相同源只测一次、单源单请求短超时加硬截止，
 /// 结果分可用 / 无片单 / 失效（带原因）三类。
 /// 多仓导入后源可达几百个，探活必须快进快出，
@@ -528,12 +528,13 @@ enum SiteProbe {
         }
     }
 
-    /// 单源探活硬截止：CMS 请求本身 8 秒超时，插件 home
-    /// 可能卡在 JS 引擎（30 秒）或网关（90 秒）里，
-    /// 到点先判超时、把并发槽位让给后面的源，
-    /// 卡住的调用在后台自己收尾，不拖住整批检测。
+    /// 单源探活硬截止：CMS 单请求 5 秒超时、6 秒截止；
+    /// 插件要拉脚本/起引擎，JAR 还要经网关下载转换+起 JVM，
+    /// 冷启动几十秒是常态，10 秒截止会把活源整排误判超时
+    /// （真机实测）。插件给 45 秒，CMS 道不受影响先出结果，
+    /// 插件道随后陆续出；到点判超时让出槽位。
     static func deadline(for site: Site) -> TimeInterval {
-        site.isPlugin ? 10 : 6
+        site.isPlugin ? 45 : 6
     }
 
     /// CMS 道并发上限。探活是单请求小包，32 路并行
@@ -541,10 +542,9 @@ enum SiteProbe {
     /// 就要几分钟，看起来像检测卡死。
     static let cmsConcurrency = 32
     /// 插件道并发上限：JS/JAR 探活重（拉脚本、起引擎、
-    /// 走网关），单独限 8 路，且不占 CMS 的槽位——
-    /// 以前插件和 CMS 挤同一池，几个慢插件就能把
-    /// 整批 CMS 堵在后面。
-    static let pluginConcurrency = 8
+    /// 走网关），网关是免费小机器，8 路齐发会把网关压爆
+    /// 整排超时（真机实测），限 4 路；且不占 CMS 槽位。
+    static let pluginConcurrency = 4
 
     /// 探活身份：同类型、同 api、同 ext/jar 的源在多个仓里
     /// 重复出现时只测一次，结果分发给每一份。
@@ -622,12 +622,13 @@ enum SiteProbe {
 
     /// 批量探活：相同源去重只测一次，CMS 与插件分道
     /// 并行（互不堵槽位），逐个回调进度（主线程）。
-    /// concurrency 是 CMS 道上限，插件道取其四分之一
-    /// （至少 4）。
+    /// concurrency 是 CMS 道上限，插件道固定 pluginConcurrency；
+    /// 插件道开跑前先唤醒网关（休眠唤醒不算进各源截止）。
     @MainActor
     static func probeAll(
         sites: [Site],
         concurrency: Int = cmsConcurrency,
+        warmGateway: Bool = true,
         work: @escaping (Site) async -> Result = { site in
             await SiteProbe.probe(site: site)
         },
@@ -649,11 +650,26 @@ enum SiteProbe {
         async let cmsDone: Void = probeLane(
             groups: cmsGroups, concurrency: concurrency,
             work: work, onProgress: onProgress)
-        async let pluginDone: Void = probeLane(
-            groups: pluginGroups,
-            concurrency: max(4, concurrency / 4),
+        async let pluginDone: Void = probePluginLane(
+            groups: pluginGroups, warmGateway: warmGateway,
             work: work, onProgress: onProgress)
         _ = await (cmsDone, pluginDone)
+    }
+
+    @MainActor
+    private static func probePluginLane(
+        groups: [[Site]],
+        warmGateway: Bool,
+        work: @escaping (Site) async -> Result,
+        onProgress: (Site, Result) -> Void
+    ) async {
+        guard !groups.isEmpty else { return }
+        if warmGateway {
+            await JarPluginEngine.warmGateway()
+        }
+        await probeLane(
+            groups: groups, concurrency: pluginConcurrency,
+            work: work, onProgress: onProgress)
     }
 
     @MainActor

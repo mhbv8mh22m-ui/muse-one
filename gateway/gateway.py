@@ -38,13 +38,17 @@ ROOT = Path(__file__).resolve().parent
 CACHE = Path(os.environ.get("CACHE_DIR", ROOT / ".cache"))
 TOKEN = os.environ.get("GATEWAY_TOKEN", "").strip()
 PORT = int(os.environ.get("PORT", "8080"))
-TIMEOUT = float(os.environ.get("WORKER_TIMEOUT", "28"))
+TIMEOUT = float(os.environ.get("WORKER_TIMEOUT", "40"))
+# 健康检查带版本号：App/人工核对 Render 是否已部署新网关代码，
+# 不用拿 Token 试调用。v2 = 同 JAR 共用一个 JVM 并行跑多站、
+# 建 worker 不再堵全局锁（此前插件探活整排超时）。
+GATEWAY_VERSION = 2
 ALLOW_PRIVATE = os.environ.get("ALLOW_PRIVATE", "") == "1"
 ALLOW_NO_AUTH = os.environ.get("ALLOW_NO_AUTH", "") == "1"
 JAVA = os.environ.get("JAVA_BIN", "java")
 NODE = os.environ.get("NODE_BIN", "node")
 PYTHON = os.environ.get("PYTHON_BIN", sys.executable)
-MAX_WORKERS = int(os.environ.get("MAX_WORKERS", "12"))
+MAX_WORKERS = int(os.environ.get("MAX_WORKERS", "8"))
 IDLE_SECONDS = float(os.environ.get("WORKER_IDLE", "600"))
 CACHE_TTL = float(os.environ.get("CACHE_TTL", str(6 * 3600)))
 UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0 Safari/537.36"
@@ -52,6 +56,22 @@ UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0 Safari/537
 
 def log(*args):
     print("[gateway]", *args, flush=True)
+
+
+# 按键互斥锁注册表：同一 JAR/同一 worker 只建一次，
+# 不同键互不阻塞。旧版建 worker 时攥着全局锁下载+转 JAR，
+# 其余插件调用全排队，App 探活到点就整排判超时。
+_key_locks: dict[str, threading.Lock] = {}
+_key_locks_guard = threading.Lock()
+
+
+def _key_lock(name: str) -> threading.Lock:
+    with _key_locks_guard:
+        lock = _key_locks.get(name)
+        if lock is None:
+            lock = threading.Lock()
+            _key_locks[name] = lock
+        return lock
 
 
 # ---------------------------------------------------------------- 下载与 SSRF
@@ -89,35 +109,52 @@ _opener = urllib.request.build_opener(_Redirect)
 
 
 def download(url: str, max_bytes: int) -> Path:
-    """下载到缓存（6 小时），返回本地路径。"""
+    """下载到缓存（6 小时），返回本地路径。
+
+    同一地址并发下载只下一次（探活一批同仓源共用一个 JAR，
+    旧版各下各的、临时文件互相踩）。"""
     url = validate_url(url)
     CACHE.mkdir(parents=True, exist_ok=True)
     key = hashlib.sha256(url.encode()).hexdigest()
     dest = CACHE / key
     if dest.exists() and time.time() - dest.stat().st_mtime < CACHE_TTL:
         return dest
-    req = urllib.request.Request(url, headers={"User-Agent": UA})
-    tmp = dest.with_suffix(".part")
-    with _opener.open(req, timeout=30) as resp, open(tmp, "wb") as fh:
-        total = 0
-        while True:
-            chunk = resp.read(1 << 16)
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > max_bytes:
-                tmp.unlink(missing_ok=True)
-                raise ValueError("文件过大")
-            fh.write(chunk)
-    tmp.replace(dest)
-    return dest
+    with _key_lock("download|" + key):
+        if dest.exists() and time.time() - dest.stat().st_mtime < CACHE_TTL:
+            return dest
+        req = urllib.request.Request(url, headers={"User-Agent": UA})
+        tmp = dest.with_suffix(f".part-{threading.get_ident()}")
+        try:
+            with _opener.open(req, timeout=30) as resp, open(tmp, "wb") as fh:
+                total = 0
+                while True:
+                    chunk = resp.read(1 << 16)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > max_bytes:
+                        raise ValueError("文件过大")
+                    fh.write(chunk)
+            tmp.replace(dest)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+        return dest
 
 
 # ---------------------------------------------------------------- JAR 准备
 
 def prepare_jar(jar_url: str) -> list[str]:
-    """下载 JAR，DEX 转 JVM 字节码，返回 classpath 路径列表。"""
+    """下载 JAR，DEX 转 JVM 字节码，返回 classpath 路径列表。
+
+    同一 JAR 并发只转换一次，其余等转换结果（dex2jar 在免费
+    机器上要几十秒，重复转换是插件整排超时的主因之一）。"""
     raw = download(jar_url, 64 << 20)
+    with _key_lock("prepare|" + raw.name):
+        return _prepare_jar_locked(raw)
+
+
+def _prepare_jar_locked(raw: Path) -> list[str]:
     out_dir = CACHE / ("jar-" + raw.name)
     marker = out_dir / ".done"
     if marker.exists():
@@ -158,10 +195,31 @@ def prepare_jar(jar_url: str) -> list[str]:
 
 # ---------------------------------------------------------------- Worker 池
 
+class WorkerCallError(ValueError):
+    """插件本身报错（worker 还活着，不要因此杀掉共用 worker）。"""
+
+
 class Worker:
-    def __init__(self, key: str, cmd: list[str], init_payload: dict):
+    """一个子进程 worker。
+
+    multiplex=True（JAR）：同一进程并行跑多个站，请求带 id、
+    回复按 id 分发。旧版一个站一个 JVM，探活一批同仓源要
+    起一排 JVM，免费机器内存爆、整排超时；现在同 JAR 只起
+    一个 JVM，站与站并行抓取。
+    multiplex=False（Python/JS）：单站串行，协议不变。
+    """
+
+    def __init__(self, key: str, cmd: list[str], init_payload: dict,
+                 multiplex: bool = False):
         self.key = key
+        self.multiplex = multiplex
         self.lock = threading.Lock()
+        self.write_lock = threading.Lock()
+        self.active = 0
+        self._active_lock = threading.Lock()
+        self._next_id = 0
+        self._pending: dict[int, queue.Queue] = {}
+        self._pending_lock = threading.Lock()
         self.last_used = time.time()
         self.sandbox = CACHE / "sandbox" / key[:24]
         self.sandbox.mkdir(parents=True, exist_ok=True)
@@ -179,15 +237,33 @@ class Worker:
         reply = self._roundtrip(init_payload, timeout=TIMEOUT)
         if not reply.get("ok"):
             self.kill()
-            raise ValueError(reply.get("error", "worker 初始化失败"))
+            raise WorkerCallError(reply.get("error", "worker 初始化失败"))
 
     def _pump(self):
         try:
             for line in self.proc.stdout:
-                self.lines.put(line)
+                if self.multiplex:
+                    try:
+                        reply = json.loads(line)
+                    except Exception:
+                        continue
+                    with self._pending_lock:
+                        waiter = self._pending.pop(reply.get("id"), None)
+                    if waiter is not None:
+                        waiter.put(reply)
+                    # 超时后迟到的回复没有等待者，直接丢弃。
+                else:
+                    self.lines.put(line)
         except Exception:
             pass
-        self.lines.put(None)
+        if self.multiplex:
+            with self._pending_lock:
+                waiters = list(self._pending.values())
+                self._pending.clear()
+            for waiter in waiters:
+                waiter.put(None)
+        else:
+            self.lines.put(None)
 
     def _drain_err(self):
         try:
@@ -197,27 +273,71 @@ class Worker:
             pass
 
     def _roundtrip(self, payload: dict, timeout: float) -> dict:
-        self.proc.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
-        self.proc.stdin.flush()
+        if self.multiplex:
+            return self._roundtrip_mux(payload, timeout)
+        with self.write_lock:
+            self.proc.stdin.write(
+                json.dumps(payload, ensure_ascii=False) + "\n")
+            self.proc.stdin.flush()
         try:
             line = self.lines.get(timeout=timeout)
         except queue.Empty:
             raise TimeoutError("插件执行超时")
         if line is None:
-            raise ValueError("插件进程已退出")
+            raise BrokenPipeError("插件进程已退出")
         return json.loads(line)
 
-    def call(self, action: str, arguments: dict) -> str:
-        with self.lock:
+    def _roundtrip_mux(self, payload: dict, timeout: float) -> dict:
+        with self._pending_lock:
+            self._next_id += 1
+            request_id = self._next_id
+            waiter: queue.Queue = queue.Queue()
+            self._pending[request_id] = waiter
+        payload = dict(payload, id=request_id)
+        try:
+            with self.write_lock:
+                self.proc.stdin.write(
+                    json.dumps(payload, ensure_ascii=False) + "\n")
+                self.proc.stdin.flush()
+        except (BrokenPipeError, OSError):
+            with self._pending_lock:
+                self._pending.pop(request_id, None)
+            raise BrokenPipeError("插件进程已退出")
+        try:
+            reply = waiter.get(timeout=timeout)
+        except queue.Empty:
+            with self._pending_lock:
+                self._pending.pop(request_id, None)
+            raise TimeoutError("插件执行超时")
+        if reply is None:
+            raise BrokenPipeError("插件进程已退出")
+        return reply
+
+    def call(self, action: str, arguments: dict,
+             site_payload: dict | None = None) -> str:
+        with self._active_lock:
+            self.active += 1
+        try:
             self.last_used = time.time()
-            reply = self._roundtrip(
-                {"action": action, "arguments": arguments}, TIMEOUT)
+            payload = {"action": action, "arguments": arguments}
+            if site_payload:
+                payload.update(site_payload)
+                payload.setdefault("sandbox", str(self.sandbox))
+            if self.multiplex:
+                reply = self._roundtrip(payload, TIMEOUT)
+            else:
+                with self.lock:
+                    reply = self._roundtrip(payload, TIMEOUT)
             if not reply.get("ok"):
-                raise ValueError(reply.get("error", "插件调用失败"))
+                raise WorkerCallError(reply.get("error", "插件调用失败"))
             result = reply.get("result", "")
             if not isinstance(result, str):
                 result = json.dumps(result, ensure_ascii=False)
             return result
+        finally:
+            with self._active_lock:
+                self.active -= 1
+            self.last_used = time.time()
 
     def alive(self) -> bool:
         return self.proc.poll() is None
@@ -233,19 +353,42 @@ _workers: dict[str, Worker] = {}
 _workers_lock = threading.Lock()
 
 
+# 同时新建 worker 的上限：下载/转 JAR/起 JVM 都吃内存，
+# 探活一批涌进来时限流排队，别把免费机器压爆重启。
+_create_semaphore = threading.BoundedSemaphore(
+    int(os.environ.get("MAX_CREATE_WORKERS", "3")))
+
+
 def get_worker(key: str, factory) -> Worker:
+    """取常驻 worker，没有就建。
+
+    全局锁只护字典，建 worker（下载/转 JAR/起进程，几十秒）
+    在锁外做；同一 key 并发只建一次。旧版攥着全局锁建，
+    一个站建 worker 时其余插件调用全堵死、探活整排超时。"""
     with _workers_lock:
         worker = _workers.get(key)
         if worker and worker.alive():
             return worker
-        if worker:
-            _workers.pop(key, None)
-        while len(_workers) >= MAX_WORKERS:
-            oldest = min(_workers.values(), key=lambda w: w.last_used)
-            oldest.kill()
-            _workers.pop(oldest.key, None)
-        worker = factory()
-        _workers[key] = worker
+    with _key_lock("worker|" + key):
+        with _workers_lock:
+            worker = _workers.get(key)
+            if worker and worker.alive():
+                return worker
+            if worker:
+                _workers.pop(key, None)
+        with _create_semaphore:
+            worker = factory()
+        with _workers_lock:
+            # 池满时淘汰最久没用且当前没在跑的；都在跑就
+            # 临时超额，绝不杀正在服务的共用 worker。
+            while len(_workers) >= MAX_WORKERS:
+                idle = [w for w in _workers.values() if w.active == 0]
+                if not idle:
+                    break
+                oldest = min(idle, key=lambda w: w.last_used)
+                oldest.kill()
+                _workers.pop(oldest.key, None)
+            _workers[key] = worker
         return worker
 
 
@@ -282,6 +425,7 @@ def invoke(payload: dict) -> str:
         ext = json.dumps(ext, ensure_ascii=False)
     site_key = str(site.get("key", ""))
     lower = api.lower()
+    site_payload = None
 
     if api.startswith("csp_"):
         kind = "jar"
@@ -291,8 +435,12 @@ def invoke(payload: dict) -> str:
         class_name = api[4:]
         if not re.fullmatch(r"[A-Za-z_$][\w$]*", class_name):
             raise ValueError("csp 类名不合法")
-        key = hashlib.sha256(
-            f"jar|{jar_url}|{site_key}|{ext}".encode()).hexdigest()
+        # 同 JAR 共用一个 JVM：站的区分（类/ext/siteKey）
+        # 每次调用随请求带过去，JVM 内按站缓存实例并行跑。
+        # 旧版一站一 JVM，探活同仓几十个站就起几十个 JVM。
+        key = hashlib.sha256(f"jar|{jar_url}".encode()).hexdigest()
+        site_payload = {"className": class_name, "ext": ext,
+                        "siteKey": site_key}
 
         def factory():
             jars = prepare_jar(jar_url)
@@ -301,11 +449,10 @@ def invoke(payload: dict) -> str:
                 [str(ROOT / "gateway.jar")]
                 + [str(p) for p in sorted(lib.glob("*.jar"))]
                 + jars)
-            cmd = [JAVA, "-Xmx384m", "-XX:MaxMetaspaceSize=192m",
+            cmd = [JAVA, "-Xmx256m", "-XX:MaxMetaspaceSize=128m",
                    "-Dfile.encoding=UTF-8", "-cp", cp,
                    "com.museone.gateway.WorkerMain"]
-            return Worker(key, cmd, {"className": class_name,
-                                     "ext": ext, "siteKey": site_key})
+            return Worker(key, cmd, site_payload, multiplex=True)
     elif ".py" in lower:
         kind = "python"
         key = hashlib.sha256(
@@ -332,10 +479,19 @@ def invoke(payload: dict) -> str:
 
     worker = get_worker(key, factory)
     try:
-        return worker.call(action, arguments)
-    except (TimeoutError, BrokenPipeError, ValueError):
+        return worker.call(action, arguments, site_payload)
+    except BrokenPipeError:
+        # 进程死了才摘掉，下次调用重建。
         drop_worker(key)
         raise
+    except TimeoutError:
+        # 共用 worker 里一个站超时不杀进程（其余站还在用，
+        # 迟到回复会被丢弃）；单站 worker 超时后状态不明，摘掉。
+        if not worker.multiplex:
+            drop_worker(key)
+        raise
+    # WorkerCallError（插件本身报错）不摘 worker：
+    # 旧版任何报错都杀进程，下一站又要冷启动，越测越慢。
 
 
 # ---------------------------------------------------------------- UDID 页
@@ -444,6 +600,7 @@ class Handler(BaseHTTPRequestHandler):
         path, _, query = self.path.partition("?")
         if path.rstrip("/") in ("/health", ""):
             self._json(200, {"ok": True, "service": "muse-one-gateway",
+                             "version": GATEWAY_VERSION,
                              "kinds": ["jar", "python", "js"],
                              "workers": len(_workers)})
         elif path.rstrip("/") == "/udid":

@@ -2079,16 +2079,17 @@ extension MuseTests {
         XCTAssertEqual(SiteProbe.outcome(for: withClass), .ok)
         XCTAssertEqual(
             SiteProbe.outcome(for: APIClient.CMSResponse()), .empty)
-        // 硬截止：插件比 CMS 宽限，但都不能拖住整批。
+        // 硬截止：CMS 快进快出；插件要等网关冷启动/转 JAR，
+        // 给足 45 秒免得活源整排误判超时（真机实测）。
         let cms = Site(key: "c", name: "CMS", type: 1,
                        api: "https://example.com/api")
         let plugin = Site(key: "p", name: "插件", type: 3,
                           api: "csp_Demo")
         XCTAssertEqual(SiteProbe.deadline(for: cms), 6)
-        XCTAssertEqual(SiteProbe.deadline(for: plugin), 10)
+        XCTAssertEqual(SiteProbe.deadline(for: plugin), 45)
         // 分道并发：CMS 道宽、插件道窄，互不堵槽位。
         XCTAssertEqual(SiteProbe.cmsConcurrency, 32)
-        XCTAssertEqual(SiteProbe.pluginConcurrency, 8)
+        XCTAssertEqual(SiteProbe.pluginConcurrency, 4)
     }
 
     @MainActor
