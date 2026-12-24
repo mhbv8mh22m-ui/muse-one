@@ -2310,4 +2310,46 @@ extension MuseTests {
         XCTAssertTrue(Theme.onAmberIsBlack(
             isLight: true, accentLuminance: 0.80))
     }
+
+    func testPlayerControlRailCategoriesAndLoop() {
+        // 右侧三类齐全，点同类收起、点别类切换。
+        XCTAssertEqual(PlayerControlCategory.allCases.map(\.title),
+                       ["播放", "音画", "工具"])
+        XCTAssertEqual(PlayerControlRailLogic.toggled(
+            current: nil, tapped: .playback), .playback)
+        XCTAssertNil(PlayerControlRailLogic.toggled(
+            current: .playback, tapped: .playback))
+        XCTAssertEqual(PlayerControlRailLogic.toggled(
+            current: .playback, tapped: .tools), .tools)
+        // 面板宽度：横屏给足、竖屏窄机不挤出、极窄有下限。
+        XCTAssertEqual(PlayerControlRailLogic.panelWidth(
+            containerWidth: 844), 292)
+        XCTAssertEqual(PlayerControlRailLogic.panelWidth(
+            containerWidth: 390), 292)
+        XCTAssertEqual(PlayerControlRailLogic.panelWidth(
+            containerWidth: 320), 224)
+        XCTAssertEqual(PlayerControlRailLogic.panelWidth(
+            containerWidth: 200), 208)
+        XCTAssertEqual(PlayerControlRailLogic.panelMaxHeight(
+            containerHeight: 390), 242)
+        XCTAssertEqual(PlayerControlRailLogic.panelMaxHeight(
+            containerHeight: 200), 220)
+        // AB 循环：没设全/B 不在 A 后不触发，到 B 点触发。
+        XCTAssertFalse(PlayerLoopLogic.shouldLoop(
+            now: 100, a: nil, b: 90))
+        XCTAssertFalse(PlayerLoopLogic.shouldLoop(
+            now: 100, a: 90, b: 80))
+        XCTAssertFalse(PlayerLoopLogic.shouldLoop(
+            now: 89, a: 60, b: 90))
+        XCTAssertTrue(PlayerLoopLogic.shouldLoop(
+            now: 89.8, a: 60, b: 90))
+        XCTAssertTrue(PlayerLoopLogic.shouldLoop(
+            now: 95, a: 60, b: 90))
+        // 定时关闭档位含关闭与常用分钟。
+        XCTAssertEqual(PlayerSleepTimerLogic.options.first, 0)
+        XCTAssertTrue(PlayerSleepTimerLogic.options.contains(30))
+        XCTAssertEqual(PlayerSleepTimerLogic.label(minutes: 0), "关闭")
+        XCTAssertEqual(PlayerSleepTimerLogic.label(minutes: 45),
+                       "45 分钟")
+    }
 }

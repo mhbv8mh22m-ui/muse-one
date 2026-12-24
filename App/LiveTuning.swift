@@ -445,7 +445,16 @@ struct LivePlayerView: View {
         .overlay(alignment: .top) {
             bannerView.allowsHitTesting(false)
         }
+        #if os(iOS)
+        // 直播专属键（数字换台/回放/换线）也归到右边，
+        // 竖排在频道徽章下方；上下台在播放器右侧「播放」类里。
+        .overlay(alignment: .topTrailing) {
+            controls(entry)
+                .padding(.top, 58)
+        }
+        #else
         .overlay(alignment: .bottomLeading) { controls(entry) }
+        #endif
         // 返回键压在最上层、常显：此前只在播放器控件浮层里，
         // 控件自动收起/被上层 overlay 盖住时点了没反应。
         // 直播层自己的 dismiss 直接回频道列表。
@@ -455,9 +464,7 @@ struct LivePlayerView: View {
                     .font(.headline.weight(.bold))
                     .foregroundStyle(.white)
                     .frame(width: 48, height: 48)
-                    .background(Color.black.opacity(0.5), in: Circle())
-                    .overlay(Circle().strokeBorder(
-                        Color.white.opacity(0.35), lineWidth: 1))
+                    .playerDropletCircle()
                     .contentShape(Circle())
             }
             .buttonStyle(.droplet)
@@ -490,9 +497,7 @@ struct LivePlayerView: View {
             .font(.caption.bold())
             .foregroundStyle(.white)
             .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(Color.black.opacity(0.45), in: Capsule())
-            .overlay(Capsule().strokeBorder(
-                Theme.amber.opacity(0.7), lineWidth: 1.2))
+            .playerDropletCapsule()
             .padding(12)
     }
 
@@ -512,59 +517,74 @@ struct LivePlayerView: View {
         }
     }
 
+    @ViewBuilder
     private func controls(_ entry: LiveChannelEntry) -> some View {
-        // 按钮变多（回放/回到直播），横向可滑不挤出屏幕。
+        #if os(iOS)
+        // 右侧竖排水滴胶囊：数字换台 / 回放 / 换线。
+        // 上下台在播放器右侧「播放」分类里，不重复放。
+        VStack(alignment: .trailing, spacing: 10) {
+            liveSpecificButtons(entry)
+        }
+        .padding(.trailing, 12)
+        #else
         ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 10) {
-            controlButton("上一台", systemImage: "chevron.up") {
-                controller.stepChannel(-1)
-            }
-            controlButton("下一台", systemImage: "chevron.down") {
-                controller.stepChannel(1)
-            }
-            controlButton("数字换台", systemImage: "number.square") {
-                padInitialDigits = ""
-                showPad = true
-            }
-            if controller.replay != nil {
-                controlButton("回到直播", systemImage: "dot.radiowaves.left.and.right") {
-                    controller.stopReplay()
+            HStack(spacing: 10) {
+                controlButton("上一台", systemImage: "chevron.up") {
+                    controller.stepChannel(-1)
                 }
-            } else {
-                controlButton("回放", systemImage: "clock.arrow.circlepath") {
-                    showReplay = true
+                controlButton("下一台", systemImage: "chevron.down") {
+                    controller.stepChannel(1)
                 }
+                liveSpecificButtons(entry)
             }
-            if entry.lineCount > 1 {
-                Menu {
-                    ForEach(0..<entry.lineCount, id: \.self) { index in
-                        Button {
-                            controller.switchLineManually(index)
-                        } label: {
-                            if index == controller.lineIndex {
-                                Label("线路 \(index + 1)",
-                                      systemImage: "checkmark")
-                            } else {
-                                Text("线路 \(index + 1)")
-                            }
-                        }
-                    }
-                } label: {
-                    Label("换线", systemImage: "arrow.triangle.2.circlepath")
-                        .font(.subheadline.bold())
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 14).padding(.vertical, 10)
-                        .background(Color.black.opacity(0.55), in: Capsule())
-                        .overlay(Capsule().strokeBorder(
-                            Theme.amber.opacity(0.7), lineWidth: 1.2))
-                }
-            }
+            .padding(14)
         }
-        .padding(14)
-        }
-        #if os(tvOS)
         .focusSection()
         #endif
+    }
+
+    @ViewBuilder
+    private func liveSpecificButtons(
+        _ entry: LiveChannelEntry) -> some View {
+        controlButton("数字换台", systemImage: "number.square") {
+            padInitialDigits = ""
+            showPad = true
+        }
+        if controller.replay != nil {
+            controlButton("回到直播",
+                          systemImage:
+                            "dot.radiowaves.left.and.right") {
+                controller.stopReplay()
+            }
+        } else {
+            controlButton("回放",
+                          systemImage: "clock.arrow.circlepath") {
+                showReplay = true
+            }
+        }
+        if entry.lineCount > 1 {
+            Menu {
+                ForEach(0..<entry.lineCount, id: \.self) { index in
+                    Button {
+                        controller.switchLineManually(index)
+                    } label: {
+                        if index == controller.lineIndex {
+                            Label("线路 \(index + 1)",
+                                  systemImage: "checkmark")
+                        } else {
+                            Text("线路 \(index + 1)")
+                        }
+                    }
+                }
+            } label: {
+                Label("换线",
+                      systemImage: "arrow.triangle.2.circlepath")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .playerDropletCapsule()
+            }
+        }
     }
 
     private func controlButton(_ title: String, systemImage: String,
@@ -574,9 +594,7 @@ struct LivePlayerView: View {
                 .font(.subheadline.bold())
                 .foregroundStyle(.white)
                 .padding(.horizontal, 14).padding(.vertical, 10)
-                .background(Color.black.opacity(0.55), in: Capsule())
-                .overlay(Capsule().strokeBorder(
-                    Theme.amber.opacity(0.7), lineWidth: 1.2))
+                .playerDropletCapsule()
         }
         .buttonStyle(.droplet)
     }
