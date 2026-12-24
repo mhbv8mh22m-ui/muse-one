@@ -2656,6 +2656,20 @@ extension MuseTests {
             base: 4, cardScale: 0.6, isPad: true), 7)
         XCTAssertEqual(PadLayout.discoverColumns(
             base: 2, cardScale: 1.6, isPad: true), 3)
+        // iPad 竖屏（820×1180）一律顶栏、内容全宽；
+        // 横屏（1180×820）恢复他选的侧栏，简化选择不被改。
+        XCTAssertTrue(PadLayout.isPortraitWindow(
+            width: 820, height: 1180))
+        XCTAssertFalse(PadLayout.isPortraitWindow(
+            width: 1180, height: 820))
+        XCTAssertFalse(PadLayout.effectivePinned(
+            pinned: true, width: 820, height: 1180))
+        XCTAssertTrue(PadLayout.effectivePinned(
+            pinned: true, width: 1180, height: 820))
+        XCTAssertFalse(PadLayout.effectivePinned(
+            pinned: false, width: 1180, height: 820))
+        XCTAssertFalse(PadLayout.effectivePinned(
+            pinned: false, width: 820, height: 1180))
     }
 
     func testPadSidebarPinAndSimplify() {

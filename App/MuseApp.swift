@@ -41,6 +41,8 @@ struct MuseApp: App {
     /// 当前窗口宽度：iPad 大屏用左侧导航轨，分屏小窗回底栏。
     @State private var windowWidth: CGFloat =
         PadLayout.isPad ? 1024 : 0
+    /// 当前窗口高度：和宽度一起判竖屏（竖屏改顶栏）。
+    @State private var windowHeight: CGFloat = 0
     /// iPad 导航形态（与 PadSidebar/PadTopBar 同键）：
     /// 置顶 = 左侧栏，简化 = 整栏移到顶部做顶栏。
     @AppStorage(PadLayout.pinnedKey) private var padSidebarPinned = true
@@ -49,6 +51,14 @@ struct MuseApp: App {
     private var usePadShell: Bool {
         !playerActive && PadLayout.useShell(
             isPad: PadLayout.isPad, width: windowWidth)
+    }
+    /// 实际形态：iPad 竖屏一律顶栏、内容占满全宽
+    /// （侧栏在竖屏占宽太多，卡片比例不对，真机反馈）；
+    /// 存的置顶选择不改，转回横屏自动恢复侧栏。
+    private var effectivePadPinned: Bool {
+        PadLayout.effectivePinned(
+            pinned: padSidebarPinned,
+            width: windowWidth, height: windowHeight)
     }
     /// 播放页在前台时隐藏底栏并去掉底部留白，画面真全屏
     /// （PlayerView 出现/消失时写入）。
@@ -177,19 +187,20 @@ struct MuseApp: App {
             // List）。简化后的纯文字玻璃顶栏则浮在海报
             // 上方（清透不压海报色），内容不留沟槽。
             // 点「简化为顶栏」整栏拉到上面，点顶栏左端
-            // 侧栏图标再拉回左边。
+            // 侧栏图标再拉回左边。竖屏自动顶栏、内容全宽，
+            // 转回横屏恢复侧栏（effectivePadPinned）。
             .padding(.leading, usePadShell
                      ? PadLayout.contentLeadingInset(
-                        pinned: padSidebarPinned) : 0)
+                        pinned: effectivePadPinned) : 0)
             .padding(.top, usePadShell
                      ? PadLayout.contentTopInset(
-                        pinned: padSidebarPinned) : 0)
+                        pinned: effectivePadPinned) : 0)
             .animation(.spring(response: 0.42, dampingFraction: 0.82),
-                       value: padSidebarPinned)
+                       value: effectivePadPinned)
             .animation(.spring(response: 0.42, dampingFraction: 0.82),
                        value: usePadShell)
             .overlay(alignment: .leading) {
-                if usePadShell && padSidebarPinned {
+                if usePadShell && effectivePadPinned {
                     PadSidebar(tabs: tabs, selection: $selection) {
                         if AIConnection.assistantEnabled {
                             showAssistant = true
@@ -200,12 +211,19 @@ struct MuseApp: App {
                 }
             }
             .overlay(alignment: .top) {
-                if usePadShell && !padSidebarPinned {
-                    PadTopBar(tabs: tabs, selection: $selection) {
-                        if AIConnection.assistantEnabled {
-                            showAssistant = true
-                        }
-                    }
+                if usePadShell && !effectivePadPinned {
+                    PadTopBar(
+                        tabs: tabs, selection: $selection,
+                        onAssistant: {
+                            if AIConnection.assistantEnabled {
+                                showAssistant = true
+                            }
+                        },
+                        // 竖屏顶栏不能展开侧栏，藏左端图标；
+                        // 横屏简化顶栏照常能拉回左边。
+                        canExpand: !PadLayout.isPortraitWindow(
+                            width: windowWidth,
+                            height: windowHeight))
                     .transition(.move(edge: .top)
                         .combined(with: .opacity))
                 }
@@ -213,9 +231,15 @@ struct MuseApp: App {
             .background {
                 GeometryReader { geo in
                     Color.clear
-                        .onAppear { windowWidth = geo.size.width }
+                        .onAppear {
+                            windowWidth = geo.size.width
+                            windowHeight = geo.size.height
+                        }
                         .onChange(of: geo.size.width) { _, w in
                             windowWidth = w
+                        }
+                        .onChange(of: geo.size.height) { _, h in
+                            windowHeight = h
                         }
                 }
             }

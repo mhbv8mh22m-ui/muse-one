@@ -61,6 +61,22 @@ enum PadLayout {
         isPad && width >= minShellWidth
     }
 
+    /// iPad 竖屏窗口（高大于宽）。竖屏时侧栏占掉
+    /// 172pt 后内容只剩约 648pt，卡片按横屏尺寸排
+    /// 会被截断、比例不对（真机反馈）。
+    static func isPortraitWindow(width: CGFloat,
+                                 height: CGFloat) -> Bool {
+        height > width
+    }
+
+    /// 实际导航形态：竖屏一律顶栏（整栏拉到上面，
+    /// 内容占满全宽），不改用户存的置顶选择；转回
+    /// 横屏自动恢复他选的侧栏/顶栏。纯逻辑，单测覆盖。
+    static func effectivePinned(pinned: Bool, width: CGFloat,
+                                height: CGFloat) -> Bool {
+        pinned && !isPortraitWindow(width: width, height: height)
+    }
+
     /// 发现页列数：手机的档位（2/3/4 列）到大屏各加两列，
     /// 卡片大小调节照常缩放，上限 7 列不碎。
     static func discoverColumns(base: Int, cardScale: Double,
@@ -303,6 +319,9 @@ struct PadTopBar: View {
     let tabs: [AppTab]
     @Binding var selection: AppTab
     var onAssistant: () -> Void
+    /// 竖屏自动顶栏时不能展开侧栏（展开要等转横屏），
+    /// 左端侧栏图标先藏起来，免得点了没反应。
+    var canExpand: Bool = true
     @Namespace private var droplet
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(PadLayout.pinnedKey) private var pinned = true
@@ -342,7 +361,9 @@ struct PadTopBar: View {
 
     var body: some View {
         HStack(spacing: 2) {
-            expandButton
+            if canExpand {
+                expandButton
+            }
             ForEach(mainTabs) { tab in
                 pill(tab)
             }
