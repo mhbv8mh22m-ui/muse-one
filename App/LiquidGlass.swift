@@ -18,14 +18,15 @@ struct LiquidGlassModifier<S: Shape>: ViewModifier {
     var strong: Bool = false
     /// 压在视频/海报等深色画面上时强制深色玻璃，不跟随主题。
     var onDark: Bool = false
-    /// 纯透明档（iPad 小顶栏）：只留清透折射和边缘高光，
+    /// 纯透明档：只留清透折射和边缘高光，
     /// 几乎不压底色，后面的海报/界面直接透出来。
     var clear: Bool = false
-    /// 边缘淡化（iPad 纯文字顶栏真机反馈：边缘有点明显）：
-    /// 系统 glassEffect 的边缘聚光压不下去，所以这一档
-    /// 不走系统玻璃，改走自绘回退并把描边/内高光/下沿
-    /// 亮线/投影全部压淡，只留一层若有若无的玻璃感，
-    /// 不在海报上勾出一圈硬边。
+    /// 边缘淡化：系统 glassEffect 的边缘聚光压不下去，
+    /// 所以这一档不走系统玻璃，改走自绘回退并把描边/
+    /// 内高光/下沿亮线/投影全部压淡。注意自绘磨砂会
+    /// 发灰、没系统玻璃的质感（iPad 顶栏真机反馈后
+    /// 已改回与发现页自定义栏同一套系统玻璃），
+    /// 新表面默认不要用这一档。
     var softEdge: Bool = false
 
     @Environment(\.accessibilityReduceTransparency)

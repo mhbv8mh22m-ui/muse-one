@@ -330,13 +330,16 @@ struct PadTopBar: View {
         .frame(height: PadLayout.topBarHeight)
         // 整排按理想宽展开，胶囊跟着变宽，不压缩文字。
         .fixedSize(horizontal: true, vertical: false)
-        // 纯透明清透玻璃：不压实底、不染色，后面的
-        // 海报颜色原样透出来；边缘淡化（真机反馈边缘
-        // 有点明显），只留若有若无的一层玻璃感，
-        // 不在海报上勾硬边。
-        .liquidGlassCapsule(interactive: true,
-                            onDark: true, clear: true,
-                            softEdge: true)
+        // 和发现页「自定义」胶囊同一套透明玻璃
+        // （真机反馈：顶栏要做到和自定义栏一样的
+        // 透明有质感）：走系统清透玻璃，真折射 +
+        // 边缘聚光 + 按压液态形变，海报颜色透出来
+        // 不发灰。之前顶栏走 softEdge 自绘磨砂档，
+        // 绕开了系统玻璃，所以比自定义栏灰、没质感。
+        .liquidGlassCapsule(onDark: true)
+        // 与发现页头图控件一致按深色渲染玻璃，
+        // 压在海报上质感和自定义栏完全对齐。
+        .environment(\.colorScheme, .dark)
         .padding(.top, 0)
         .onAppear {
             PadTopBarFont.downloadIfNeeded { libianReady = true }
