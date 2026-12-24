@@ -858,8 +858,11 @@ struct NowView: View {
     @State private var loadingMoreCatalog = false
     @State private var catalogExhausted = false
     @State private var resumeEntry: HistoryEntry?
-    /// 拖动/翻页抖动量：喂给头图粒子层，抖落积雪落花。
-    @State private var particleShake: Double = 0
+    /// 顶部大海报正在播预告的片名（nil=没在播）与静音状态：
+    /// 预告静音自动播，点右下喇叭开声，换片自动回静音。
+    @State private var heroTrailerTitle: String?
+    @State private var heroTrailerMuted = true
+    @State private var lastFeaturedChange = Date()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// 顶部大海报轮播：最近 8 部历史（同片只留最新一条），
@@ -957,31 +960,16 @@ struct NowView: View {
                            spacing: DeepSeaBrowse.sectionSpacing(
                             isPad: PadLayout.isPad)) {
                     topHero
-                        // 氛围粒子随当前海报风格走，拖动时抖落
-                        .overlay {
-                            PosterParticleOverlay(
-                                kind: PosterParticleKind.classify(
-                                    title: heroItem?.title ?? "",
-                                    overview: heroItem?.content,
-                                    category: heroItem?.typeName,
-                                    palette: palette),
-                                seedTitle: heroItem?.title ?? "",
-                                shake: particleShake)
+                        // 顶部大海报自己播预告（静音），不再飘粒子；
+                        // 喇叭键浮在轮播圆点上方，点一下开声。
+                        .overlay(alignment: .bottomTrailing) {
+                            if heroTrailerTitle != nil {
+                                HeroTrailerMuteButton(
+                                    muted: $heroTrailerMuted)
+                                    .padding(.trailing, 16)
+                                    .padding(.bottom, 92)
+                            }
                         }
-                        .simultaneousGesture(
-                            DragGesture(minimumDistance: 6)
-                                .onChanged { value in
-                                    particleShake = min(
-                                        1.2,
-                                        abs(value.translation.width) / 90
-                                        + abs(value.translation.height)
-                                            / 160)
-                                }
-                                .onEnded { _ in
-                                    withAnimation(.easeOut(duration: 1.4)) {
-                                        particleShake = 0
-                                    }
-                                })
                         .overlay(alignment: .topTrailing) { heroToolbar }
                     if !continueEntries.isEmpty {
                         HStack {
@@ -1148,14 +1136,17 @@ struct NowView: View {
                 await loadMoreCatalog()
             }
             .task {
-                // 历史大海报自动轮播：每 5 秒换一部；手动滑过
-                // 后重新计时，不会刚滑完就被自动翻走。
-                // 减少动态效果时不自动换（仍可手动滑）。
+                // 历史大海报自动轮播：没预告每 5 秒换一部，
+                // 预告播起来多停一会儿看完一段；手动滑过
+                // 后重新计时。减少动态效果时不自动换。
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(1))
                     guard !reduceMotion, heroEntries.count > 1,
                           Date().timeIntervalSince(
-                              lastHistoryHeroChange) >= 5 else {
+                              lastHistoryHeroChange)
+                            >= HeroTrailerPolicy.dwellSeconds(
+                                trailerPlaying: heroTrailerTitle != nil)
+                    else {
                         continue
                     }
                     withAnimation(.easeInOut(duration: 0.55)) {
@@ -1166,11 +1157,8 @@ struct NowView: View {
             }
             .onChange(of: historyHeroIndex) { _, _ in
                 lastHistoryHeroChange = Date()
-                // 翻页抖一下粒子，积雪落花被抖落再慢慢积回
-                particleShake = max(particleShake, 0.85)
-                withAnimation(.easeOut(duration: 1.6)) {
-                    particleShake = 0
-                }
+                // 换片预告回静音，不突然出声。
+                heroTrailerMuted = true
             }
             .task(id: heroEntries.map(\.id).joined(separator: ",")) {
                 // 轮播海报提前进缓存，换图不闪占位。
@@ -1178,13 +1166,21 @@ struct NowView: View {
                     .compactMap { $0.item.pic.flatMap(URL.init(string:)) })
             }
             .task {
-                // 今晚推荐自动轮播：每 6 秒换一部（无历史时
-                // 顶部大海报跟着换），减少动态效果时不自动换。
+                // 今晚推荐自动轮播（无历史时顶部大海报跟着
+                // 换）：没预告 6 秒一换，预告播起来多停；
+                // 减少动态效果时不自动换。
                 while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(6))
-                    guard !reduceMotion, tonightPicks.count > 1 else {
+                    try? await Task.sleep(for: .seconds(1))
+                    let dwell = heroTrailerTitle != nil
+                        ? HeroTrailerPolicy.dwellSeconds(
+                            trailerPlaying: true) : 6
+                    guard !reduceMotion, tonightPicks.count > 1,
+                          Date().timeIntervalSince(
+                              lastFeaturedChange) >= dwell else {
                         continue
                     }
+                    lastFeaturedChange = Date()
+                    heroTrailerMuted = true
                     withAnimation(.easeInOut(duration: 0.55)) {
                         heroIndex += 1
                     }
@@ -1222,7 +1218,8 @@ struct NowView: View {
                             badge: index == 0 ? "最近播放" : "播放历史",
                             subtitle: historySubtitle(entry),
                             actionTitle: "继续",
-                            progress: entry.progressFraction)
+                            progress: entry.progressFraction,
+                            isActive: index == historyHeroIndex)
                     }
                     .buttonStyle(.droplet)
                     .tag(index)
@@ -1261,7 +1258,8 @@ struct NowView: View {
                     item: pick.item,
                     badge: "今晚看这个",
                     subtitle: TonightPick.reasonText(pick),
-                    actionTitle: "今晚看这个")
+                    actionTitle: "今晚看这个",
+                    isActive: true)
             }
             .buttonStyle(.droplet)
         } else {
@@ -1292,7 +1290,8 @@ struct NowView: View {
     private func heroPoster(item: VodItem, badge: String,
                             subtitle: String,
                             actionTitle: String,
-                            progress: Double? = nil) -> some View {
+                            progress: Double? = nil,
+                            isActive: Bool = false) -> some View {
         ZStack(alignment: .bottomLeading) {
             if let pic = item.pic, let picURL = URL(string: pic) {
                 CachedPosterImage(url: picURL,
@@ -1317,6 +1316,21 @@ struct NowView: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: heroHeight)
             }
+            // 当前这张大海报自己播预告：海报打底，约 1 秒后
+            // 静音淡入，查不到预告就一直是海报。
+            HeroTrailerOverlay(
+                title: item.title, year: item.year,
+                isActive: isActive, muted: heroTrailerMuted
+            ) { title, playing in
+                if playing {
+                    heroTrailerTitle = title
+                } else if heroTrailerTitle == title {
+                    heroTrailerTitle = nil
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: heroHeight)
+            .clipped()
             LinearGradient(colors: [.clear, .black.opacity(0.82)],
                            startPoint: .center, endPoint: .bottom)
             // 顶部压暗：状态栏浮在海报上也看得清
@@ -5313,7 +5327,7 @@ struct SettingsView: View {
                 .tint(Theme.amber)
             }
             Toggle(isOn: $trailerAutoplay) {
-                Text("详情自动预告")
+                Text("自动预告")
             }.tint(Theme.amber)
             Divider().opacity(0.3)
             // 缓冲等待动画：我们自己的流光点阵，点一款就换，

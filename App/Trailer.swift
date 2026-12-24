@@ -60,8 +60,36 @@ enum TrailerLookup {
         text.lowercased().filter { $0.isLetter || $0.isNumber }
     }
 
+    /// 同一部片反复轮播到头图时不重复查 TMDB：
+    /// 查到、查不到都记本机内存，换片直接用。
+    private actor KeyCache {
+        static let shared = KeyCache()
+        private var values: [String: String?] = [:]
+        func value(for key: String) -> String?? { values[key] }
+        func store(_ value: String?, for key: String) {
+            // .some 包一层：直接赋 nil 会删键，负缓存存不住。
+            values[key] = .some(value)
+        }
+    }
+
     static func youtubeKey(title: String, year: String?,
                            apiKey: String) async -> String? {
+        let cacheKey = normalized(title) + "|" + (year ?? "")
+        if let cached = await KeyCache.shared.value(for: cacheKey) {
+            return cached
+        }
+        let result = await lookupYouTubeKey(
+            title: title, year: year, apiKey: apiKey)
+        // 没填密钥时不记负缓存：填好密钥后立刻能查。
+        if !apiKey.trimmingCharacters(in: .whitespaces).isEmpty {
+            await KeyCache.shared.store(result, for: cacheKey)
+        }
+        return result
+    }
+
+    private static func lookupYouTubeKey(
+        title: String, year: String?,
+        apiKey: String) async -> String? {
         let key = apiKey.trimmingCharacters(in: .whitespaces)
         guard !key.isEmpty, !title.isEmpty else { return nil }
         var components = URLComponents(
@@ -269,5 +297,119 @@ struct TrailerHeroView: View {
             }
             #endif
         }
+    }
+}
+
+/// 顶部大海报预告策略（真机反馈：置顶大海报不要粒子
+/// 效果了，要它自己播放预告片）。纯逻辑，单测覆盖。
+enum HeroTrailerPolicy {
+    /// 先看清海报再淡入预告，不一进来就动。
+    static let posterDelayMilliseconds = 1200
+    /// 没预告时轮播节奏照旧；预告播起来多停一会儿，
+    /// 不然刚播两秒就被自动翻走。
+    static func dwellSeconds(trailerPlaying: Bool) -> TimeInterval {
+        trailerPlaying ? 20 : 5
+    }
+    static func shouldAutoplay(enabled: Bool, reduceMotion: Bool,
+                               isActive: Bool,
+                               sceneActive: Bool) -> Bool {
+        enabled && !reduceMotion && isActive && sceneActive
+    }
+}
+
+/// 顶部大海报自动预告层：压在海报图上、标题按钮之下，
+/// 当前轮播到的那张才查、才播；滑走/滚走/切后台立刻停。
+/// 静音自动播放（喇叭键在父视图，避开整图点按链接），
+/// 查不到预告 / 没填 TMDB 密钥就安静保持海报。
+/// tvOS 没有 WKWebView，保持海报。
+struct HeroTrailerOverlay: View {
+    let title: String
+    let year: String?
+    let isActive: Bool
+    let muted: Bool
+    /// (片名, 是否正在播)：父视图靠片名分辨是哪张在播，
+    /// 旧页停播通知不会误关新页的喇叭键。
+    let onPlayingChange: (String, Bool) -> Void
+
+    @AppStorage("tmdbKey") private var tmdbKey = ""
+    @AppStorage("trailerAutoplay") private var trailerAutoplay = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var youtubeKey: String?
+    @State private var isShowing = false
+
+    private var taskID: String {
+        [title, year ?? "", isActive ? "active" : "idle",
+         scenePhase == .active ? "foreground" : "background",
+         trailerAutoplay ? "on" : "off"].joined(separator: "|")
+    }
+
+    var body: some View {
+        ZStack {
+            #if canImport(WebKit)
+            if isShowing, let youtubeKey {
+                TrailerWebView(youtubeKey: youtubeKey, muted: muted)
+                    .transition(.opacity)
+            }
+            #endif
+        }
+        .allowsHitTesting(false)
+        .task(id: taskID) { await run() }
+        .onDisappear { stop() }
+    }
+
+    private func run() async {
+        #if canImport(WebKit)
+        guard HeroTrailerPolicy.shouldAutoplay(
+            enabled: trailerAutoplay, reduceMotion: reduceMotion,
+            isActive: isActive,
+            sceneActive: scenePhase == .active) else {
+            stop()
+            return
+        }
+        // 查预告与看海报的等待并行，慢了等查到再淡入。
+        async let lookup = TrailerLookup.youtubeKey(
+            title: title, year: year, apiKey: tmdbKey)
+        try? await Task.sleep(
+            for: .milliseconds(HeroTrailerPolicy.posterDelayMilliseconds))
+        guard !Task.isCancelled else { return }
+        let key = await lookup
+        guard let key, !Task.isCancelled else { return }
+        youtubeKey = key
+        withAnimation(.easeInOut(duration: 0.6)) {
+            isShowing = true
+        }
+        onPlayingChange(title, true)
+        #endif
+    }
+
+    private func stop() {
+        guard isShowing else { return }
+        isShowing = false
+        onPlayingChange(title, false)
+    }
+}
+
+/// 顶部大海报预告喇叭键：静音自动播，点一下开声，
+/// 再点静音。父视图放在头图右下、轮播圆点上方。
+struct HeroTrailerMuteButton: View {
+    @Binding var muted: Bool
+
+    var body: some View {
+        Button {
+            muted.toggle()
+        } label: {
+            Image(systemName: muted
+                  ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.white)
+                .frame(width: 40, height: 40)
+                .background(.black.opacity(0.45), in: Circle())
+                .overlay(Circle().strokeBorder(
+                    .white.opacity(0.35), lineWidth: 1))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.droplet)
+        .accessibilityLabel(muted ? "预告开声" : "预告静音")
     }
 }

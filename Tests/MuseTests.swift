@@ -1851,6 +1851,24 @@ extension MuseTests {
         XCTAssertNil(TrailerLookup.pickVideo([]))
         XCTAssertEqual(TrailerLookup.normalized("Dune: Part Two"),
                        "duneparttwo")
+        // 顶部大海报预告：当前页、前台、没开减动效才自动播；
+        // 播起来轮播多停，没预告保持 5 秒节奏。
+        XCTAssertTrue(HeroTrailerPolicy.shouldAutoplay(
+            enabled: true, reduceMotion: false,
+            isActive: true, sceneActive: true))
+        XCTAssertFalse(HeroTrailerPolicy.shouldAutoplay(
+            enabled: true, reduceMotion: false,
+            isActive: false, sceneActive: true))
+        XCTAssertFalse(HeroTrailerPolicy.shouldAutoplay(
+            enabled: true, reduceMotion: true,
+            isActive: true, sceneActive: true))
+        XCTAssertFalse(HeroTrailerPolicy.shouldAutoplay(
+            enabled: false, reduceMotion: false,
+            isActive: true, sceneActive: true))
+        XCTAssertEqual(HeroTrailerPolicy.dwellSeconds(
+            trailerPlaying: false), 5)
+        XCTAssertGreaterThan(HeroTrailerPolicy.dwellSeconds(
+            trailerPlaying: true), 5)
     }
 
     func testSourceCardPaletteStable() {

@@ -255,8 +255,11 @@ struct DiscoverView: View {
     @State private var loadingMore = false
     @State private var hasMore = true
     @State private var palette: PosterRGB?
-    /// 拖动/翻页抖动量：喂给头图粒子层，抖落积雪落花。
-    @State private var particleShake: Double = 0
+    /// 顶部大海报正在播预告的片名（nil=没在播）与静音状态：
+    /// 预告静音自动播，点右下喇叭开声，换片自动回静音。
+    @State private var heroTrailerTitle: String?
+    @State private var heroTrailerMuted = true
+    @State private var lastHeroChange = Date()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// 头图贴顶（含状态栏下），「发现」透明大字与控件
@@ -276,15 +279,6 @@ struct DiscoverView: View {
     private var heroItem: DiscoverItem? {
         guard !sortedItems.isEmpty else { return nil }
         return sortedItems[min(heroIndex, min(wall.heroCount, sortedItems.count) - 1)]
-    }
-
-    /// 头图粒子风格：片名/简介/分类关键词 + 海报主色判断。
-    private var heroParticleKind: PosterParticleKind {
-        PosterParticleKind.classify(
-            title: heroItem?.title ?? "",
-            overview: heroItem?.overview,
-            category: categoryLabel(currentCategoryID),
-            palette: palette)
     }
 
     /// 全屏氛围色随当前头图海报走，轮播换图整页换光。
@@ -391,6 +385,25 @@ struct DiscoverView: View {
                                   } label: {
                                     ZStack(alignment: .bottom) {
                                         heroImageLayer(item: item)
+                                        // 当前大海报自己播预告：
+                                        // 海报打底，约 1 秒后静音
+                                        // 淡入，查不到保持海报，
+                                        // 不再飘粒子效果。
+                                        HeroTrailerOverlay(
+                                            title: item.title,
+                                            year: item.year,
+                                            isActive: index == heroIndex,
+                                            muted: heroTrailerMuted
+                                        ) { title, playing in
+                                            if playing {
+                                                heroTrailerTitle = title
+                                            } else if heroTrailerTitle == title {
+                                                heroTrailerTitle = nil
+                                            }
+                                        }
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: heroHeight)
+                                        .clipped()
                                         LinearGradient(
                                             colors: [.clear, .black.opacity(0.82)],
                                             startPoint: .center, endPoint: .bottom)
@@ -486,37 +499,24 @@ struct DiscoverView: View {
                             .tabViewStyle(.page(indexDisplayMode: .always))
                             #endif
                             .frame(height: heroHeight)
-                            // 氛围粒子随当前海报风格走（雨/雪/
-                            // 花瓣/落叶/火星），拖动时抖落加速
-                            .overlay {
-                                PosterParticleOverlay(
-                                    kind: heroParticleKind,
-                                    seedTitle: heroItem?.title ?? "",
-                                    shake: particleShake)
-                            }
-                            .simultaneousGesture(
-                                DragGesture(minimumDistance: 6)
-                                    .onChanged { value in
-                                        particleShake = min(
-                                            1.2,
-                                            abs(value.translation.width)
-                                                / 90
-                                            + abs(value.translation.height)
-                                                / 160)
-                                    }
-                                    .onEnded { _ in
-                                        withAnimation(
-                                            .easeOut(duration: 1.4)) {
-                                            particleShake = 0
-                                        }
-                                    })
-                            .onChange(of: heroIndex) { _, _ in
-                                // 翻页（手动滑/自动轮播）抖一下，
-                                // 积雪落花被抖落再慢慢积回
-                                particleShake = max(particleShake, 0.85)
-                                withAnimation(.easeOut(duration: 1.6)) {
-                                    particleShake = 0
+                            // 预告喇叭键浮在右下，点一下开声
+                            .overlay(alignment: .bottomTrailing) {
+                                if heroTrailerTitle != nil {
+                                    HeroTrailerMuteButton(
+                                        muted: $heroTrailerMuted)
+                                        .padding(.trailing, 16)
+                                        .padding(.bottom, 86)
                                 }
+                            }
+                            .onChange(of: heroIndex) { _, _ in
+                                lastHeroChange = Date()
+                                // 换片预告回静音，不突然出声。
+                                heroTrailerMuted = true
+                            }
+                            .onChange(of: items.isEmpty) { _, isEmpty in
+                                // 刚加载出来从第一张看起，
+                                // 不因加载耗时立刻被翻走。
+                                if !isEmpty { lastHeroChange = Date() }
                             }
                         }
     }
@@ -723,11 +723,15 @@ struct DiscoverView: View {
             rowsMigrated = true
             layout = "rows"
         }
-        // 头图自动轮播（轮播感），不用手动滑；
-        // 减少动态效果时不自动换。
+        // 头图自动轮播，不用手动滑；没预告 5 秒一换，
+        // 预告播起来多停一会儿看完一段；手动滑过重新
+        // 计时。减少动态效果时不自动换。
         while !Task.isCancelled {
-            try? await Task.sleep(for: .seconds(5))
-            guard !reduceMotion, sortedItems.count > 1 else {
+            try? await Task.sleep(for: .seconds(1))
+            guard !reduceMotion, sortedItems.count > 1,
+                  Date().timeIntervalSince(lastHeroChange)
+                    >= HeroTrailerPolicy.dwellSeconds(
+                        trailerPlaying: heroTrailerTitle != nil) else {
                 continue
             }
             withAnimation(.easeInOut(duration: 0.55)) {
@@ -1595,7 +1599,6 @@ struct DiscoverRowCard: View {
 /// 分类显隐/顺序/改名/新增，改完即时生效并记住。
 struct PosterWallCustomizeView: View {
     @Binding var settings: PosterWallSettings
-    @AppStorage("posterParticles") private var posterParticles = true
     /// 与发现页上边控制栏共用同一个布局选择，
     /// 在这里选了那边同步，反之亦然。
     @AppStorage("discoverLayout") private var layout = "rows"
@@ -1647,13 +1650,6 @@ struct PosterWallCustomizeView: View {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
-                }
-                Section("海报氛围粒子") {
-                    Toggle("雨 / 雪 / 花瓣 / 落叶 / 火星",
-                           isOn: $posterParticles)
-                    Text("按海报风格自动选，拖动海报时会抖落。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
                 }
                 Section("卡片大小与个数") {
                     WallSliderRow(title: "卡片大小 \(Int(settings.cardScale * 100))%", value: $settings.cardScale,
