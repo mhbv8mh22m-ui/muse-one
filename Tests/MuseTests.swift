@@ -866,6 +866,59 @@ extension MuseTests {
         })
     }
 
+
+    func testAutoSourcePickerFastestBestFirst() {
+        // 快的 1080P 胜过慢吞吞的 4K：最快最好是综合分，
+        // 不是只拼画质也不是只拼速度。
+        let fastHD = VodItem(siteKey: "a", siteName: "快源",
+                             vodId: "1", title: "流浪地球",
+                             pic: "https://x/p.jpg",
+                             remarks: "1080P")
+        let slow4K = VodItem(siteKey: "b", siteName: "慢源",
+                             vodId: "2", title: "流浪地球",
+                             pic: "https://x/p.jpg",
+                             remarks: "4K")
+        let ranked = AutoSourcePicker.ranked(
+            [slow4K, fastHD],
+            elapsedBySiteKey: ["a": 0.3, "b": 9])
+        XCTAssertEqual(ranked.first?.siteKey, "a")
+        XCTAssertEqual(
+            AutoSourcePicker.best([slow4K, fastHD],
+                                  elapsedBySiteKey: ["a": 0.3,
+                                                     "b": 9])?.siteKey,
+            "a")
+        // 抢先版再快也不能当推荐，压到最后。
+        let cam = VodItem(siteKey: "c", siteName: "枪版源",
+                          vodId: "3", title: "流浪地球",
+                          remarks: "抢先版")
+        let ranked2 = AutoSourcePicker.ranked(
+            [cam, slow4K],
+            elapsedBySiteKey: ["c": 0.1, "b": 3])
+        XCTAssertEqual(ranked2.last?.siteKey, "c")
+        // 完结全集比更新中的更完整，同速排前面。
+        let done = VodItem(siteKey: "d", siteName: "完结源",
+                           vodId: "4", title: "繁花",
+                           remarks: "全30集")
+        let updating = VodItem(siteKey: "e", siteName: "更新源",
+                               vodId: "5", title: "繁花",
+                               remarks: "更新至12集")
+        XCTAssertEqual(
+            AutoSourcePicker.ranked(
+                [updating, done],
+                elapsedBySiteKey: ["d": 1, "e": 1]).first?.siteKey,
+            "d")
+        // 画质/速度文案只写源标注的，没标注不编造。
+        XCTAssertEqual(AutoSourcePicker.qualityLabel(fastHD), "1080P")
+        XCTAssertNil(AutoSourcePicker.qualityLabel(
+            VodItem(siteKey: "f", siteName: "无标注",
+                    vodId: "6", title: "流浪地球")))
+        XCTAssertEqual(AutoSourcePicker.speedLabel(0.32), "响应 320ms")
+        XCTAssertEqual(AutoSourcePicker.speedLabel(1.24), "响应 1.2秒")
+        XCTAssertNil(AutoSourcePicker.speedLabel(nil))
+        XCTAssertTrue(AutoSourcePicker.reason(fastHD, elapsed: 0.32)
+            .contains("1080P"))
+    }
+
     func testCueLookupBinarySearch() {
         let cues = (0..<1000).map {
             (start: Double($0 * 3), end: Double($0 * 3 + 2),

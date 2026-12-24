@@ -614,7 +614,7 @@ struct TVSearchResolveView: View {
             // 同名一个都没有时才拿相关结果兜底。
             let found = await SearchEngine.searchPrecise(
                 sites: store.supportedSites, title: title,
-                earlyExactCount: 12) { exact, _ in
+                earlyExactCount: 12) { exact, _, _ in
                 results = exact
             }
             results = found.exact.isEmpty

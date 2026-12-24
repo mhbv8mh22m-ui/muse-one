@@ -495,6 +495,128 @@ enum TitleMatch {
     }
 }
 
+/// 全自动选片源（发现页点海报/找片源）：不用用户在一墙
+/// 同名海报里自己挑，按「响应速度 + 画质 + 完整度」综合
+/// 打分排序，最快最好的自动排第一直接显示，点开才看
+/// 全部片源列表。速度是这次搜索每个源的真实响应耗时，
+/// 画质只认源自己写的标注（4K/1080P/蓝光/HD/抢先版），
+/// 没标注不编造、给中性分；抢先/枪版再快也压下去。
+enum AutoSourcePicker {
+    static func ranked(_ items: [VodItem],
+                       elapsedBySiteKey: [String: Double] = [:])
+        -> [VodItem] {
+        items.sorted { a, b in
+            let sa = score(a, elapsed: elapsedBySiteKey[a.siteKey])
+            let sb = score(b, elapsed: elapsedBySiteKey[b.siteKey])
+            if sa != sb { return sa > sb }
+            let ea = elapsedBySiteKey[a.siteKey] ?? .infinity
+            let eb = elapsedBySiteKey[b.siteKey] ?? .infinity
+            if ea != eb { return ea < eb }
+            return a.siteName < b.siteName
+        }
+    }
+
+    static func best(_ items: [VodItem],
+                     elapsedBySiteKey: [String: Double] = [:])
+        -> VodItem? {
+        ranked(items, elapsedBySiteKey: elapsedBySiteKey).first
+    }
+
+    static func score(_ item: VodItem, elapsed: Double?) -> Double {
+        qualityPoints(item) + completenessPoints(item)
+            + speedPoints(elapsed)
+    }
+
+    private static func qualityPoints(_ item: VodItem) -> Double {
+        let text = qualityText(item)
+        // 抢先/枪版画质差，再快也不能当「最好」推荐。
+        if ["抢先", "枪版", "tc版", "ts版", "偷拍"]
+            .contains(where: text.contains) { return 2 }
+        if text.contains("4k") || text.contains("2160") { return 50 }
+        if text.contains("1080") || text.contains("蓝光")
+            || text.contains("bluray") { return 42 }
+        if text.contains("720") { return 32 }
+        if text.contains("hd") || text.contains("高清") { return 28 }
+        return 18
+    }
+
+    private static func completenessPoints(_ item: VodItem) -> Double {
+        var points = 0.0
+        let remarks = item.remarks ?? ""
+        if remarks.contains("完结") || remarks.contains("全集")
+            || remarks.contains("全") && remarks.contains("集") {
+            points += 15
+        } else if remarks.contains("更新") {
+            points += 8
+        }
+        let groups = item.episodeGroups
+        if !groups.isEmpty {
+            // 已带播放地址、线路越多越稳；搜索结果没带地址
+            // 时给中性分，不冤枉还没拉详情的源。
+            points += 10 + min(5, Double(groups.count))
+        } else {
+            points += 6
+        }
+        if let score = item.score.flatMap(Double.init), score > 0 {
+            points += min(5, score / 2)
+        }
+        if let pic = item.pic, !pic.isEmpty { points += 3 }
+        return points
+    }
+
+    private static func speedPoints(_ elapsed: Double?) -> Double {
+        guard let elapsed else { return 12 }
+        switch elapsed {
+        case ..<0.5: return 30
+        case ..<1: return 26
+        case ..<2: return 20
+        case ..<4: return 14
+        case ..<8: return 8
+        default: return 3
+        }
+    }
+
+    private static func qualityText(_ item: VodItem) -> String {
+        [item.title, item.remarks ?? "", item.typeName ?? ""]
+            .joined(separator: " ").lowercased()
+    }
+
+    /// 源自己标注的画质，没标注返回 nil 不编造。
+    static func qualityLabel(_ item: VodItem) -> String? {
+        let text = qualityText(item)
+        if text.contains("抢先") { return "抢先版" }
+        if text.contains("4k") || text.contains("2160") { return "4K" }
+        if text.contains("1080") { return "1080P" }
+        if text.contains("蓝光") || text.contains("bluray") {
+            return "蓝光"
+        }
+        if text.contains("720") { return "720P" }
+        if text.contains("hd") || text.contains("高清") { return "高清" }
+        return nil
+    }
+
+    static func speedLabel(_ elapsed: Double?) -> String? {
+        guard let elapsed else { return nil }
+        if elapsed < 1 {
+            return "响应 \(Int((elapsed * 1000).rounded()))ms"
+        }
+        return String(format: "响应 %.1f秒", elapsed)
+    }
+
+    /// 推荐理由一行：响应速度 · 画质 · 更新状态，
+    /// 有什么写什么，没有的不凑。
+    static func reason(_ item: VodItem, elapsed: Double?) -> String {
+        var parts: [String] = []
+        if let speed = speedLabel(elapsed) { parts.append(speed) }
+        if let quality = qualityLabel(item) { parts.append(quality) }
+        if let remarks = item.remarks, !remarks.isEmpty,
+           remarks != qualityLabel(item) {
+            parts.append(remarks)
+        }
+        return parts.joined(separator: " · ")
+    }
+}
+
 enum SearchEngine {
     /// 同时查的源上限：源再多也不一起压上去，快的先回来。
     static let maxConcurrent = 6
@@ -583,25 +705,37 @@ enum SearchEngine {
         fetcher: @escaping @Sendable (Site, String) async -> [VodItem] = {
             (try? await APIClient.search(site: $0, keyword: $1)) ?? []
         },
-        onBatch: @MainActor ([VodItem], [VodItem]) -> Void = { _, _ in }
-    ) async -> (exact: [VodItem], related: [VodItem]) {
+        onBatch: @MainActor ([VodItem], [VodItem],
+                             [String: Double]) -> Void = { _, _, _ in }
+    ) async -> (exact: [VodItem], related: [VodItem],
+                elapsedBySiteKey: [String: Double]) {
         let searchable = sites.filter { $0.searchable != 0 }
-        guard !searchable.isEmpty else { return ([], []) }
+        guard !searchable.isEmpty else { return ([], [], [:]) }
         let deadline = Date().addingTimeInterval(deadlineSeconds)
         var exact: [VodItem] = []
         var related: [VodItem] = []
+        var elapsedBySiteKey: [String: Double] = [:]
         var seen = Set<String>()
         var nextIndex = 0
 
-        await withTaskGroup(of: [VodItem].self) { group in
+        // 每批带回这个源的真实响应耗时，全自动选片源
+        // 按速度+画质排序就靠它，不拿到达顺序冒充测速。
+        await withTaskGroup(
+            of: (String, Double, [VodItem]).self) { group in
             func enqueue() {
                 guard nextIndex < searchable.count else { return }
                 let site = searchable[nextIndex]
                 nextIndex += 1
-                group.addTask { await fetcher(site, title) }
+                group.addTask {
+                    let start = Date()
+                    let items = await fetcher(site, title)
+                    return (site.key,
+                            Date().timeIntervalSince(start), items)
+                }
             }
             for _ in 0..<min(maxConcurrent, searchable.count) { enqueue() }
-            for await batch in group {
+            for await (siteKey, elapsed, batch) in group {
+                elapsedBySiteKey[siteKey] = elapsed
                 if Task.isCancelled { group.cancelAll(); break }
                 var changed = false
                 for item in batch where seen.insert(item.id).inserted {
@@ -618,7 +752,7 @@ enum SearchEngine {
                         changed = true
                     }
                 }
-                if changed { onBatch(exact, related) }
+                if changed { onBatch(exact, related, elapsedBySiteKey) }
                 if exact.count >= earlyExactCount
                     || Date() >= deadline {
                     group.cancelAll()
@@ -627,7 +761,8 @@ enum SearchEngine {
                 enqueue()
             }
         }
-        return (exact, ranked(related, keyword: title))
+        return (exact, ranked(related, keyword: title),
+                elapsedBySiteKey)
     }
 }
 

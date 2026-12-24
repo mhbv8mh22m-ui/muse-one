@@ -2805,6 +2805,12 @@ struct SearchView: View {
     /// 不和同名结果混排（真机反馈不符的太多）。
     @State private var relatedResults: [VodItem] = []
     @State private var showRelated = false
+    /// 每个源这次搜索的真实响应耗时（秒），全自动选
+    /// 最快最好的片源按它排序。
+    @State private var elapsedBySiteKey: [String: Double] = [:]
+    /// 片源列表默认收起：先只显示自动选好的最优源，
+    /// 点「片源列表」才展开全部（用户定版）。
+    @State private var showSourceList = false
     @State private var searching: Bool
     @State private var searched: Bool
 
@@ -2818,6 +2824,14 @@ struct SearchView: View {
 
     private var displayResults: [VodItem] {
         isPreciseSearch && showRelated ? relatedResults : results
+    }
+
+    /// 同名片源按速度+画质+完整度自动排序，第一名就是
+    /// 推荐源；搜索还没完时先按已回来的排，找到更快
+    /// 更好的会自动换推荐。
+    private var rankedSources: [VodItem] {
+        AutoSourcePicker.ranked(
+            displayResults, elapsedBySiteKey: elapsedBySiteKey)
     }
 
     init(initialKeyword: String = "",
@@ -2883,7 +2897,7 @@ struct SearchView: View {
                     ScrollView {
                         PosterWallSkeleton(
                             label: isPreciseSearch
-                                ? "正在精确查找同名片源…"
+                                ? "正在自动找最快最好的片源…"
                                 : "正在所有来源中搜索…")
                             .padding(.top, 12)
                     }
@@ -2904,6 +2918,8 @@ struct SearchView: View {
                         EmptyHint(title: "没有找到",
                                   message: "换个关键词试试。")
                     }
+                } else if isPreciseSearch {
+                    autoSourceContent
                 } else {
                     ScrollView {
                         VStack(spacing: 10) {
@@ -3011,6 +3027,199 @@ struct SearchView: View {
             }
     }
 
+
+    /// 全自动片源（用户定版）：进来就自动搜全部源，
+    /// 最快最好的直接显示成推荐卡，点「立即播放」就播，
+    /// 点「片源列表」才展开全部源按快慢好坏排的列表，
+    /// 不用用户先在一墙同名海报里自己挑。
+    private var autoSourceContent: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 8) {
+                    if searching {
+                        ProgressView()
+                        Text("正在自动找最快最好的片源…")
+                    } else {
+                        Image(systemName: "bolt.fill")
+                            .foregroundStyle(.green)
+                        Text(showRelated
+                             ? "相关结果里自动选的"
+                             : "已自动选好最快最好的片源")
+                    }
+                    Spacer()
+                    Text("同名 \(results.count) 个源")
+                        .foregroundStyle(.secondary)
+                }
+                .font(.subheadline.bold())
+
+                if let best = rankedSources.first {
+                    bestSourceCard(best)
+                    HStack(spacing: 10) {
+                        NavigationLink {
+                            AutoPlayBestView(item: best)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "play.fill")
+                                Text("立即播放").fontWeight(.bold)
+                            }
+                            .font(.headline)
+                            .foregroundStyle(.black)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                            .background(.white, in: Capsule())
+                        }
+                        .buttonStyle(.droplet)
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.25)) {
+                                showSourceList.toggle()
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "list.bullet")
+                                Text("片源列表 · \(rankedSources.count)")
+                                    .fontWeight(.semibold)
+                                Image(systemName: showSourceList
+                                      ? "chevron.up" : "chevron.down")
+                                    .font(.caption.bold())
+                            }
+                            .font(.headline)
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 14)
+                            .liquidGlassCapsule()
+                        }
+                        .buttonStyle(.droplet)
+                    }
+                    if searching {
+                        Text("还在找，找到更快更好的会自动换推荐。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    if showSourceList {
+                        sourceList
+                    }
+                }
+
+                if !searching && !relatedResults.isEmpty {
+                    Button(showRelated
+                           ? "只看同名结果"
+                           : "没找到对的？查看相关结果") {
+                        showRelated.toggle()
+                        showSourceList = false
+                    }
+                    .font(.subheadline.bold())
+                    .buttonStyle(.droplet)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                }
+            }
+            .padding(14)
+        }
+    }
+
+    private func bestSourceCard(_ item: VodItem) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            CachedPosterImage(
+                url: item.pic.flatMap(URL.init(string:))) { image in
+                OriginalPosterImage(image: image)
+            } placeholder: {
+                Color.secondary.opacity(0.15)
+                    .aspectRatio(2 / 3, contentMode: .fill)
+            }
+            .frame(width: 86)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            VStack(alignment: .leading, spacing: 6) {
+                Text("★ 自动推荐")
+                    .font(.caption.weight(.black))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.yellow, in: Capsule())
+                Text(item.siteName)
+                    .font(.title3.weight(.bold))
+                    .lineLimit(1)
+                let reason = AutoSourcePicker.reason(
+                    item, elapsed: elapsedBySiteKey[item.siteKey])
+                if !reason.isEmpty {
+                    Text(reason)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                if !item.metaLine.isEmpty {
+                    Text(item.metaLine)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .liquidGlass(cornerRadius: 20)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            withAnimation(.easeInOut(duration: 0.25)) {
+                showSourceList.toggle()
+            }
+        }
+        .accessibilityLabel(
+            "自动推荐片源 \(item.siteName)，点开片源列表")
+    }
+
+    /// 全部片源列表：按综合分从高到低排，名次、源名、
+    /// 响应速度和画质一眼看清，点哪行进哪行详情选集。
+    private var sourceList: some View {
+        VStack(spacing: 8) {
+            ForEach(Array(rankedSources.enumerated()),
+                    id: \.element.id) { index, item in
+                NavigationLink {
+                    DetailView(item: item)
+                } label: {
+                    HStack(spacing: 12) {
+                        Text("\(index + 1)")
+                            .font(.headline.weight(.black))
+                            .foregroundStyle(index == 0
+                                             ? .yellow : .secondary)
+                            .frame(width: 28)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(item.siteName)
+                                    .font(.headline)
+                                    .lineLimit(1)
+                                if index == 0 {
+                                    Text("推荐")
+                                        .font(.caption2.weight(.black))
+                                        .foregroundStyle(.black)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Color.yellow,
+                                                    in: Capsule())
+                                }
+                            }
+                            let reason = AutoSourcePicker.reason(
+                                item,
+                                elapsed: elapsedBySiteKey[item.siteKey])
+                            if !reason.isEmpty {
+                                Text(reason)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.bold())
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 11)
+                    .liquidGlass(cornerRadius: 16)
+                }
+                .buttonStyle(.droplet)
+            }
+        }
+    }
+
     /// 滑动返回动作：先停搜索再清路径弹回发现页，
     /// 没给 onBack 时用 dismiss 兜底。
     private func goBack() {
@@ -3074,6 +3283,8 @@ struct SearchView: View {
         results = []
         relatedResults = []
         showRelated = false
+        elapsedBySiteKey = [:]
+        showSourceList = false
         var terms = history.filter { $0 != query }
         terms.insert(query, at: 0)
         historyRaw = terms.prefix(12).joined(separator: "\n")
@@ -3082,15 +3293,17 @@ struct SearchView: View {
             // 完全不符的直接丢掉，不再刷满一屏。
             let found = await SearchEngine.searchPrecise(
                 sites: store.supportedSites, title: query
-            ) { exact, related in
+            ) { exact, related, elapsed in
                 if !Task.isCancelled {
                     results = exact
                     relatedResults = related
+                    elapsedBySiteKey = elapsed
                 }
             }
             if !Task.isCancelled {
                 results = found.exact
                 relatedResults = found.related
+                elapsedBySiteKey = found.elapsedBySiteKey
             }
         } else {
             // 限流并发+流式出结果+12 秒截止，不等最慢的源。
@@ -3101,6 +3314,60 @@ struct SearchView: View {
             }
         }
         if !Task.isCancelled { searching = false }
+    }
+}
+
+
+/// 点「立即播放」：自动拉最优源详情、续上次那集或
+/// 第一集直接播，不用再进详情页点一次播放。
+struct AutoPlayBestView: View {
+    @EnvironmentObject private var store: Store
+    @State var item: VodItem
+    @State private var failed = false
+
+    private var episode: Episode? {
+        store.resumeEpisode(for: item)
+            ?? item.episodeGroups.first?.episodes.first
+    }
+
+    var body: some View {
+        Group {
+            if let episode {
+                ResolvePlayView(item: item, episode: episode)
+            } else if failed {
+                VStack(spacing: 14) {
+                    EmptyHint(
+                        title: "这个片源没打开",
+                        message: "自动选的源暂时没返回剧集，"
+                            + "回片源列表换一个试试。")
+                    NavigationLink {
+                        DetailView(item: item)
+                    } label: {
+                        Text("打开详情页")
+                            .font(.headline)
+                    }
+                    .buttonStyle(.droplet)
+                }
+            } else {
+                PosterWallSkeleton(label: "正在打开最快片源…")
+                    .frame(maxWidth: .infinity,
+                           maxHeight: .infinity)
+            }
+        }
+        .cinemaBackground()
+        .task {
+            guard item.episodeGroups.isEmpty,
+                  let site = store.site(forKey: item.siteKey)
+            else {
+                if item.episodeGroups.isEmpty { failed = true }
+                return
+            }
+            if let full = try? await APIClient.detail(
+                site: site, vodId: item.vodId) {
+                item = full
+            }
+            if item.episodeGroups.isEmpty { failed = true }
+        }
     }
 }
 
