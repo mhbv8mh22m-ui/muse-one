@@ -1059,42 +1059,6 @@ struct NowView: View {
                         .padding(.horizontal, 10)
                     }
 
-                    // 海报墙：铺满屏幕，滚动接近底部自动续载下一批
-                    // 海报并浮现呈现，不用手动点加载。
-                    if !catalogCandidates.isEmpty || loadingMoreCatalog {
-                        sectionTitle("海报墙", subtitle: "源里正在热播")
-                        LazyVGrid(columns: posterColumns, spacing: 6) {
-                            ForEach(Array(catalogCandidates.enumerated()),
-                                    id: \.element.id) { index, item in
-                                NavigationLink {
-                                    DetailView(item: item)
-                                } label: {
-                                    PosterCard(item: item)
-                                }
-                                .buttonStyle(.droplet)
-                                .onAppear {
-                                    // 预取后面两屏海报，滚动到时已在缓存
-                                    let next = catalogCandidates
-                                        .dropFirst(index + 1).prefix(18)
-                                        .compactMap { $0.pic.flatMap(URL.init(string:)) }
-                                    PosterImageLoader.prefetch(urls: next)
-                                    // 接近墙底（最后几张）自动续载
-                                    if index >= catalogCandidates.count - 6 {
-                                        Task { await loadMoreCatalog() }
-                                    }
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 12)
-                        .deepSeaShelf()
-                        .padding(.horizontal, 10)
-                        if loadingMoreCatalog {
-                            PosterWallSkeleton(
-                                label: "海报加载中…", compact: true)
-                        }
-                    }
-
                     // 所有仓收进一张「全部订阅源」卡，界面不摊开；
                     // 点卡进去看仓，再点仓看源。
                     if !store.subscriptions.isEmpty {
@@ -1132,7 +1096,7 @@ struct NowView: View {
                     urlString: heroItem?.pic)
             }
             .task {
-                // 海报墙自动加载第一批（也补今晚候选），不用手动触发。
+                // 自动加载第一批源片单补今晚候选，不用手动触发。
                 await loadMoreCatalog()
             }
             .task {
@@ -1610,8 +1574,8 @@ struct NowView: View {
         }
     }
 
-    /// 海报墙自动续载：接近墙底时拉下一页源首页片单，
-    /// 去重后追加，海报以浮现动画呈现；拉空/重复/失败即停，
+    /// 拉一页源首页片单补今晚候选，去重后追加；
+    /// 拉空/重复/失败即停，
     /// 避免自动重试打转。续播/收藏/历史不受影响。
     private func loadMoreCatalog() async {
         guard !loadingMoreCatalog, !catalogExhausted,
