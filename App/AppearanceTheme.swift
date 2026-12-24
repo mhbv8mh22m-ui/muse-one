@@ -8,7 +8,7 @@ import AppKit
 // MARK: - 外观自定义（模式 / 界面风格 / 颜色）
 //
 // 默认就是现在这套：浅色白底 + 液态玻璃 + 无色黑白灰。
-// 用户可在设置 → 界面与交互 里改：
+// 用户可在设置 → 外观 里改：
 // - 外观模式 appearanceV2：light / dark / auto（已有键）
 // - 界面风格 uiStyle：glass（默认）/ cinema / tech / minimal
 // - 主题色 accentChoice：mono（默认无色）/ 预设色 / custom 自定义
@@ -215,8 +215,8 @@ enum AppearanceCustom {
 // MARK: - 图标逐个选色
 //
 // 每个主要图标一个槽位：底栏 tab.*、电视导航 tv.*、
-// 设置清单 settings.*。默认跟随主题（无色/主题色），
-// 逐个选了颜色只影响那一个图标。存法：
+// 设置清单 settings.*。设置图标默认每项有自己的颜色；
+// 逐个选了颜色只影响那一个图标，选黑白灰整套则全变无色。存法：
 // iconColorOverrides = "tab.now=whale,settings.pro=#FF9500"
 
 struct IconColorSlot: Identifiable, Equatable {
@@ -254,18 +254,49 @@ extension AppearanceCustom {
                       title: "设置", icon: "gearshape"),
         IconColorSlot(id: "tab.assistant", group: "底部栏",
                       title: "助手", icon: "sparkles"),
-        // 设置清单
-        IconColorSlot(id: "settings.sources", group: "设置",
-                      title: "订阅源与网盘",
-                      icon: "antenna.radiowaves.left.and.right"),
-        IconColorSlot(id: "settings.interface", group: "设置",
-                      title: "界面与交互", icon: "paintbrush"),
-        IconColorSlot(id: "settings.av", group: "设置",
-                      title: "声音与视频", icon: "play.rectangle"),
-        IconColorSlot(id: "settings.data", group: "设置",
-                      title: "数据与缓存", icon: "internaldrive"),
+        // 设置单独导航列表
+        IconColorSlot(id: "settings.subscription", group: "设置",
+                      title: "订阅源", icon: "antenna.radiowaves.left.and.right"),
+        IconColorSlot(id: "settings.live", group: "设置",
+                      title: "直播源", icon: "tv"),
+        IconColorSlot(id: "settings.plugin", group: "设置",
+                      title: "插件源", icon: "puzzlepiece.extension"),
+        IconColorSlot(id: "settings.speed", group: "设置",
+                      title: "源测速", icon: "gauge.medium"),
+        IconColorSlot(id: "settings.drive", group: "设置",
+                      title: "网盘", icon: "externaldrive"),
+        IconColorSlot(id: "settings.library", group: "设置",
+                      title: "媒体库", icon: "server.rack"),
+        IconColorSlot(id: "settings.local", group: "设置",
+                      title: "本地文件", icon: "folder"),
+        IconColorSlot(id: "settings.discover", group: "设置",
+                      title: "发现", icon: "safari"),
+        IconColorSlot(id: "settings.appearance", group: "设置",
+                      title: "外观", icon: "paintbrush"),
+        IconColorSlot(id: "settings.bottombar", group: "设置",
+                      title: "底部栏", icon: "rectangle.bottomthird.inset.filled"),
+        IconColorSlot(id: "settings.playback", group: "设置",
+                      title: "播放", icon: "play.rectangle"),
+        IconColorSlot(id: "settings.subtitle", group: "设置",
+                      title: "字幕", icon: "captions.bubble"),
+        IconColorSlot(id: "settings.companion", group: "设置",
+                      title: "陪看", icon: "eyes"),
+        IconColorSlot(id: "settings.icloud", group: "设置",
+                      title: "iCloud 同步", icon: "icloud"),
+        IconColorSlot(id: "settings.history", group: "设置",
+                      title: "播放历史", icon: "clock.arrow.circlepath"),
+        IconColorSlot(id: "settings.downloads", group: "设置",
+                      title: "我的下载", icon: "arrow.down.circle"),
+        IconColorSlot(id: "settings.cache", group: "设置",
+                      title: "缓存", icon: "internaldrive"),
+        IconColorSlot(id: "settings.kids", group: "设置",
+                      title: "儿童模式", icon: "lock.shield"),
         IconColorSlot(id: "settings.assistant", group: "设置",
-                      title: "助手与更新", icon: "sparkles"),
+                      title: "助手", icon: "sparkles"),
+        IconColorSlot(id: "settings.voice", group: "设置",
+                      title: "语音与唤醒", icon: "waveform"),
+        IconColorSlot(id: "settings.update", group: "设置",
+                      title: "更新", icon: "arrow.triangle.2.circlepath"),
         IconColorSlot(id: "settings.pro", group: "设置",
                       title: "积分与 Pro", icon: "crown"),
         IconColorSlot(id: "settings.about", group: "设置",
@@ -349,8 +380,59 @@ extension AppearanceCustom {
                   isLight: isLight)
     }
 
-    static func iconValueName(_ value: String?) -> String {
-        guard let value else { return "跟随主题" }
+    /// 设置清单默认配色：23 项各有自己的颜色，不用先去选
+    /// 图标配色才有颜色。用户逐个改色或选整套配色后，
+    /// 以存档里的选择为准（包括黑白灰）。
+    static let defaultSettingsIconValues: [String: String] = [
+        "settings.subscription": "#0A84FF",
+        "settings.live": "#FF2D55",
+        "settings.plugin": "#AF52DE",
+        "settings.speed": "#FF9500",
+        "settings.drive": "#30B0C7",
+        "settings.library": "#5E5CE6",
+        "settings.local": "#B25000",
+        "settings.discover": "#248A3D",
+        "settings.appearance": "#FF6482",
+        "settings.bottombar": "#0E7C86",
+        "settings.playback": "#D70015",
+        "settings.subtitle": "#7D7AFF",
+        "settings.companion": "#E85D75",
+        "settings.icloud": "#2E9BE6",
+        "settings.history": "#8E6E00",
+        "settings.downloads": "#1B7A6E",
+        "settings.cache": "#64748B",
+        "settings.kids": "#D97706",
+        "settings.assistant": "#BF5AF2",
+        "settings.voice": "#00A6A6",
+        "settings.update": "#2E9E5B",
+        "settings.pro": "#C2410C",
+        "settings.about": "#3A7BD5",
+    ]
+
+    static func defaultIconColor(slot: String,
+                                 isLight: Bool) -> Color? {
+        guard let value = defaultSettingsIconValues[slot]
+        else { return nil }
+        return iconColor(value: value, isLight: isLight)
+    }
+
+    /// 设置行实际颜色：先用用户选择，没有选择时用该项
+    /// 自己的默认颜色。
+    static func resolvedSettingsIconColor(
+        slot: String, overridesRaw: String,
+        isLight: Bool) -> Color? {
+        iconColor(slot: slot, overridesRaw: overridesRaw,
+                  isLight: isLight)
+            ?? defaultIconColor(slot: slot, isLight: isLight)
+    }
+
+    static func iconValueName(_ value: String?,
+                              slot: String? = nil) -> String {
+        guard let value else {
+            return slot.flatMap {
+                defaultSettingsIconValues[$0]
+            } == nil ? "跟随主题" : "默认彩色"
+        }
         if value.hasPrefix("#") { return "自定义" }
         return accentName(value)
     }
@@ -372,7 +454,7 @@ extension AppearanceCustom {
 
     static let iconColorSchemes: [IconColorScheme] = [
         IconColorScheme(id: "follow", name: "跟随主题",
-                        desc: "默认无色", palette: []),
+                        desc: "设置默认彩色", palette: []),
         IconColorScheme(id: "system", name: "系统彩色",
                         desc: "苹果式多彩",
                         palette: ["#0A84FF", "#FF9500", "#FF2D55",
@@ -442,6 +524,13 @@ extension AppearanceCustom {
         _ id: String, isLight: Bool) -> [Color] {
         guard let scheme = iconColorSchemes.first(
             where: { $0.id == id }) else { return [] }
+        if scheme.id == defaultIconColorScheme {
+            return iconSlots.filter { $0.group == "设置" }
+                .prefix(5).compactMap {
+                    defaultIconColor(slot: $0.id,
+                                     isLight: isLight)
+                }
+        }
         return scheme.palette.prefix(5).compactMap {
             iconColor(value: $0, isLight: isLight)
         }
@@ -738,24 +827,28 @@ struct IconColorSettingsView: View {
                 HStack(spacing: 14) {
                     StyledIcon(
                         base: slot.icon,
-                        color: AppearanceCustom.iconColor(
-                            slot: slot.id,
-                            overridesRaw: overridesRaw,
-                            isLight: Theme.isLight) ?? Theme.amber,
+                        color: AppearanceCustom
+                            .resolvedSettingsIconColor(
+                                slot: slot.id,
+                                overridesRaw: overridesRaw,
+                                isLight: Theme.isLight)
+                            ?? Theme.amber,
                         size: 20)
                         .frame(width: 34)
                     Text(slot.title)
-                        .font(.headline.weight(.bold))
-                        .foregroundStyle(.primary)
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(
+                            Color.primary.opacity(0.68))
                     Spacer()
                     Text(AppearanceCustom.iconValueName(
-                        overrides[slot.id]))
+                        overrides[slot.id], slot: slot.id))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                     Image(systemName: expandedSlot == slot.id
                           ? "chevron.down" : "chevron.right")
-                        .font(.subheadline.weight(.black))
-                        .foregroundStyle(.secondary)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(
+                            Color.primary.opacity(0.38))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 13)

@@ -15,7 +15,7 @@ import PhotosUI
 
 enum Theme {
     /// 默认全应用图标无色：黑白灰（用户 2026-12-23 定版）。
-    /// 2026-12-24 起可在设置 → 界面与交互 自定义主题色/背景色/
+    /// 2026-12-24 起可在设置 → 外观 自定义主题色/背景色/
     /// 界面风格，默认仍是这套无色。amber 保留旧名供全站引用；
     /// 海报与视频本身的颜色不受影响。
     static var accentName: String {
@@ -3371,15 +3371,12 @@ struct FavoritesView: View {
 
 // MARK: - Settings
 //
-// 设置首页只按类合成七大板块（大卡片 + 每行摘要），点进副页看详细项：
-// 1 订阅源与网盘  2 界面与交互  3 声音与视频  4 数据与缓存
-// 5 助手与更新    6 积分与 Pro  7 关于 Muse One
-// 现有功能全部保留可达；重复入口已合并（底部栏只在「界面与交互」、
-// 媒体库/本地文件/儿童模式不再藏在「更多功能」里、重看引导只在
-// 「助手与更新」）。不含观影统计 / 剧集提醒 / 手机遥控。
+// 设置首页是单独导航列表：每项一行、只留主字（无摘要小字），
+// 订阅源 / 网盘 / 媒体库 / 本地文件等都分开显示，点行进各自副页。
+// 现有功能全部保留可达。不含观影统计 / 剧集提醒 / 手机遥控。
 
 /// 懒构建导航目的地：NavigationLink 默认会急切构建 destination，
-/// 设置页 7 大板块若全量预建（连带嵌套的播放器/扫码登录/媒体库
+/// 设置列表若全量预建（连带嵌套的播放器/扫码登录/媒体库
 /// 等页面及其单例初始化），真机点进设置就可能秒退。包一层后
 /// 只在真正点进副页时才构建那一页。
 struct LazyDestinationView<Content: View>: View {
@@ -3496,7 +3493,7 @@ struct SettingsView: View {
     @State private var aiDraftLoaded = false
     @State private var testingConnection = false
     // 测试/保存结果直接显示在按钮下方：结果原先只靠设置首页的
-    // alert，人在「助手与更新」子页时弹窗不出现，看起来像没反应。
+    // alert，人在「助手」子页时弹窗不出现，看起来像没反应。
     @State private var aiTestStatus: String?
     @State private var aiTestSucceeded: Bool?
     @State private var aiSaveStatus: String?
@@ -3581,35 +3578,20 @@ struct SettingsView: View {
             } else {
             ScrollView {
                 // 参考视频的设置结构：顶部头卡 + 一列清单式分组，
-                // 每行图标+主字+一行摘要，点行进副页；原创实现、
-                // 图标无色。头卡用鲸鱼深海底色（与图标/开场同色系）。
+                // 每行彩色图标+浅色主字，点行进各自副页；
+                // 头卡用鲸鱼深海底色（与图标/开场同色系）。
                 VStack(alignment: .leading, spacing: 14) {
                     brandHeader
-                    settingsGroup {
-                        settingRow("订阅源与网盘",
-                                   "antenna.radiowaves.left.and.right",
-                                   sourcesSummary, slot: "settings.sources") { sourcesPage }
-                        settingRow("界面与交互", "paintbrush",
-                                   interfaceSummary, slot: "settings.interface") { interfacePage }
-                        settingRow("声音与视频", "play.rectangle",
-                                   avSummary, slot: "settings.av") { avPage }
-                        settingRow("数据与缓存", "internaldrive",
-                                   dataSummary, slot: "settings.data") { dataPage }
-                        settingRow("助手与更新", "sparkles",
-                                   assistantSummary, slot: "settings.assistant") { assistantPage }
-                    }
+                    sourcesGroup
+                    interfaceGroup
+                    dataGroup
+                    assistantGroup
                     settingsGroup {
                         settingRow("积分与 Pro", "crown",
-                                   pointsSummary, slot: "settings.pro") { proPage }
+                                   slot: "settings.pro") { proPage }
                         settingRow("关于 Muse One", "info.circle",
-                                   "版本 \(appVersionText) · 光影之间 · 发现好电影", slot: "settings.about") { aboutPage }
+                                   slot: "settings.about") { aboutPage }
                     }
-                    Text("Muse One 不提供内容；片源、网盘与媒体库都来自你自己的配置。")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .lineSpacing(3)
-                        .padding(.horizontal, 8)
-                        .frame(maxWidth: .infinity, alignment: .center)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
@@ -3634,14 +3616,14 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: 首页大板块卡片 + 摘要
+    // MARK: 首页头卡
 
     private var brandHeader: some View {
         // 参考个人资料页结构、原创实现：鲸鱼图片做顶部头图，
         // 个人头像圆形压在头图下沿正中，昵称在头像下方；
         // 点头像编辑个人资料（系统头像可选、相册自定义）。
-        // 个别区域可以有颜色——有颜色的就是这张鲸鱼头图，
-        // 其余图标仍无色。不加观看统计（用户明确去掉过）。
+        // 设置每项图标各有自己的颜色，文字保持浅灰；
+        // 不加观看统计（用户明确去掉过）。
         VStack(spacing: 0) {
             ZStack(alignment: .topLeading) {
                 // 头图原图是 1024×614 的横版（整条鲸鱼 + one）。
@@ -3667,11 +3649,6 @@ struct SettingsView: View {
                     Text("Muse One")
                         .font(.title3.weight(.black))
                         .foregroundStyle(.white)
-                    Text("光影之间 · 发现好电影")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.88))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
                     Label(network.statusText, systemImage: "wifi")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.white)
@@ -3700,10 +3677,6 @@ struct SettingsView: View {
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .padding(.top, 8)
-            Text("轻点头像编辑个人资料")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.top, 2)
             if points.isPro() {
                 Label("Muse One Pro", systemImage: "crown.fill")
                     .font(.caption.weight(.bold))
@@ -3925,87 +3898,47 @@ struct SettingsView: View {
     }
 
     private func settingRow<Dest: View>(_ title: String, _ icon: String,
-                                        _ summary: String,
                                         slot: String? = nil,
                                         @ViewBuilder dest: @escaping () -> Dest) -> some View {
         NavigationLink { LazyDestinationView { dest() } } label: {
             HStack(spacing: 14) {
-                StyledIcon(
-                    base: icon,
-                    color: slot.flatMap {
-                        AppearanceCustom.storedIconColor(
-                            slot: $0, isLight: Theme.isLight)
-                    } ?? Color.primary,
-                    size: 20)
-                    .frame(width: 34)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(.headline.weight(.bold))
-                        .foregroundStyle(.primary)
-                    Text(summary)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
+                settingIcon(icon, slot: slot)
+                Text(title)
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(Color.primary.opacity(0.68))
                 Spacer()
                 Image(systemName: "chevron.right")
-                    .font(.subheadline.weight(.black))
-                    .foregroundStyle(.secondary)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.primary.opacity(0.38))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 13)
             .contentShape(Rectangle())
             .overlay(alignment: .bottom) {
-                Divider().padding(.leading, 44)
+                Divider().padding(.leading, 50)
             }
         }
         .buttonStyle(.droplet)
-        .accessibilityLabel("\(title)。\(summary)")
+        .accessibilityLabel(title)
     }
 
-    private var sourcesSummary: String {
-        if store.subscriptions.isEmpty && store.drives.isEmpty
-            && store.mediaServers.isEmpty {
-            return "添加订阅源、扫码登录网盘、连接媒体库"
+    /// 设置图标：每项自己的颜色 + 同色淡圆托；
+    /// 水滴/徽章样式自带托底，不再叠一层。
+    private func settingIcon(_ icon: String,
+                             slot: String?) -> some View {
+        let color = slot.flatMap {
+            AppearanceCustom.resolvedSettingsIconColor(
+                slot: $0, overridesRaw: iconColorOverrides,
+                isLight: Theme.isLight)
+        } ?? Color.primary.opacity(0.68)
+        return ZStack {
+            if iconStyle != "droplet" && iconStyle != "badge" {
+                Circle().fill(color.opacity(
+                    Theme.isLight ? 0.12 : 0.20))
+            }
+            StyledIcon(base: icon, color: color, size: 20)
         }
-        return "\(store.subscriptions.count) 个订阅 · \(store.allSites.count) 个来源 · "
-            + "\(store.drives.count) 个网盘 · \(store.mediaServers.count) 个媒体库"
-    }
-
-    private var interfaceSummary: String {
-        let mode = appearance == "light" ? "浅色"
-            : appearance == "auto" ? "跟随系统" : "深色"
-        let tabs = visibleTabs.split(separator: ",").count
-        return "\(mode) · \(AppearanceCustom.styleName(uiStyle))"
-            + " · \(AppearanceCustom.accentName(accentChoice))"
-            + " · \(AppearanceCustom.iconStyleName(iconStyle))图标"
-            + " · 底部栏 \(tabs) 项"
-    }
-
-    private var avSummary: String {
-        let kernelText = kernel == "av" ? "AVPlayer" : kernel == "vlc" ? "VLC" : kernel == "strong" ? "mpv" : "自动"
-        let rateText = playbackRate == 1.0 ? "1.0x"
-            : String(format: "%.2gx", playbackRate)
-        return "内核 \(kernelText) · 默认倍速 \(rateText) · 画质增强 · 陪看\(companionMode ? "开" : "关")"
-    }
-
-    private var dataSummary: String {
-        "历史 \(store.history.count) 条 · 缓存 \(cacheSizeText) · "
-            + "iCloud 同步\(cloudSync.enabled ? "开" : "关") · "
-            + "儿童模式\(parentalLock.kidsMode ? "已开启" : "关")"
-    }
-
-    private var assistantSummary: String {
-        if !assistantEnabled { return "助手已关闭 · 版本 \(appVersionText)" }
-        let ai = (aiMethod == "local" || aiKey.isEmpty)
-            ? "\(assistantName) 本地陪看与推荐可用 · 大模型未配置"
-            : "\(assistantName) 本地能力 + 大模型 \(aiModel)"
-        return "\(ai) · 版本 \(appVersionText)"
-    }
-
-    private var pointsSummary: String {
-        let pro = points.isPro() ? "Pro 体验中" : "Pro 未开通"
-        let checkIn = points.checkedInToday() ? "今日已签到" : "今日可签到"
-        return "积分 \(points.balance) · \(points.levelName) · \(pro) · \(checkIn)"
+        .frame(width: 36, height: 36)
     }
 
     private var appVersionText: String {
@@ -4030,69 +3963,107 @@ struct SettingsView: View {
         .navigationTitle(title)
     }
 
-    // MARK: 1 订阅源与网盘
+    // MARK: 单独导航列表（每项一行、各自副页）
 
-    private var sourcesPage: some View {
-        subpage("订阅源与网盘") {
-            subscriptionCard
-            liveCard
-            pluginCard
-            speedCard
-            driveCard
-            libraryCard
-            discoverCard
+    private var sourcesGroup: some View {
+        settingsGroup {
+            settingRow("订阅源", "antenna.radiowaves.left.and.right",
+                       slot: "settings.subscription") {
+                subpage("订阅源") { subscriptionCard }
+            }
+            settingRow("直播源", "tv",
+                       slot: "settings.live") {
+                subpage("直播源") { liveCard }
+            }
+            settingRow("插件源", "puzzlepiece.extension",
+                       slot: "settings.plugin") {
+                subpage("插件源") { pluginCard }
+            }
+            settingRow("源测速", "gauge.medium",
+                       slot: "settings.speed") {
+                subpage("源测速") { speedCard }
+            }
+            settingRow("网盘", "externaldrive",
+                       slot: "settings.drive") {
+                subpage("网盘") { driveCard }
+            }
+            settingRow("媒体库", "server.rack",
+                       slot: "settings.library") { MediaServersView() }
+            settingRow("本地文件", "folder",
+                       slot: "settings.local") { LocalFilesView() }
+            settingRow("发现", "safari",
+                       slot: "settings.discover") {
+                subpage("发现") { discoverCard }
+            }
         }
     }
 
-    // MARK: 2 界面与交互
-
-    private var interfacePage: some View {
-        subpage("界面与交互") {
-            appearanceCard
-            bottomBarCard
+    private var interfaceGroup: some View {
+        settingsGroup {
+            settingRow("外观", "paintbrush",
+                       slot: "settings.appearance") {
+                subpage("外观") { appearanceCard }
+            }
+            settingRow("底部栏", "rectangle.bottomthird.inset.filled",
+                       slot: "settings.bottombar") {
+                subpage("底部栏") { bottomBarCard }
+            }
+            settingRow("播放", "play.rectangle",
+                       slot: "settings.playback") {
+                subpage("播放") { playbackCard }
+            }
+            settingRow("字幕", "captions.bubble",
+                       slot: "settings.subtitle") {
+                subpage("字幕") { subtitleCard }
+            }
+            settingRow("陪看", "eyes",
+                       slot: "settings.companion") {
+                subpage("陪看") { companionCard }
+            }
         }
     }
 
-    // MARK: 3 声音与视频
-
-    private var avPage: some View {
-        subpage("声音与视频") {
-            playbackCard
-            subtitleCard
-            companionCard
+    private var dataGroup: some View {
+        settingsGroup {
+            settingRow("iCloud 同步", "icloud",
+                       slot: "settings.icloud") {
+                subpage("iCloud 同步") { iCloudCard }
+            }
+            settingRow("播放历史", "clock.arrow.circlepath",
+                       slot: "settings.history") { PlaybackHistoryView() }
+            settingRow("我的下载", "arrow.down.circle",
+                       slot: "settings.downloads") { DownloadsView() }
+            settingRow("缓存", "internaldrive",
+                       slot: "settings.cache") {
+                subpage("缓存") { cacheCard }
+            }
+            settingRow("儿童模式", "lock.shield",
+                       slot: "settings.kids") { KidsModeView() }
         }
     }
 
-    // MARK: 4 数据与缓存
-
-    private var dataPage: some View {
-        subpage("数据与缓存") {
-            iCloudCard
-            historyCard
-            downloadCard
-            kidsCard
+    private var assistantGroup: some View {
+        settingsGroup {
+            settingRow("助手", "sparkles",
+                       slot: "settings.assistant") {
+                subpage("助手") { aiCard }
+            }
+            settingRow("语音与唤醒", "waveform",
+                       slot: "settings.voice") {
+                subpage("语音与唤醒") { voiceCard }
+            }
+            settingRow("更新", "arrow.triangle.2.circlepath",
+                       slot: "settings.update") {
+                subpage("更新") { updateCard }
+            }
         }
     }
-
-    // MARK: 5 助手与更新
-
-    private var assistantPage: some View {
-        subpage("助手与更新") {
-            aiCard
-            voiceCard
-            updateCard
-        }
-    }
-
-    // MARK: 6 积分与 Pro（本机真账本；付费未开通，诚实标注）
 
     private var proPage: some View {
         subpage("积分与 Pro") {
             ProPointsView()
         }
     }
-
-    // MARK: 7 关于 Muse One
 
     private var aboutPage: some View {
         subpage("关于 Muse One") {
@@ -4199,7 +4170,7 @@ struct SettingsView: View {
         .buttonStyle(.droplet)
     }
 
-    // MARK: 1 的卡片
+    // MARK: 源与网盘的卡片
 
     private var subscriptionCard: some View {
         card("订阅源") {
@@ -4256,7 +4227,7 @@ struct SettingsView: View {
     }
 
     private var liveCard: some View {
-        card("直播播放列表") {
+        card("直播源") {
             field("名称（可选）", text: $playlistName)
             field("列表地址（M3U / TXT）", text: $playlistURL)
             amberButton("添加直播源", disabled: busy || playlistURL.isEmpty) {
@@ -4432,18 +4403,6 @@ struct SettingsView: View {
         }
     }
 
-    private var libraryCard: some View {
-        card("媒体库与本地文件") {
-            linkRow("媒体库（Emby / Jellyfin / Plex）", "server.rack",
-                    store.mediaServers.isEmpty
-                        ? "未添加" : "\(store.mediaServers.count) 个服务器") {
-                MediaServersView()
-            }
-            Divider().opacity(0.3)
-            linkRow("本地文件", "folder") { LocalFilesView() }
-        }
-    }
-
     private var discoverCard: some View {
         card("发现") {
             SecureField("TMDB API 密钥", text: $tmdbKey)
@@ -4453,7 +4412,7 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: 2 的卡片
+    // MARK: 界面的卡片
 
     private var appearanceCard: some View {
         card("外观") {
@@ -4828,10 +4787,10 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: 3 的卡片
+    // MARK: 播放的卡片
 
     private var playbackCard: some View {
-        card("播放内核与倍速") {
+        card("播放") {
             HStack {
                 Text("内核选择")
                 Spacer()
@@ -4888,7 +4847,7 @@ struct SettingsView: View {
     }
 
     private var subtitleCard: some View {
-        card("字幕与音轨") {
+        card("字幕") {
             SecureField("OpenSubtitles API Key", text: $openSubtitlesKey)
                 .padding(.horizontal, 14).padding(.vertical, 11)
                 .background(Color.primary.opacity(0.04),
@@ -4905,7 +4864,7 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: 4 的卡片
+    // MARK: 数据的卡片
 
     private var iCloudCard: some View {
         card("iCloud 同步") {
@@ -4948,18 +4907,8 @@ struct SettingsView: View {
         return formatter.string(from: date)
     }
 
-    private var historyCard: some View {
-        card("播放历史") {
-            linkRow("播放历史", "clock.arrow.circlepath",
-                    store.history.isEmpty ? "暂无记录" : "\(store.history.count) 条") {
-                PlaybackHistoryView()
-            }
-        }
-    }
-
-    private var downloadCard: some View {
-        card("下载与缓存") {
-            linkRow("我的下载", "arrow.down.circle.fill") { DownloadsView() }
+    private var cacheCard: some View {
+        card("缓存") {
             HStack {
                 Label("缓存大小", systemImage: "internaldrive")
                 Spacer()
@@ -5050,16 +4999,7 @@ struct SettingsView: View {
         cacheSizeText = CacheManager.formattedSize(size)
     }
 
-    private var kidsCard: some View {
-        card("家庭与儿童") {
-            linkRow("儿童模式 / 家长锁", "lock.shield",
-                    parentalLock.kidsMode ? "已开启" : "关") {
-                KidsModeView()
-            }
-        }
-    }
-
-    // MARK: 5 的卡片
+    // MARK: 助手的卡片
 
     // 助手设置（照真机参考改版，原创实现、无色图标）：
     // 顶部开关 → 连接卡（连接方式/服务商/服务器/接口/API 密钥/
@@ -5346,7 +5286,7 @@ struct SettingsView: View {
                     Text("确定保存").fontWeight(.bold)
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 13)
+                .padding(.vertical, 15)
                 .background(aiConfigDirty
                             ? Theme.amber
                             : Color.primary.opacity(0.08),
@@ -5657,7 +5597,7 @@ struct SettingsView: View {
     }
 
     private var updateCard: some View {
-        card("更新与引导") {
+        card("更新") {
             HStack {
                 Label("当前版本", systemImage: "number.circle")
                 Spacer()
@@ -5699,7 +5639,7 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: 7 的卡片
+    // MARK: 关于的卡片
 
     private var aboutCard: some View {
         card("关于") {

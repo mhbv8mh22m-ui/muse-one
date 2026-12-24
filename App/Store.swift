@@ -685,7 +685,7 @@ final class Store: ObservableObject {
     }
 
     // MARK: Persistence (UserDefaults + iCloud KV，见 CloudSync.swift)
-    // 收藏/历史/收藏频道经 iCloud 同步（开关在设置 → 数据与缓存）；
+    // 收藏/历史/收藏频道经 iCloud 同步（开关在设置 → iCloud 同步）；
     // 订阅、网盘、媒体库等敏感数据只存本机，不同步。
 
     private func save<T: Encodable>(_ value: T, key: String) {

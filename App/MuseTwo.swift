@@ -544,7 +544,7 @@ struct PlaybackBufferPolicy: Equatable {
 
     static func policy(isLive: Bool) -> PlaybackBufferPolicy {
         // 起播优先：不等攒够缓冲就先出画（waits=false）；
-        // 预缓冲秒数用户可在设置 → 数据与缓存里调
+        // 预缓冲秒数用户可在设置 → 缓存里调
         // （点播默认 30 秒抗抖动、直播默认 6 秒保低延迟）；
         // 卡顿自救仍由 StallAdvisor 降码率兜底。
         let seconds = isLive ? CacheSettings.liveSeconds

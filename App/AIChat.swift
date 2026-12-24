@@ -61,7 +61,7 @@ struct AIChatView: View {
                 Divider().opacity(0.25)
                 messageList
                 if !hasLLM {
-                    Text("不用 Key 我也能搜片、推荐、陪看和控制播放；填自己的 Key 后还能大模型闲聊（设置 → 助手与更新）。")
+                    Text("不用 Key 我也能搜片、推荐、陪看和控制播放；填自己的 Key 后还能大模型闲聊（设置 → 助手）。")
                         .font(.footnote)
                         .foregroundStyle(Theme.amber)
                         .lineSpacing(2)
@@ -559,7 +559,7 @@ struct AIChatView: View {
 
     private func searchAndReply(_ title: String, play: Bool) async {
         guard !store.supportedSites.isEmpty else {
-            reply("你还没导入订阅源，我没地方帮你搜。去「设置 → 订阅源与网盘」导入后，喊我搜片就行。")
+            reply("你还没导入订阅源，我没地方帮你搜。去「设置 → 订阅源」导入后，喊我搜片就行。")
             return
         }
         busyLabel = "正在你的源里翻找「\(title)」…"
@@ -1101,7 +1101,7 @@ struct AIChatView: View {
             endpoint: AIConnection.savedEndpoint, apiKey: apiKey,
             interfaceKind: aiInterface, model: model,
             system: system, messages: history, stream: true) else {
-            reply("服务器地址好像不对，去「设置 → 助手与更新」检查一下。")
+            reply("服务器地址好像不对，去「设置 → 助手」检查一下。")
             return
         }
 

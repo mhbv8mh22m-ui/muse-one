@@ -1759,7 +1759,7 @@ struct PlayerView: View {
         guard AIConnection.assistantEnabled, AIConnection.usesAPIKey,
               !AIKeyStore.load().isEmpty else {
             subtitleTranslateStatus =
-                "先去设置 → 助手与更新填好 API 密钥，才能翻译。"
+                "先去设置 → 助手填好 API 密钥，才能翻译。"
             return
         }
         translatingSubtitles = true

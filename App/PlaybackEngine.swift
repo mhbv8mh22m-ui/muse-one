@@ -238,7 +238,7 @@ enum StallEscalation {
 // MARK: 缓冲策略（随卡顿加深）
 
 extension PlaybackBufferPolicy {
-    /// 以用户设定的缓存秒数为基数（设置 → 数据与缓存），
+    /// 以用户设定的缓存秒数为基数（设置 → 缓存），
     /// 卡顿后自动加大到 1.5 倍抗抖动；直播仍比点播小保延迟。
     static func policy(isLive: Bool, stallLevel: Int) -> PlaybackBufferPolicy {
         let base = isLive ? CacheSettings.liveSeconds

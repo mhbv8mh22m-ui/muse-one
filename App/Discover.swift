@@ -104,6 +104,16 @@ struct PosterWallSettings: Codable, Equatable {
         }
     }
 
+    /// 管理页分段用：我的自定义分类与内置视频分类分开，
+    /// 各自保持用户顺序，不再混在一列里找不见。
+    func categoryGroups(source: String)
+        -> (custom: [PosterWallCategoryEntry],
+            builtin: [PosterWallCategoryEntry]) {
+        let all = categories(source: source, includeHidden: true)
+        return (all.filter { $0.isCustom },
+                all.filter { !$0.isCustom })
+    }
+
     var titleAlignmentValue: Alignment {
         switch titleAlignment {
         case "center": return .center
@@ -161,6 +171,8 @@ struct DiscoverView: View {
     /// 分类横排上线时把旧布局切过来一次，之后尊重用户选择。
     @AppStorage("discoverRowsMigrated") private var rowsMigrated = false
     @State private var loading = false
+    /// 加载代次：快速切数据源/分类时旧请求回来不许覆盖新结果。
+    @State private var loadGeneration = 0
     @State private var error: String?
     @AppStorage("discoverLayout") private var layout = "rows"
     @AppStorage("discoverSort") private var sort = "hot"
@@ -198,9 +210,7 @@ struct DiscoverView: View {
         PosterParticleKind.classify(
             title: heroItem?.title ?? "",
             overview: heroItem?.overview,
-            category: source == "douban"
-                ? categoryLabel(doubanCategory)
-                : DiscoverFeed.tmdbCategoryLabel(tmdbCategory),
+            category: categoryLabel(currentCategoryID),
             palette: palette)
     }
 
@@ -245,6 +255,18 @@ struct DiscoverView: View {
     private func categoryLabel(_ id: String) -> String {
         wall.categories(source: source, includeHidden: true)
             .first { $0.id == id }?.label ?? "热门"
+    }
+
+    private var currentCategoryID: String {
+        source == "douban" ? doubanCategory : tmdbCategory
+    }
+
+    private func selectCategory(_ id: String) {
+        if source == "douban" {
+            doubanCategory = id
+        } else {
+            tmdbCategory = id
+        }
     }
 
 
@@ -309,7 +331,7 @@ struct DiscoverView: View {
                                                 }
                                                 Text(source == "douban"
                                                      ? "豆瓣 · \(categoryLabel(doubanCategory))"
-                                                     : "TMDB · \(DiscoverFeed.tmdbCategoryLabel(tmdbCategory))")
+                                                     : "TMDB · \(categoryLabel(tmdbCategory))")
                                                     .foregroundStyle(
                                                         .white.opacity(0.85))
                                             }
@@ -634,11 +656,74 @@ struct DiscoverView: View {
                 Spacer()
                 headerControls
             }
+            // 自定义单独一颗带字胶囊常驻可见，不再埋进
+            // 三点菜单和一长串视频分类挤在一起找不见；
+            // 数据源也单独一颗，和分类分开。
+            HStack(spacing: 8) {
+                customizePill
+                sourcePill
+                Spacer()
+            }
         }
         .padding(.horizontal, 14)
         .padding(.top, 2)
         // 玻璃控件在深色海报上按深色渲染，字才看得清
         .environment(\.colorScheme, .dark)
+    }
+
+    private var customizePill: some View {
+        Button {
+            showCustomize = true
+        } label: {
+            Label("自定义", systemImage: "slider.horizontal.3")
+                .font(.subheadline.bold())
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .liquidGlassCapsule(onDark: true)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.droplet)
+        .accessibilityLabel("自定义海报墙")
+    }
+
+    private var sourcePill: some View {
+        Menu {
+            Button {
+                source = "douban"
+            } label: {
+                if source == "douban" {
+                    Label("豆瓣热门", systemImage: "checkmark")
+                } else {
+                    Text("豆瓣热门")
+                }
+            }
+            Button {
+                source = "tmdb"
+            } label: {
+                if source == "tmdb" {
+                    Label("TMDB 趋势", systemImage: "checkmark")
+                } else {
+                    Text("TMDB 趋势")
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text(source == "douban"
+                     ? "豆瓣 · \(categoryLabel(doubanCategory))"
+                     : "TMDB · \(categoryLabel(tmdbCategory))")
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.caption.bold())
+            }
+            .font(.subheadline.bold())
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .liquidGlassCapsule(onDark: true)
+            .contentShape(Capsule())
+        }
+        .accessibilityLabel("切换数据源")
     }
 
     private var headerControls: some View {
@@ -671,13 +756,20 @@ struct DiscoverView: View {
                     Button {
                         Task { await load() }
                     } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.headline)
-                            .foregroundStyle(.white)
-                            .frame(width: 42, height: 38)
-                            .contentShape(Rectangle())
+                        if loading {
+                            ProgressView()
+                                .tint(.white)
+                                .frame(width: 42, height: 38)
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.headline)
+                                .foregroundStyle(.white)
+                                .frame(width: 42, height: 38)
+                                .contentShape(Rectangle())
+                        }
                     }
                     .buttonStyle(.droplet)
+                    .disabled(loading)
                     .accessibilityLabel("刷新")
                     optionsMenu
                 }
@@ -688,74 +780,25 @@ struct DiscoverView: View {
     }
 
     private var optionsMenu: some View {
-                    // 数据源（豆瓣/TMDB）与海报布局（大海报/三列/
-                    // 四列/列表）不再常驻占屏，收进右上三点菜单，
-                    // 点开直接显示选项，当前项打勾。
+                    // 三点菜单只管视频分类与海报布局：
+                    // 自定义和数据源已单独做成顶部胶囊，
+                    // 分类也只列当前数据源的，不再豆瓣/TMDB
+                    // 两长串叠在一起把别的选项挤没。
                     Menu {
-                        Section("数据源") {
-                            Button {
-                                source = "douban"
-                            } label: {
-                                if source == "douban" {
-                                    Label("豆瓣热门",
-                                          systemImage: "checkmark")
-                                } else {
-                                    Text("豆瓣热门")
-                                }
-                            }
-                            Button {
-                                source = "tmdb"
-                            } label: {
-                                if source == "tmdb" {
-                                    Label("TMDB 趋势",
-                                          systemImage: "checkmark")
-                                } else {
-                                    Text("TMDB 趋势")
-                                }
-                            }
-                        }
-                        Section("豆瓣分类") {
-                            ForEach(wall.categories(source: "douban"),
+                        Section(source == "douban"
+                                ? "豆瓣分类" : "TMDB 分类") {
+                            ForEach(wall.categories(source: source),
                                     id: \.id) { category in
                                 Button {
-                                    doubanCategory = category.id
-                                    source = "douban"
+                                    selectCategory(category.id)
                                 } label: {
-                                    if source == "douban"
-                                        && doubanCategory == category.id {
+                                    if currentCategoryID == category.id {
                                         Label(category.label,
                                               systemImage: "checkmark")
                                     } else {
                                         Text(category.label)
                                     }
                                 }
-                            }
-                        }
-                        // TMDB 分类：全部/电影/剧集 + 题材，
-                        // 点哪类就切到 TMDB 看哪类海报。
-                        Section("TMDB 分类") {
-                            ForEach(wall.categories(source: "tmdb"),
-                                    id: \.id) { category in
-                                Button {
-                                    tmdbCategory = category.id
-                                    source = "tmdb"
-                                } label: {
-                                    if source == "tmdb"
-                                        && tmdbCategory == category.id {
-                                        Label(category.label,
-                                              systemImage: "checkmark")
-                                    } else {
-                                        Text(category.label)
-                                    }
-                                }
-                            }
-                        }
-                        Section("海报墙") {
-                            Button {
-                                showCustomize = true
-                            } label: {
-                                Label("自定义海报墙",
-                                      systemImage: "slider.horizontal.3")
                             }
                         }
                         Section("海报布局") {
@@ -784,7 +827,7 @@ struct DiscoverView: View {
                             .frame(width: 42, height: 38)
                             .contentShape(Rectangle())
                     }
-                    .accessibilityLabel("显示选项")
+                    .accessibilityLabel("分类与布局")
     }
 
     /// 分类横排：每类一行、标题在左、卡片横滑，
@@ -847,9 +890,10 @@ struct DiscoverView: View {
 
     /// 横排模式一次拉全部类：并发请求、保序，
     /// 哪类失败就少哪行，不整页报错。
-    private func loadRows() async {
+    private func loadRows(generation: Int) async {
         if source == "tmdb", tmdbKey.isEmpty {
-            error = "先在「设置 → 订阅源与网盘」填入你的 TMDB API 密钥。"
+            guard generation == loadGeneration else { return }
+            error = "先在「设置 → 发现」填入你的 TMDB API 密钥。"
             items = []
             rows = []
             return
@@ -882,6 +926,9 @@ struct DiscoverView: View {
             }
             return collected.sorted { $0.0 < $1.0 }.map { $0.1 }
         }
+        // 期间切了数据源/分类或任务被取消，旧结果直接丢弃
+        guard generation == loadGeneration,
+              !Task.isCancelled else { return }
         rows = fetched
         items = fetched.first?.items ?? []
         hasMore = false
@@ -930,21 +977,29 @@ struct DiscoverView: View {
     }
 
     private func load() async {
+        loadGeneration += 1
+        let generation = loadGeneration
         loading = true
         error = nil
         heroIndex = 0
         page = 1
         hasMore = true
-        defer { loading = false }
+        defer {
+            if generation == loadGeneration { loading = false }
+        }
         if layout == "rows" {
-            await loadRows()
+            await loadRows(generation: generation)
             return
         }
         do {
             let (fetched, more) = try await fetchPage(1)
+            guard generation == loadGeneration,
+                  !Task.isCancelled else { return }
             items = fetched
             hasMore = more
         } catch {
+            guard generation == loadGeneration,
+                  !(error is CancellationError) else { return }
             self.error = error.localizedDescription
         }
     }
@@ -955,10 +1010,13 @@ struct DiscoverView: View {
         guard !loading, !loadingMore, hasMore, !items.isEmpty else {
             return
         }
+        let generation = loadGeneration
         loadingMore = true
         defer { loadingMore = false }
         do {
             let (fetched, more) = try await fetchPage(page + 1)
+            guard generation == loadGeneration,
+                  !Task.isCancelled else { return }
             let known = Set(items.map(\.id))
             let fresh = fetched.filter { !known.contains($0.id) }
             if fresh.isEmpty {
@@ -995,7 +1053,7 @@ struct DiscoverView: View {
     private func tmdbFetch(category: String, page: Int) async throws
         -> (items: [DiscoverItem], hasMore: Bool) {
         guard !tmdbKey.isEmpty else {
-            throw PlayerError.message("先在「设置 → 订阅源与网盘」填入你的 TMDB API 密钥。")
+            throw PlayerError.message("先在「设置 → 发现」填入你的 TMDB API 密钥。")
         }
         let url = DiscoverFeed.tmdbURL(category: category,
                                        key: tmdbKey, page: page)
@@ -1386,7 +1444,7 @@ struct PosterWallCustomizeView: View {
                     }
                     .pickerStyle(.segmented)
                 }
-                Section("分类") {
+                Section("数据源") {
                     Picker("数据源", selection: $editSource) {
                         Text("豆瓣").tag("douban")
                         Text("TMDB").tag("tmdb")
@@ -1396,75 +1454,23 @@ struct PosterWallCustomizeView: View {
                         newKind = source == "douban"
                             ? "doubanMovie" : "tmdbGenre"
                     }
-                    ForEach(Array(settings.categories(
-                        source: editSource, includeHidden: true)
-                        .enumerated()), id: \.element.id) { index, entry in
-                        HStack(spacing: 10) {
-                            TextField("分类名", text: renameBinding(entry))
-                                .lineLimit(1)
-                            Spacer()
-                            Button {
-                                move(entry.id, by: -1)
-                            } label: {
-                                Image(systemName: "chevron.up")
-                            }
-                            .disabled(index == 0)
-                            Button {
-                                move(entry.id, by: 1)
-                            } label: {
-                                Image(systemName: "chevron.down")
-                            }
-                            Button {
-                                toggleHidden(entry.id)
-                            } label: {
-                                Image(systemName: isHidden(entry.id)
-                                      ? "eye.slash" : "eye")
-                            }
-                            if entry.isCustom {
-                                Button(role: .destructive) {
-                                    settings.custom.removeAll {
-                                        $0.id == entry.id }
-                                } label: {
-                                    Image(systemName: "trash")
-                                }
-                            }
-                        }
-                        .buttonStyle(.droplet)
-                        .opacity(isHidden(entry.id) ? 0.45 : 1)
-                    }
                 }
-                Section("新增自定义分类") {
-                    TextField("分类名，如：港剧", text: $newName)
-                    if editSource == "douban" {
-                        Picker("类型", selection: $newKind) {
-                            Text("豆瓣电影标签").tag("doubanMovie")
-                            Text("豆瓣剧集标签").tag("doubanTV")
-                        }
-                        TextField("豆瓣标签，如：港剧 / 冷门佳片",
-                                  text: $newValue)
-                    } else {
-                        Picker("类型", selection: $newKind) {
-                            Text("TMDB 题材").tag("tmdbGenre")
-                            Text("TMDB 关键词").tag("tmdbKeyword")
-                        }
-                        if newKind == "tmdbGenre" {
-                            Picker("题材", selection: $newGenre) {
-                                ForEach(Array(DiscoverFeed.tmdbCategories
-                                    .dropFirst(3)), id: \.id) { genre in
-                                    Text(genre.label).tag(genre.id)
-                                }
-                            }
-                        } else {
-                            TextField("关键词，如：周星驰 / 宫崎骏",
-                                      text: $newValue)
-                        }
+                // 我的自定义分类单独一段、新增表单紧跟其后，
+                // 不再和一长串内置视频分类混在一起翻不到。
+                Section("我的自定义分类") {
+                    if groupedCategories.custom.isEmpty {
+                        Text("还没有自定义分类，在下面添加。")
+                            .foregroundStyle(.secondary)
                     }
-                    Button("添加分类") { addCategory() }
-                        .disabled(newName.trimmingCharacters(
-                            in: .whitespaces).isEmpty
-                            || (newKind != "tmdbGenre"
-                                && newValue.trimmingCharacters(
-                                    in: .whitespaces).isEmpty))
+                    ForEach(groupedCategories.custom) { entry in
+                        categoryEntryRow(entry)
+                    }
+                    addCategoryForm
+                }
+                Section("视频分类") {
+                    ForEach(groupedCategories.builtin) { entry in
+                        categoryEntryRow(entry)
+                    }
                 }
                 Section {
                     Button("恢复默认", role: .destructive) {
@@ -1479,6 +1485,88 @@ struct PosterWallCustomizeView: View {
                 }
             }
         }
+    }
+
+    private var groupedCategories:
+        (custom: [PosterWallCategoryEntry],
+         builtin: [PosterWallCategoryEntry]) {
+        settings.categoryGroups(source: editSource)
+    }
+
+    private func categoryEntryRow(
+        _ entry: PosterWallCategoryEntry
+    ) -> some View {
+        let all = settings.categories(source: editSource,
+                                      includeHidden: true)
+        let index = all.firstIndex { $0.id == entry.id } ?? 0
+        return HStack(spacing: 10) {
+            TextField("分类名", text: renameBinding(entry))
+                .lineLimit(1)
+            Spacer()
+            Button {
+                move(entry.id, by: -1)
+            } label: {
+                Image(systemName: "chevron.up")
+            }
+            .disabled(index == 0)
+            Button {
+                move(entry.id, by: 1)
+            } label: {
+                Image(systemName: "chevron.down")
+            }
+            .disabled(index >= all.count - 1)
+            Button {
+                toggleHidden(entry.id)
+            } label: {
+                Image(systemName: isHidden(entry.id)
+                      ? "eye.slash" : "eye")
+            }
+            if entry.isCustom {
+                Button(role: .destructive) {
+                    settings.custom.removeAll {
+                        $0.id == entry.id }
+                } label: {
+                    Image(systemName: "trash")
+                }
+            }
+        }
+        .buttonStyle(.droplet)
+        .opacity(isHidden(entry.id) ? 0.45 : 1)
+    }
+
+    @ViewBuilder
+    private var addCategoryForm: some View {
+        TextField("分类名，如：港剧", text: $newName)
+        if editSource == "douban" {
+            Picker("类型", selection: $newKind) {
+                Text("豆瓣电影标签").tag("doubanMovie")
+                Text("豆瓣剧集标签").tag("doubanTV")
+            }
+            TextField("豆瓣标签，如：港剧 / 冷门佳片",
+                      text: $newValue)
+        } else {
+            Picker("类型", selection: $newKind) {
+                Text("TMDB 题材").tag("tmdbGenre")
+                Text("TMDB 关键词").tag("tmdbKeyword")
+            }
+            if newKind == "tmdbGenre" {
+                Picker("题材", selection: $newGenre) {
+                    ForEach(Array(DiscoverFeed.tmdbCategories
+                        .dropFirst(3)), id: \.id) { genre in
+                        Text(genre.label).tag(genre.id)
+                    }
+                }
+            } else {
+                TextField("关键词，如：周星驰 / 宫崎骏",
+                          text: $newValue)
+            }
+        }
+        Button("添加分类") { addCategory() }
+            .disabled(newName.trimmingCharacters(
+                in: .whitespaces).isEmpty
+                || (newKind != "tmdbGenre"
+                    && newValue.trimmingCharacters(
+                        in: .whitespaces).isEmpty))
     }
 
     private func isHidden(_ id: String) -> Bool {

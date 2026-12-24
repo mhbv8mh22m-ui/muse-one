@@ -1612,6 +1612,11 @@ extension MuseTests {
                        settings)
         XCTAssertEqual(PosterWallSettings.decode("坏数据"),
                        PosterWallSettings())
+        // 管理页分段：自定义与内置视频分类分开，不混一列
+        let groups = settings.categoryGroups(source: "douban")
+        XCTAssertEqual(groups.custom.map(\.id), ["custom-1"])
+        XCTAssertFalse(groups.builtin.contains { $0.isCustom })
+        XCTAssertTrue(groups.builtin.contains { $0.id == "tv-jp" })
         // TMDB 关键词自定义分类走 search
         XCTAssertTrue(DiscoverFeed.tmdbURL(
             category: "keyword:周星驰", key: "k", page: 1)
@@ -1897,14 +1902,40 @@ extension MuseTests {
             slot: "settings.pro", overridesRaw: raw, isLight: false))
         XCTAssertNotNil(AppearanceCustom.iconColor(
             slot: "tab.live", overridesRaw: raw, isLight: true))
-        // 槽位齐全且 id 不重复：底栏 11 + 设置 7 + 电视 11。
-        XCTAssertEqual(AppearanceCustom.iconSlots.count, 29)
+        // 槽位齐全且 id 不重复：底栏 11 + 设置 23 + 电视 11。
+        XCTAssertEqual(AppearanceCustom.iconSlots.count, 45)
         XCTAssertEqual(Set(AppearanceCustom.iconSlots.map(\.id)).count,
-                       29)
+                       45)
         XCTAssertEqual(AppearanceCustom.iconValueName(nil), "跟随主题")
         XCTAssertEqual(AppearanceCustom.iconValueName("#FF9500"),
                        "自定义")
         XCTAssertEqual(AppearanceCustom.iconValueName("whale"), "深海蓝")
+        // 设置 23 项默认各有自己的颜色，且互不重复；
+        // 用户选了黑白灰时仍以用户选择为准。
+        let settingsSlots = AppearanceCustom.iconSlots
+            .filter { $0.group == "设置" }
+        XCTAssertEqual(settingsSlots.count, 23)
+        XCTAssertEqual(
+            AppearanceCustom.defaultSettingsIconValues.count, 23)
+        XCTAssertEqual(
+            Set(AppearanceCustom.defaultSettingsIconValues.keys),
+            Set(settingsSlots.map(\.id)))
+        XCTAssertEqual(
+            Set(AppearanceCustom.defaultSettingsIconValues.values)
+                .count, 23)
+        for slot in settingsSlots {
+            XCTAssertNotNil(AppearanceCustom
+                .resolvedSettingsIconColor(
+                    slot: slot.id, overridesRaw: "",
+                    isLight: true), slot.id)
+            XCTAssertNotNil(AppearanceCustom
+                .resolvedSettingsIconColor(
+                    slot: slot.id,
+                    overridesRaw: "\(slot.id)=mono",
+                    isLight: false), slot.id)
+        }
+        XCTAssertEqual(AppearanceCustom.iconValueName(
+            nil, slot: "settings.subscription"), "默认彩色")
     }
 
     func testIconColorSchemesPreset() {

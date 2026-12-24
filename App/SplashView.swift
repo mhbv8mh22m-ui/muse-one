@@ -4,10 +4,10 @@ import SwiftUI
 import AppKit
 #endif
 
-/// Launch animation: deep-sea whale, the ONE letters sweep in
-/// with a light trail (Netflix-style sting, original artwork).
-/// The bundled video is 10s, plays at 1x, then fades to the main
-/// interface. Tap to skip.
+/// Launch animation: neon light shapes (glowing frame, eye,
+/// capsule, rainbow wave) resolve into Muse One over the wave,
+/// then the letters fly out to the left into the main interface.
+/// The bundled video is 15s, plays at 1x. Tap to skip.
 ///
 /// 真机修复（2026-12-22）：旧版把 AVPlayerLayer 作为子层加进
 /// UIView、只在 updateUIView 里设一次 frame，真机上层尺寸为零
@@ -18,12 +18,11 @@ struct SplashView: View {
     /// 播完或播放失败时回调，父级据此淡出进入主界面。
     var onFinish: () -> Void = {}
 
-    /// Apple TV / Mac get the 1920x1080 full-screen cut (H.264,
-    /// ~5.2 Mbps); iPhone/iPad get the 1080x1920 vertical HEVC cut
-    /// rebuilt from the 1080p master (feathered blur extension
-    /// top/bottom so the wide ONE letters stay whole). The old
-    /// 720x1280 / 0.74 Mbps phone cut looked soft stretched over
-    /// a modern iPhone screen (2026-12-23 clarity pass).
+    /// Apple TV / Mac get the 1280x720 landscape cut; iPhone/iPad
+    /// get a 720x1280 vertical cut with the landscape picture
+    /// centred on black (the picture is black-based, so the bars
+    /// are seamless and the wide light wave / letters stay whole,
+    /// no side crop under resizeAspectFill).
     static var splashURL: URL? {
         #if os(tvOS) || os(macOS)
         if let tv = Bundle.main.url(forResource: "splash-tv", withExtension: "mp4") {
@@ -49,7 +48,7 @@ struct SplashView: View {
             }
         }
         .task {
-            // 资源缺失时别黑等 10 秒，短暂停留后直接进入。
+            // 资源缺失时别黑等 15 秒，短暂停留后直接进入。
             if Self.splashURL == nil {
                 try? await Task.sleep(for: .seconds(1.2))
                 onFinish()
