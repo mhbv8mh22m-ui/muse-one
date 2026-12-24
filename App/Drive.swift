@@ -352,6 +352,7 @@ struct AddDriveView: View {
     @State private var presetName = WebDAVPreset.all[0].name
     @State private var errorText: String?
     @State private var isSaving = false
+    @State private var savedStatus: String?
 
     private var preset: WebDAVPreset {
         WebDAVPreset.all.first { $0.name == presetName } ?? WebDAVPreset.all[0]
@@ -450,9 +451,21 @@ struct AddDriveView: View {
                         EmptyView()
                     }
                 }
-                if let errorText {
+                if isSaving {
                     Section {
-                        Text(errorText).foregroundStyle(.red)
+                        InlineConfirmStatus(
+                            text: "正在连接网盘验证账号…",
+                            busy: true)
+                    }
+                } else if let savedStatus {
+                    Section {
+                        InlineConfirmStatus(text: savedStatus,
+                                            succeeded: true)
+                    }
+                } else if let errorText {
+                    Section {
+                        InlineConfirmStatus(text: errorText,
+                                            succeeded: false)
                     }
                 }
                 Section {
@@ -468,10 +481,12 @@ struct AddDriveView: View {
                     Button("取消") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(isSaving ? "连接中…" : "保存") {
+                    Button(savedStatus != nil ? "已保存 ✓"
+                           : (isSaving ? "连接中…" : "确定保存")) {
                         Task { await save() }
                     }
-                    .disabled(!canSave)
+                    .disabled(!canSave || isSaving
+                              || savedStatus != nil)
                 }
             }
         }
@@ -500,7 +515,9 @@ struct AddDriveView: View {
     }
 
     private func save() async {
+        guard !isSaving, savedStatus == nil else { return }
         isSaving = true
+        errorText = nil
         defer { isSaving = false }
         let trimmedCredential = credential
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -553,6 +570,10 @@ struct AddDriveView: View {
             } else {
                 store.drives.append(drive)
             }
+            // 先在原页给回馈，停一下再关，不直接跳走。
+            savedStatus = "已保存「\(drive.name)」，连接成功。"
+            isSaving = false
+            try? await Task.sleep(nanoseconds: 900_000_000)
             dismiss()
         } catch {
             errorText = "连接失败：\(error.localizedDescription)"

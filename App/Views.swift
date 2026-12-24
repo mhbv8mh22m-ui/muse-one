@@ -3011,7 +3011,8 @@ struct LiveView: View {
     @State private var newSourceName = ""
     @State private var newSourceURL = ""
     @State private var importingSource = false
-    @State private var sourceError: String?
+    @State private var sourceStatus: String?
+    @State private var sourceSucceeded: Bool?
 
     private var entries: [LiveChannelEntry] {
         LiveLineup.entries(from: store.liveChannels)
@@ -3201,16 +3202,23 @@ struct LiveView: View {
                 Section("直播源") {
                     TextField("名称（可不填）", text: $newSourceName)
                     TextField("M3U / TXT 地址", text: $newSourceURL)
-                    if let sourceError {
-                        Text(sourceError)
-                            .font(.footnote)
-                            .foregroundStyle(.red)
+                    if let sourceStatus {
+                        InlineConfirmStatus(
+                            text: sourceStatus,
+                            succeeded: sourceSucceeded,
+                            busy: importingSource)
                     }
                 }
                 Section {
-                    Button {
+                    ConfirmActionButton(
+                        title: "确定添加并选中",
+                        busyTitle: "添加中…", busy: importingSource,
+                        disabled: newSourceURL
+                            .trimmingCharacters(in: .whitespaces)
+                            .isEmpty) {
                         importingSource = true
-                        sourceError = nil
+                        sourceSucceeded = nil
+                        sourceStatus = "正在添加直播源，拉取频道列表中…"
                         Task {
                             do {
                                 try await store.importPlaylist(
@@ -3219,22 +3227,22 @@ struct LiveView: View {
                                 selectedGroup = "全部"
                                 newSourceName = ""
                                 newSourceURL = ""
+                                sourceSucceeded = true
+                                sourceStatus = "已添加并选中，共 \(store.allChannels.count) 个频道。"
+                                importingSource = false
+                                // 先在原页给回馈，停一下再关。
+                                try? await Task.sleep(
+                                    nanoseconds: 900_000_000)
                                 showAddSource = false
+                                sourceStatus = nil
+                                sourceSucceeded = nil
                             } catch {
-                                sourceError = "导入失败，检查地址能不能打开。"
+                                sourceSucceeded = false
+                                sourceStatus = "导入失败，检查地址能不能打开，再点「确定添加并选中」。"
+                                importingSource = false
                             }
-                            importingSource = false
-                        }
-                    } label: {
-                        if importingSource {
-                            ProgressView()
-                        } else {
-                            Text("添加并选中")
                         }
                     }
-                    .disabled(importingSource
-                              || newSourceURL.trimmingCharacters(
-                                in: .whitespaces).isEmpty)
                 }
             }
             .navigationTitle("添加直播源")
@@ -3569,6 +3577,26 @@ struct SettingsView: View {
     // 多仓导入又要等一会儿，看起来像按键失效（同助手测试连接）。
     @State private var subscriptionStatus: String?
     @State private var subscriptionSucceeded: Bool?
+    // 直播/插件/TMDB/字幕密钥同理：确定键下方当场回馈，
+    // 不靠设置首页弹窗（副页里不出现，要返回才看得到）。
+    @State private var liveBusy = false
+    @State private var pullingLives = false
+    @State private var liveStatus: String?
+    @State private var liveSucceeded: Bool?
+    @State private var pluginStatus: String?
+    @State private var pluginSucceeded: Bool?
+    @State private var checkingGateway = false
+    @State private var jarGatewayURLDraft = ""
+    @State private var jarGatewayTokenDraft = ""
+    @State private var pluginDraftLoaded = false
+    @State private var tmdbKeyDraft = ""
+    @State private var tmdbStatus: String?
+    @State private var tmdbSucceeded: Bool?
+    @State private var subtitleKeyDraft = ""
+    @State private var subtitleKeyStatus: String?
+    @State private var subtitleKeySucceeded: Bool?
+    @State private var cloudSyncStatus: String?
+    @State private var cloudSyncSucceeded: Bool?
     @State private var speedResults: [(site: Site, result: SiteProbe.Result)] = []
     @State private var testing = false
     @State private var speedDone = 0
@@ -3596,6 +3624,8 @@ struct SettingsView: View {
     @State private var aiTestStatus: String?
     @State private var aiTestSucceeded: Bool?
     @State private var aiSaveStatus: String?
+    @State private var aiSaveSucceeded: Bool?
+    @State private var assistantNameStatus: String?
     @State private var confirmingRemoveKey = false
     @FocusState private var aiFieldFocused: Bool
     @AppStorage("playbackKernel") private var kernel = "auto"
@@ -4239,18 +4269,13 @@ struct SettingsView: View {
     }
 
     private func amberButton(_ title: String, disabled: Bool,
+                             busy: Bool = false,
+                             busyTitle: String? = nil,
+                             icon: String = "plus.circle",
                              action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: "plus.circle")
-                Text(title).fontWeight(.semibold)
-            }
-            .foregroundStyle(disabled ? .secondary : Theme.amber)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
-        }
-        .buttonStyle(.droplet)
-        .disabled(disabled)
+        ConfirmActionButton(title: title, busyTitle: busyTitle,
+                            busy: busy, disabled: disabled,
+                            icon: icon, action: action)
     }
 
     private func linkRow<Dest: View>(_ title: String, _ icon: String,
@@ -4286,30 +4311,23 @@ struct SettingsView: View {
             field("订阅地址（单仓 / 多仓 JSON）", text: $subscriptionURL)
                 .onSubmit { addSubscription() }
             amberButton(
-                busy ? "添加中…" : "添加订阅源",
-                disabled: busy || Store
+                "确定添加订阅源",
+                disabled: Store
                     .normalizedSubscriptionURLString(subscriptionURL)
-                    .isEmpty) {
+                    .isEmpty,
+                busy: busy, busyTitle: "添加中…") {
                 addSubscription()
             }
-            if busy {
-                HStack(spacing: 8) {
-                    ProgressView()
-                    Text(subscriptionStatus ?? "正在添加…")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-            } else if let subscriptionStatus {
-                Text(subscriptionStatus)
-                    .font(.subheadline)
-                    .foregroundStyle(
-                        subscriptionSucceeded == true
-                            ? Color.green
-                            : (subscriptionSucceeded == false
-                               ? Color.red : Color.secondary))
+            if let subscriptionStatus {
+                InlineConfirmStatus(
+                    text: subscriptionStatus,
+                    succeeded: subscriptionSucceeded,
+                    busy: busy || pullingLives)
             }
             if !store.subscriptions.isEmpty {
-                amberButton("从订阅拉取直播列表", disabled: busy) {
+                amberButton("从订阅拉取直播列表", disabled: busy,
+                            busy: pullingLives, busyTitle: "拉取中…",
+                            icon: "antenna.radiowaves.left.and.right") {
                     pullSubscriptionLives()
                 }
                 Divider().opacity(0.3)
@@ -4368,8 +4386,8 @@ struct SettingsView: View {
     }
 
     private func pullSubscriptionLives() {
-        guard !busy else { return }
-        busy = true
+        guard !busy, !pullingLives else { return }
+        pullingLives = true
         subscriptionSucceeded = nil
         subscriptionStatus = "正在从订阅拉取直播列表…"
         Task {
@@ -4378,7 +4396,32 @@ struct SettingsView: View {
                 ? "已导入 \(count) 个直播列表。"
                 : "订阅里没有可用的直播列表。"
             subscriptionSucceeded = count > 0
-            busy = false
+            pullingLives = false
+        }
+    }
+
+    /// 点「确定添加直播源」立刻在按钮下方显示进度和结果，
+    /// 不再靠设置首页弹窗（副页里不出现，要返回才看得到）。
+    private func addLivePlaylist() {
+        let url = playlistURL.trimmingCharacters(
+            in: .whitespacesAndNewlines)
+        guard !liveBusy, !url.isEmpty else { return }
+        liveBusy = true
+        liveSucceeded = nil
+        liveStatus = "正在添加直播源，拉取频道列表中…"
+        Task {
+            do {
+                try await store.importPlaylist(
+                    urlString: url, name: playlistName)
+                playlistURL = ""
+                playlistName = ""
+                liveStatus = "直播源添加成功，共 \(store.allChannels.count) 个频道，已在直播页选中。"
+                liveSucceeded = true
+            } catch {
+                liveStatus = "添加失败：\(error.localizedDescription) 检查地址能不能打开，再点「确定添加直播源」。"
+                liveSucceeded = false
+            }
+            liveBusy = false
         }
     }
 
@@ -4386,15 +4429,18 @@ struct SettingsView: View {
         card("直播源") {
             field("名称（可选）", text: $playlistName)
             field("列表地址（M3U / TXT）", text: $playlistURL)
-            amberButton("添加直播源", disabled: busy || playlistURL.isEmpty) {
-                run {
-                    try await store.importPlaylist(
-                        urlString: playlistURL, name: playlistName
-                    )
-                    playlistURL = ""
-                    playlistName = ""
-                    return "直播列表导入成功，共 \(store.allChannels.count) 个频道。"
-                }
+                .onSubmit { addLivePlaylist() }
+            amberButton("确定添加直播源",
+                        disabled: playlistURL
+                            .trimmingCharacters(in: .whitespaces)
+                            .isEmpty,
+                        busy: liveBusy, busyTitle: "添加中…") {
+                addLivePlaylist()
+            }
+            if let liveStatus {
+                InlineConfirmStatus(text: liveStatus,
+                                    succeeded: liveSucceeded,
+                                    busy: liveBusy)
             }
             ForEach(store.playlists) { playlist in
                 HStack {
@@ -4421,18 +4467,83 @@ struct SettingsView: View {
 
     private var pluginCard: some View {
         card("插件源") {
-            TextField("插件网关地址（JAR/Python/JS）", text: $jarGatewayURL)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            SecureField("网关 Token（可选）", text: $jarGatewayToken)
+            // 先填草稿、点「确定保存」才写入：以前边打边存，
+            // 没有确定键，填完不知道有没有生效、地址对不对。
+            field("插件网关地址（JAR/Python/JS）",
+                  text: $jarGatewayURLDraft)
+                .onSubmit { savePluginGateway() }
+            SecureField("网关 Token（可选）",
+                        text: $jarGatewayTokenDraft)
+                .padding(.horizontal, 13).padding(.vertical, 12)
+                .background(Color.primary.opacity(0.04),
+                            in: RoundedRectangle(cornerRadius: 10))
+                .onSubmit { savePluginGateway() }
             Text("每台设备都要填 Token；地址会经 iCloud 同步到其他设备。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+            amberButton("确定保存插件网关", disabled: false,
+                        busy: checkingGateway,
+                        busyTitle: "已保存，检测网关中…",
+                        icon: "checkmark.circle") {
+                savePluginGateway()
+            }
+            if let pluginStatus {
+                InlineConfirmStatus(text: pluginStatus,
+                                    succeeded: pluginSucceeded,
+                                    busy: checkingGateway)
+            }
             amberButton("添加内置示例 JS 插件", disabled: false) {
                 store.addSamplePlugin()
-                message = "已添加「示例 JS 插件」，回到「现在观看」的来源列表里打开它，可以验证插件管线。"
+                pluginSucceeded = true
+                pluginStatus = "已添加「示例 JS 插件」，到点播源的来源列表里打开它，可以验证插件管线。"
             }
                 .foregroundStyle(.secondary)
+        }
+        .onAppear {
+            if !pluginDraftLoaded {
+                jarGatewayURLDraft = jarGatewayURL
+                jarGatewayTokenDraft = jarGatewayToken
+                pluginDraftLoaded = true
+            }
+        }
+    }
+
+    /// 点「确定保存插件网关」当场回馈：地址不对立刻红字说清，
+    /// 对了立刻显示已保存，再在原地检测网关通不通，
+    /// 不用返回上一界面、也不用等打开插件源才知道。
+    private func savePluginGateway() {
+        guard !checkingGateway else { return }
+        let url = jarGatewayURLDraft
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let token = jarGatewayTokenDraft
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if url.isEmpty, token.isEmpty {
+            jarGatewayURL = ""
+            jarGatewayToken = ""
+            pluginSucceeded = true
+            pluginStatus = "已清除插件网关地址和 Token。"
+            return
+        }
+        guard JarPluginEngine.normalizeGatewayURL(url) != nil else {
+            pluginSucceeded = false
+            pluginStatus = "地址不对，还没保存：填完整的网关地址，如 https://你的网关.onrender.com，改好再点「确定保存插件网关」。"
+            return
+        }
+        jarGatewayURL = url
+        jarGatewayToken = token
+        jarGatewayURLDraft = url
+        jarGatewayTokenDraft = token
+        pluginSucceeded = nil
+        checkingGateway = true
+        pluginStatus = "已保存，正在检测网关通不通（闲置的免费网关唤醒要等一会儿）…"
+        Task {
+            let ok = await JarPluginEngine
+                .checkGatewayHealth(rawURL: url)
+            checkingGateway = false
+            pluginSucceeded = ok
+            pluginStatus = ok
+                ? "已保存，网关连通，JAR/Python/JS 插件源可以打开了。"
+                : "已保存，但网关暂时没连通：确认网关服务在运行、地址没填错，稍后再点一次「确定保存插件网关」检测。"
         }
     }
 
@@ -4461,7 +4572,8 @@ struct SettingsView: View {
                         for entry in failed {
                             store.setHidden(true, site: entry.site)
                         }
-                        message = "已隐藏 \(failed.count) 个失效源，可在点播源「管理」里恢复。"
+                        subscriptionSucceeded = true
+                        subscriptionStatus = "已隐藏 \(failed.count) 个失效源，可在点播源「管理」里恢复。"
                     }
                     .buttonStyle(.droplet)
                 }
@@ -4561,11 +4673,32 @@ struct SettingsView: View {
 
     private var discoverCard: some View {
         card("发现") {
-            SecureField("TMDB API 密钥", text: $tmdbKey)
+            SecureField("TMDB API 密钥", text: $tmdbKeyDraft)
                 .padding(.horizontal, 14).padding(.vertical, 11)
                 .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.05)))
+                .onSubmit { saveTMDBKey() }
+            amberButton("确定保存 TMDB 密钥", disabled: false,
+                        icon: "checkmark.circle") {
+                saveTMDBKey()
+            }
+            if let tmdbStatus {
+                InlineConfirmStatus(text: tmdbStatus,
+                                    succeeded: tmdbSucceeded)
+            }
         }
+        .onAppear { tmdbKeyDraft = tmdbKey }
+    }
+
+    private func saveTMDBKey() {
+        let key = tmdbKeyDraft
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        tmdbKey = key
+        tmdbKeyDraft = key
+        tmdbSucceeded = true
+        tmdbStatus = key.isEmpty
+            ? "已清除 TMDB 密钥，发现页 TMDB 分类暂不可用。"
+            : "已保存 TMDB 密钥，发现页切到 TMDB 就能用。"
     }
 
     // MARK: 界面的卡片
@@ -5062,12 +5195,33 @@ struct SettingsView: View {
 
     private var subtitleCard: some View {
         card("字幕") {
-            SecureField("OpenSubtitles API Key", text: $openSubtitlesKey)
+            SecureField("OpenSubtitles API Key",
+                        text: $subtitleKeyDraft)
                 .padding(.horizontal, 14).padding(.vertical, 11)
                 .background(Color.primary.opacity(0.04),
                             in: RoundedRectangle(cornerRadius: 12))
-            Divider().opacity(0.3)
+                .onSubmit { saveSubtitleKey() }
+            amberButton("确定保存字幕密钥", disabled: false,
+                        icon: "checkmark.circle") {
+                saveSubtitleKey()
+            }
+            if let subtitleKeyStatus {
+                InlineConfirmStatus(text: subtitleKeyStatus,
+                                    succeeded: subtitleKeySucceeded)
+            }
         }
+        .onAppear { subtitleKeyDraft = openSubtitlesKey }
+    }
+
+    private func saveSubtitleKey() {
+        let key = subtitleKeyDraft
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        openSubtitlesKey = key
+        subtitleKeyDraft = key
+        subtitleKeySucceeded = true
+        subtitleKeyStatus = key.isEmpty
+            ? "已清除 OpenSubtitles 密钥。"
+            : "已保存 OpenSubtitles 密钥，播放时搜字幕就能用。"
     }
 
     private var companionCard: some View {
@@ -5101,7 +5255,8 @@ struct SettingsView: View {
             }
             Button {
                 let accepted = cloudSync.synchronizeNow()
-                message = accepted
+                cloudSyncSucceeded = accepted
+                cloudSyncStatus = accepted
                     ? "已请求同步。iCloud 由系统调度，到达其他设备可能需要一点时间。"
                     : "同步请求没被系统接受：确认已登录 iCloud，且开发者账号已开启 iCloud 能力。"
             } label: {
@@ -5112,6 +5267,10 @@ struct SettingsView: View {
             }
             .buttonStyle(.droplet)
             .disabled(!cloudSync.enabled)
+            if let cloudSyncStatus {
+                InlineConfirmStatus(text: cloudSyncStatus,
+                                    succeeded: cloudSyncSucceeded)
+            }
         }
     }
 
@@ -5769,10 +5928,8 @@ struct SettingsView: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             if let aiSaveStatus {
-                Label(aiSaveStatus, systemImage: "checkmark.circle.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.green)
-                    .fixedSize(horizontal: false, vertical: true)
+                InlineConfirmStatus(text: aiSaveStatus,
+                                    succeeded: aiSaveSucceeded)
             }
         }
     }
@@ -5787,20 +5944,25 @@ struct SettingsView: View {
                         .padding(.horizontal, 13).padding(.vertical, 11)
                         .background(Color.primary.opacity(0.04),
                                     in: RoundedRectangle(cornerRadius: 10))
-                    Button("保存") {
+                    Button("确定保存") {
                         assistantName = AssistantIdentity.sanitize(nameDraft)
                         nameDraft = assistantName
-                        message = "好，以后就叫他「\(assistantName)」，喊这个名字能叫醒他。"
+                        assistantNameStatus = "已保存，以后就叫他「\(assistantName)」，喊这个名字能叫醒他。"
                     }
                     .fontWeight(.semibold)
                     .foregroundStyle(Theme.amber)
                     .buttonStyle(.droplet)
+                }
+                if let assistantNameStatus {
+                    InlineConfirmStatus(text: assistantNameStatus,
+                                        succeeded: true)
                 }
                 HStack(spacing: 12) {
                     Spacer()
                     Button("恢复默认") {
                         assistantName = AssistantIdentity.defaultName
                         nameDraft = assistantName
+                        assistantNameStatus = "已恢复默认名字「\(assistantName)」。")
                     }
                     .fontWeight(.semibold)
                     .foregroundStyle(Theme.amber)
@@ -5850,11 +6012,13 @@ struct SettingsView: View {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if aiMethodDraft != "local", !key.isEmpty {
             guard AIConnection.isValidServer(server) else {
-                message = "服务器地址不对，要填完整的 http:// 或 https:// 地址，改好再点「确定保存」。"
+                aiSaveSucceeded = false
+                aiSaveStatus = "还没保存：服务器地址不对，要填完整的 http:// 或 https:// 地址，改好再点「确定保存」。"
                 return
             }
             guard !model.isEmpty else {
-                message = "模型还没填，填好再点「确定保存」。"
+                aiSaveSucceeded = false
+                aiSaveStatus = "还没保存：模型还没填，填好再点「确定保存」。"
                 return
             }
         }
@@ -5872,16 +6036,13 @@ struct SettingsView: View {
         aiKeyDraft = key
         aiModelDraft = model
         aiFieldFocused = false
+        // 结果只显示在按钮下方，不再弹窗等返回设置首页才出现。
+        aiSaveSucceeded = true
         aiSaveStatus = aiMethodDraft == "local"
-            ? "已保存，助手只用本地能力。"
-            : (key.isEmpty
-               ? "已保存，还没填密钥。"
-               : "已保存，助手会用「\(model)」。")
-        message = aiMethodDraft == "local"
             ? "已保存。助手只用本地能力，搜片、推荐、陪看照常。"
             : (key.isEmpty
                ? "已保存。还没填密钥，助手先用本地能力，填好密钥再点「确定保存」就能大模型闲聊。"
-               : "连接已保存，助手会用「\(model)」跟你聊。点「测试连接」可以先验一下。")
+               : "已保存，助手会用「\(model)」跟你聊。点「测试连接」可以先验一下。")
     }
 
     /// 测试连接：用当前草稿真发一次最小请求，401/404 当场说清。
@@ -5895,7 +6056,6 @@ struct SettingsView: View {
         func fail(_ text: String) {
             aiTestSucceeded = false
             aiTestStatus = text
-            message = text
         }
         guard aiMethodDraft != "local" else {
             fail("现在是本地能力，不用测连接。")
@@ -5930,8 +6090,7 @@ struct SettingsView: View {
                     interfaceKind: kind, model: model)
                 testingConnection = false
                 aiTestSucceeded = true
-                aiTestStatus = "连接成功，「\(model)」能用。"
-                message = "连接成功，「\(model)」能用。记得点「确定保存」。"
+                aiTestStatus = "连接成功，「\(model)」能用。记得点「确定保存」。"
             } catch {
                 testingConnection = false
                 fail("连接失败：\(error.localizedDescription)")
@@ -6119,17 +6278,6 @@ struct SettingsView: View {
         }
     }
 
-    private func run(_ action: @escaping () async throws -> String) {
-        busy = true
-        Task {
-            do {
-                message = try await action()
-            } catch {
-                message = "失败：\(error.localizedDescription)"
-            }
-            busy = false
-        }
-    }
 }
 
 

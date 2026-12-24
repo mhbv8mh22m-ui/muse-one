@@ -285,6 +285,7 @@ private struct GroupMembersView: View {
     let group: SiteGroup
     @State private var selected: Set<String> = []
     @State private var query = ""
+    @State private var saved = false
 
     private var sites: [Site] {
         let all = store.rawAllSites
@@ -323,15 +324,24 @@ private struct GroupMembersView: View {
             #endif
             .toolbar {
                 Button("取消") { dismiss() }
-                Button("完成（\(selected.count)）") {
+                Button(saved ? "已保存 ✓"
+                       : "确定保存（\(selected.count)）") {
+                    guard !saved else { return }
                     // 保持原分组顺序，新加的排后面。
                     let kept = group.siteKeys.filter { selected.contains($0) }
                     let added = store.rawAllSites.map(\.key).filter {
                         selected.contains($0) && !kept.contains($0)
                     }
                     store.setGroupSites(group, keys: kept + added)
-                    dismiss()
+                    // 先在原页给回馈，停一下再关，不直接跳走。
+                    saved = true
+                    Task {
+                        try? await Task.sleep(
+                            nanoseconds: 800_000_000)
+                        dismiss()
+                    }
                 }
+                .disabled(saved)
             }
             .onAppear { selected = Set(group.siteKeys) }
         }
@@ -614,6 +624,7 @@ struct PluginVariablesView: View {
     @EnvironmentObject private var store: Store
     @State private var newKey = ""
     @State private var newValue = ""
+    @State private var savedStatus: String?
 
     private var keys: [String] { store.pluginVariables.keys.sorted() }
 
@@ -648,15 +659,21 @@ struct PluginVariablesView: View {
                     .autocorrectionDisabled()
                 TextField("变量值", text: $newValue)
                     .autocorrectionDisabled()
-                Button("保存变量") {
+                ConfirmActionButton(
+                    title: "确定保存变量",
+                    disabled: newKey.trimmingCharacters(
+                        in: .whitespaces).isEmpty) {
                     let key = newKey.trimmingCharacters(in: .whitespaces)
                     guard !key.isEmpty else { return }
                     store.pluginVariables[key] = newValue
                     newKey = ""
                     newValue = ""
+                    savedStatus = "已保存变量「\(key)」，插件源读取时会自动带上。"
                 }
-                .disabled(newKey.trimmingCharacters(
-                    in: .whitespaces).isEmpty)
+                if let savedStatus {
+                    InlineConfirmStatus(text: savedStatus,
+                                        succeeded: true)
+                }
             }
         }
         .navigationTitle("插件源变量")
@@ -729,6 +746,7 @@ struct DoHView: View {
 
     private func test() async {
         testing = true
+        testResult = "正在测试解析…"
         defer { testing = false }
         let host = store.subscriptions.first
             .flatMap { URL(string: $0.urlString)?.host } ?? "example.com"
@@ -880,7 +898,9 @@ struct AddSubscriptionView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var url = ""
     @State private var busy = false
+    @State private var pulling = false
     @State private var message: String?
+    @State private var succeeded: Bool?
 
     var body: some View {
         NavigationStack {
@@ -892,28 +912,42 @@ struct AddSubscriptionView: View {
                         .textInputAutocapitalization(.never)
                         .keyboardType(.URL)
                         #endif
-                    Button(busy ? "添加中…" : "添加订阅") {
+                        .onSubmit {
+                            if !busy { Task { await add() } }
+                        }
+                    ConfirmActionButton(
+                        title: "确定添加订阅",
+                        busyTitle: "添加中…", busy: busy,
+                        disabled: Store
+                            .normalizedSubscriptionURLString(url)
+                            .isEmpty) {
                         Task { await add() }
                     }
-                    .disabled(busy || Store
-                        .normalizedSubscriptionURLString(url).isEmpty)
+                    if let message {
+                        InlineConfirmStatus(
+                            text: message, succeeded: succeeded,
+                            busy: busy || pulling)
+                    }
                 }
                 Section {
-                    Button("从已导入订阅拉取直播列表") {
-                        busy = true
+                    ConfirmActionButton(
+                        title: "从已导入订阅拉取直播列表",
+                        busyTitle: "拉取中…", busy: pulling,
+                        disabled: busy
+                            || store.subscriptions.isEmpty,
+                        icon: "antenna.radiowaves.left.and.right") {
+                        pulling = true
+                        succeeded = nil
+                        message = "正在从已导入订阅拉取直播列表…"
                         Task {
-                            let count = await store.importSubscriptionLives()
-                            busy = false
+                            let count = await store
+                                .importSubscriptionLives()
+                            pulling = false
+                            succeeded = count > 0
                             message = count > 0
                                 ? "已拉取 \(count) 个直播列表。"
                                 : "订阅里没有可用的直播列表。"
                         }
-                    }
-                    .disabled(busy || store.subscriptions.isEmpty)
-                    if let message {
-                        Text(message)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
                     }
                 }
             }
@@ -930,16 +964,19 @@ struct AddSubscriptionView: View {
     private func add() async {
         // 点了立刻给反馈，多仓展开要等一会儿，不能像没反应。
         message = "正在添加订阅源，多仓会逐个展开，请稍等…"
+        succeeded = nil
         busy = true
         defer { busy = false }
         do {
             let warehouses = try await store.importSubscription(
                 urlString: Store.normalizedSubscriptionURLString(url))
+            succeeded = true
             message = warehouses > 1
-                ? "多仓导入成功，共展开 \(warehouses) 个仓库。"
-                : "订阅导入成功。"
+                ? "多仓导入成功，共展开 \(warehouses) 个仓库，已出现在点播源里。"
+                : "订阅导入成功，已出现在点播源里。"
             url = ""
         } catch {
+            succeeded = false
             message = "导入失败：\(error.localizedDescription)"
         }
     }

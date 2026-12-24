@@ -218,6 +218,38 @@ enum JarPluginEngine {
             : value + "/v1/spider/invoke")
     }
 
+    /// 网关健康检查地址：调用地址去掉 /v1/spider/invoke 换 /health。
+    static func gatewayHealthURL(for invokeURL: URL) -> URL? {
+        var text = invokeURL.absoluteString
+        let suffix = "/v1/spider/invoke"
+        if text.hasSuffix(suffix) {
+            text = String(text.dropLast(suffix.count))
+        }
+        return URL(string: text + "/health")
+    }
+
+    /// 点「确定保存」后当场验一下网关通不通，结果显示在
+    /// 按钮下方；免费网关休眠唤醒慢，给足 45 秒。
+    static func checkGatewayHealth(rawURL: String) async -> Bool {
+        guard let invoke = normalizeGatewayURL(rawURL),
+              let health = gatewayHealthURL(for: invoke) else {
+            return false
+        }
+        var request = URLRequest(url: health)
+        request.timeoutInterval = 45
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        do {
+            let (_, response) = try await URLSession.shared
+                .data(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                return false
+            }
+            return (200..<300).contains(http.statusCode)
+        } catch {
+            return false
+        }
+    }
+
     static func callGateway(gateway: URL, site: Site,
                                     function: String,
                                     args: [Any]) async throws -> String {

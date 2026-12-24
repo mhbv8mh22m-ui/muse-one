@@ -1489,6 +1489,37 @@ extension MuseTests {
             "https://example.com/v1/spider/invoke")
         XCTAssertNil(JarPluginEngine.normalizeGatewayURL(""))
         XCTAssertNil(JarPluginEngine.normalizeGatewayURL("not a url"))
+        // 点「确定保存插件网关」后当场检测的健康地址。
+        XCTAssertEqual(
+            JarPluginEngine.gatewayHealthURL(
+                for: JarPluginEngine.normalizeGatewayURL(
+                    "muse-one-gateway.onrender.com")!)?.absoluteString,
+            "https://muse-one-gateway.onrender.com/health")
+    }
+
+    func testConfirmFeedbackKind() {
+        // 确定键点下去先转圈，成败当场变绿勾/红叉，
+        // 不等返回上一界面才弹窗。
+        XCTAssertEqual(
+            ConfirmFeedbackKind.kind(busy: true, succeeded: nil),
+            .working)
+        XCTAssertEqual(
+            ConfirmFeedbackKind.kind(busy: true, succeeded: true),
+            .working)
+        XCTAssertEqual(
+            ConfirmFeedbackKind.kind(busy: false, succeeded: true),
+            .succeeded)
+        XCTAssertEqual(
+            ConfirmFeedbackKind.kind(busy: false, succeeded: false),
+            .failed)
+        XCTAssertEqual(
+            ConfirmFeedbackKind.kind(busy: false, succeeded: nil),
+            .info)
+        XCTAssertEqual(ConfirmFeedbackKind.succeeded.symbol,
+                       "checkmark.circle.fill")
+        XCTAssertEqual(ConfirmFeedbackKind.failed.symbol,
+                       "xmark.circle.fill")
+        XCTAssertNil(ConfirmFeedbackKind.working.symbol)
     }
 
     func testSubscriptionURLNormalization() {

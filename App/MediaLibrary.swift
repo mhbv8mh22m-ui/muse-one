@@ -352,6 +352,7 @@ struct AddMediaServerView: View {
     @State private var token = ""
     @State private var errorText: String?
     @State private var saving = false
+    @State private var savedStatus: String?
 
     var body: some View {
         NavigationStack {
@@ -390,8 +391,21 @@ struct AddMediaServerView: View {
                         SecureField("或填 API Key", text: $token)
                     }
                 }
-                if let errorText {
-                    Section { Text(errorText).foregroundStyle(.red) }
+                if saving {
+                    Section {
+                        InlineConfirmStatus(
+                            text: "正在连接媒体服务器…", busy: true)
+                    }
+                } else if let savedStatus {
+                    Section {
+                        InlineConfirmStatus(text: savedStatus,
+                                            succeeded: true)
+                    }
+                } else if let errorText {
+                    Section {
+                        InlineConfirmStatus(text: errorText,
+                                            succeeded: false)
+                    }
                 }
                 Section {
                     Text("凭据只保存在本机。服务器在家里时，手机/电视要和它连同一个 Wi-Fi；外网访问请用你自己的域名或内网穿透。")
@@ -404,17 +418,21 @@ struct AddMediaServerView: View {
                     Button("取消") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(saving ? "连接中…" : "连接并保存") {
+                    Button(savedStatus != nil ? "已保存 ✓"
+                           : (saving ? "连接中…" : "确定连接并保存")) {
                         Task { await save() }
                     }
-                    .disabled(baseURL.isEmpty || saving)
+                    .disabled(baseURL.isEmpty || saving
+                              || savedStatus != nil)
                 }
             }
         }
     }
 
     private func save() async {
+        guard !saving, savedStatus == nil else { return }
         saving = true
+        errorText = nil
         defer { saving = false }
         let record = MediaServerRecord(
             name: name.isEmpty
@@ -426,6 +444,10 @@ struct AddMediaServerView: View {
             let connected = try await MediaServerClient.connect(record)
             _ = try await MediaServerClient.libraries(connected)
             store.mediaServers.append(connected)
+            // 先在原页给回馈，停一下再关，不直接跳走。
+            savedStatus = "已保存「\(connected.name)」，连接成功。"
+            saving = false
+            try? await Task.sleep(nanoseconds: 900_000_000)
             dismiss()
         } catch {
             errorText = "连接失败：\(error.localizedDescription)"

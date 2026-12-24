@@ -1403,6 +1403,7 @@ struct PosterWallCustomizeView: View {
     @AppStorage("posterParticles") private var posterParticles = true
     @State private var editSource: String
     @State private var newName = ""
+    @State private var addStatus: String?
     @State private var newKind = "doubanMovie"
     @State private var newValue = ""
     @State private var newGenre = "28"
@@ -1586,12 +1587,18 @@ struct PosterWallCustomizeView: View {
                           text: $newValue)
             }
         }
-        Button("添加分类") { addCategory() }
-            .disabled(newName.trimmingCharacters(
+        ConfirmActionButton(
+            title: "确定添加分类",
+            disabled: newName.trimmingCharacters(
                 in: .whitespaces).isEmpty
                 || (newKind != "tmdbGenre"
                     && newValue.trimmingCharacters(
-                        in: .whitespaces).isEmpty))
+                        in: .whitespaces).isEmpty)) {
+            addCategory()
+        }
+        if let addStatus {
+            InlineConfirmStatus(text: addStatus, succeeded: true)
+        }
     }
 
     private func isHidden(_ id: String) -> Bool {
@@ -1650,6 +1657,7 @@ struct PosterWallCustomizeView: View {
             id: "custom-" + UUID().uuidString,
             name: name, source: editSource,
             kind: newKind, value: value))
+        addStatus = "已添加分类「\(name)」，在上面「我的自定义分类」里。"
         newName = ""
         newValue = ""
     }
