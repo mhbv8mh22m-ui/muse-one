@@ -2954,6 +2954,39 @@ extension MuseTests {
         XCTAssertEqual(EpisodeSwipeLogic.panelHeight(
             containerHeight: 900), 320)
     }
+
+    func testEpisodeArcLogic() {
+        // 中间最大、两角最小。
+        XCTAssertGreaterThan(EpisodeArcLogic.scale(distance: 0),
+                             EpisodeArcLogic.scale(distance: 1))
+        XCTAssertGreaterThan(EpisodeArcLogic.scale(distance: 1),
+                             EpisodeArcLogic.scale(distance: 3))
+        XCTAssertEqual(EpisodeArcLogic.scale(distance: -3),
+                       EpisodeArcLogic.scale(distance: 3))
+        // 上滑看后面的集，下滑回前面的集，焦点不越界。
+        XCTAssertEqual(EpisodeArcLogic.focusAfterDrag(
+            startFocus: 5, translationHeight: -108, count: 20), 7)
+        XCTAssertEqual(EpisodeArcLogic.focusAfterDrag(
+            startFocus: 5, translationHeight: 54, count: 20), 4)
+        XCTAssertEqual(EpisodeArcLogic.focusAfterDrag(
+            startFocus: 0, translationHeight: 540, count: 20), 0)
+        XCTAssertEqual(EpisodeArcLogic.focusAfterDrag(
+            startFocus: 19, translationHeight: -540, count: 20), 19)
+        // 弧线：后面的集往右上角，前面的集往右下角，
+        // 中间一张最往左探出。
+        let size = CGSize(width: 844, height: 390)
+        let middle = EpisodeArcLogic.center(offset: 0,
+                                            container: size)
+        let top = EpisodeArcLogic.center(offset: 3,
+                                         container: size)
+        let bottom = EpisodeArcLogic.center(offset: -3,
+                                            container: size)
+        XCTAssertLessThan(top.y, middle.y)
+        XCTAssertGreaterThan(bottom.y, middle.y)
+        XCTAssertLessThan(middle.x, top.x)
+        XCTAssertLessThan(middle.x, bottom.x)
+        XCTAssertEqual(EpisodeArcLogic.autoHideSeconds, 2)
+    }
 }
 
 extension MuseTests {

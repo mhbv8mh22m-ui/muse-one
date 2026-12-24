@@ -88,6 +88,76 @@ enum EpisodeSwipeLogic {
     }
 }
 
+/// 弧形剧集（用户 2026-12-24 定版）：右下角「剧集」键呼出，
+/// 卡片从右下角沿右边弧线延伸到右上角，中间一张最大、
+/// 两个角最小，背景透明不遮视频；沿弧线上下滑动换焦点，
+/// 点哪张播哪张（真选集，不是花架子），无操作 2 秒收回。
+enum EpisodeArcLogic {
+    /// 一次露出的张数：焦点上下各 3 张。
+    static let visibleRadius = 3
+    /// 无操作自动收回秒数。
+    static let autoHideSeconds = 2.0
+
+    static func clampedFocus(_ focus: Int, count: Int) -> Int {
+        guard count > 0 else { return 0 }
+        return min(max(focus, 0), count - 1)
+    }
+
+    /// 上滑（translationHeight 为负）看后面的集，
+    /// 下滑回前面的集；每滑约 54pt 换一集。
+    static func focusAfterDrag(startFocus: Int,
+                               translationHeight: CGFloat,
+                               count: Int) -> Int {
+        let steps = Int((-translationHeight / 54).rounded())
+        return clampedFocus(startFocus + steps, count: count)
+    }
+
+    /// 离焦点越远越小：中间 1，两角约 0.55。
+    static func scale(distance: Int) -> CGFloat {
+        switch abs(distance) {
+        case 0: return 1
+        case 1: return 0.84
+        case 2: return 0.70
+        default: return 0.56
+        }
+    }
+
+    static func cardWidth(distance: Int,
+                          containerHeight: CGFloat) -> CGFloat {
+        let base = min(168, max(128, containerHeight * 0.40))
+        return base * scale(distance: distance)
+    }
+
+    /// 卡片中心点：offset>0 是后面的集，往右上角走；
+    /// offset<0 是前面的集，往右下角（呼出键）走。
+    /// 中间一张最往左探出，两角贴右边，成一条弧线。
+    static func center(offset: Int, container: CGSize) -> CGPoint {
+        let t = CGFloat(offset) / CGFloat(visibleRadius)
+        let width = cardWidth(distance: offset,
+                              containerHeight: container.height)
+        let bulge = (1 - t * t) * 36
+        let x = container.width - width / 2 - 16 - bulge
+        let spacing = min(76, max(50,
+            (container.height - 150) / 6))
+        let y = container.height / 2 - CGFloat(offset) * spacing
+        return CGPoint(x: x, y: y)
+    }
+
+    /// 扇形倾斜：越靠角倾斜越大，中间不斜。
+    static func rotationDegrees(offset: Int) -> Double {
+        Double(offset) * 4
+    }
+
+    static func opacity(distance: Int) -> Double {
+        switch abs(distance) {
+        case 0: return 1
+        case 1: return 0.95
+        case 2: return 0.85
+        default: return 0.72
+        }
+    }
+}
+
 /// AB 循环判定：A、B 都设好且 B 在 A 之后才算数；
 /// 播到 B 点（容差 0.35 秒，定时器 1 秒一跳不漏）跳回 A。
 enum PlayerLoopLogic {
