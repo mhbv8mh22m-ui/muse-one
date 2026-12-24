@@ -77,12 +77,11 @@ struct PlayerView: View {
     private var aspectMode: VideoAspectMode {
         VideoAspectMode(rawValue: aspectModeRaw) ?? .fit
     }
-    /// 实际生效的画面模式：竖屏信息页视频框已加高到约 3:2，
-    /// 「适应」会在框里留大黑边、画面还是小，所以竖屏时
-    /// 适应按放大铺满走（裁一点左右换画面变大）；用户选了
-    /// 拉伸仍尊重拉伸。转横屏全屏恢复他选的模式。
+    /// 实际生效的画面模式：竖屏信息页是正常 16:9 空间，
+    /// 不强制放大铺满、不裁切；适应/放大/拉伸都按用户
+    /// 选的走，竖横屏一致（2026-12-25 用户定版）。
     private var effectiveAspectMode: VideoAspectMode {
-        effectivePortrait && aspectMode == .fit ? .fill : aspectMode
+        aspectMode
     }
     /// 双指捏合放大倍数（1 = 原样，最高 3 倍），只放大画面
     /// 本身，控件/字幕不跟着放大；换集/切画面模式时复位。
@@ -417,8 +416,8 @@ struct PlayerView: View {
 
     // MARK: 竖屏播放页
 
-    /// 竖屏页：上面加高放大的视频（让开状态栏/灵动岛），
-    /// 下面滚动信息区
+    /// 竖屏页：上面正常 16:9 视频（顶部位置随视频高度
+    /// 自适应、让开状态栏/灵动岛），下面滚动信息区
     /// （评分/缓存/换源/收藏/助手/简介/选集海报墙）；
     /// 视频画面里不放助手，助手在操作行点开底部输入框+话筒，
     /// 不用自动收回。
@@ -447,8 +446,8 @@ struct PlayerView: View {
             }
             .scrollDismissesKeyboard(.interactively)
         }
-        // 顶部让位带下限：量到的 safeTop 常为 0（全屏忽略
-        // 安全区），不给下限视频和返回键会压状态栏/灵动岛。
+        // 顶部位置跟随 16:9 视频高度自适应：量到的 safeTop
+        // 常为 0（全屏忽略安全区），只靠它会压状态栏/灵动岛。
         .padding(.top, CGFloat(PortraitPlayerLogic.topInset(
             safeTop: Double(windowSafeTop),
             width: Double(windowSize.width))))
@@ -545,11 +544,10 @@ struct PlayerView: View {
             }
         }
         .frame(maxWidth: .infinity)
-        // 加高到约 3:2（最高屏高 42%），画面铺满去黑边，
-        // 比旧 16:9 框明显大一圈。
+        // 正常 16:9 空间：高度 = 宽 × 9/16，随屏宽自适应，
+        // 不加高、不裁切；下方信息区紧跟视频下沿。
         .frame(height: CGFloat(PortraitPlayerLogic.videoBoxHeight(
-            width: Double(windowSize.width),
-            height: Double(windowSize.height))))
+            width: Double(windowSize.width))))
         .clipped()
     }
 

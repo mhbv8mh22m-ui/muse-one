@@ -41,26 +41,28 @@ enum PortraitPlayerLogic {
                                 height: windowHeight)
     }
 
-    /// 竖屏视频框高度：以前 16:9 框 + 宽银幕影片上下黑边，
-    /// 真机画面只剩一小条、还贴着状态栏（2026-12-25 反馈
-    /// 「位置太往上、也太小」）。改约 3:2 高框并铺满，
-    /// 手机上画面高约多五成；最高不超过屏高 42%，
-    /// iPad 不把下方信息区挤没。
-    static func videoBoxHeight(width: Double,
-                               height: Double) -> Double {
-        guard width > 0 else { return 240 }
-        let desired = width / 1.5
-        guard height > 0 else { return desired }
-        return min(desired, height * 0.42)
+    /// 竖屏视频框高度：正常 16:9 空间，高度只由宽度决定
+    /// （宽 × 9/16），不加高、不裁切（2026-12-25 用户定版：
+    /// 「16 比 9 的正常空间」）。宽银幕影片在框内上下留
+    /// 黑边是影片本身比例，不拉伸不放大。
+    static func videoBoxHeight(width: Double) -> Double {
+        guard width > 0 else { return 240 * 9 / 16 }
+        return width * 9 / 16
     }
 
-    /// 竖屏页顶部让位：全屏 GeometryReader 忽略安全区后
-    /// 量到的 safeTop 常为 0，视频和返回键会压到状态栏/
-    /// 灵动岛上。给下限：手机 60、iPad 30，真实安全区
-    /// 更大时用真实值。
+    /// 竖屏页顶部位置：跟随 16:9 视频高度自适应——视频
+    /// 越高、顶部让位按比例略增，夹在合理区间内；全屏
+    /// GeometryReader 忽略安全区后量到的 safeTop 常为 0，
+    /// 不能只靠它，否则视频和返回键压状态栏/灵动岛。
+    /// 真实安全区更大时用真实值。手机约 44–62，
+    /// iPad 约 24–32。
     static func topInset(safeTop: Double,
                          width: Double) -> Double {
-        max(safeTop, width > 600 ? 30 : 60)
+        let videoHeight = videoBoxHeight(width: width)
+        let adaptive = width > 600
+            ? min(max(videoHeight * 0.07, 24), 32)
+            : min(max(videoHeight * 0.27, 44), 62)
+        return max(safeTop, adaptive)
     }
 
     /// 左边缘滑动返回判定：从左边缘 32pt 内起手、向右滑
