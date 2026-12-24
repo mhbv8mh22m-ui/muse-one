@@ -3356,12 +3356,15 @@ extension MuseTests {
                        402 * 614 / 1024, accuracy: 0.001)
         XCTAssertLessThan(ProHeroLayout.fittedHeight(width: 402), 402)
         XCTAssertEqual(ProHeroLayout.fittedHeight(width: 0), 0)
-        // 积分金色：深底亮金、浅底深金，都是暖金不是灰白。
-        XCTAssertGreaterThan(ProPalette.pointsGoldRGB.red,
-                             ProPalette.pointsGoldRGB.blue + 0.5)
-        XCTAssertGreaterThan(ProPalette.pointsGoldDeepRGB.red,
-                             ProPalette.pointsGoldDeepRGB.blue + 0.5)
-        XCTAssertLessThan(ProPalette.pointsGoldDeepRGB.red,
-                          ProPalette.pointsGoldRGB.red)
+        // 颜色给图标和已完成状态：完成绿是真绿色，
+        // 浅底深绿比亮绿暗，保证小字看得清。
+        XCTAssertGreaterThan(ProPalette.completedRGB.green,
+                             ProPalette.completedRGB.red + 0.3)
+        XCTAssertGreaterThan(ProPalette.completedRGB.green,
+                             ProPalette.completedRGB.blue + 0.2)
+        XCTAssertLessThan(ProPalette.completedDeepRGB.green,
+                          ProPalette.completedRGB.green)
+        XCTAssertGreaterThan(ProPalette.completedDeepRGB.green,
+                             ProPalette.completedDeepRGB.red + 0.3)
     }
 }

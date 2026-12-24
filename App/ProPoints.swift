@@ -28,19 +28,21 @@ enum ProHeroLayout {
     }
 }
 
-/// 积分专属金色：余额、进度、兑换价、明细正分统一用它，
-/// 深底用亮金、浅底用深金，保证都看得清。
+/// 积分页配色：颜色给图标和已完成状态，不给积分数字上色。
+/// 每个图标有自己的颜色（同设置页一样）；签到完成、任务已领取、
+/// 已可用统一绿色，一眼能看出哪些已经做完了。
 enum ProPalette {
-    static let pointsGoldRGB = (red: 1.0, green: 0.72, blue: 0.20)
-    static let pointsGoldDeepRGB = (red: 0.82, green: 0.50, blue: 0.04)
-    static var pointsGold: Color {
-        Color(red: pointsGoldRGB.red, green: pointsGoldRGB.green,
-              blue: pointsGoldRGB.blue)
+    /// 已完成绿（签到对勾、已领取、已可用、明细正分）。
+    static let completedRGB = (red: 0.10, green: 0.72, blue: 0.32)
+    /// 浅底上的深绿字，保证小字也看得清。
+    static let completedDeepRGB = (red: 0.02, green: 0.52, blue: 0.22)
+    static var completed: Color {
+        Color(red: completedRGB.red, green: completedRGB.green,
+              blue: completedRGB.blue)
     }
-    static var pointsGoldDeep: Color {
-        Color(red: pointsGoldDeepRGB.red,
-              green: pointsGoldDeepRGB.green,
-              blue: pointsGoldDeepRGB.blue)
+    static var completedDeep: Color {
+        Color(red: completedDeepRGB.red, green: completedDeepRGB.green,
+              blue: completedDeepRGB.blue)
     }
 }
 
@@ -320,21 +322,18 @@ struct ProPointsView: View {
                         .font(.system(size: 44, weight: .black,
                                       design: .rounded))
                         .monospacedDigit()
-                        .foregroundStyle(ProPalette.pointsGold)
                     Text("积分").font(.headline.weight(.bold))
-                        .foregroundStyle(ProPalette.pointsGold)
                     Spacer()
                     VStack(alignment: .trailing, spacing: 2) {
                         Text(points.levelName)
                             .font(.headline.weight(.bold))
-                            .foregroundStyle(ProPalette.pointsGold)
                         Text(levelHint)
                             .font(.caption)
                             .foregroundStyle(.white.opacity(0.85))
                     }
                 }
                 ProgressView(value: points.levelProgress)
-                    .tint(ProPalette.pointsGold)
+                    .tint(.white)
             }
             .foregroundStyle(.white)
             .padding(18)
@@ -371,7 +370,7 @@ struct ProPointsView: View {
     // MARK: 签到
 
     private var checkInCard: some View {
-        section("每日签到", "calendar.badge.checkmark") {
+        section("每日签到", "calendar.badge.checkmark", tint: .orange) {
             HStack(spacing: 8) {
                 ForEach(1...7, id: \.self) { day in
                     let done = points.checkedInToday()
@@ -384,20 +383,28 @@ struct ProPointsView: View {
                               ? "checkmark.circle.fill"
                               : "circle")
                             .font(.title3)
-                            .foregroundStyle(done || isToday
-                                             ? .primary : .secondary)
+                            .foregroundStyle(done
+                                             ? ProPalette.completed
+                                             : isToday ? .orange
+                                             : .secondary)
                         Text("+\(PointsStore.checkInRewards[day - 1])")
                             .font(.caption.weight(.bold))
                             .monospacedDigit()
+                            .foregroundStyle(done
+                                             ? ProPalette.completedDeep
+                                             : .primary)
                         Text(day == 7 ? "7天+" : "第\(day)天")
                             .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(done
+                                             ? ProPalette.completedDeep
+                                             : .secondary)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 9)
                     .background(
-                        (done || isToday)
-                            ? Color.primary.opacity(0.08) : .clear,
+                        done ? ProPalette.completed.opacity(0.14)
+                            : isToday ? Color.orange.opacity(0.14)
+                            : .clear,
                         in: RoundedRectangle(cornerRadius: 12))
                 }
             }
@@ -411,11 +418,17 @@ struct ProPointsView: View {
                     notice = "签到成功，+\(reward) 积分已到账"
                 }
             } label: {
-                Text(points.checkedInToday()
-                     ? "今日已签到"
-                     : "今日签到 +\(points.nextCheckInReward()) 积分")
-                    .fontWeight(.bold)
-                    .frame(maxWidth: .infinity).padding(.vertical, 12)
+                Group {
+                    if points.checkedInToday() {
+                        Label("今日已签到",
+                              systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(ProPalette.completedDeep)
+                    } else {
+                        Text("今日签到 +\(points.nextCheckInReward()) 积分")
+                    }
+                }
+                .fontWeight(.bold)
+                .frame(maxWidth: .infinity).padding(.vertical, 12)
             }
             .buttonStyle(.droplet)
             .disabled(points.checkedInToday())
@@ -434,36 +447,47 @@ struct ProPointsView: View {
     }
 
     private var tasksCard: some View {
-        section("做任务赚积分", "checklist") {
+        section("做任务赚积分", "checklist", tint: .blue) {
             taskRow(id: "first-subscription", icon: "antenna.radiowaves.left.and.right",
+                    tint: .blue,
                     title: "导入第一个订阅源",
                     detail: "在点播源右上点 + 添加订阅",
                     points: 50, ready: !store.subscriptions.isEmpty)
             Divider()
-            taskRow(id: "first-favorite", icon: "heart",
+            taskRow(id: "first-favorite", icon: "heart.fill",
+                    tint: .pink,
                     title: "收藏第一部作品",
                     detail: "在详情页点收藏，方便下次续看",
                     points: 20, ready: !store.favorites.isEmpty)
             Divider()
-            taskRow(id: "profile", icon: "person.crop.circle",
+            taskRow(id: "profile", icon: "person.crop.circle.fill",
+                    tint: .purple,
                     title: "完善个人资料",
                     detail: "在设置点头像，改昵称或换头像",
                     points: 30, ready: profileDone)
             Divider()
-            taskRow(id: "first-history", icon: "play.circle",
+            taskRow(id: "first-history", icon: "play.circle.fill",
+                    tint: .orange,
                     title: "开始第一次播放",
                     detail: "播放任意一部作品，历史会记在这里",
                     points: 20, ready: !store.history.isEmpty)
         }
     }
 
-    private func taskRow(id: String, icon: String, title: String,
+    private func taskRow(id: String, icon: String, tint: Color,
+                         title: String,
                          detail: String, points value: Int,
                          ready: Bool) -> some View {
         let claimed = points.claimedTasks.contains(id)
         return HStack(spacing: 12) {
             Image(systemName: icon)
-                .font(.title3).frame(width: 30)
+                .font(.title3)
+                .foregroundStyle(claimed ? ProPalette.completed : tint)
+                .frame(width: 38, height: 38)
+                .background(
+                    (claimed ? ProPalette.completed : tint)
+                        .opacity(0.14),
+                    in: RoundedRectangle(cornerRadius: 11))
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).fontWeight(.semibold)
                 Text(detail).font(.caption).foregroundStyle(.secondary)
@@ -471,8 +495,11 @@ struct ProPointsView: View {
             Spacer()
             if claimed {
                 Label("已领取", systemImage: "checkmark.circle.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(ProPalette.completedDeep)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(ProPalette.completed.opacity(0.14),
+                                in: Capsule())
             } else {
                 Button {
                     if points.claimTask(id: id, title: "任务：\(title)",
@@ -482,21 +509,30 @@ struct ProPointsView: View {
                 } label: {
                     Text(ready ? "领取 +\(value)" : "+\(value)")
                         .font(.subheadline.weight(.bold))
+                        .foregroundStyle(ready
+                                         ? ProPalette.completedDeep
+                                         : .secondary)
                         .padding(.horizontal, 12).padding(.vertical, 7)
-                        .background(Color.primary.opacity(ready ? 0.12 : 0.05),
+                        .background(ready
+                                    ? ProPalette.completed.opacity(0.16)
+                                    : Color.primary.opacity(0.05),
                                     in: Capsule())
                 }
                 .buttonStyle(.droplet)
                 .disabled(!ready)
             }
         }
-        .padding(.vertical, 4)
+        .padding(.horizontal, claimed ? 10 : 0)
+        .padding(.vertical, claimed ? 8 : 4)
+        .background(claimed
+                    ? ProPalette.completed.opacity(0.08) : .clear,
+                    in: RoundedRectangle(cornerRadius: 14))
     }
 
     // MARK: 反馈
 
     private var feedbackCard: some View {
-        section("反馈赚积分", "bubble.left.and.text.bubble.right") {
+        section("反馈赚积分", "bubble.left.and.text.bubble.right", tint: .purple) {
             Text("把问题、建议或失效的源告诉我们，帮助 Muse One 变好。"
                  + "每次有效反馈 +\(PointsStore.feedbackReward) 积分，"
                  + "每天最多奖励一次；提交会复制反馈内容并打开交流群，"
@@ -517,7 +553,10 @@ struct ProPointsView: View {
                 Text(points.feedbackRewardedToday()
                      ? "今天的反馈积分已领取，仍可继续反馈"
                      : "写满 10 个字即可提交领积分")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption)
+                    .foregroundStyle(points.feedbackRewardedToday()
+                                     ? ProPalette.completedDeep
+                                     : .secondary)
                 Spacer()
                 Text("\(feedbackText.count) 字")
                     .font(.caption).foregroundStyle(.secondary)
@@ -570,50 +609,61 @@ struct ProPointsView: View {
     // MARK: Pro 权益
 
     private var benefitsCard: some View {
-        section("Pro 权益", "crown") {
+        section("Pro 权益", "crown", tint: .orange) {
             Text("播放、强核、订阅源、助手基础能力一直免费，"
                  + "Pro 只加增益和个性，不锁已有功能。")
                 .font(.subheadline).foregroundStyle(.secondary)
-            benefitRow("crown.fill", "Pro 标识与专属光效",
+            benefitRow("crown.fill", tint: .orange, "Pro 标识与专属光效",
                        "设置头图与本页显示 Pro 状态，鲸鱼头图带专属光带",
                        available: true)
-            benefitRow("calendar.badge.checkmark", "签到积分双倍",
+            benefitRow("calendar.badge.checkmark", tint: .orange, "签到积分双倍",
                        "体验期内每日签到积分翻倍，连签攒得更快",
                        available: true)
-            benefitRow("bolt.fill", "反馈优先处理",
+            benefitRow("bolt.fill", tint: .orange, "反馈优先处理",
                        "反馈自动带 Pro 优先标记，问题先看、先修",
                        available: true)
-            benefitRow("sparkles", "画质预设包",
+            benefitRow("sparkles", tint: .purple, "画质预设包",
                        "SR 超分、HDR 场景预设一键套用，不用逐项调",
                        available: false)
-            benefitRow("face.smiling", "助手情绪与音色包",
+            benefitRow("face.smiling", tint: .pink, "助手情绪与音色包",
                        "陪看情绪更丰富，自然语音更多声线可选",
                        available: false)
-            benefitRow("waveform.path.ecg", "源健康自动巡检",
+            benefitRow("waveform.path.ecg", tint: .teal, "源健康自动巡检",
                        "定期检测订阅源，失效源自动提醒并建议隐藏",
                        available: false)
-            benefitRow("rocket.fill", "新功能抢先体验",
+            benefitRow("rocket.fill", tint: .blue, "新功能抢先体验",
                        "新版本功能先给 Pro 体验，再逐步开放",
                        available: false)
         }
     }
 
-    private func benefitRow(_ icon: String, _ title: String,
+    private func benefitRow(_ icon: String, tint: Color,
+                            _ title: String,
                             _ detail: String, available: Bool) -> some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
-                .font(.title3).frame(width: 30)
+                .font(.title3)
+                .foregroundStyle(available ? tint : .secondary)
+                .frame(width: 38, height: 38)
+                .background((available ? tint : Color.secondary)
+                                .opacity(0.14),
+                            in: RoundedRectangle(cornerRadius: 11))
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).fontWeight(.semibold)
                 Text(detail).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            Text(available ? "已可用" : "规划中")
+            Label(available ? "已可用" : "规划中",
+                  systemImage: available
+                      ? "checkmark.circle.fill" : "clock")
                 .font(.caption.weight(.bold))
                 .padding(.horizontal, 9).padding(.vertical, 4)
-                .background(Color.primary.opacity(available ? 0.12 : 0.05),
+                .background(available
+                            ? ProPalette.completed.opacity(0.14)
+                            : Color.primary.opacity(0.05),
                             in: Capsule())
-                .foregroundStyle(available ? .primary : .secondary)
+                .foregroundStyle(available
+                                 ? ProPalette.completedDeep : .secondary)
         }
         .padding(.vertical, 4)
     }
@@ -621,12 +671,16 @@ struct ProPointsView: View {
     // MARK: 兑换与付费计划
 
     private var redeemCard: some View {
-        section("积分兑换 Pro 体验", "gift") {
+        section("积分兑换 Pro 体验", "gift", tint: .pink) {
             ForEach(Array(PointsStore.redeemOptions.enumerated()),
                     id: \.offset) { _, option in
                 HStack(spacing: 12) {
-                    Image(systemName: "crown")
-                        .font(.title3).frame(width: 30)
+                    Image(systemName: "crown.fill")
+                        .font(.title3)
+                        .foregroundStyle(.pink)
+                        .frame(width: 38, height: 38)
+                        .background(Color.pink.opacity(0.14),
+                                    in: RoundedRectangle(cornerRadius: 11))
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Pro 体验 \(option.days) 天")
                             .fontWeight(.semibold)
@@ -644,13 +698,13 @@ struct ProPointsView: View {
                             .font(.subheadline.weight(.bold))
                             .foregroundStyle(
                                 points.balance >= option.cost
-                                    ? ProPalette.pointsGoldDeep
+                                    ? ProPalette.completedDeep
                                     : Color.secondary)
                             .padding(.horizontal, 12).padding(.vertical, 7)
                             .background(
-                                ProPalette.pointsGold.opacity(
+                                ProPalette.completed.opacity(
                                     points.balance >= option.cost
-                                        ? 0.22 : 0.08),
+                                        ? 0.16 : 0.05),
                                 in: Capsule())
                     }
                     .buttonStyle(.droplet)
@@ -666,8 +720,10 @@ struct ProPointsView: View {
                 points.joinWaitlist()
                 notice = "已记下，开通时会第一时间在应用内告诉你"
             } label: {
-                Text(points.proWaitlisted
-                     ? "已加入开通提醒" : "加入开通提醒")
+                Label(points.proWaitlisted
+                      ? "已加入开通提醒" : "加入开通提醒",
+                      systemImage: points.proWaitlisted
+                          ? "checkmark.circle.fill" : "bell")
                     .fontWeight(.bold)
                     .frame(maxWidth: .infinity).padding(.vertical, 12)
             }
@@ -679,7 +735,7 @@ struct ProPointsView: View {
     // MARK: 规则说明
 
     private var rulesCard: some View {
-        section("积分规则", "list.bullet.clipboard") {
+        section("积分规则", "list.bullet.clipboard", tint: .teal) {
             ruleRow("怎么赚",
                     "每日签到 10–30 分（连签递增，Pro 体验期双倍）；"
                     + "完成任务一次 20–50 分；提交有效反馈每次 "
@@ -711,7 +767,7 @@ struct ProPointsView: View {
     // MARK: 明细
 
     private var ledgerCard: some View {
-        section("积分明细", "list.bullet.rectangle") {
+        section("积分明细", "list.bullet.rectangle", tint: .indigo) {
             if points.entries.isEmpty {
                 Text("还没有积分记录，先完成今日签到吧")
                     .font(.subheadline).foregroundStyle(.secondary)
@@ -730,7 +786,7 @@ struct ProPointsView: View {
                             .font(.headline.weight(.bold))
                             .monospacedDigit()
                             .foregroundStyle(entry.delta >= 0
-                                ? ProPalette.pointsGoldDeep
+                                ? ProPalette.completedDeep
                                 : Color.secondary)
                     }
                     .padding(.vertical, 3)
@@ -747,11 +803,18 @@ struct ProPointsView: View {
     }
 
     private func section<Content: View>(
-        _ title: String, _ icon: String,
+        _ title: String, _ icon: String, tint: Color,
         @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label(title, systemImage: icon)
-                .font(.title3.weight(.black))
+            HStack(spacing: 9) {
+                Image(systemName: icon)
+                    .foregroundStyle(tint)
+                    .frame(width: 34, height: 34)
+                    .background(tint.opacity(0.14),
+                                in: RoundedRectangle(cornerRadius: 10))
+                Text(title)
+            }
+            .font(.title3.weight(.black))
             content()
         }
         .lineSpacing(3)
@@ -897,6 +960,8 @@ struct ProPosterView: View {
             Label(statusTitle, systemImage: isPro
                   ? "checkmark.seal.fill" : "crown.fill")
                 .font(.title2.weight(.black))
+                .foregroundStyle(isPro ? ProPalette.completedDeep
+                                       : .orange)
             Text(statusDetail)
                 .font(.body.weight(.semibold))
                 .foregroundStyle(ink.opacity(0.68))
@@ -928,7 +993,7 @@ struct ProPosterView: View {
                 Label(isPro ? "体验有效" : "积分兑换",
                       systemImage: "checkmark.shield")
                     .font(.subheadline.weight(.bold))
-                    .foregroundStyle(ProPalette.pointsGoldDeep)
+                    .foregroundStyle(ProPalette.completedDeep)
             }
             HStack(spacing: 10) {
                 ForEach(Array(devices.enumerated()), id: \.offset) {
