@@ -147,27 +147,88 @@ enum TrailerLookup {
     }
 }
 
+/// 预告画面露出策略（真机反馈：视频位置里的字都去掉）。
+/// YouTube 嵌入层在未播放时会压标题、频道名和大播放钮，
+/// 刚起播时标题还会停留一会儿；所以没真正播起来之前
+/// 一律不露画面（底下是海报），播起来等标题淡掉再淡入。
+/// 暂停 / 播完 / 未就绪立刻藏回海报，缓冲时保持现状不闪。
+enum TrailerRevealPolicy {
+    /// 起播后等嵌入层标题淡掉再露出画面。
+    static let revealDelayMilliseconds = 1400
+    /// YouTube 播放状态：1 播放、3 缓冲，其余都不露。
+    static func shouldReveal(state: Int) -> Bool { state == 1 }
+    static func shouldHide(state: Int) -> Bool {
+        state != 1 && state != 3
+    }
+}
+
 #if canImport(WebKit)
 /// YouTube 官方嵌入：自动播放、静音、循环、无控件，
 /// 画面铺满容器（16:9 裁切），不可点按（喇叭按钮在外层）。
+/// 嵌入层的标题 / 频道名 / 播放钮 / 水印不露出来：
+/// 真正播放且标题淡掉后才把画面淡入，其余时间透明，
+/// 露出底下的海报（见 TrailerRevealPolicy）。
 struct TrailerWebView: View {
     let youtubeKey: String
     var muted: Bool
+    @State private var playerState = -1
+    @State private var revealed = false
 
     var body: some View {
-        TrailerWebRepresentable(youtubeKey: youtubeKey, muted: muted)
-            .allowsHitTesting(false)
+        TrailerWebRepresentable(youtubeKey: youtubeKey, muted: muted) {
+            playerState = $0
+        }
+        // 保留 1% 不透明度，确保 WebKit 不把自动播放当不可见暂停；
+        // 嵌入层文字在海报上基本看不见，播起来后才完全露出。
+        .opacity(revealed ? 1 : 0.01)
+        .allowsHitTesting(false)
+        .task(id: playerState) {
+            if TrailerRevealPolicy.shouldReveal(state: playerState) {
+                try? await Task.sleep(for: .milliseconds(
+                    TrailerRevealPolicy.revealDelayMilliseconds))
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeInOut(duration: 0.45)) {
+                    revealed = true
+                }
+            } else if TrailerRevealPolicy.shouldHide(state: playerState) {
+                revealed = false
+            }
+        }
     }
 }
 
 private struct TrailerWebRepresentable {
     let youtubeKey: String
     var muted: Bool
+    var onStateChange: (Int) -> Void
 
-    func makeWebView() -> WKWebView {
+    final class Coordinator: NSObject, WKScriptMessageHandler {
+        var onStateChange: (Int) -> Void
+        init(onStateChange: @escaping (Int) -> Void) {
+            self.onStateChange = onStateChange
+        }
+        func userContentController(
+            _ userContentController: WKUserContentController,
+            didReceive message: WKScriptMessage) {
+            guard message.name == "trailerState",
+                  let state = (message.body as? NSNumber)?.intValue
+                    ?? message.body as? Int else { return }
+            DispatchQueue.main.async { [weak self] in
+                self?.onStateChange(state)
+            }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onStateChange: onStateChange)
+    }
+
+    func makeWebView(coordinator: Coordinator) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
+        config.userContentController.add(
+            coordinator, name: "trailerState")
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.isOpaque = false
         webView.backgroundColor = .clear
@@ -180,17 +241,48 @@ private struct TrailerWebRepresentable {
     }
 
     func load(into webView: WKWebView) {
-        // enablejsapi 让喇叭按钮能用 JS 开/关声，不用重载。
+        // enablejsapi 让喇叭按钮能用 JS 开/关声，不用重载；
+        // 同时监听播放状态，真正播起来才露出画面，
+        // 嵌入层的标题 / 频道名 / 播放钮不压在视频上。
+        // iv_load_policy=3 关标注，cc_load_policy=0 不自动出字幕。
         let html = """
         <!DOCTYPE html><html><head>
         <meta name="viewport" content="width=device-width,initial-scale=1">
         <style>html,body{margin:0;padding:0;background:#000;height:100%;overflow:hidden}
-        iframe{position:absolute;top:50%;left:50%;width:100vw;height:56.25vw;\
-        min-height:100vh;min-width:177.78vh;transform:translate(-50%,-50%);border:0}
+        iframe{position:absolute;top:50%;left:50%;width:104vw;height:58.5vw;\
+        min-height:104vh;min-width:184.9vh;transform:translate(-50%,-50%);\
+        border:0;pointer-events:none}
         </style></head><body>
         <iframe id="player" allow="autoplay; encrypted-media" \
-        src="https://www.youtube-nocookie.com/embed/\(youtubeKey)?autoplay=1&mute=\(muted ? 1 : 0)&controls=0&loop=1&playlist=\(youtubeKey)&playsinline=1&rel=0&modestbranding=1&enablejsapi=1">
-        </iframe></body></html>
+        src="https://www.youtube-nocookie.com/embed/\(youtubeKey)?autoplay=1&mute=\(muted ? 1 : 0)&controls=0&loop=1&playlist=\(youtubeKey)&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&cc_load_policy=0&fs=0&disablekb=1&enablejsapi=1">
+        </iframe>
+        <script>
+        var frame=document.getElementById('player');
+        function listen(){
+          if(frame&&frame.contentWindow){
+            frame.contentWindow.postMessage(
+              JSON.stringify({event:'listening',id:'player'}),'*');
+          }
+        }
+        frame.addEventListener('load',listen);
+        var tries=0;
+        var timer=setInterval(function(){
+          listen();
+          if(++tries>20){clearInterval(timer);}
+        },500);
+        window.addEventListener('message',function(event){
+          try{
+            var data=typeof event.data==='string'
+              ?JSON.parse(event.data):event.data;
+            if(data&&data.event==='onStateChange'
+               &&window.webkit&&window.webkit.messageHandlers
+               &&window.webkit.messageHandlers.trailerState){
+              window.webkit.messageHandlers.trailerState
+                .postMessage(data.info);
+            }
+          }catch(error){}
+        });
+        </script></body></html>
         """
         webView.loadHTMLString(html, baseURL: URL(string: "https://www.youtube-nocookie.com"))
     }
@@ -207,16 +299,32 @@ private struct TrailerWebRepresentable {
 
 #if os(iOS)
 extension TrailerWebRepresentable: UIViewRepresentable {
-    func makeUIView(context: Context) -> WKWebView { makeWebView() }
+    func makeUIView(context: Context) -> WKWebView {
+        makeWebView(coordinator: context.coordinator)
+    }
     func updateUIView(_ webView: WKWebView, context: Context) {
+        context.coordinator.onStateChange = onStateChange
         applyMute(to: webView)
+    }
+    static func dismantleUIView(
+        _ webView: WKWebView, coordinator: Coordinator) {
+        webView.configuration.userContentController
+            .removeScriptMessageHandler(forName: "trailerState")
     }
 }
 #elseif os(macOS)
 extension TrailerWebRepresentable: NSViewRepresentable {
-    func makeNSView(context: Context) -> WKWebView { makeWebView() }
+    func makeNSView(context: Context) -> WKWebView {
+        makeWebView(coordinator: context.coordinator)
+    }
     func updateNSView(_ webView: WKWebView, context: Context) {
+        context.coordinator.onStateChange = onStateChange
         applyMute(to: webView)
+    }
+    static func dismantleNSView(
+        _ webView: WKWebView, coordinator: Coordinator) {
+        webView.configuration.userContentController
+            .removeScriptMessageHandler(forName: "trailerState")
     }
 }
 #endif

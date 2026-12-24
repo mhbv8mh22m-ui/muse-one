@@ -1869,6 +1869,19 @@ extension MuseTests {
             trailerPlaying: false), 5)
         XCTAssertGreaterThan(HeroTrailerPolicy.dwellSeconds(
             trailerPlaying: true), 5)
+        // 视频位置不留字：只有真正播放才露画面，
+        // 未就绪 / 暂停 / 播完都藏回海报，缓冲不闪。
+        XCTAssertTrue(TrailerRevealPolicy.shouldReveal(state: 1))
+        XCTAssertFalse(TrailerRevealPolicy.shouldReveal(state: -1))
+        XCTAssertFalse(TrailerRevealPolicy.shouldReveal(state: 2))
+        XCTAssertTrue(TrailerRevealPolicy.shouldHide(state: -1))
+        XCTAssertTrue(TrailerRevealPolicy.shouldHide(state: 0))
+        XCTAssertTrue(TrailerRevealPolicy.shouldHide(state: 2))
+        XCTAssertTrue(TrailerRevealPolicy.shouldHide(state: 5))
+        XCTAssertFalse(TrailerRevealPolicy.shouldHide(state: 1))
+        XCTAssertFalse(TrailerRevealPolicy.shouldHide(state: 3))
+        XCTAssertGreaterThan(
+            TrailerRevealPolicy.revealDelayMilliseconds, 0)
     }
 
     func testSourceCardPaletteStable() {
