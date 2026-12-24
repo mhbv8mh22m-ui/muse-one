@@ -2499,6 +2499,26 @@ extension MuseTests {
             fraction: 0.5, trackWidth: 100, previewWidth: 168), 0)
     }
 
+    func testDefaultAppearanceIsDark() {
+        // 默认深色；旧设备存了浅色也只在首次启动新版时切
+        // 一次，之后用户切回浅色不再被覆盖。
+        XCTAssertEqual(AppearanceCustom.defaultAppearance, "dark")
+        let suite = "muse-dark-default-test"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        defaults.set("light", forKey: AppearanceCustom.appearanceKey)
+        AppearanceCustom.applyDarkDefaultMigration(defaults: defaults)
+        XCTAssertEqual(
+            defaults.string(forKey: AppearanceCustom.appearanceKey),
+            "dark")
+        defaults.set("light", forKey: AppearanceCustom.appearanceKey)
+        AppearanceCustom.applyDarkDefaultMigration(defaults: defaults)
+        XCTAssertEqual(
+            defaults.string(forKey: AppearanceCustom.appearanceKey),
+            "light")
+        defaults.removePersistentDomain(forName: suite)
+    }
+
     func testDarkModeOnAmberTextColor() {
         // 无色主按钮：浅色深底配白字，深色白底配黑字，
         // 不能再黑字压深底（真机反馈深色看不清）。
@@ -2555,5 +2575,66 @@ extension MuseTests {
         XCTAssertEqual(PlayerSleepTimerLogic.label(minutes: 0), "关闭")
         XCTAssertEqual(PlayerSleepTimerLogic.label(minutes: 45),
                        "45 分钟")
+    }
+
+    func testBufferingAnimationStylesAndLogic() {
+        // 六款齐全，默认流光；存了未知值回落默认，不崩。
+        XCTAssertEqual(BufferingAnimationStyle.allCases.map(\.title),
+                       ["流光", "呼吸", "涟漪", "光带", "雪花", "经典"])
+        XCTAssertEqual(BufferingAnimationStyle.default, .flow)
+        XCTAssertEqual(BufferingAnimationStyle.resolved("flow"), .flow)
+        XCTAssertEqual(BufferingAnimationStyle.resolved("不存在"), .flow)
+        // 流光：同一时刻只有局部亮，大段保持黑（不是整屏彩虹）。
+        var bright = 0
+        var total = 0
+        for row in 0..<20 {
+            for column in 0..<40 {
+                let value = BufferingAnimationStyle.flow.intensity(
+                    x: Double(column) / 40,
+                    y: Double(row) / 20, time: 3.0)
+                XCTAssertTrue((0...1).contains(value))
+                if value > 0.55 { bright += 1 }
+                total += 1
+            }
+        }
+        XCTAssertGreaterThan(bright, 0)
+        XCTAssertLessThan(Double(bright) / Double(total), 0.12)
+        // 其余点阵款亮度都在合法范围，经典款不画点阵。
+        for style in BufferingAnimationStyle.allCases {
+            for time in [0.0, 1.7, 5.3] {
+                let value = style.intensity(x: 0.5, y: 0.5, time: time)
+                XCTAssertTrue((0...1).contains(value), "\(style)")
+            }
+        }
+        XCTAssertEqual(BufferingAnimationStyle.classic.intensity(
+            x: 0.5, y: 0.5, time: 1), 0)
+        // 显示判定：缓冲才显示，自己暂停不挡画面。
+        XCTAssertTrue(PlaybackBufferingLogic.shouldShow(
+            isBuffering: true, userPaused: false))
+        XCTAssertFalse(PlaybackBufferingLogic.shouldShow(
+            isBuffering: true, userPaused: true))
+        XCTAssertFalse(PlaybackBufferingLogic.shouldShow(
+            isBuffering: false, userPaused: false))
+        XCTAssertTrue(PlaybackBufferingLogic.isInitial(
+            hasStartedPlayback: false))
+        XCTAssertFalse(PlaybackBufferingLogic.isInitial(
+            hasStartedPlayback: true))
+        // AVPlayer 判定：没 ready / 在等数据都算缓冲；
+        // buffer 空但能顺播不算，免得闪一下。
+        XCTAssertTrue(PlaybackBufferingLogic.avPlayerIsBuffering(
+            itemReady: false, bufferEmpty: false,
+            waiting: false, likelyToKeepUp: true))
+        XCTAssertTrue(PlaybackBufferingLogic.avPlayerIsBuffering(
+            itemReady: true, bufferEmpty: false,
+            waiting: true, likelyToKeepUp: true))
+        XCTAssertTrue(PlaybackBufferingLogic.avPlayerIsBuffering(
+            itemReady: true, bufferEmpty: true,
+            waiting: false, likelyToKeepUp: false))
+        XCTAssertFalse(PlaybackBufferingLogic.avPlayerIsBuffering(
+            itemReady: true, bufferEmpty: true,
+            waiting: false, likelyToKeepUp: true))
+        XCTAssertFalse(PlaybackBufferingLogic.avPlayerIsBuffering(
+            itemReady: true, bufferEmpty: false,
+            waiting: false, likelyToKeepUp: true))
     }
 }

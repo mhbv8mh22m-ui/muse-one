@@ -109,6 +109,16 @@ struct PlayerView: View {
     @State private var lastWhisperAt = Date.distantPast
     @State private var whisperedEmotions: Set<String> = []
     @State private var vlcPlaying = true
+    /// 缓冲等待动画（流光点阵，样式在设置 → 播放里选）：
+    /// 刚进入还没出画面整屏黑底，播到一半卡住半透明压画面，
+    /// 用户自己暂停时不显示。
+    @AppStorage(BufferingAnimationStyle.storageKey)
+    private var bufferingStyleRaw = BufferingAnimationStyle.default.rawValue
+    @State private var isBuffering = true
+    @State private var hasStartedPlayback = false
+    @State private var userPaused = false
+    @State private var bufferingSince = Date()
+    @State private var bufferingElapsed: Double = 0
     @State private var showAudioTrackSheet = false
     @State private var companionSway = false
     @State private var durationSeconds: Double = 0
@@ -226,7 +236,12 @@ struct PlayerView: View {
             #if !os(iOS)
             .overlay(alignment: .topLeading) { kernelBadge }
             #endif
+            .overlay { bufferingOverlay }
             .overlay(alignment: .top) { stallBannerView }
+            .onReceive(Timer.publish(every: 0.25, on: .main,
+                                     in: .common).autoconnect()) { _ in
+                refreshBufferingState()
+            }
             #if os(tvOS)
             // 全屏沉浸：无导航栏，底部控制条浮在画面上，
             // 6 秒无操作自动收起只剩细进度线。
@@ -335,6 +350,9 @@ struct PlayerView: View {
                 if let envelope { execute(envelope.command) }
             }
             .onChange(of: urlString) { _, _ in
+                hasStartedPlayback = false
+                userPaused = false
+                setBuffering(true)
                 pinchScale = 1
                 pinchBaseScale = nil
                 // 换集/换台后旧 AB 点没意义，清掉防乱跳。
@@ -346,6 +364,7 @@ struct PlayerView: View {
                 // 从刚才的进度接着播，不从头来。
                 resumePosition = nowSeconds
                 failureHandled = false
+                setBuffering(true)
                 vlcAudioTracks = []
                 vlcSubtitleTracks = []
                 if choice != .system {
@@ -482,6 +501,7 @@ struct PlayerView: View {
                     onEnded: onEnded,
                     onError: { handleFailure(.unknown) },
                     onStall: { handleStall() },
+                    onBuffering: { setBuffering($0) },
                     onTime: { position, duration in
                         handleVLCTime(position: position,
                                       duration: duration)
@@ -506,6 +526,7 @@ struct PlayerView: View {
                 onEnded: onEnded,
                 onError: { handleFailure(.unknown) },
                 onStall: { handleStall() },
+                onBuffering: { setBuffering($0) },
                 onTime: { position, duration in
                     handleVLCTime(position: position, duration: duration)
                 },
@@ -765,6 +786,7 @@ struct PlayerView: View {
     /// 卡顿分级自救：降码率阶梯保流畅，反复卡给一键换核，
     /// 90 秒顺了自动恢复清晰度（见 StallEscalation）。
     private func handleStall() {
+        setBuffering(true)
         // 直播多线路：先给自动换源判定（卡够次数就换线）。
         if isLive, let onLiveStall, onLiveStall() { return }
         let now = Date()
@@ -812,6 +834,7 @@ struct PlayerView: View {
             tried: triedKernels)
         switch action {
         case .reconnect(let delay, let message):
+            setBuffering(true)
             recoveryAttempt += 1
             resumePosition = nowSeconds
             showBanner(message)
@@ -826,11 +849,14 @@ struct PlayerView: View {
                 }
             }
         case .switchKernel(let to, let message):
+            setBuffering(true)
             recoveryAttempt = 0
             triedKernels.insert(current)
             showBanner(message)
             kernelOverride = to.preferenceValue
         case .giveUp(let message):
+            // 放弃自救就撤掉缓冲层，别把失败提示盖住。
+            setBuffering(false, markStarted: false)
             recoveryAttempt = 0
             showBanner(message)
         }
@@ -838,6 +864,9 @@ struct PlayerView: View {
 
     /// VLC 进度回调：字幕/弹幕/陪看/续播与系统核同一套。
     private func handleVLCTime(position: Double, duration: Double) {
+        // 外核开始报进度 = 画面已经出来，撤掉缓冲层；
+        // 之后再卡住由 onBuffering / handleStall 重新点亮。
+        if position > 0 || duration > 0 { setBuffering(false) }
         nowSeconds = position
         if duration > 0 { durationSeconds = duration }
         if !cues.isEmpty {
@@ -914,11 +943,13 @@ struct PlayerView: View {
             player?.pause()
             vlcPlaying = false
             isPlaying = false
+            userPaused = true
         case .resume:
             player?.play()
             player?.rate = Float(rate)
             vlcPlaying = true
             isPlaying = true
+            userPaused = false
         case .restart:
             if !useExternalKernel {
                 player?.seek(to: .zero)
@@ -1128,12 +1159,71 @@ struct PlayerView: View {
     }
 
     private var loadingView: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            // 以海报浮现为主的加载呈现，不做单独的加载菊花秀
-            PosterWallSkeleton(label: "正在加载…", compact: true,
-                               onDark: true)
+        // 等待呈现统一走流光点阵缓冲层（bufferingOverlay），
+        // 这里只留黑底，避免两层动画叠在一起。
+        Color.black.ignoresSafeArea()
+    }
+
+    /// 缓冲等待层：刚进入整屏黑底点阵，卡住时半透明；
+    /// 画面准备好后整层淡出放大，视频透出来。
+    @ViewBuilder
+    private var bufferingOverlay: some View {
+        if PlaybackBufferingLogic.shouldShow(
+            isBuffering: isBuffering, userPaused: userPaused) {
+            PlaybackBufferingOverlay(
+                style: BufferingAnimationStyle.resolved(
+                    bufferingStyleRaw),
+                title: title,
+                isInitial: PlaybackBufferingLogic.isInitial(
+                    hasStartedPlayback: hasStartedPlayback),
+                elapsedSeconds: bufferingElapsed)
+                .transition(.opacity.combined(
+                    with: .scale(scale: 1.04)))
         }
+    }
+
+    private func setBuffering(_ buffering: Bool,
+                              markStarted: Bool = true) {
+        if buffering {
+            if !isBuffering {
+                bufferingSince = Date()
+                bufferingElapsed = 0
+            }
+            withAnimation(.easeIn(duration: 0.18)) {
+                isBuffering = true
+            }
+        } else {
+            if markStarted { hasStartedPlayback = true }
+            withAnimation(.easeOut(duration: 0.45)) {
+                isBuffering = false
+            }
+            bufferingElapsed = 0
+        }
+    }
+
+    /// 每 0.25 秒核对一次缓冲状态：系统核看 AVPlayerItem，
+    /// 外核状态由 onBuffering 回调维护，这里只更新等待时长。
+    private func refreshBufferingState() {
+        if isBuffering {
+            bufferingElapsed = Date().timeIntervalSince(
+                bufferingSince)
+        }
+        guard !useExternalKernel else { return }
+        guard let player, let item = player.currentItem else {
+            if !hasStartedPlayback { setBuffering(true) }
+            return
+        }
+        if item.status == .failed { return }
+        let waiting = player.timeControlStatus
+            == .waitingToPlayAtSpecifiedRate
+        let buffering = PlaybackBufferingLogic
+            .avPlayerIsBuffering(
+                itemReady: item.status == .readyToPlay,
+                bufferEmpty: item.isPlaybackBufferEmpty,
+                waiting: waiting,
+                likelyToKeepUp: item.isPlaybackLikelyToKeepUp)
+        // 画面真在走（rate > 0）就不算缓冲，避免闪一下。
+        setBuffering(buffering && player.rate == 0)
     }
 
     @ToolbarContentBuilder
@@ -1732,14 +1822,17 @@ struct PlayerView: View {
             commandCenter.send(vlcPlaying ? .pause : .resume)
             vlcPlaying.toggle()
             isPlaying = vlcPlaying
+            userPaused = !vlcPlaying
         } else if let player {
             if player.rate > 0 {
                 player.pause()
                 isPlaying = false
+                userPaused = true
             } else {
                 player.play()
                 player.rate = Float(rate)
                 isPlaying = true
+                userPaused = false
             }
         }
         pokeTVControls()
@@ -3075,12 +3168,14 @@ extension PlayerView {
             PlayerCommandCenter.shared.send(.pause)
             isPlaying = false
             vlcPlaying = false
+            userPaused = true
             controlsHideTask?.cancel()
             showControls = true
         } else {
             PlayerCommandCenter.shared.send(.resume)
             isPlaying = true
             vlcPlaying = true
+            userPaused = false
             pokeControls()
         }
     }

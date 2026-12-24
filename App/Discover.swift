@@ -656,9 +656,10 @@ struct DiscoverView: View {
                 Spacer()
                 headerControls
             }
-            // 自定义单独一颗带字胶囊常驻可见，不再埋进
-            // 三点菜单和一长串视频分类挤在一起找不见；
-            // 数据源也单独一颗，和分类分开。
+            // 自定义、数据源各单独一颗带字胶囊常驻可见，
+            // 不再埋进三点菜单和一长串视频分类挤在一起
+            // 找不见；海报布局单独放在上边控制栏，
+            // 三点只管分类。
             HStack(spacing: 8) {
                 customizePill
                 sourcePill
@@ -726,6 +727,48 @@ struct DiscoverView: View {
         .accessibilityLabel("切换数据源")
     }
 
+    /// 海报布局单独放在上边控制栏：点开只选布局，
+    /// 不和电影分类混在一个菜单里。
+    private var layoutMenuButton: some View {
+        Menu {
+            Section("海报布局") {
+                ForEach([("rows", "分类横排"),
+                         ("grid2", "大海报"),
+                         ("grid3", "三列"),
+                         ("grid4", "四列"),
+                         ("list", "列表")],
+                        id: \.0) { value, label in
+                    Button {
+                        layout = value
+                    } label: {
+                        if layout == value {
+                            Label(label, systemImage: "checkmark")
+                        } else {
+                            Text(label)
+                        }
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: "square.grid.2x2")
+                .font(.headline)
+                .foregroundStyle(.white)
+                .frame(width: 42, height: 38)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("海报布局，当前\(layoutLabel)")
+    }
+
+    private var layoutLabel: String {
+        switch layout {
+        case "grid2": return "大海报"
+        case "grid3": return "三列"
+        case "grid4": return "四列"
+        case "list": return "列表"
+        default: return "横排"
+        }
+    }
+
     private var headerControls: some View {
                 HStack(spacing: 4) {
                     if assistantEnabled {
@@ -771,6 +814,7 @@ struct DiscoverView: View {
                     .buttonStyle(.droplet)
                     .disabled(loading)
                     .accessibilityLabel("刷新")
+                    layoutMenuButton
                     optionsMenu
                 }
                 .padding(.horizontal, 6)
@@ -780,8 +824,8 @@ struct DiscoverView: View {
     }
 
     private var optionsMenu: some View {
-                    // 三点菜单只管视频分类与海报布局：
-                    // 自定义和数据源已单独做成顶部胶囊，
+                    // 三点菜单只管视频分类：自定义、数据源
+                    // 已单独做成胶囊，海报布局在上边控制栏，
                     // 分类也只列当前数据源的，不再豆瓣/TMDB
                     // 两长串叠在一起把别的选项挤没。
                     Menu {
@@ -801,25 +845,6 @@ struct DiscoverView: View {
                                 }
                             }
                         }
-                        Section("海报布局") {
-                            ForEach([("rows", "分类横排"),
-                                     ("grid2", "大海报"),
-                                     ("grid3", "三列"),
-                                     ("grid4", "四列"),
-                                     ("list", "列表")],
-                                    id: \.0) { value, label in
-                                Button {
-                                    layout = value
-                                } label: {
-                                    if layout == value {
-                                        Label(label,
-                                              systemImage: "checkmark")
-                                    } else {
-                                        Text(label)
-                                    }
-                                }
-                            }
-                        }
                     } label: {
                         Image(systemName: "ellipsis")
                             .font(.headline)
@@ -827,7 +852,7 @@ struct DiscoverView: View {
                             .frame(width: 42, height: 38)
                             .contentShape(Rectangle())
                     }
-                    .accessibilityLabel("分类与布局")
+                    .accessibilityLabel("视频分类")
     }
 
     /// 分类横排：每类一行、标题在左、卡片横滑，

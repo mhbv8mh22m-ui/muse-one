@@ -5,7 +5,8 @@ import SwiftUI
 @main
 struct MuseApp: App {
     @StateObject private var store = Store()
-    @AppStorage("appearanceV2") private var appearance = "light"
+    @AppStorage(AppearanceCustom.appearanceKey)
+    private var appearance = AppearanceCustom.defaultAppearance
     // 外观自定义键在根视图观察：设置里改主题色/背景/风格，
     // 整棵树随之重算刷新（不用 .id 重建，导航栈不丢）。
     @AppStorage(AppearanceCustom.accentKey)
@@ -57,6 +58,9 @@ struct MuseApp: App {
     @ObservedObject private var wake = WakeWordListener.shared
 
     init() {
+        // 默认改深色：旧设备首次启动新版切一次（见
+        // AppearanceCustom.applyDarkDefaultMigration）。
+        AppearanceCustom.applyDarkDefaultMigration()
         // 防上次异常退出残留「播放中」标记把底栏藏没了。
         UserDefaults.standard.set(false, forKey: "musePlayerActive")
         // 音频会话推迟到真正播放时激活（PlayerView.start），
@@ -662,9 +666,12 @@ extension View {
                 .environment(\.colorScheme, .dark)
         case "auto":
             self.preferredColorScheme(nil)
-        default:
+        case "light":
             self.preferredColorScheme(.light)
                 .environment(\.colorScheme, .light)
+        default:
+            self.preferredColorScheme(.dark)
+                .environment(\.colorScheme, .dark)
         }
         #endif
     }

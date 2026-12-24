@@ -25,6 +25,8 @@ struct MPVPlayerView: UIViewRepresentable {
     var onEnded: (() -> Void)?
     var onError: (() -> Void)?
     var onStall: (() -> Void)?
+    /// 缓冲状态（true = 正在等数据），驱动流光点阵等待层。
+    var onBuffering: ((Bool) -> Void)?
     var onTime: ((Double, Double) -> Void)?
     var onTracks: (([PlaybackTrackInfo], [PlaybackTrackInfo]) -> Void)?
     var command: PlayerCommandEnvelope?
@@ -110,6 +112,7 @@ struct MPVPlayerView: UIViewRepresentable {
         var onEnded: (() -> Void)?
         var onError: (() -> Void)?
         var onStall: (() -> Void)?
+        var onBuffering: ((Bool) -> Void)?
         var onTime: ((Double, Double) -> Void)?
         var onTracks: (([PlaybackTrackInfo], [PlaybackTrackInfo]) -> Void)?
 
@@ -133,6 +136,7 @@ struct MPVPlayerView: UIViewRepresentable {
             onEnded = view.onEnded
             onError = view.onError
             onStall = view.onStall
+            onBuffering = view.onBuffering
             onTime = view.onTime
             onTracks = view.onTracks
         }
@@ -160,6 +164,7 @@ struct MPVPlayerView: UIViewRepresentable {
             hasPlayed = false
             errorReported = false
             endedReported = false
+            onBuffering?(true)
             pendingStartSeconds = startPositionSeconds
             guard let handle = mpv_create() else {
                 reportError()
@@ -368,6 +373,7 @@ struct MPVPlayerView: UIViewRepresentable {
                         DispatchQueue.main.async { [weak self] in
                             guard let self else { return }
                             self.hasPlayed = true
+                            self.onBuffering?(false)
                             self.videoWidth = self.getDouble("width")
                             self.applySuperResolutionOptions()
                             if self.pendingStartSeconds > 5 {
@@ -432,6 +438,10 @@ struct MPVPlayerView: UIViewRepresentable {
                 guard let valuePtr = property.data else { return }
                 let buffering = valuePtr.assumingMemoryBound(
                     to: Int64.self).pointee > 0
+                // 缓冲层跟 paused-for-cache 走，进出都报。
+                DispatchQueue.main.async { [weak self] in
+                    self?.onBuffering?(buffering)
+                }
                 guard buffering else { return }
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.hasPlayed,
@@ -592,6 +602,8 @@ struct MPVPlayerView: View {
     var onEnded: (() -> Void)?
     var onError: (() -> Void)?
     var onStall: (() -> Void)?
+    /// 缓冲状态（true = 正在等数据），驱动流光点阵等待层。
+    var onBuffering: ((Bool) -> Void)?
     var onTime: ((Double, Double) -> Void)?
     var onTracks: (([PlaybackTrackInfo], [PlaybackTrackInfo]) -> Void)?
     var command: PlayerCommandEnvelope?

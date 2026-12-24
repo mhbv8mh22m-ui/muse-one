@@ -50,19 +50,19 @@ enum Theme {
         return AppearanceCustom.ambientFactor(style: uiStyle,
                                               intensity: stored)
     }
-    /// 白底简约（默认）；深色影院、跟随系统可在设置里选。
-    /// tvOS 例外：客厅暗光大屏走深色影院（白底刺眼、海报
-    /// 在黑底更出片），导航/列表/设置/助手统一深色玻璃，
-    /// 白底简约保留给 iPhone/iPad/Mac。
+    /// 深色影院（默认）；浅色白底、跟随系统可在设置里选。
+    /// tvOS 恒深色影院（客厅暗光大屏白底刺眼、海报在黑底
+    /// 更出片），导航/列表/设置/助手统一深色玻璃。
     static var isLight: Bool {
         #if os(tvOS)
         return false
         #else
-        switch UserDefaults.standard.string(forKey: "appearanceV2")
-            ?? "light" {
-        case "dark": return false
+        switch UserDefaults.standard.string(
+            forKey: AppearanceCustom.appearanceKey)
+            ?? AppearanceCustom.defaultAppearance {
+        case "light": return true
         case "auto": return !systemIsDark
-        default: return true
+        default: return false
         }
         #endif
     }
@@ -3600,7 +3600,8 @@ struct SettingsView: View {
     @FocusState private var aiFieldFocused: Bool
     @AppStorage("playbackKernel") private var kernel = "auto"
     @AppStorage("mpvSuperResolution") private var superResolution = "standard"
-    @AppStorage("appearanceV2") private var appearance = "light"
+    @AppStorage(AppearanceCustom.appearanceKey)
+    private var appearance = AppearanceCustom.defaultAppearance
     @AppStorage(AppearanceCustom.accentKey)
     private var accentChoice = "mono"
     @AppStorage(AppearanceCustom.accentCustomKey)
@@ -3638,6 +3639,8 @@ struct SettingsView: View {
     @State private var nameDraft = ""
     @AppStorage(Onboarding.seenKey) private var hasSeenOnboarding = false
     @AppStorage("playbackRate") private var playbackRate: Double = 1.0
+    @AppStorage(BufferingAnimationStyle.storageKey)
+    private var bufferingStyleRaw = BufferingAnimationStyle.default.rawValue
     @AppStorage("companionMode") private var companionMode = true
     @AppStorage("aiVoiceReply") private var aiVoiceReply = false
     @AppStorage("aiVoiceStyle") private var aiVoiceStyle = "natural"
@@ -4570,8 +4573,8 @@ struct SettingsView: View {
                 Text("外观模式")
                 Spacer()
                 Picker("", selection: $appearance) {
-                    Text("浅色").tag("light")
                     Text("深色").tag("dark")
+                    Text("浅色").tag("light")
                     Text("跟随系统").tag("auto")
                 }
                 .pickerStyle(.menu)
@@ -4637,7 +4640,7 @@ struct SettingsView: View {
                 IconColorSettingsView()
             }
             Button("恢复默认外观") {
-                appearance = "light"
+                appearance = AppearanceCustom.defaultAppearance
                 uiStyle = "glass"
                 accentChoice = "mono"
                 backgroundChoice = "default"
@@ -4972,6 +4975,64 @@ struct SettingsView: View {
             Toggle(isOn: $trailerAutoplay) {
                 Text("详情自动预告")
             }.tint(Theme.amber)
+            Divider().opacity(0.3)
+            // 缓冲等待动画：我们自己的流光点阵，点一款就换，
+            // 预览和真机缓冲同一画法（见 BufferingAnimation）。
+            HStack {
+                Text("缓冲动画")
+                Spacer()
+                Text(BufferingAnimationStyle.resolved(
+                    bufferingStyleRaw).title)
+                    .foregroundStyle(.secondary)
+            }
+            LazyVGrid(
+                columns: [GridItem(.flexible(), spacing: 10),
+                          GridItem(.flexible(), spacing: 10),
+                          GridItem(.flexible(), spacing: 10)],
+                spacing: 12) {
+                ForEach(BufferingAnimationStyle.allCases) { style in
+                    Button {
+                        bufferingStyleRaw = style.rawValue
+                    } label: {
+                        VStack(alignment: .leading, spacing: 5) {
+                            BufferingAnimationPreview(style: style)
+                                .overlay(alignment: .topTrailing) {
+                                    if bufferingStyleRaw
+                                        == style.rawValue {
+                                        Image(systemName:
+                                                "checkmark.circle.fill")
+                                            .foregroundStyle(.white)
+                                            .background(
+                                                Circle().fill(
+                                                    Color.black
+                                                        .opacity(0.45)))
+                                            .padding(5)
+                                    }
+                                }
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12)
+                                        .strokeBorder(
+                                            bufferingStyleRaw
+                                                == style.rawValue
+                                                ? Theme.amber
+                                                : Color.primary
+                                                    .opacity(0.08),
+                                            lineWidth: bufferingStyleRaw
+                                                == style.rawValue
+                                                ? 2 : 1))
+                            Text(style.title)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                            Text(style.subtitle)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(
+                        "缓冲动画 \(style.title)，\(style.subtitle)")
+                }
+            }
             HStack {
                 Text("失败自救")
                 Spacer()

@@ -7,7 +7,7 @@ import AppKit
 
 // MARK: - 外观自定义（模式 / 界面风格 / 颜色）
 //
-// 默认就是现在这套：浅色白底 + 液态玻璃 + 无色黑白灰。
+// 默认就是现在这套：深色影院 + 液态玻璃 + 无色黑白灰。
 // 用户可在设置 → 外观 里改：
 // - 外观模式 appearanceV2：light / dark / auto（已有键）
 // - 界面风格 uiStyle：glass（默认）/ cinema / tech / minimal
@@ -72,6 +72,27 @@ struct ThemeColorChoice: Identifiable, Equatable {
 }
 
 enum AppearanceCustom {
+    /// 外观模式键与默认值：默认深色（2026-12-24 用户定版），
+    /// 浅色 / 跟随系统仍可在设置 → 外观里选。
+    static let appearanceKey = "appearanceV2"
+    static let defaultAppearance = "dark"
+    /// 旧设备一次性切到新默认的标记（只存本机、不进 iCloud
+    /// 同步，每台设备各自迁一次）。
+    static let darkDefaultMigrationKey =
+        "appearanceDarkDefaultMigratedV1"
+
+    /// 旧版本可能已把浅色存进 appearanceV2，只改 @AppStorage
+    /// 默认值的话旧设备不会变深。首次启动新版时强制切一次
+    /// 深色并打标记；之后用户自己切回浅色 / 跟随系统都保留，
+    /// 不再被覆盖。
+    static func applyDarkDefaultMigration(
+        defaults: UserDefaults = .standard) {
+        guard !defaults.bool(forKey: darkDefaultMigrationKey)
+        else { return }
+        defaults.set(defaultAppearance, forKey: appearanceKey)
+        defaults.set(true, forKey: darkDefaultMigrationKey)
+    }
+
     static let accentKey = "accentChoice"
     static let accentCustomKey = "accentCustomHex"
     static let backgroundKey = "backgroundChoice"
@@ -99,7 +120,7 @@ enum AppearanceCustom {
         ThemeColorChoice(id: "custom", name: "自定义", rgb: nil),
     ]
 
-    /// 背景色预设。default 是默认（现在的白底/黑底渐变）。
+    /// 背景色预设。default 是默认（深色深海 / 浅色白底渐变）。
     static let backgroundChoices: [ThemeColorChoice] = [
         ThemeColorChoice(id: "default", name: "默认", rgb: nil),
         ThemeColorChoice(id: "whale", name: "深海",
