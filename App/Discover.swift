@@ -13,16 +13,29 @@ struct DiscoverItem: Identifiable {
     var backdrop: String? = nil
 }
 
-/// 发现头图尺寸（真机反馈：竖版海报撑满整屏宽会
-/// 放大裁切、失真发糊）。没有横版剧照时，海报按
-/// 原比例完整显示并封顶，不再硬放大；取图走
-/// 最高清原图（TMDB original / 豆瓣 l 大图）。
+/// 发现头图尺寸（真机反馈：大海报要填满，不要
+/// 居中一张小海报、两边空着）。有横版剧照用剧照，
+/// 只有竖版海报也整幅铺满、居中裁切；取图走
+/// 最高清原图（TMDB original / 豆瓣 l 大图），
+/// 铺满时尽量不糊。
 enum DiscoverHeroLayout {
-    static let posterMaxWidth: CGFloat = 240
-    static let posterMaxHeight: CGFloat = 360
+    /// 头图整幅铺满（不再居中封顶小海报）。
+    static let fillsHero = true
     /// 头图铺满屏宽，iPad Retina 需要约 2360px，
-    /// 按 2400px 解码，源图不够大时不硬放大。
+    /// 按 2400px 解码。
     static let imageMaxPixel = PosterImageLoader.heroMaxPixel
+
+    /// 铺满裁切的纵向焦点偏移（负数=画面上移露下部）。
+    /// 竖版海报人物多在中上部，只露上部 12% 起的一段
+    /// 保脸；横版剧照居中。按常见比例估算缩放后高度：
+    /// 海报 2:3、剧照 16:9，估算偏差只影响裁切位置，
+    /// 不会留空边（偏移夹在超出量以内）。
+    static func focalOffset(width: CGFloat, height: CGFloat,
+                            hasBackdrop: Bool) -> CGFloat {
+        let scaledHeight = width * (hasBackdrop ? 9.0 / 16.0 : 1.5)
+        let excess = max(0, scaledHeight - height)
+        return -excess * (hasBackdrop ? 0.5 : 0.12)
+    }
 }
 
 /// 不规律大小海报墙：每张卡高矮不一、错落排布，
@@ -247,8 +260,7 @@ struct DiscoverView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// 头图贴顶（含状态栏下），「发现」透明大字与控件
-    /// 浮在上面。竖版海报不再撑满整屏（见
-    /// DiscoverHeroLayout），高度相应收一点。
+    /// 浮在上面。大海报整幅填满（见 DiscoverHeroLayout）。
     private var heroHeight: CGFloat {
         let base: CGFloat
         #if os(tvOS)
@@ -331,38 +343,40 @@ struct DiscoverView: View {
     }
 
 
-    /// 头图图层：有横版剧照（TMDB backdrop）才铺满；
-    /// 只有竖版海报（豆瓣）时按原比例完整显示、封顶
-    /// 尺寸，背景用同图重模糊压暗做氛围——模糊层
-    /// 不当画面看，海报本身不裁切、不放大失真。
+    /// 头图图层：大海报整幅填满，不留空边。
+    /// 有横版剧照（TMDB backdrop）用剧照；只有竖版
+    /// 海报（豆瓣）也 scaledToFill 铺满整幅、偏上
+    /// 裁切（人物多在海报中上部，偏上裁切保得住脸），
+    /// 不再居中一张小海报加模糊底。定宽定高再裁，
+    /// 防 scaledToFill 把整页撑宽（Pro 海报溢出教训）。
     private func heroImageLayer(item: DiscoverItem) -> some View {
-        CachedPosterImage(
-            url: URL(string: item.backdrop ?? item.poster ?? ""),
-            maxPixel: DiscoverHeroLayout.imageMaxPixel
-        ) { image in
-            ZStack {
-                image.resizable().scaledToFill()
-                    .frame(maxWidth: .infinity)
-                    .frame(height: heroHeight)
+        GeometryReader { geo in
+            CachedPosterImage(
+                url: URL(string: item.backdrop ?? item.poster ?? ""),
+                maxPixel: DiscoverHeroLayout.imageMaxPixel
+            ) { image in
+                // 透明底框定尺寸，图片铺满后按焦点偏移，
+                // 外层 clipped 统一裁掉溢出，不留空边。
+                Color.clear
+                    .frame(width: geo.size.width,
+                           height: heroHeight)
+                    .overlay {
+                        image.resizable().scaledToFill()
+                            .frame(width: geo.size.width,
+                                   height: heroHeight,
+                                   alignment: .top)
+                            .offset(y: DiscoverHeroLayout
+                                .focalOffset(
+                                    width: geo.size.width,
+                                    height: heroHeight,
+                                    hasBackdrop:
+                                        item.backdrop != nil))
+                    }
                     .clipped()
-                    .blur(radius: item.backdrop == nil ? 34 : 0)
-                    .overlay(Color.black.opacity(
-                        item.backdrop == nil ? 0.42 : 0))
-                if item.backdrop == nil {
-                    image.resizable().scaledToFit()
-                        .frame(
-                            maxWidth: DiscoverHeroLayout.posterMaxWidth,
-                            maxHeight: DiscoverHeroLayout.posterMaxHeight)
-                        .clipShape(RoundedRectangle(cornerRadius: 14))
-                        .shadow(color: .black.opacity(0.45),
-                                radius: 18, y: 8)
-                        .padding(.top, 44)
-                        .frame(maxWidth: .infinity,
-                               maxHeight: .infinity,
-                               alignment: .top)
-                }
-            }
-        } placeholder: { Theme.amberGradient }
+            } placeholder: { Theme.amberGradient }
+            .frame(width: geo.size.width, height: heroHeight)
+            .clipped()
+        }
         .frame(maxWidth: .infinity)
         .frame(height: heroHeight)
         .clipped()

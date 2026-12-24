@@ -2934,19 +2934,26 @@ extension MuseTests {
             fromTitle: "预告"))
     }
 
-    func testDiscoverHeroPosterNotUpscaled() {
-        // 发现头图竖版海报封顶接近原图尺寸，不撑满整屏；
-        // 取图走最高清原图，头图按 2400px 解码。
-        XCTAssertLessThanOrEqual(
-            DiscoverHeroLayout.posterMaxWidth, 260)
-        XCTAssertLessThanOrEqual(
-            DiscoverHeroLayout.posterMaxHeight, 390)
-        XCTAssertEqual(
-            DiscoverHeroLayout.posterMaxHeight
-                / DiscoverHeroLayout.posterMaxWidth,
-            1.5, accuracy: 0.01)
+    func testDiscoverHeroPosterFillsHero() {
+        // 发现头图大海报整幅填满，不居中封顶小海报；
+        // 取图走最高清原图，头图按 2400px 解码防糊。
+        XCTAssertTrue(DiscoverHeroLayout.fillsHero)
         XCTAssertGreaterThanOrEqual(
             DiscoverHeroLayout.imageMaxPixel, 2400)
+        // 竖海报偏上裁切保脸：偏移为负但不超超出量；
+        // 手机窄屏超出少，偏移也小，不会露空边。
+        let pad = DiscoverHeroLayout.focalOffset(
+            width: 1100, height: 460, hasBackdrop: false)
+        XCTAssertLessThan(pad, 0)
+        XCTAssertGreaterThan(pad, -(1100 * 1.5 - 460))
+        let phone = DiscoverHeroLayout.focalOffset(
+            width: 390, height: 520, hasBackdrop: false)
+        XCTAssertGreaterThan(phone, -20)
+        // 横版剧照居中裁切。
+        XCTAssertEqual(
+            DiscoverHeroLayout.focalOffset(
+                width: 1100, height: 460, hasBackdrop: true),
+            -(1100 * 9.0 / 16.0 - 460) / 2, accuracy: 0.01)
     }
 
     func testDiscoverMasonryIrregularSizes() {
