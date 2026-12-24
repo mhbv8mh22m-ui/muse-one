@@ -15,14 +15,14 @@ struct DiscoverItem: Identifiable {
 
 /// 发现头图尺寸（真机反馈：竖版海报撑满整屏宽会
 /// 放大裁切、失真发糊）。没有横版剧照时，海报按
-/// 原比例完整显示并封顶：豆瓣中图 540px、TMDB
-/// w500 显示 240pt 宽接近原尺寸，不再硬放大。
+/// 原比例完整显示并封顶，不再硬放大；取图走
+/// 最高清原图（TMDB original / 豆瓣 l 大图）。
 enum DiscoverHeroLayout {
     static let posterMaxWidth: CGFloat = 240
     static let posterMaxHeight: CGFloat = 360
-    /// 头图取图上限：默认 420 像素小图撑大图必糊，
-    /// 头图单独按大图加载（横版剧照另走 w1280）。
-    static let imageMaxPixel = 1100
+    /// 头图铺满屏宽，iPad Retina 需要约 2360px，
+    /// 按 2400px 解码，源图不够大时不硬放大。
+    static let imageMaxPixel = PosterImageLoader.heroMaxPixel
 }
 
 /// 分类横排的一行：一类一个标题，卡片横滑。
@@ -1173,14 +1173,16 @@ struct DiscoverView: View {
             DiscoverItem(
                 id: "\($0.mediaType ?? "tmdb")-\($0.id)",
                 title: $0.title ?? $0.name ?? "未命名",
-                poster: $0.posterPath.map { "https://image.tmdb.org/t/p/w500\($0)" },
+                poster: $0.posterPath.map {
+                    "https://image.tmdb.org/t/p/original\($0)"
+                },
                 rating: $0.voteAverage.map { String(format: "%.1f", $0) },
                 year: String(($0.releaseDate ?? $0.firstAirDate ?? "").prefix(4)),
                 overview: $0.overview,
                 backdrop: $0.backdropPath.map {
-                    // 头图要铺满屏宽，w780 在 iPad 上会糊，
-                    // 剧照走 w1280（横排小卡共用，缓存只存一份）。
-                    "https://image.tmdb.org/t/p/w1280\($0)"
+                    // 头图要铺满屏宽，剧照走 original 原图
+                    // （横排小卡共用，缓存只存一份）。
+                    "https://image.tmdb.org/t/p/original\($0)"
                 }
             )
             }
@@ -1320,9 +1322,12 @@ enum DiscoverFeed {
         }
         return try JSONDecoder().decode(Response.self, from: data).subjects.map {
             // 接口给的 s_ratio_poster 只有 270px，头图/大海报会糊；
-            // 换 m_ratio_poster（540px）仍轻量且清楚。
-            let cover = $0.cover?.replacingOccurrences(
-                of: "s_ratio_poster", with: "m_ratio_poster")
+            // 直接换 l_ratio_poster 大图，加载层失败会回退原地址。
+            let cover = $0.cover?
+                .replacingOccurrences(of: "s_ratio_poster",
+                                      with: "l_ratio_poster")
+                .replacingOccurrences(of: "m_ratio_poster",
+                                      with: "l_ratio_poster")
             return DiscoverItem(id: $0.id, title: $0.title, poster: cover,
                                 rating: ($0.rate?.isEmpty == false) ? $0.rate : nil)
         }

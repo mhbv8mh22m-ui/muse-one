@@ -208,7 +208,7 @@ struct TrailerHeroView: View {
         ZStack {
             CachedPosterImage(
                 url: item.pic.flatMap(URL.init(string:)),
-                maxPixel: 1100) { image in
+                maxPixel: PosterImageLoader.heroMaxPixel) { image in
                 image.resizable().aspectRatio(16 / 9, contentMode: .fill)
             } placeholder: {
                 Theme.amberGradient.aspectRatio(16 / 9, contentMode: .fill)

@@ -132,9 +132,11 @@ enum CacheSettings {
         return clampedLiveSeconds(raw ?? defaultLiveSeconds)
     }
 
-    /// 海报内存缓存随上限缩放：上限的 1/4，夹在 16–128MB。
+    /// 海报内存缓存随上限缩放：最高清海报一张解码后
+    /// 约 7MB，缓存太小滚动会反复重解。取上限的 1/2，
+    /// 夹在 64–192MB（默认 256MB 上限对应 128MB）。
     static var posterMemoryMB: Int {
-        min(max(limitMB / 4, 16), 128)
+        min(max(limitMB / 2, 64), 192)
     }
 
     /// 改完上限立即生效：调整 URLCache 容量（调小会自动淘汰超量部分）

@@ -40,19 +40,26 @@ final class CGImageBox: NSObject {
 }
 
 enum PosterImageLoader {
-    /// 内存缓存上限 ~64MB（按解码后像素计），系统内存紧张时
-    /// NSCache 自动回收；滚动回看命中缓存零网络零解码。
+    /// 海报墙统一按最高清取图：卡片在 iPad 上可达约
+    /// 390pt 宽，Retina 下需要约 1170px 高；1600px
+    /// 留足放大/自定义大卡余量，又不把 4K 原图整张
+    /// 解进内存。头图铺满屏宽，单独放到 2400px。
+    static let wallMaxPixel = 1600
+    static let heroMaxPixel = 2400
+
+    /// 内存缓存按解码后像素计，系统内存紧张时 NSCache
+    /// 自动回收；滚动回看命中缓存零网络零解码。
     private static let memoryCache: NSCache<NSString, CGImageBox> = {
         let cache = NSCache<NSString, CGImageBox>()
         cache.totalCostLimit = CacheSettings.posterMemoryMB * 1024 * 1024
-        cache.countLimit = 400
+        cache.countLimit = max(240, CacheSettings.posterMemoryMB * 4)
         return cache
     }()
 
     /// 设置里改缓存上限时同步调整海报内存缓存（见 CacheSettings）。
     static func setMemoryLimitMB(_ mb: Int) {
         memoryCache.totalCostLimit = mb * 1024 * 1024
-        memoryCache.countLimit = max(100, mb * 6)
+        memoryCache.countLimit = max(240, mb * 4)
     }
 
     private actor Inflight {
@@ -86,7 +93,8 @@ enum PosterImageLoader {
     }
 
     static func cached(url: URL, maxPixel: Int) -> CGImage? {
-        memoryCache.object(forKey: key(url, maxPixel) as NSString)?.image
+        memoryCache.object(
+            forKey: key(highestQualityURL(url), maxPixel) as NSString)?.image
     }
 
     /// 失败负缓存：坏海报链接（404/防盗链）滚动时不再反复重试，
@@ -113,7 +121,7 @@ enum PosterImageLoader {
     }
 
     static func load(url: URL, maxPixel: Int) async -> CGImage? {
-        let cacheKey = key(url, maxPixel)
+        let cacheKey = key(highestQualityURL(url), maxPixel)
         if let hit = memoryCache.object(forKey: cacheKey as NSString) {
             return hit.image
         }
@@ -140,7 +148,9 @@ enum PosterImageLoader {
     /// 预取下一屏海报（只暖缓存，不阻塞界面）。
     /// 仅 Wi-Fi 缓存开着且不在 Wi-Fi 时跳过预取省流量；
     /// 界面上真正要看的海报走 load，不受影响。
-    static func prefetch(urls: [URL], maxPixel: Int = 420) {
+    static func prefetch(
+        urls: [URL],
+        maxPixel: Int = PosterImageLoader.wallMaxPixel) {
         let targets = Array(urls.prefix(18))
         Task { @MainActor in
             guard CacheSettings.canCacheNow else { return }
@@ -172,17 +182,91 @@ enum PosterImageLoader {
         return nil
     }
 
+    /// 把已知图床的缩略图地址换成最高清原图地址。
+    /// 只认明确的尺寸路径，不乱改带签名的任意 URL；
+    /// 升级地址若不存在，fetchAndDecode 会回退原地址，
+    /// 所以不会因为换大图反而没海报。
+    static func highestQualityURL(_ url: URL) -> URL {
+        let host = url.host?.lowercased() ?? ""
+        var text = url.absoluteString
+
+        if host == "image.tmdb.org" {
+            // /t/p/w500/...、/t/p/w1280/... -> /t/p/original/...
+            let sizes = ["w92", "w154", "w185", "w342", "w500",
+                         "w780", "w1280", "h632"]
+            for size in sizes {
+                text = text.replacingOccurrences(
+                    of: "/t/p/\(size)/", with: "/t/p/original/")
+            }
+        } else if host == "doubanio.com"
+                    || host.hasSuffix(".doubanio.com") {
+            // 豆瓣 s=270px、m=540px，l 为大图。
+            text = text
+                .replacingOccurrences(of: "s_ratio_poster",
+                                      with: "l_ratio_poster")
+                .replacingOccurrences(of: "m_ratio_poster",
+                                      with: "l_ratio_poster")
+                .replacingOccurrences(of: "/view/photo/s/public/",
+                                      with: "/view/photo/l/public/")
+                .replacingOccurrences(of: "/view/photo/m/public/",
+                                      with: "/view/photo/l/public/")
+        } else if host == "lain.bgm.tv" {
+            text = text
+                .replacingOccurrences(of: "/pic/cover/s/",
+                                      with: "/pic/cover/l/")
+                .replacingOccurrences(of: "/pic/cover/m/",
+                                      with: "/pic/cover/l/")
+                .replacingOccurrences(of: "/pic/cover/c/",
+                                      with: "/pic/cover/l/")
+        } else if host.hasSuffix(".mzstatic.com") {
+            // Apple artwork: 100x100bb.jpg -> 1600x1600bb.jpg。
+            if let regex = try? NSRegularExpression(
+                pattern: #"/\d+x\d+(bb|-\d+)?\.(jpg|png)$"#) {
+                let range = NSRange(text.startIndex..., in: text)
+                text = regex.stringByReplacingMatches(
+                    in: text, range: range,
+                    withTemplate: "/1600x1600bb.$2")
+            }
+        } else if host == "upload.wikimedia.org",
+                  text.contains("/thumb/") {
+            // .../thumb/a/ab/File.jpg/320px-File.jpg
+            // -> .../a/ab/File.jpg（原图）。
+            var parts = text.components(separatedBy: "/thumb/")
+            if parts.count == 2 {
+                var tail = parts[1].split(separator: "/")
+                    .map(String.init)
+                if tail.count >= 4 { tail.removeLast() }
+                parts[1] = tail.joined(separator: "/")
+                text = parts.joined(separator: "/")
+            }
+        }
+        return URL(string: text) ?? url
+    }
+
+    /// 先试最高清地址，失败再试源给的原地址。
+    static func candidateURLs(for url: URL) -> [URL] {
+        let upgraded = highestQualityURL(url)
+        return upgraded == url ? [url] : [upgraded, url]
+    }
+
     private static func fetchAndDecode(url: URL,
                                        maxPixel: Int) async -> CGImageBox? {
-        if let box = await fetchOnce(url: url, maxPixel: maxPixel,
-                                     ignoreCache: false) {
-            return box
+        for candidate in candidateURLs(for: url) {
+            if let box = await fetchOnce(url: candidate,
+                                         maxPixel: maxPixel,
+                                         ignoreCache: false) {
+                return box
+            }
+            // 旧版无 Referer 时 418 可能已进 URLCache，缓存键只有 URL、
+            // 不看请求头，不绕缓存会一直拿旧的失败响应。绕缓存重试一次。
+            if referer(for: candidate) != nil,
+               let box = await fetchOnce(url: candidate,
+                                         maxPixel: maxPixel,
+                                         ignoreCache: true) {
+                return box
+            }
         }
-        // 旧版无 Referer 时 418 可能已进 URLCache，缓存键只有 URL、
-        // 不看请求头，不绕缓存会一直拿旧的失败响应。绕缓存重试一次。
-        guard referer(for: url) != nil else { return nil }
-        return await fetchOnce(url: url, maxPixel: maxPixel,
-                               ignoreCache: true)
+        return nil
     }
 
     private static func fetchOnce(url: URL, maxPixel: Int,
@@ -206,8 +290,9 @@ enum PosterImageLoader {
         return CGImageBox(image)
     }
 
-    /// 只解码到显示尺寸：一张 2000px 海报在 130pt 卡片里
-    /// 全尺寸解码约占 16MB，降到 420px 约 0.7MB，滚动也不卡。
+    /// 按海报墙最高清上限解码：原图再大也只解到
+    /// maxPixel，避免 4K 海报整张进内存拖慢滚动；
+    /// 1600px 对 iPad 大卡和自定义放大都够 Retina。
     static func downsample(data: Data, maxPixel: Int) -> CGImage? {
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
         guard let source = CGImageSourceCreateWithData(data as CFData,
@@ -228,7 +313,7 @@ enum PosterImageLoader {
 /// 就有图（无占位闪烁），滚动复用零重复下载/解码。
 struct CachedPosterImage<Content: View, Placeholder: View>: View {
     let url: URL?
-    var maxPixel: Int = 420
+    var maxPixel: Int = PosterImageLoader.wallMaxPixel
     @ViewBuilder var content: (Image) -> Content
     @ViewBuilder var placeholder: () -> Placeholder
     @State private var loaded: CGImage?
@@ -240,7 +325,8 @@ struct CachedPosterImage<Content: View, Placeholder: View>: View {
                             ? loaded : nil) ?? url.flatMap({
                 PosterImageLoader.cached(url: $0, maxPixel: maxPixel)
             }) {
-                content(Image(decorative: image, scale: 1))
+                content(Image(decorative: image, scale: 1)
+                    .interpolation(.high))
             } else {
                 placeholder()
             }

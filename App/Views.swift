@@ -1236,7 +1236,8 @@ struct NowView: View {
                             progress: Double? = nil) -> some View {
         ZStack(alignment: .bottomLeading) {
             if let pic = item.pic, let picURL = URL(string: pic) {
-                CachedPosterImage(url: picURL, maxPixel: 1100) { image in
+                CachedPosterImage(url: picURL,
+                                  maxPixel: PosterImageLoader.heroMaxPixel) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
                     LinearGradient(
@@ -1414,7 +1415,7 @@ struct NowView: View {
             ZStack(alignment: .bottomLeading) {
                 CachedPosterImage(
                     url: entry.item.pic.flatMap(URL.init(string:)),
-                    maxPixel: 700) { image in
+                    maxPixel: PosterImageLoader.wallMaxPixel) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
                     ZStack {
@@ -2337,7 +2338,8 @@ struct SourceBackgroundCard: View {
                 .resizable()
                 .scaledToFill()
             if let coverURL {
-                CachedPosterImage(url: coverURL, maxPixel: 640) { image in
+                CachedPosterImage(url: coverURL,
+                                  maxPixel: PosterImageLoader.wallMaxPixel) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
                     Color.clear
@@ -3386,7 +3388,7 @@ struct LiveView: View {
                 startPoint: .topLeading, endPoint: .bottomTrailing)
             CachedPosterImage(
                 url: entry.logo.flatMap(URL.init(string:)),
-                maxPixel: 360
+                maxPixel: 720
             ) { image in
                 image.resizable().scaledToFit()
                     .padding(14)

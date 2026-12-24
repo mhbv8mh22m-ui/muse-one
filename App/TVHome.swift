@@ -830,7 +830,7 @@ struct TVHero: View {
         ZStack(alignment: .bottomLeading) {
             CachedPosterImage(
                 url: media.poster.flatMap(URL.init(string:)),
-                maxPixel: 1400) { image in
+                maxPixel: PosterImageLoader.heroMaxPixel) { image in
                 image.resizable().scaledToFill()
             } placeholder: {
                 Theme.amberGradient
@@ -1441,7 +1441,7 @@ struct TVDetailView: View {
             // 背景：海报放大模糊压暗，沉浸但不抢前景文字。
             CachedPosterImage(
                 url: item.pic.flatMap(URL.init(string:)),
-                maxPixel: 900) { image in
+                maxPixel: PosterImageLoader.heroMaxPixel) { image in
                 image.resizable().scaledToFill()
             } placeholder: {
                 TVTheme.background
@@ -1461,7 +1461,7 @@ struct TVDetailView: View {
                     HStack(alignment: .top, spacing: 52) {
                         CachedPosterImage(
                             url: item.pic.flatMap(URL.init(string:)),
-                            maxPixel: 800) { image in
+                            maxPixel: PosterImageLoader.wallMaxPixel) { image in
                             image.resizable()
                                 .aspectRatio(2 / 3, contentMode: .fill)
                         } placeholder: {

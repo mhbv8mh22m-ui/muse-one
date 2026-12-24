@@ -93,7 +93,7 @@ struct TonightRecommendationRow<Destination: View>: View {
         HStack(alignment: .top, spacing: 12) {
             CachedPosterImage(
                 url: pick.item.pic.flatMap(URL.init(string:)),
-                maxPixel: 420) { image in
+                maxPixel: PosterImageLoader.wallMaxPixel) { image in
                 image.resizable().scaledToFill()
             } placeholder: {
                 ZStack {

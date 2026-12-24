@@ -876,6 +876,59 @@ extension MuseTests {
         XCTAssertNil(PosterImageLoader.downsample(
             data: Data("not an image".utf8), maxPixel: 420))
     }
+
+    func testPosterHighestQuality() {
+        // 海报墙/头图按最高清解码，不再拿 420px 小图撑大卡。
+        XCTAssertGreaterThanOrEqual(PosterImageLoader.wallMaxPixel, 1600)
+        XCTAssertGreaterThanOrEqual(PosterImageLoader.heroMaxPixel, 2400)
+        // 已知图床缩略图换原图地址。
+        XCTAssertEqual(
+            PosterImageLoader.highestQualityURL(URL(
+                string: "https://image.tmdb.org/t/p/w500/a.jpg")!)
+                .absoluteString,
+            "https://image.tmdb.org/t/p/original/a.jpg")
+        XCTAssertEqual(
+            PosterImageLoader.highestQualityURL(URL(
+                string: "https://image.tmdb.org/t/p/w1280/b.jpg")!)
+                .absoluteString,
+            "https://image.tmdb.org/t/p/original/b.jpg")
+        XCTAssertEqual(
+            PosterImageLoader.highestQualityURL(URL(
+                string: "https://img1.doubanio.com/view/photo/"
+                    + "s_ratio_poster/public/p1.jpg")!)
+                .absoluteString,
+            "https://img1.doubanio.com/view/photo/"
+                + "l_ratio_poster/public/p1.jpg")
+        XCTAssertEqual(
+            PosterImageLoader.highestQualityURL(URL(
+                string: "https://lain.bgm.tv/pic/cover/s/a.jpg")!)
+                .absoluteString,
+            "https://lain.bgm.tv/pic/cover/l/a.jpg")
+        XCTAssertEqual(
+            PosterImageLoader.highestQualityURL(URL(
+                string: "https://is1-ssl.mzstatic.com/image/thumb/"
+                    + "Video/100x100bb.jpg")!).absoluteString,
+            "https://is1-ssl.mzstatic.com/image/thumb/"
+                + "Video/1600x1600bb.jpg")
+        XCTAssertEqual(
+            PosterImageLoader.highestQualityURL(URL(
+                string: "https://upload.wikimedia.org/wikipedia/"
+                    + "commons/thumb/a/ab/File.jpg/320px-File.jpg")!)
+                .absoluteString,
+            "https://upload.wikimedia.org/wikipedia/"
+                + "commons/a/ab/File.jpg")
+        // 升级地址失败时回退源地址；未知图床不乱改。
+        let tmdb = URL(string: "https://image.tmdb.org/t/p/w500/a.jpg")!
+        XCTAssertEqual(PosterImageLoader.candidateURLs(for: tmdb).count, 2)
+        XCTAssertEqual(
+            PosterImageLoader.candidateURLs(for: tmdb).last, tmdb)
+        let signed = URL(
+            string: "https://cdn.example.com/a.jpg?sig=abc&w=200")!
+        XCTAssertEqual(
+            PosterImageLoader.highestQualityURL(signed), signed)
+        XCTAssertEqual(
+            PosterImageLoader.candidateURLs(for: signed), [signed])
+    }
 }
 
 private actor ConcurrencyProbe {
@@ -2808,7 +2861,7 @@ extension MuseTests {
 
     func testDiscoverHeroPosterNotUpscaled() {
         // 发现头图竖版海报封顶接近原图尺寸，不撑满整屏；
-        // 取图上限要够大图用，不能拿 420 小图撑头图。
+        // 取图走最高清原图，头图按 2400px 解码。
         XCTAssertLessThanOrEqual(
             DiscoverHeroLayout.posterMaxWidth, 260)
         XCTAssertLessThanOrEqual(
@@ -2818,7 +2871,7 @@ extension MuseTests {
                 / DiscoverHeroLayout.posterMaxWidth,
             1.5, accuracy: 0.01)
         XCTAssertGreaterThanOrEqual(
-            DiscoverHeroLayout.imageMaxPixel, 900)
+            DiscoverHeroLayout.imageMaxPixel, 2400)
     }
 
     func testEpisodeSwipeLogic() {
