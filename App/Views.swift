@@ -3844,6 +3844,9 @@ struct SettingsView: View {
     @State private var cloudSyncStatus: String?
     @State private var cloudSyncSucceeded: Bool?
     @State private var speedResults: [(site: Site, result: SiteProbe.Result)] = []
+    // 测速行要显示仓名（同名源多仓都有，只看源名分不清
+    // 是哪个仓的）；测速开始时一次算好存快照，不逐行扫仓。
+    @State private var speedWarehouseNames: [String: String] = [:]
     @State private var testing = false
     @State private var speedDone = 0
     @State private var showingAddDrive = false
@@ -4832,12 +4835,13 @@ struct SettingsView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(entry.site.name).lineLimit(1)
-                        if let reason = entry.result.failureReason {
-                            Text(reason)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
+                        Text([speedWarehouseNames[entry.site.key],
+                              entry.site.kind.label,
+                              entry.result.failureReason]
+                            .compactMap { $0 }.joined(separator: " · "))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
                     Spacer()
                     if entry.result.outcome == .ok {
@@ -4861,6 +4865,13 @@ struct SettingsView: View {
         testing = true
         speedResults = []
         speedDone = 0
+        var names: [String: String] = [:]
+        for record in store.subscriptions {
+            for site in record.sites where names[site.key] == nil {
+                names[site.key] = record.name
+            }
+        }
+        speedWarehouseNames = names
         // CMS 32 路 / 插件 4 路分道探活、相同源只测一次；
         // 结果攒批进界面（24 个或 120ms 刷一次），
         // 几百个源逐个 append 会把整页重排几百轮。
