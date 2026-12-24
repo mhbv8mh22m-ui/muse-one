@@ -3234,6 +3234,10 @@ struct LiveView: View {
             }
             .cinemaBackground()
             .navigationTitle("直播")
+            // 直播是底栏根页，左上不要返回键（真机反馈
+            // 根页也冒出系统返回键）；点频道进播放页的
+            // 返回在播放页自己身上，不受这里影响。
+            .navigationBarBackButtonHidden(true)
             .searchable(text: $keyword, prompt: "频道名或编号")
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
