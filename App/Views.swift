@@ -768,7 +768,6 @@ struct EmptyHint: View {
 struct NowView: View {
     @EnvironmentObject private var store: Store
     @AppStorage("aiMemory") private var aiMemory = ""
-    @AppStorage(AIConnection.enabledKey) private var assistantEnabled = true
     @State private var heroIndex = 0
     @State private var historyHeroIndex = 0
     @State private var lastHistoryHeroChange = Date()
@@ -781,9 +780,6 @@ struct NowView: View {
     /// 拖动/翻页抖动量：喂给头图粒子层，抖落积雪落花。
     @State private var particleShake: Double = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    /// 最近播放：历史第一条（Store 保证最新在前）。
-    private var recentEntry: HistoryEntry? { store.history.first }
 
     /// 顶部大海报轮播：最近 8 部历史（同片只留最新一条），
     /// 自动轮播 + 可手动滑，点哪张续播哪部。
@@ -906,13 +902,6 @@ struct NowView: View {
                                     }
                                 })
                         .overlay(alignment: .topTrailing) { heroToolbar }
-                    if assistantEnabled {
-                        museWhisperCard
-                            .padding(.horizontal, 10)
-                            .padding(.top, -36)
-                            .zIndex(1)
-                    }
-
                     if !continueEntries.isEmpty {
                         HStack {
                             sectionTitle("继续观看", subtitle: "接着上次看")
@@ -1358,64 +1347,6 @@ struct NowView: View {
         .padding(.top, 54)
         .padding(.trailing, 12)
         .environment(\.colorScheme, .dark)
-    }
-
-    /// Muse 耳语卡：压在头图下沿的玻璃卡，Muse 本人
-    /// 记得你看到哪——前情回顾只讲已看的，绝不剧透。
-    private var museWhisperCard: some View {
-        NavigationLink {
-            AIChatView().environmentObject(store)
-        } label: {
-            HStack(spacing: 12) {
-                AvatarVideoView(fixedMood: MuseMood.idle.rawValue)
-                    .frame(width: 46, height: 46)
-                    .clipShape(Circle())
-                    .overlay(Circle().strokeBorder(
-                        Theme.amber.opacity(0.85), lineWidth: 2))
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(whisperTitle)
-                        .font(.headline)
-                        .foregroundStyle(Theme.isLight ? .black : .white)
-                        .lineLimit(1)
-                    Text(whisperText)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.subheadline.bold())
-                    .foregroundStyle(Theme.amber)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .liquidGlass(cornerRadius: 22, tint: Theme.amber,
-                         interactive: true, strong: true)
-        }
-        .buttonStyle(.droplet)
-        .accessibilityLabel("\(whisperTitle)。\(whisperText)")
-    }
-
-    private var whisperTitle: String {
-        if recentEntry != nil {
-            return "Muse 记得你看到哪了"
-        }
-        return "问 Muse，今晚看什么"
-    }
-
-    private var whisperText: String {
-        if let entry = currentHeroEntry {
-            var text = "《\(entry.item.title)》\(entry.episodeTitle)"
-            if entry.positionSeconds > 5 {
-                text += "，从 \(WatchTime.text(entry.positionSeconds)) 接着看"
-            }
-            return text + "。前情回顾问我，只讲你看过的，不剧透。"
-        }
-        if let pick = featured {
-            return "今晚我替你挑了《\(pick.item.title)》——\(TonightPick.reasonText(pick))"
-        }
-        return "导入订阅后，我陪你挑片、陪你看，还记得你的口味。"
     }
 
     /// 继续观看横排大卡：宽幅海报 + 进度条 + 百分比。
