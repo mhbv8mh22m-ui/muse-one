@@ -24,6 +24,19 @@ enum MediaServerKind: String, Codable, CaseIterable {
         case .plex: return "http://192.168.1.10:32400"
         }
     }
+    var defaultPort: Int {
+        switch self {
+        case .emby, .jellyfin: return 8096
+        case .plex: return 32400
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .emby: return "play.rectangle.on.rectangle"
+        case .jellyfin: return "film.stack"
+        case .plex: return "play.square.stack"
+        }
+    }
 }
 
 struct MediaServerRecord: Codable, Identifiable, Hashable {
@@ -51,11 +64,26 @@ struct MediaItem: Identifiable, Hashable {
 }
 
 enum MediaServerClient {
-    static func normalizedBase(_ raw: String) -> String {
-        var base = raw.trimmingCharacters(in: .whitespaces)
+    static func normalizedBase(_ raw: String,
+                               kind: MediaServerKind? = nil) -> String {
+        var base = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "\"'“”‘’"))
+            .replacingOccurrences(of: " ", with: "")
         while base.hasSuffix("/") { base.removeLast() }
         if !base.hasPrefix("http://"), !base.hasPrefix("https://") {
             base = "http://" + base
+        }
+        // 家里服务器常只填 IP：没写端口、也没有反向代理路径时，
+        // 按类型自动补默认端口，少让用户记 8096 / 32400。
+        if let kind, var parts = URLComponents(string: base),
+           parts.port == nil,
+           parts.path.isEmpty || parts.path == "/",
+           let host = parts.host,
+           host == "localhost" || host.hasSuffix(".local")
+               || host.allSatisfy({ $0.isNumber || $0 == "." }) {
+            parts.port = kind.defaultPort
+            if let rebuilt = parts.string { base = rebuilt }
+            while base.hasSuffix("/") { base.removeLast() }
         }
         return base
     }
@@ -63,7 +91,7 @@ enum MediaServerClient {
     private static func request(_ server: MediaServerRecord,
                                 path: String, method: String = "GET",
                                 body: [String: Any]? = nil) async throws -> Data {
-        let base = normalizedBase(server.baseURL)
+        let base = normalizedBase(server.baseURL, kind: server.kind)
         guard let url = URL(string: base + path) else {
             throw PlayerError.badURL(base + path)
         }
@@ -101,7 +129,7 @@ enum MediaServerClient {
     /// Log in / validate and return the record with token+userId filled.
     static func connect(_ input: MediaServerRecord) async throws -> MediaServerRecord {
         var server = input
-        server.baseURL = normalizedBase(server.baseURL)
+        server.baseURL = normalizedBase(server.baseURL, kind: server.kind)
         switch server.kind {
         case .plex:
             guard !server.token.isEmpty else {
@@ -175,7 +203,7 @@ enum MediaServerClient {
 
     static func playURL(_ server: MediaServerRecord, item: MediaItem) -> String {
         if let known = item.playURL { return known }
-        let base = normalizedBase(server.baseURL)
+        let base = normalizedBase(server.baseURL, kind: server.kind)
         switch server.kind {
         case .emby, .jellyfin:
             return "\(base)/Videos/\(item.id)/stream?static=true&api_key=\(server.token)"
@@ -203,7 +231,7 @@ enum MediaServerClient {
                                server: MediaServerRecord) -> [MediaItem] {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let items = json["Items"] as? [[String: Any]] else { return [] }
-        let base = normalizedBase(server.baseURL)
+        let base = normalizedBase(server.baseURL, kind: server.kind)
         return items.compactMap { raw in
             guard let id = raw["Id"] as? String,
                   let name = raw["Name"] as? String else { return nil }
@@ -245,7 +273,7 @@ enum MediaServerClient {
         func parser(_ parser: XMLParser, didStartElement elementName: String,
                     namespaceURI: String?, qualifiedName qName: String?,
                     attributes attrs: [String: String] = [:]) {
-            let base = MediaServerClient.normalizedBase(server.baseURL)
+            let base = MediaServerClient.normalizedBase(server.baseURL, kind: server.kind)
             switch elementName {
             case "Directory", "Video":
                 // Sections have key+title; metadata has ratingKey+title.
@@ -268,7 +296,7 @@ enum MediaServerClient {
                     subtitle: subtitle)
             case "Part":
                 if let key = attrs["key"], current != nil {
-                    let base = MediaServerClient.normalizedBase(server.baseURL)
+                    let base = MediaServerClient.normalizedBase(server.baseURL, kind: server.kind)
                     current?.playURL =
                         "\(base)\(key)?X-Plex-Token=\(server.token)"
                     current?.isFolder = false
@@ -294,12 +322,12 @@ enum MediaServerClient {
 struct MediaServersView: View {
     @EnvironmentObject private var store: Store
     @State private var showingAdd = false
+    @State private var addKind: MediaServerKind = .jellyfin
 
     var body: some View {
         Group {
             if store.mediaServers.isEmpty {
-                EmptyHint(title: "还没有媒体服务器",
-                          message: "添加你自己的 Emby、Jellyfin 或 Plex 服务器，就能浏览并播放里面的电影电视剧。")
+                emptyState
             } else {
                 List {
                     ForEach(store.mediaServers) { server in
@@ -322,6 +350,16 @@ struct MediaServersView: View {
                     .onDelete { offsets in
                         store.mediaServers.remove(atOffsets: offsets)
                     }
+                    Section {
+                        Button {
+                            addKind = .jellyfin
+                            showingAdd = true
+                        } label: {
+                            Label("添加媒体服务器", systemImage: "plus.circle.fill")
+                                .font(.headline)
+                        }
+                        .listRowBackground(Color.clear)
+                    }
                 }
                 #if !os(tvOS)
                 .scrollContentBackground(.hidden)
@@ -332,19 +370,72 @@ struct MediaServersView: View {
         .navigationTitle("媒体库")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button { showingAdd = true } label: {
+                Button {
+                    addKind = .jellyfin
+                    showingAdd = true
+                } label: {
                     Image(systemName: "plus")
+                }
+                .accessibilityLabel("添加媒体服务器")
+            }
+        }
+        .sheet(isPresented: $showingAdd) { AddMediaServerView(initialKind: addKind).blurredMenuBackground() }
+    }
+
+    /// 空页面直接给大按钮：右上角「+」太小、没写字，
+    /// 用户看不出这里能添加服务器。
+    private var emptyState: some View {
+        VStack(spacing: 18) {
+            ZStack {
+                Circle().fill(Theme.amberGradient)
+                    .frame(width: 72, height: 72)
+                    .shadow(color: Theme.amber.opacity(0.5), radius: 16)
+                Image(systemName: "server.rack")
+                    .font(.title.bold())
+                    .foregroundStyle(Theme.onAmber)
+            }
+            Text("还没有媒体服务器").font(.title3.bold())
+            Text("添加你自己的 Emby、Jellyfin 或 Plex 服务器，就能浏览并播放里面的电影电视剧。")
+                .font(.body).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center).lineSpacing(3)
+            Button {
+                addKind = .jellyfin
+                showingAdd = true
+            } label: {
+                Label("添加媒体服务器", systemImage: "plus")
+                    .font(.headline)
+                    .frame(maxWidth: 320)
+                    .padding(.vertical, 6)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            HStack(spacing: 10) {
+                ForEach(MediaServerKind.allCases, id: \.self) { kind in
+                    Button {
+                        addKind = kind
+                        showingAdd = true
+                    } label: {
+                        Label(kind.rawValue, systemImage: kind.symbol)
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 12).padding(.vertical, 8)
+                    }
+                    .buttonStyle(.bordered)
                 }
             }
         }
-        .sheet(isPresented: $showingAdd) { AddMediaServerView().blurredMenuBackground() }
+        .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
 struct AddMediaServerView: View {
     @EnvironmentObject private var store: Store
     @Environment(\.dismiss) private var dismiss
-    @State private var kind: MediaServerKind = .jellyfin
+    @State private var kind: MediaServerKind
+
+    init(initialKind: MediaServerKind = .jellyfin) {
+        _kind = State(initialValue: initialKind)
+    }
     @State private var name = ""
     @State private var baseURL = ""
     @State private var username = ""
@@ -436,7 +527,7 @@ struct AddMediaServerView: View {
         defer { saving = false }
         let record = MediaServerRecord(
             name: name.isEmpty
-                ? "\(kind.rawValue) · \(URL(string: MediaServerClient.normalizedBase(baseURL))?.host ?? "")"
+                ? "\(kind.rawValue) · \(URL(string: MediaServerClient.normalizedBase(baseURL, kind: kind))?.host ?? "")"
                 : name,
             kind: kind, baseURL: baseURL,
             username: username, password: password, token: token)

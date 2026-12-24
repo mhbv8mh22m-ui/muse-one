@@ -192,6 +192,16 @@ extension MuseTests {
             token: "tok", userId: "u1")
         XCTAssertEqual(MediaServerClient.normalizedBase(emby.baseURL),
                        "http://192.168.1.10:8096")
+        // 只填 IP 时按类型自动补默认端口；域名反代不乱加。
+        XCTAssertEqual(MediaServerClient.normalizedBase(
+            " 192.168.1.10 ", kind: .jellyfin),
+            "http://192.168.1.10:8096")
+        XCTAssertEqual(MediaServerClient.normalizedBase(
+            "192.168.1.10", kind: .plex),
+            "http://192.168.1.10:32400")
+        XCTAssertEqual(MediaServerClient.normalizedBase(
+            "https://media.example.com", kind: .jellyfin),
+            "https://media.example.com")
         let auth = Data(#"{"AccessToken":"abc","User":{"Id":"u9"}}"#.utf8)
         XCTAssertEqual(MediaServerClient.parseEmbyAuth(auth).token, "abc")
         XCTAssertEqual(MediaServerClient.parseEmbyAuth(auth).userId, "u9")
