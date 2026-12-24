@@ -7,7 +7,7 @@ import AppKit
 /// Launch animation: neon light shapes (glowing frame, eye,
 /// capsule, rainbow wave) resolve into Muse One over the wave,
 /// then the letters fly out to the left into the main interface.
-/// The bundled video is 15s, plays at 1x. Tap to skip.
+/// The bundled video is ~17s, plays at 1x. Tap to skip.
 ///
 /// 真机修复（2026-12-22）：旧版把 AVPlayerLayer 作为子层加进
 /// UIView、只在 updateUIView 里设一次 frame，真机上层尺寸为零
@@ -48,7 +48,7 @@ struct SplashView: View {
             }
         }
         .task {
-            // 资源缺失时别黑等 15 秒，短暂停留后直接进入。
+            // 资源缺失时别黑等 17 秒，短暂停留后直接进入。
             if Self.splashURL == nil {
                 try? await Task.sleep(for: .seconds(1.2))
                 onFinish()
