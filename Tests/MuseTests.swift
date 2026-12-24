@@ -1956,6 +1956,29 @@ extension MuseTests {
         XCTAssertGreaterThan(used.count, 10)
     }
 
+    func testWarehouseDisplayName() {
+        // 多仓条目给的真名字原样显示。
+        let named = SubscriptionRecord(
+            name: "肥猫",
+            urlString: "https://gh-proxy.org/https://raw.githubusercontent.com/x/output/feimao.json",
+            sites: [], lives: [], spider: nil)
+        XCTAssertTrue(named.hasRealName)
+        XCTAssertEqual(named.displayName, "肥猫")
+        // 名字被域名占了的旧数据：从文件名认仓，不再一排
+        // 全是 gh-proxy.org 分不清。
+        let clobbered = SubscriptionRecord(
+            name: "gh-proxy.org",
+            urlString: "https://gh-proxy.org/https://raw.githubusercontent.com/x/output/wangerxiao.json",
+            sites: [], lives: [], spider: nil)
+        XCTAssertFalse(clobbered.hasRealName)
+        XCTAssertEqual(clobbered.displayName, "wangerxiao")
+        // 通用文件名退回域名；空名同样走兜底。
+        XCTAssertEqual(SubscriptionRecord.fallbackName(
+            for: "https://example.com/index.json"), "example.com")
+        XCTAssertEqual(SubscriptionRecord.fallbackName(
+            for: "https://example.com/tinghao.json"), "tinghao")
+    }
+
     func testVideoAspectModeCycle() {
         // 放大键循环：适应→放大→拉伸→适应，标签与 mpv 属性对应。
         XCTAssertEqual(VideoAspectMode.fit.next, .fill)

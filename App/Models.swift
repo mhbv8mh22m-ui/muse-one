@@ -248,6 +248,40 @@ struct SubscriptionRecord: Codable, Identifiable {
     var sites: [Site]
     var lives: [LiveSource]
     var spider: String?
+
+    /// 仓有没有真名字（多仓条目给的「肥猫」「王二小」）。
+    /// 名字等于地址域名（gh-proxy.org）是没拿到名字时的
+    /// 兜底，不算真名字：刷新逐个重拉仓时不能拿域名把
+    /// 真名字覆盖掉，一排仓全变成同一个域名分不清。
+    var hasRealName: Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return false }
+        return trimmed != URL(string: urlString)?.host
+    }
+
+    /// 显示用仓名：有真名字用真名字；名字已被域名占了的
+    /// 旧数据，从地址文件名认仓（…/output/feimao.json →
+    /// feimao），至少每个仓不一样；再认不出才用域名。
+    var displayName: String {
+        if hasRealName {
+            return name.trimmingCharacters(in: .whitespaces)
+        }
+        return Self.fallbackName(for: urlString)
+    }
+
+    /// 没名字时的兜底名：优先地址最后一段文件名（去扩展名），
+    /// 通用名（index/config）没区分度，退回域名。
+    static func fallbackName(for urlString: String) -> String {
+        let url = URL(string: urlString)
+        let stem = url?.deletingPathExtension().lastPathComponent
+            .removingPercentEncoding?
+            .trimmingCharacters(in: .whitespaces) ?? ""
+        let generic: Set<String> = ["", "index", "config", "api"]
+        if !generic.contains(stem.lowercased()) {
+            return stem
+        }
+        return url?.host ?? "订阅"
+    }
 }
 
 /// 用户自建的源分组（源管理 → 新建分组）：只存源 key，

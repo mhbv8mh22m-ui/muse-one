@@ -1759,48 +1759,37 @@ struct AllSubscriptionsCard: View {
     }
 }
 
-/// 全部订阅源：点卡进来才看到所有仓（置顶的排最前，左滑
-/// 置顶/删除），点仓看这个仓包含的源；自建分组也收在这里，
-/// 不占源页界面。
+/// 全部订阅源：点卡进来才看到所有仓。仓两排图片卡
+/// （手机两列、iPad 四列左右），背景是打包的真实照片
+/// （建筑/风景/美食/人物等，按仓名稳定选一张，同一个仓
+/// 每次同一张），仓名白字压左下。置顶的排最前，
+/// 右上图钉置顶，长按置顶/删除。自建分组同款图片卡
+/// 收在下面，不占源页界面。
 struct AllSubscriptionsView: View {
     @EnvironmentObject private var store: Store
     @State private var showingAddSubscription = false
+    @State private var warehouseToDelete: SubscriptionRecord?
+
+    /// 仓卡网格列：手机严格两列，iPad/TV 按宽度多列，
+    /// 和仓内源背景图卡同一套列宽。
+    private var warehouseColumns: [GridItem] {
+        #if os(tvOS)
+        [GridItem(.adaptive(minimum: 300), spacing: 18)]
+        #else
+        PadLayout.isPad
+            ? [GridItem(.adaptive(minimum: 248), spacing: 16)]
+            : [GridItem(.flexible(), spacing: 10),
+               GridItem(.flexible(), spacing: 10)]
+        #endif
+    }
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 10) {
-                ForEach(store.subscriptionsPinnedFirst) { record in
-                  WarehouseSwipeRow(
-                    pinned: store.isPinned(warehouse: record),
-                    onPin: { store.togglePin(warehouse: record) },
-                    onDelete: {
-                        withAnimation {
-                            store.removeWarehouse(record)
-                        }
-                    }) {
-                    HStack(spacing: 0) {
-                        NavigationLink {
-                            WarehouseSourcesView(record: record)
-                        } label: {
-                            warehouseRow(record)
-                        }
-                        .buttonStyle(.droplet)
-                        pinButton(pinned: store.isPinned(warehouse: record)) {
-                            store.togglePin(warehouse: record)
-                        }
+                LazyVGrid(columns: warehouseColumns, spacing: 10) {
+                    ForEach(store.subscriptionsPinnedFirst) { record in
+                        warehouseCard(record)
                     }
-                    .glassCard(cornerRadius: 16)
-                    .contextMenu {
-                        Button {
-                            store.togglePin(warehouse: record)
-                        } label: {
-                            Label(store.isPinned(warehouse: record)
-                                  ? "取消置顶" : "置顶",
-                                  systemImage: store.isPinned(warehouse: record)
-                                  ? "pin.slash" : "pin")
-                        }
-                    }
-                  }
                 }
                 if !store.siteGroups.isEmpty {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -1812,36 +1801,10 @@ struct AllSubscriptionsView: View {
                     }
                     .padding(.horizontal, 4)
                     .padding(.top, 8)
-                    ForEach(store.siteGroups) { group in
-                        NavigationLink {
-                            GroupDetailView(groupID: group.id)
-                        } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: "folder.fill")
-                                    .font(.title3)
-                                    .foregroundStyle(Theme.amber)
-                                    .frame(width: 34)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(group.name)
-                                        .font(.headline)
-                                        .foregroundStyle(Color.primary)
-                                        .lineLimit(1)
-                                    Text("\(store.sites(in: group).count) 个源")
-                                        .font(.subheadline)
-                                        .foregroundStyle(.secondary)
-                                }
-                                .frame(maxWidth: .infinity,
-                                       alignment: .leading)
-                                Image(systemName: "chevron.right")
-                                    .font(.caption.bold())
-                                    .foregroundStyle(.secondary)
-                            }
-                            .padding(.vertical, 14)
-                            .padding(.horizontal, 16)
-                            .contentShape(Rectangle())
+                    LazyVGrid(columns: warehouseColumns, spacing: 10) {
+                        ForEach(store.siteGroups) { group in
+                            groupCard(group)
                         }
-                        .buttonStyle(.droplet)
-                        .glassCard(cornerRadius: 16)
                     }
                 }
             }
@@ -1864,35 +1827,150 @@ struct AllSubscriptionsView: View {
         .sheet(isPresented: $showingAddSubscription) {
             AddSubscriptionView()
         }
+        .confirmationDialog("删除这个仓？",
+                            isPresented: Binding(
+                                get: { warehouseToDelete != nil },
+                                set: { if !$0 {
+                                    warehouseToDelete = nil
+                                } }),
+                            titleVisibility: .visible) {
+            Button("删除", role: .destructive) {
+                if let record = warehouseToDelete {
+                    withAnimation {
+                        store.removeWarehouse(record)
+                    }
+                }
+                warehouseToDelete = nil
+            }
+            Button("取消", role: .cancel) {
+                warehouseToDelete = nil
+            }
+        } message: {
+            Text("仓里的源会一起移除，之后可以重新导入。")
+        }
     }
 
-    private func warehouseRow(_ record: SubscriptionRecord)
+    /// 一个仓的图片卡：照片背景 + 底部压暗 + 仓名/源数
+    /// 白字，右上图钉。点卡进仓看源。
+    private func warehouseCard(_ record: SubscriptionRecord)
         -> some View {
         let supported = record.sites.filter(\.isSupported).count
-        return HStack(spacing: 12) {
-            Image(systemName: "archivebox.fill")
-                .font(.title3)
-                .foregroundStyle(Theme.amber)
-                .frame(width: 34)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(record.name)
-                    .font(.headline)
-                    .foregroundStyle(Color.primary)
-                    .lineLimit(1)
-                Text(warehouseSummary(record, supported: supported))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+        let pinned = store.isPinned(warehouse: record)
+        return NavigationLink {
+            WarehouseSourcesView(record: record)
+        } label: {
+            ZStack(alignment: .bottomLeading) {
+                Image(SourceCardArtwork.assetName(
+                    siteName: record.displayName,
+                    key: record.urlString))
+                    .resizable()
+                    .scaledToFill()
+                // 底部压暗，白字在任何照片上都看得清。
+                LinearGradient(
+                    colors: [.clear, .black.opacity(0.68)],
+                    startPoint: .center, endPoint: .bottom)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(record.displayName)
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .shadow(color: .black.opacity(0.55),
+                                radius: 3, y: 1)
+                    Text(warehouseSummary(record,
+                                          supported: supported))
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.88))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .shadow(color: .black.opacity(0.55),
+                                radius: 3, y: 1)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Image(systemName: "chevron.right")
-                .font(.caption.bold())
-                .foregroundStyle(.secondary)
+            .aspectRatio(1.45, contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .overlay {
+                RoundedRectangle(cornerRadius: 14)
+                    .strokeBorder(.white.opacity(0.14),
+                                  lineWidth: 1)
+            }
+            .opacity(store.isEnabled(warehouse: record) ? 1 : 0.55)
+            .contentShape(RoundedRectangle(cornerRadius: 14))
         }
-        .padding(.vertical, 14)
-        .padding(.leading, 16)
-        .contentShape(Rectangle())
+        .buttonStyle(.droplet)
+        .overlay(alignment: .topTrailing) {
+            Button {
+                store.togglePin(warehouse: record)
+            } label: {
+                Image(systemName: pinned ? "pin.fill" : "pin")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 30, height: 30)
+                    .background(.black.opacity(0.32), in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .padding(8)
+            .accessibilityLabel(pinned ? "取消置顶" : "置顶")
+        }
+        .contextMenu {
+            Button {
+                store.togglePin(warehouse: record)
+            } label: {
+                Label(pinned ? "取消置顶" : "置顶",
+                      systemImage: pinned ? "pin.slash" : "pin")
+            }
+            Button(role: .destructive) {
+                warehouseToDelete = record
+            } label: {
+                Label("删除", systemImage: "trash")
+            }
+        }
+    }
+
+    /// 自建分组图片卡：和仓卡同款，点进分组看源。
+    private func groupCard(_ group: SiteGroup) -> some View {
+        NavigationLink {
+            GroupDetailView(groupID: group.id)
+        } label: {
+            ZStack(alignment: .bottomLeading) {
+                Image(SourceCardArtwork.assetName(
+                    siteName: group.name,
+                    key: "group-" + group.id.uuidString))
+                    .resizable()
+                    .scaledToFill()
+                LinearGradient(
+                    colors: [.clear, .black.opacity(0.68)],
+                    startPoint: .center, endPoint: .bottom)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(group.name)
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .shadow(color: .black.opacity(0.55),
+                                radius: 3, y: 1)
+                    Text("\(store.sites(in: group).count) 个源")
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.88))
+                        .lineLimit(1)
+                        .shadow(color: .black.opacity(0.55),
+                                radius: 3, y: 1)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .aspectRatio(1.45, contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .overlay {
+                RoundedRectangle(cornerRadius: 14)
+                    .strokeBorder(.white.opacity(0.14),
+                                  lineWidth: 1)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(.droplet)
     }
 
     private func warehouseSummary(_ record: SubscriptionRecord,
@@ -1909,114 +1987,6 @@ struct AllSubscriptionsView: View {
         }
         return parts.joined(separator: " · ")
     }
-}
-
-/// 仓行左滑（iOS）：往左滑，行后面露出「置顶 / 删除」，
-/// 点置顶直接置顶/取消，点删除先确认再删（仓里的源一起
-/// 移除）。滑开后点行本身收起，不进仓。tvOS/Mac 没有左滑，
-/// 原样显示，置顶走图钉/长按菜单，删除走设置里的订阅列表。
-struct WarehouseSwipeRow<Content: View>: View {
-    let pinned: Bool
-    let onPin: () -> Void
-    let onDelete: () -> Void
-    @ViewBuilder let content: () -> Content
-
-    #if os(iOS)
-    @State private var offset: CGFloat = 0
-    @State private var startOffset: CGFloat = 0
-    @State private var confirmDelete = false
-    private let revealWidth: CGFloat = 152
-
-    var body: some View {
-        ZStack(alignment: .trailing) {
-            content()
-                .offset(x: offset)
-                .overlay {
-                    if offset < -revealWidth / 2 {
-                        Color.clear
-                            .contentShape(Rectangle())
-                            .onTapGesture { close() }
-                    }
-                }
-        }
-        .background(alignment: .trailing) {
-            HStack(spacing: 0) {
-                swipeButton(title: pinned ? "取消置顶" : "置顶",
-                            icon: pinned ? "pin.slash" : "pin",
-                            background: Color(white: 0.45)) {
-                    close()
-                    onPin()
-                }
-                swipeButton(title: "删除", icon: "trash",
-                            background: .red) {
-                    confirmDelete = true
-                }
-            }
-            .frame(width: revealWidth)
-            .opacity(offset < -4 ? 1 : 0)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 16))
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 14)
-                .onChanged { value in
-                    guard abs(value.translation.width)
-                            > abs(value.translation.height) else { return }
-                    offset = min(0, max(-revealWidth,
-                                        startOffset
-                                            + value.translation.width))
-                }
-                .onEnded { value in
-                    let open = offset < -revealWidth / 2
-                        || value.predictedEndTranslation.width
-                            < -revealWidth
-                    let target: CGFloat = open ? -revealWidth : 0
-                    withAnimation(.spring(response: 0.32,
-                                          dampingFraction: 0.85)) {
-                        offset = target
-                    }
-                    startOffset = target
-                })
-        .confirmationDialog("删除这个仓？",
-                            isPresented: $confirmDelete,
-                            titleVisibility: .visible) {
-            Button("删除", role: .destructive) {
-                close()
-                onDelete()
-            }
-            Button("取消", role: .cancel) { close() }
-        } message: {
-            Text("仓里的源会一起移除，之后可以重新导入。")
-        }
-    }
-
-    private func close() {
-        withAnimation(.spring(response: 0.32,
-                              dampingFraction: 0.85)) {
-            offset = 0
-        }
-        startOffset = 0
-    }
-
-    private func swipeButton(title: String, icon: String,
-                             background: Color,
-                             action: @escaping () -> Void)
-        -> some View {
-        Button(action: action) {
-            VStack(spacing: 4) {
-                Image(systemName: icon).font(.body)
-                Text(title).font(.caption)
-            }
-            .foregroundStyle(.white)
-            .frame(width: revealWidth / 2)
-            .frame(maxHeight: .infinity)
-            .background(background)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-    #else
-    var body: some View { content() }
-    #endif
 }
 
 /// 置顶图钉按钮（仓/源行右侧，点按置顶/取消，长按行也有菜单）。
@@ -2489,7 +2459,7 @@ struct WarehouseSourcesView: View {
                             .padding(.horizontal, 4)
                         ForEach(pinnedSites) { site in
                             PinnedSitePosterWall(
-                                site: site, warehouseName: record.name)
+                                site: site, warehouseName: record.displayName)
                         }
                         LazyVGrid(columns: sourceCardColumns,
                                   spacing: 10) {
@@ -2503,7 +2473,7 @@ struct WarehouseSourcesView: View {
             }
         }
         .cinemaBackground()
-        .navigationTitle(record.name)
+        .navigationTitle(record.displayName)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -4868,7 +4838,7 @@ struct SettingsView: View {
         var names: [String: String] = [:]
         for record in store.subscriptions {
             for site in record.sites where names[site.key] == nil {
-                names[site.key] = record.name
+                names[site.key] = record.displayName
             }
         }
         speedWarehouseNames = names

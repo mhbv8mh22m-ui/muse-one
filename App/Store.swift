@@ -313,7 +313,15 @@ final class Store: ObservableObject {
             if let index = subscriptions.firstIndex(
                 where: { $0.urlString == record.urlString }
             ) {
-                subscriptions[index] = record
+                // 刷新是逐个仓重拉的，拉回来没有多仓条目给的
+                // 名字、只有域名兜底；旧记录有真名字（肥猫）
+                // 就保留，不能一刷新全变成 gh-proxy.org。
+                var merged = record
+                if subscriptions[index].hasRealName,
+                   !record.hasRealName {
+                    merged.name = subscriptions[index].name
+                }
+                subscriptions[index] = merged
             } else {
                 subscriptions.append(record)
             }
@@ -338,7 +346,8 @@ final class Store: ObservableObject {
         var records: [SubscriptionRecord] = []
         // A config may carry its own sites and also list warehouses.
         if !config.sites.isEmpty || !config.lives.isEmpty {
-            let fallback = base?.host ?? "订阅"
+            let fallback = SubscriptionRecord.fallbackName(
+                for: trimmed)
             records.append(Self.recordWithDefaultJar(SubscriptionRecord(
                 name: (name?.isEmpty == false) ? name! : fallback,
                 urlString: trimmed,
@@ -491,7 +500,7 @@ final class Store: ObservableObject {
     func warehouseName(forSiteKey key: String) -> String? {
         subscriptions.first {
             $0.sites.contains { $0.key == key }
-        }?.name
+        }?.displayName
     }
 
     func isPinned(warehouse record: SubscriptionRecord) -> Bool {

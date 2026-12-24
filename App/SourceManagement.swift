@@ -513,7 +513,7 @@ struct DetectSitesView: View {
         var names: [String: String] = [:]
         for record in store.subscriptions {
             for site in record.sites where names[site.key] == nil {
-                names[site.key] = record.name
+                names[site.key] = record.displayName
             }
         }
         warehouseNames = names
@@ -635,7 +635,7 @@ struct SubscriptionOrderView: View {
             }
             ForEach(store.subscriptions) { record in
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(record.name).lineLimit(1)
+                    Text(record.displayName).lineLimit(1)
                     Text("\(record.sites.count) 个源")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -903,7 +903,7 @@ struct RemoveSubscriptionsView: View {
                             .foregroundStyle(selected.contains(record.id)
                                              ? Color.red : Theme.amber)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(record.name).lineLimit(1)
+                            Text(record.displayName).lineLimit(1)
                                 .foregroundStyle(Color.primary)
                             Text("\(record.sites.count) 个源")
                                 .font(.caption)
@@ -966,7 +966,7 @@ struct BatchToggleView: View {
                     set: { store.setEnabled($0, warehouse: record) }
                 )) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(record.name).lineLimit(1)
+                        Text(record.displayName).lineLimit(1)
                         Text("\(record.sites.count) 个源")
                             .font(.caption)
                             .foregroundStyle(.secondary)
