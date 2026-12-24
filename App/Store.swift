@@ -243,11 +243,45 @@ final class Store: ObservableObject {
     /// as at least one succeeds. Returns how many warehouses were
     /// imported (1 for a plain single-warehouse config).
     /// On failure the previous copies are kept untouched.
+    /// 订阅地址容错：用户常把整行「多仓：https://…」一起复制，
+    /// 或带空格/换行/引号、少写 https://。旧版直接拿去请求，
+    /// 地址无效又没反馈，看起来像「添加订阅源」按键失效。
+    /// 这里先把真正的 URL 抠出来再请求。
+    nonisolated static func normalizedSubscriptionURLString(
+        _ raw: String
+    ) -> String {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 整段文字里找第一个 http(s) 地址（前面可能有「多仓：」）。
+        for scheme in ["https://", "http://"] {
+            if let range = text.range(of: scheme,
+                                      options: .caseInsensitive) {
+                text = String(text[range.lowerBound...])
+                break
+            }
+        }
+        // 地址后面粘连的空格/换行/中文标点都截掉。
+        if let cut = text.firstIndex(where: {
+            $0.isWhitespace || "，。；、\"'“”‘’<>《》".contains($0)
+        }) {
+            text = String(text[..<cut])
+        }
+        text = text.trimmingCharacters(
+            in: CharacterSet(charactersIn: "\"'“”‘’<>《》"))
+        // 少写协议的域名地址补 https://（相对路径不补，
+        // 多仓里的相对仓址还要靠 base 解析）。
+        if !text.lowercased().hasPrefix("http://"),
+           !text.lowercased().hasPrefix("https://"),
+           !text.hasPrefix("/"), !text.hasPrefix("."),
+           text.contains(".") {
+            text = "https://" + text
+        }
+        return text
+    }
+
     @discardableResult
     func importSubscription(urlString: String) async throws -> Int {
-        var visited = Set<String>()
         let records = try await fetchSubscriptionRecords(
-            urlString: urlString, name: nil, depth: 0, visited: &visited
+            urlString: urlString, name: nil, depth: 0, visited: []
         )
         guard !records.isEmpty else { throw PlayerError.emptyResponse }
         for record in records {
@@ -264,10 +298,14 @@ final class Store: ObservableObject {
 
     private func fetchSubscriptionRecords(
         urlString: String, name: String?, depth: Int,
-        visited: inout Set<String>
+        visited: Set<String>
     ) async throws -> [SubscriptionRecord] {
-        let trimmed = urlString.trimmingCharacters(in: .whitespaces)
-        guard visited.insert(trimmed).inserted else { return [] }
+        // 顶层地址先容错（整行复制/少写协议）；仓内相对地址
+        // 已按 base 解析过，只去空白，不能乱补协议。
+        let trimmed = depth == 0
+            ? Self.normalizedSubscriptionURLString(urlString)
+            : urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !visited.contains(trimmed) else { return [] }
         let config = try await APIClient.fetchConfig(trimmed)
         guard !config.isEmpty else { throw PlayerError.emptyResponse }
         let base = URL(string: trimmed)
@@ -285,16 +323,49 @@ final class Store: ObservableObject {
             ))
         }
         if config.isMultiWarehouse, depth < 2 {
+            // 多仓并行展开（每批 6 个、保序）：旧版逐个串行拉，
+            // 20 仓的多仓订阅要点完等几十秒甚至几分钟，按钮
+            // 又没进度，看起来就是按键失效。单个仓死了只跳过
+            // 它，不拖垮整次导入。
+            var seen = visited
+            seen.insert(trimmed)
+            var entries: [(name: String?, url: String)] = []
             for entry in config.urls {
                 let warehouseURL = entry.resolvedURLString(against: base)
-                // One dead warehouse must not sink the whole import.
-                if let nested = try? await fetchSubscriptionRecords(
-                    urlString: warehouseURL,
+                guard seen.insert(warehouseURL).inserted else { continue }
+                entries.append((
                     name: entry.name.isEmpty ? nil : entry.name,
-                    depth: depth + 1, visited: &visited
-                ) {
+                    url: warehouseURL))
+            }
+            let childVisited = seen
+            let batchSize = 6
+            var start = 0
+            while start < entries.count {
+                let chunk = Array(
+                    entries[start..<min(start + batchSize, entries.count)])
+                let chunkStart = start
+                let fetched = await withTaskGroup(
+                    of: (Int, [SubscriptionRecord]).self
+                ) { group in
+                    for (offset, entry) in chunk.enumerated() {
+                        group.addTask {
+                            let nested = (try? await self
+                                .fetchSubscriptionRecords(
+                                    urlString: entry.url,
+                                    name: entry.name,
+                                    depth: depth + 1,
+                                    visited: childVisited)) ?? []
+                            return (chunkStart + offset, nested)
+                        }
+                    }
+                    var collected: [(Int, [SubscriptionRecord])] = []
+                    for await item in group { collected.append(item) }
+                    return collected.sorted { $0.0 < $1.0 }
+                }
+                for (_, nested) in fetched {
                     records.append(contentsOf: nested)
                 }
+                start += batchSize
             }
         }
         return records

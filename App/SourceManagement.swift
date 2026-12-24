@@ -842,8 +842,8 @@ struct AddSubscriptionView: View {
                     Button(busy ? "添加中…" : "添加订阅") {
                         Task { await add() }
                     }
-                    .disabled(busy || url.trimmingCharacters(
-                        in: .whitespaces).isEmpty)
+                    .disabled(busy || Store
+                        .normalizedSubscriptionURLString(url).isEmpty)
                 }
                 Section {
                     Button("从已导入订阅拉取直播列表") {
@@ -875,11 +875,13 @@ struct AddSubscriptionView: View {
     }
 
     private func add() async {
+        // 点了立刻给反馈，多仓展开要等一会儿，不能像没反应。
+        message = "正在添加订阅源，多仓会逐个展开，请稍等…"
         busy = true
         defer { busy = false }
         do {
             let warehouses = try await store.importSubscription(
-                urlString: url.trimmingCharacters(in: .whitespaces))
+                urlString: Store.normalizedSubscriptionURLString(url))
             message = warehouses > 1
                 ? "多仓导入成功，共展开 \(warehouses) 个仓库。"
                 : "订阅导入成功。"

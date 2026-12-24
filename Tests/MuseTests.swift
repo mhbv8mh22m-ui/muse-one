@@ -1391,6 +1391,29 @@ extension MuseTests {
         XCTAssertNil(JarPluginEngine.normalizeGatewayURL("not a url"))
     }
 
+    func testSubscriptionURLNormalization() {
+        // 整行「多仓：地址」一起复制也要认，否则点了像没反应。
+        XCTAssertEqual(
+            Store.normalizedSubscriptionURLString(
+                "多仓：https://tvbox.example.com/output/multi.json"),
+            "https://tvbox.example.com/output/multi.json")
+        XCTAssertEqual(
+            Store.normalizedSubscriptionURLString(
+                " https://example.com/box.json\n"),
+            "https://example.com/box.json")
+        XCTAssertEqual(
+            Store.normalizedSubscriptionURLString(
+                "\"https://example.com/box.json\""),
+            "https://example.com/box.json")
+        // 少写协议补 https://。
+        XCTAssertEqual(
+            Store.normalizedSubscriptionURLString(
+                "example.com/box.json"),
+            "https://example.com/box.json")
+        XCTAssertEqual(
+            Store.normalizedSubscriptionURLString("  \n"), "")
+    }
+
     func testXBPQCategoriesAndURL() {
         let rule = ["分类": "电影$1#剧集$2",
                     "分类url": "https://example.com/vod/{cateId}-{catePg}.html"]

@@ -3470,6 +3470,11 @@ struct SettingsView: View {
     @State private var playlistName = ""
     @State private var busy = false
     @State private var message: String?
+    // 订阅结果直接显示在「添加订阅源」按钮下方：结果原先只靠
+    // 设置首页的 alert，人在「订阅源」副页时弹窗不出现，
+    // 多仓导入又要等一会儿，看起来像按键失效（同助手测试连接）。
+    @State private var subscriptionStatus: String?
+    @State private var subscriptionSucceeded: Bool?
     @State private var speedResults: [(site: Site, result: SiteProbe.Result)] = []
     @State private var testing = false
     @State private var speedDone = 0
@@ -4175,29 +4180,33 @@ struct SettingsView: View {
     private var subscriptionCard: some View {
         card("订阅源") {
             field("订阅地址（单仓 / 多仓 JSON）", text: $subscriptionURL)
-            amberButton("添加订阅源", disabled: busy || subscriptionURL.isEmpty) {
-                run {
-                    let warehouses = try await store.importSubscription(
-                        urlString: subscriptionURL
-                    )
-                    subscriptionURL = ""
-                    let jsCount = store.allSites.filter(\.isJSPlugin).count
-                    let jsonCount = store.allSites.filter(\.isJSONCMS).count
-                    let head = warehouses > 1
-                        ? "多仓导入成功，共展开 \(warehouses) 个仓库、"
-                        : "订阅导入成功，共 "
-                    return "\(head)\(store.allSites.count) 个来源：JSON 源 \(jsonCount) 个、JS 插件源 \(jsCount) 个，其余为暂不支持的类型。"
-                }
+                .onSubmit { addSubscription() }
+            amberButton(
+                busy ? "添加中…" : "添加订阅源",
+                disabled: busy || Store
+                    .normalizedSubscriptionURLString(subscriptionURL)
+                    .isEmpty) {
+                addSubscription()
             }
-                .foregroundStyle(.secondary)
+            if busy {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text(subscriptionStatus ?? "正在添加…")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            } else if let subscriptionStatus {
+                Text(subscriptionStatus)
+                    .font(.subheadline)
+                    .foregroundStyle(
+                        subscriptionSucceeded == true
+                            ? Color.green
+                            : (subscriptionSucceeded == false
+                               ? Color.red : Color.secondary))
+            }
             if !store.subscriptions.isEmpty {
                 amberButton("从订阅拉取直播列表", disabled: busy) {
-                    run {
-                        let count = await store.importSubscriptionLives()
-                        return count > 0
-                            ? "已导入 \(count) 个直播列表。"
-                            : "订阅里没有可用的直播列表。"
-                    }
+                    pullSubscriptionLives()
                 }
                 Divider().opacity(0.3)
                 Text("已导入的订阅").font(.subheadline.bold())
@@ -4223,6 +4232,49 @@ struct SettingsView: View {
                     }
                 }
             }
+        }
+    }
+
+    /// 点「添加订阅源」立刻在按钮下方显示进度，结果也显示在
+    /// 这里，不再靠设置首页的弹窗（副页里弹窗不出现）。
+    private func addSubscription() {
+        let url = Store.normalizedSubscriptionURLString(subscriptionURL)
+        guard !busy, !url.isEmpty else { return }
+        busy = true
+        subscriptionSucceeded = nil
+        subscriptionStatus = "正在添加订阅源，多仓会逐个展开，请稍等…"
+        Task {
+            do {
+                let warehouses = try await store.importSubscription(
+                    urlString: url)
+                subscriptionURL = ""
+                let jsCount = store.allSites.filter(\.isJSPlugin).count
+                let jsonCount = store.allSites.filter(\.isJSONCMS).count
+                let head = warehouses > 1
+                    ? "多仓导入成功，共展开 \(warehouses) 个仓库、"
+                    : "订阅导入成功，共 "
+                subscriptionStatus = "\(head)\(store.allSites.count) 个来源：JSON 源 \(jsonCount) 个、JS 插件源 \(jsCount) 个，其余为暂不支持的类型。"
+                subscriptionSucceeded = true
+            } catch {
+                subscriptionStatus = "导入失败：\(error.localizedDescription)"
+                subscriptionSucceeded = false
+            }
+            busy = false
+        }
+    }
+
+    private func pullSubscriptionLives() {
+        guard !busy else { return }
+        busy = true
+        subscriptionSucceeded = nil
+        subscriptionStatus = "正在从订阅拉取直播列表…"
+        Task {
+            let count = await store.importSubscriptionLives()
+            subscriptionStatus = count > 0
+                ? "已导入 \(count) 个直播列表。"
+                : "订阅里没有可用的直播列表。"
+            subscriptionSucceeded = count > 0
+            busy = false
         }
     }
 
