@@ -6,17 +6,31 @@ import SwiftUI
 // 硬铺满、详情硬铺满，效果各不一样、改一处漏两处。
 // 现在只留这一份：
 // - fill：有横版剧照或竖屏，整幅铺满、偏上裁切保脸；
-// - posterRight：横屏只有竖海报，海报放大占右七成
-//   偏上裁切保脸，左缘渐隐进同图底，左边只留
-//   片名区。旧版整张原比例只占三成，左边大半屏
-//   是模糊空区（2026-12-25 真机圈出），已废弃。
+// - posterRight：横屏只有竖海报，整张靠右原比例，
+//   左缘渐隐进同图模糊底。发现页左侧这块区域
+//   不再只是模糊空区，预告片就在这里播放
+//   （2026-12-25 用户圈出定版）；详情页预告仍
+//   整幅盖住。海报不放大、不硬铺满裁字裁脸。
 
 enum CineHeroLayout {
-    /// 竖海报在大图里占的宽度比例：右七成，
-    /// 左边三成留片名，不再大半屏模糊。
+    /// 竖海报原比例（2:3）靠右占的宽度，只作
+    /// 预告区域的几何估算，海报本身 scaledToFit。
     static func posterWidth(width: CGFloat,
                             height: CGFloat) -> CGFloat {
-        min(width * 0.72, max(width * 0.58, height * 1.02))
+        min(width * 0.46, height * 2 / 3)
+    }
+
+    /// 左侧预告区域宽度：海报左边的模糊区整块
+    /// 给预告，再向右探进海报左缘渐隐带一点，
+    /// 右缘淡出接到海报，不留硬缝。iPad 横屏
+    /// 约占屏宽七成，就是用户圈出的那块。
+    static func trailerRegionWidth(width: CGFloat,
+                                   height: CGFloat) -> CGFloat {
+        let overlap = min(48, width * 0.04)
+        let region = width
+            - posterWidth(width: width, height: height)
+            + overlap
+        return min(width, max(width * 0.52, region))
     }
 }
 
@@ -49,36 +63,30 @@ struct CineHeroImage: View {
             ZStack(alignment: .trailing) {
                 image.resizable().scaledToFill()
                     .frame(width: width, height: height)
-                    .blur(radius: 18)
-                    .saturation(1.18)
-                    .overlay(Color.black.opacity(0.28))
+                    .blur(radius: 36)
+                    .saturation(1.12)
+                    .overlay(Color.black.opacity(0.42))
                     .drawingGroup()
-                // 左侧只压片名区：向右很快放开接到
-                // 海报本身，不再大半屏压暗模糊。
+                // 左侧压暗收住：预告没播时片名区安静，
+                // 向右渐渐放开接到海报本身，不再是硬缝。
                 LinearGradient(
                     stops: [
-                        .init(color: .black.opacity(0.52),
+                        .init(color: .black.opacity(0.55),
                               location: 0),
-                        .init(color: .black.opacity(0.16),
-                              location: 0.34),
-                        .init(color: .clear, location: 0.58),
+                        .init(color: .black.opacity(0.18),
+                              location: 0.55),
+                        .init(color: .clear, location: 0.85),
                     ],
                     startPoint: .leading,
                     endPoint: .trailing)
-                // 海报放大占右七成、偏上裁切保脸，
-                // 左缘渐隐进同图底，融成一整幅。
-                image.resizable().scaledToFill()
-                    .frame(
-                        width: CineHeroLayout.posterWidth(
-                            width: width, height: height),
-                        height: height,
-                        alignment: .top)
-                    .clipped()
+                image.resizable().scaledToFit()
+                    .frame(height: height)
+                    // 海报左缘渐隐进模糊底，融成一整幅。
                     .mask {
                         LinearGradient(
                             stops: [
                                 .init(color: .clear, location: 0),
-                                .init(color: .black, location: 0.16),
+                                .init(color: .black, location: 0.22),
                                 .init(color: .black, location: 1),
                             ],
                             startPoint: .leading,

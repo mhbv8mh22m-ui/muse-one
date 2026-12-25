@@ -4107,15 +4107,22 @@ extension MuseTests {
         XCTAssertGreaterThan(hero, 500)
     }
 
-    func testCineHeroPosterWidth() {
-        // 竖海报占右七成左右，左边不再大半屏模糊空区。
-        let w = CineHeroLayout.posterWidth(width: 1180,
-                                           height: 688)
-        XCTAssertGreaterThan(w, 1180 * 0.58)
-        XCTAssertLessThanOrEqual(w, 1180 * 0.72)
-        // 手机横屏同样不只占三成。
-        let phone = CineHeroLayout.posterWidth(width: 852,
-                                               height: 300)
-        XCTAssertGreaterThan(phone, 852 * 0.5)
+    func testCineHeroTrailerRegion() {
+        // 海报不放大：原比例靠右，左侧区域给预告。
+        let poster = CineHeroLayout.posterWidth(width: 1180,
+                                                height: 623)
+        XCTAssertEqual(poster, 623 * 2 / 3, accuracy: 0.5)
+        // iPad 横屏预告区域约占七成，就是圈出的那块，
+        // 右边整张海报露得出来。
+        let region = CineHeroLayout.trailerRegionWidth(
+            width: 1180, height: 623)
+        XCTAssertGreaterThan(region, 1180 * 0.62)
+        XCTAssertLessThan(region, 1180 * 0.76)
+        XCTAssertLessThan(region + poster, 1180 + 60)
+        // 手机横屏同样左预告、右海报，不整幅盖掉。
+        let phone = CineHeroLayout.trailerRegionWidth(
+            width: 852, height: 340)
+        XCTAssertGreaterThan(phone, 852 * 0.6)
+        XCTAssertLessThan(phone, 852)
     }
 }

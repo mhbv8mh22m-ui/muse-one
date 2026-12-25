@@ -901,6 +901,12 @@ struct HeroTrailerOverlay: View {
                 #endif
             }
         }
+        // 明确填满父视图给的区域：发现页横屏只有竖
+        // 海报时父视图只给左侧区域，预告就只在那块
+        // 播；详情页给整幅就整幅播。尺寸不靠子视图
+        // 自报，避免播着却没画面。
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
         .allowsHitTesting(false)
         .task(id: taskID) { await run() }
         .onDisappear { stop() }
