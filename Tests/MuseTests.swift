@@ -3449,6 +3449,39 @@ extension MuseTests {
                        "本周热度第 1")
         XCTAssertEqual(DiscoverHeroLayout.rankLabel(index: 4),
                        "本周热度第 5")
+        // 竖屏下排改竖式海报：2:3、列数随屏宽
+        // 自适应（iPad 竖屏 5 列、手机 3 列、窄窗
+        // 更少、卡调大列数变少）、行数随片单长；
+        // 竖屏大图随屏高收，给下排留空间，
+        // 横屏全景高度不变。
+        XCTAssertTrue(
+            DiscoverHeroLayout.portraitLowerIsVertical)
+        XCTAssertEqual(DiscoverHeroLayout.portraitCardAspect,
+                       2.0 / 3.0, accuracy: 0.01)
+        XCTAssertEqual(DiscoverHeroLayout.portraitColumns(
+            width: 820, isPad: true, cardScale: 1), 5)
+        XCTAssertEqual(DiscoverHeroLayout.portraitColumns(
+            width: 402, isPad: false, cardScale: 1), 3)
+        XCTAssertLessThan(DiscoverHeroLayout.portraitColumns(
+            width: 500, isPad: true, cardScale: 1), 5)
+        XCTAssertLessThan(DiscoverHeroLayout.portraitColumns(
+            width: 820, isPad: true, cardScale: 1.4), 5)
+        XCTAssertEqual(DiscoverHeroLayout.portraitRows(
+            itemCount: 20, columns: 5), 4)
+        XCTAssertEqual(DiscoverHeroLayout.portraitRows(
+            itemCount: 20, columns: 3), 7)
+        XCTAssertEqual(DiscoverHeroLayout.portraitRows(
+            itemCount: 0, columns: 5), 0)
+        let padPortrait = DiscoverHeroLayout
+            .portraitHeroHeight(viewportHeight: 1180,
+                                isPad: true, cardScale: 1)
+        XCTAssertEqual(padPortrait, 708, accuracy: 0.01)
+        XCTAssertLessThan(padPortrait, pad)
+        let phonePortrait = DiscoverHeroLayout
+            .portraitHeroHeight(viewportHeight: 874,
+                                isPad: false, cardScale: 1)
+        XCTAssertLessThan(phonePortrait, phone)
+        XCTAssertGreaterThan(874 - phonePortrait, 300)
     }
 
     func testDiscoverMasonryIrregularSizes() {

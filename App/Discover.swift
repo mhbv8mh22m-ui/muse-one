@@ -68,6 +68,49 @@ enum DiscoverHeroLayout {
     /// 和大图连成一整幅，不再是另一块底色。
     static let lowerRowIsLandscape = true
     static let lowerCardAspect: CGFloat = 16.0 / 9.0
+    /// 竖屏时下边改竖式海报（真机要求）：横屏的
+    /// 一排横卡在竖屏里又宽又矮、露不出几张；
+    /// 竖屏换成 2:3 竖海报网格，列数随屏宽自适应、
+    /// 行数随片单和列数自适应，往下滑看全。
+    /// 横屏保持原来一排横卡，不动。
+    static let portraitLowerIsVertical = true
+    static let portraitCardAspect: CGFloat = 2.0 / 3.0
+
+    /// 竖屏列数自适应：按目标卡宽算能排几列，
+    /// 卡片大小调节越大列数越少；夹在 2...6 列，
+    /// 分屏窄窗也不碎。iPad 竖屏约 5 列、手机约 3 列。
+    static func portraitColumns(width: CGFloat, isPad: Bool,
+                                cardScale: Double) -> Int {
+        guard width > 0 else { return isPad ? 5 : 3 }
+        let target = (isPad ? 132 : 112) * CGFloat(cardScale)
+        let usable = max(0, width - 40)
+        let columns = Int((usable + 12) / (target + 12))
+        return min(6, max(2, columns))
+    }
+
+    /// 竖屏行数自适应：片单有多少、每行几列，
+    /// 行数就长多少，不固定死一排。
+    static func portraitRows(itemCount: Int,
+                             columns: Int) -> Int {
+        guard itemCount > 0, columns > 0 else { return 0 }
+        return (itemCount + columns - 1) / columns
+    }
+
+    /// 竖屏大图高度随屏高收：横屏的 800/760 在
+    /// 竖屏里会把下排竖海报挤到只露一条边。
+    /// 竖屏大图占屏高约六成，下边第一屏能露出
+    /// 一排多竖海报；不比横屏全景高更高。
+    static func portraitHeroHeight(viewportHeight: CGFloat,
+                                   isPad: Bool,
+                                   cardScale: Double) -> CGFloat {
+        let panorama = panoramaHeight(isPad: isPad, isTV: false,
+                                      isMac: false,
+                                      cardScale: cardScale)
+        guard viewportHeight > 0 else { return panorama }
+        let share: CGFloat = isPad ? 0.60 : 0.58
+        return min(panorama,
+                   max(400, viewportHeight * share))
+    }
     static let backgroundExtendsFromHero = true
     /// 底部小海报做浮层（真机要求）：整排压在
     /// 大海报下沿上，上下拖动时浮在上面，
@@ -356,7 +399,27 @@ struct DiscoverView: View {
     /// 纵向滚动距离（上拉为正、下拉过滚为负）：
     /// 大海报视差覆盖用，跟手指走。
     @State private var heroScrollOffset: CGFloat = 0
+    /// 当前窗口尺寸：竖屏下排改竖式海报、横屏保持
+    /// 一排横卡，靠它判断方向（分屏/旋转都跟窗口走，
+    /// 不看设备方向）。背景 GeometryReader 量根视图。
+    @State private var viewportSize: CGSize = .zero
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// 是否竖屏排版（只手机/iPad；TV/Mac 不动）。
+    /// 尺寸还没量到时手机按竖屏、iPad 按横屏起步，
+    /// 避免首帧闪一下错排版。
+    private var isPortraitLayout: Bool {
+        #if os(iOS)
+        guard viewportSize.width > 0 else {
+            return !PadLayout.isPad
+        }
+        return PadLayout.isPortraitWindow(
+            width: viewportSize.width,
+            height: viewportSize.height)
+        #else
+        return false
+        #endif
+    }
 
     /// 视差只在手机/iPad 上（手指拉动）；TV/Mac
     /// 遥控器/滚轮保持原样，减动效开着也不动。
@@ -393,6 +456,14 @@ struct DiscoverView: View {
             isPad: false, isTV: false, isMac: true,
             cardScale: wall.cardScale)
         #else
+        // 竖屏大图随屏高收，给下排竖海报留出空间；
+        // 横屏保持全景高度、一排横卡露头。
+        if isPortraitLayout {
+            return DiscoverHeroLayout.portraitHeroHeight(
+                viewportHeight: viewportSize.height,
+                isPad: PadLayout.isPad,
+                cardScale: wall.cardScale)
+        }
         return DiscoverHeroLayout.panoramaHeight(
             isPad: PadLayout.isPad, isTV: false,
             isMac: false, cardScale: wall.cardScale)
@@ -1084,6 +1155,19 @@ struct DiscoverView: View {
         NavigationStack(path: $navPath) {
             discoverStack
                 .background { discoverAmbience }
+                // 量窗口尺寸判横竖屏：旋转/分屏尺寸一变
+                // 就更新，下排横卡/竖海报跟着切换。
+                .background {
+                    GeometryReader { proxy in
+                        Color.clear
+                            .onAppear {
+                                viewportSize = proxy.size
+                            }
+                            .onChange(of: proxy.size) { _, size in
+                                viewportSize = size
+                            }
+                    }
+                }
                 .navigationTitle("发现")
                 #if os(iOS)
                 // 不要标题栏：「发现」透明大字直接浮在海报墙里
@@ -1259,7 +1343,19 @@ struct DiscoverView: View {
     /// 换分类走右上「…」菜单，榜单跟着换。
     private var categoryRows: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
-            if CineBrowse.topTen(sortedItems).count >= 5 {
+            if isPortraitLayout {
+                // 竖屏：下边改竖式海报网格，列数随
+                // 屏宽自适应、行数随片单自适应，
+                // 不再是横屏那一排横卡。
+                if sortedItems.count >= 5 {
+                    portraitPosterGrid(
+                        title: categoryLabel(currentCategoryID),
+                        items: sortedItems)
+                } else if let first = rows.first {
+                    portraitPosterGrid(title: first.label,
+                                       items: first.items)
+                }
+            } else if CineBrowse.topTen(sortedItems).count >= 5 {
                 CineTop10Row(items: CineBrowse.topTen(sortedItems),
                              title: categoryLabel(currentCategoryID),
                              scale: wall.cardScale,
@@ -1270,6 +1366,10 @@ struct DiscoverView: View {
                 categoryRow(first)
             }
         }
+        // 旋转切换横卡/竖海报时柔和过渡，不硬跳。
+        .animation(reduceMotion ? nil
+                   : .easeInOut(duration: 0.35),
+                   value: isPortraitLayout)
         // 浮层整排上抬压住大图下沿，底部多留
         // 同样高度，延伸背景仍铺到原来位置不露边。
         .padding(.bottom, 28 + floatingOverlap)
@@ -1287,6 +1387,83 @@ struct DiscoverView: View {
                 #endif
         }
         .environment(\.colorScheme, .dark)
+    }
+
+    /// 竖屏下排：竖式海报（2:3）网格。列数随屏宽
+    /// 自适应（iPad 约 5 列、手机约 3 列，卡片大小
+    /// 调节照常增减），行数随片单自适应往下长，
+    /// 整页下滑看全；第一排仍浮在大海报下沿上，
+    /// 拖动阴影跟手，和横屏浮层同一套感觉。
+    /// 片名排海报下面一行、评分小胶囊压右上，
+    /// 排名小数字压左上，不编造。
+    private func portraitPosterGrid(title: String,
+                                    items: [DiscoverItem])
+        -> some View {
+        let columnCount = DiscoverHeroLayout.portraitColumns(
+            width: viewportSize.width,
+            isPad: PadLayout.isPad,
+            cardScale: wall.cardScale)
+        let gridColumns = Array(
+            repeating: GridItem(.flexible(), spacing: 12),
+            count: columnCount)
+        return VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.title3.weight(.black))
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.55),
+                        radius: 5, y: 1)
+                .padding(.horizontal, PadLayout.isPad ? 24 : 16)
+                .accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: gridColumns, spacing: 16) {
+                ForEach(Array(items.enumerated()),
+                        id: \.element.id) { index, item in
+                    NavigationLink(value: item.sourceContext) {
+                        DiscoverCard(
+                            item: item,
+                            aspectRatio: DiscoverHeroLayout
+                                .portraitCardAspect)
+                            .overlay(alignment: .topLeading) {
+                                // 排名小数字压竖海报左上，
+                                // 顺序就是榜单顺序。
+                                Text("\(index + 1)")
+                                    .font(.caption.weight(.black))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 3)
+                                    .background(
+                                        .black.opacity(0.55),
+                                        in: Capsule())
+                                    .padding(6)
+                            }
+                            // 浮层投影：静止离开大图一层，
+                            // 上下拖动时变大变深。
+                            .shadow(
+                                color: .black.opacity(
+                                    DiscoverFloatingPolicy
+                                        .shadowOpacity(
+                                            scroll: parallaxScroll)),
+                                radius: DiscoverFloatingPolicy
+                                    .shadowRadius(
+                                        scroll: parallaxScroll),
+                                y: DiscoverFloatingPolicy
+                                    .shadowY(
+                                        scroll: parallaxScroll))
+                    }
+                    .buttonStyle(.droplet)
+                    .accessibilityLabel(
+                        "第 \(index + 1) 名，\(item.title)，点开搜索片源")
+                }
+            }
+            .padding(.horizontal, PadLayout.isPad ? 24 : 16)
+            // 上下留浮层阴影空间，拖动投影不被裁。
+            .padding(.vertical, 8)
+        }
+        .padding(.top, 2)
+        // 海报和标题字体都不给侧栏让位（竖屏本来
+        // 是顶栏，这里和横屏保持同一套）。
+        #if !os(tvOS)
+        .ignoresSafeArea(.container, edges: .leading)
+        #endif
     }
 
     /// 大海报延伸背景：当前大图的剧照/海报模糊后
