@@ -181,6 +181,22 @@ def test_download_mirror_fallback():
     print("ok 下载 403 走镜像兜底、报错说人话")
 
 
+def test_native_guard_detected():
+    # 王二小仓 spider 结构：加密 payload + ARM .so，
+    # 必须识别为原生加固包快速说人话，不起 JVM 硬撞。
+    wex = ["classes.dex", "META-INF/MANIFEST.MF",
+           "assets/wexguard_v7.so", "assets/wexguard_v8.so",
+           "assets/wexshinidie.guard"]
+    reason = gateway._native_guard_reason(wex)
+    assert reason and "原生加固包" in reason, reason
+    # 普通 JAR（只有 dex）不误判；只有 .so 没 .guard 也不判。
+    assert gateway._native_guard_reason(
+        ["classes.dex", "META-INF/MANIFEST.MF"]) is None
+    assert gateway._native_guard_reason(
+        ["classes.dex", "lib/arm64-v8a/libx.so"]) is None
+    print("ok 原生加固包识别、不误判普通 JAR")
+
+
 if __name__ == "__main__":
     gateway.TIMEOUT = 10
     test_creation_not_serialized()
@@ -188,6 +204,7 @@ if __name__ == "__main__":
     test_multiplex_parallel_and_routed()
     test_site_error_keeps_worker()
     test_download_mirror_fallback()
+    test_native_guard_detected()
     for worker in list(gateway._workers.values()):
         worker.kill()
     print("全部通过")

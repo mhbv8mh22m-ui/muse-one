@@ -797,6 +797,42 @@ extension MuseTests {
         XCTAssertLessThan(Date().timeIntervalSince(started), 4)
     }
 
+    @MainActor
+    func testSearchDeadlineHardStopsHangingSources() async {
+        // 全部源挂死时截止到点必停：旧版只在有源返回时
+        // 查截止，挂死要等各自超时（网关 90 秒）。
+        let sites = (0..<8).map { perfSite("h\($0)") }
+        let started = Date()
+        let results = await SearchEngine.searchPrecise(
+            sites: sites, title: "片", deadlineSeconds: 1,
+            fetcher: { _, _ in
+                try? await Task.sleep(for: .seconds(30))
+                return []
+            })
+        XCTAssertTrue(results.exact.isEmpty)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 5)
+    }
+
+    @MainActor
+    func testSearchCMSLaneRunsWide() async {
+        // CMS 道 32 路：12 个 CMS 源应一波全开，
+        // 不再是旧版总共 6 路排队。
+        let sites = (0..<12).map { perfSite("w\($0)") }
+        let probe = ConcurrencyProbe()
+        _ = await SearchEngine.search(
+            sites: sites, keyword: "片", deadlineSeconds: 10,
+            fetcher: { site, _ in
+                await probe.enter()
+                try? await Task.sleep(for: .milliseconds(50))
+                await probe.leave()
+                return [VodItem(siteKey: site.key, siteName: site.name,
+                                vodId: "1", title: "片")]
+            })
+        let peak = await probe.peak
+        XCTAssertGreaterThan(peak, 6)
+        XCTAssertLessThanOrEqual(peak, SearchEngine.cmsConcurrent)
+    }
+
     func testSearchRankedExactFirstAndPerTitleCap() {
         let items = [
             VodItem(siteKey: "a", siteName: "a", vodId: "1", title: "别名片"),

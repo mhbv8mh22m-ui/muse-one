@@ -45,7 +45,10 @@ TIMEOUT = float(os.environ.get("WORKER_TIMEOUT", "40"))
 # v3 = 插件文件下载 403/死链时换头重试 + 已知死链走镜像兜底
 # （饭太硬 fan.txt 原链进冷归档回 403 archive unrestored，
 # 没自带 JAR 的源整排挂「插件脚本加载失败 HTTP 403」）。
-GATEWAY_VERSION = 3
+# v4 = 原生加固包（Guard，assets/*.guard + ARM .so）识别后
+# 快速说人话，不再起 JVM 撞 ExceptionInInitializerError；
+# 补 dalvik.system 垫片，JAR 错误透传 cause 链。
+GATEWAY_VERSION = 4
 ALLOW_PRIVATE = os.environ.get("ALLOW_PRIVATE", "") == "1"
 ALLOW_NO_AUTH = os.environ.get("ALLOW_NO_AUTH", "") == "1"
 JAVA = os.environ.get("JAVA_BIN", "java")
@@ -211,6 +214,24 @@ def prepare_jar(jar_url: str) -> list[str]:
         return _prepare_jar_locked(raw)
 
 
+def _native_guard_reason(names: list[str]) -> str | None:
+    """原生加固包识别：真实 spider 代码被加密成 assets/*.guard，
+    靠 ARM .so 在 Android 上解密加载（王二小仓的
+    wexshinidie.guard + wexguard_v7/v8.so 就是这类，
+    类名全带 Guard 后缀）。网关是 x86 JVM，跑不了 ARM
+    原生代码，硬跑只会撞 ExceptionInInitializerError
+    （Init.context 为空），用户看不懂还白等冷启动。
+    识别出来立刻说人话，找源/测源也快失败不拖整排。"""
+    guard = [n for n in names
+             if n.startswith("assets/") and n.endswith(".guard")]
+    native = [n for n in names if n.endswith(".so")]
+    if guard and native:
+        return ("这个仓是原生加固包（Guard），插件代码加密在 "
+                "Android 原生库里，网关跑不了。"
+                "换非加固仓试（普通 JAR/JS/CMS 源都能跑）")
+    return None
+
+
 def _prepare_jar_locked(raw: Path) -> list[str]:
     out_dir = CACHE / ("jar-" + raw.name)
     marker = out_dir / ".done"
@@ -220,6 +241,9 @@ def _prepare_jar_locked(raw: Path) -> list[str]:
     paths: list[str] = []
     with zipfile.ZipFile(raw) as zf:
         names = zf.namelist()
+        reason = _native_guard_reason(names)
+        if reason:
+            raise ValueError(reason)
         dexes = [n for n in names
                  if re.fullmatch(r"classes\d*\.dex", Path(n).name)]
         has_classes = any(n.endswith(".class") for n in names)

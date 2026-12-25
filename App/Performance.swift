@@ -675,9 +675,67 @@ enum AutoSourcePicker {
 }
 
 enum SearchEngine {
-    /// 同时查的源上限：源再多也不一起压上去，快的先回来。
-    static let maxConcurrent = 6
+    /// 分道并发：CMS 是普通 HTTP 请求，便宜，32 路一起查；
+    /// 插件源要跑 JS/网关，10 路封顶别把网关和本机压爆。
+    /// 旧版不分道总共只有 6 路，99 个源排队查，
+    /// 前面几个慢插件源就能把整排找源拖几十秒。
+    static let cmsConcurrent = 32
+    static let pluginConcurrent = 10
+    static let maxConcurrent = cmsConcurrent + pluginConcurrent
     static let resultCap = 300
+    /// 单源搜索超时：找源是广撒网，单个源超过这个时间
+    /// 直接放弃换下一个，不等它自己的 90 秒网关超时。
+    static let cmsTimeoutSeconds: Double = 6
+    static let pluginTimeoutSeconds: Double = 10
+
+    private static func laneCap(_ site: Site) -> Int {
+        site.isPlugin ? pluginConcurrent : cmsConcurrent
+    }
+
+    private static func timeoutSeconds(_ site: Site) -> Double {
+        site.isPlugin ? pluginTimeoutSeconds : cmsTimeoutSeconds
+    }
+
+    /// 同一源在多个仓里重复出现（api+ext+jar 全同）只查一次：
+    /// 多仓时重复源能占掉一半并发，查回来还是同一批结果。
+    private static func deduped(_ sites: [Site]) -> [Site] {
+        var seen = Set<String>()
+        return sites.filter { site in
+            seen.insert(site.api + "|" + (site.ext ?? "")
+                        + "|" + (site.jar ?? "")).inserted
+        }
+    }
+
+    /// 有 JAR/Python 插件源时先并行唤醒网关：免费网关
+    /// 休眠唤醒要几十秒，CMS 道先出结果的同时把网关叫醒，
+    /// 插件道排到时不用再干等唤醒。
+    private static func warmGatewayIfNeeded(_ sites: [Site]) {
+        guard sites.contains(where: {
+            $0.isJarPlugin || $0.isPythonPlugin
+        }) else { return }
+        Task.detached { await JarPluginEngine.warmGateway() }
+    }
+
+    /// 单源超时竞速：超时返回空，不等慢源拖住整排。
+    private static func fetchWithTimeout(
+        site: Site, keyword: String,
+        fetcher: @escaping @Sendable (Site, String) async -> [VodItem]
+    ) async -> [VodItem] {
+        let limit = timeoutSeconds(site)
+        return await withTaskGroup(of: [VodItem]?.self) { group in
+            group.addTask { await fetcher(site, keyword) }
+            group.addTask {
+                try? await Task.sleep(
+                    for: .milliseconds(Int(limit * 1000)))
+                return nil
+            }
+            for await result in group {
+                group.cancelAll()
+                return result ?? []
+            }
+            return []
+        }
+    }
 
     /// 流式搜索：每批结果一回来就回调（界面先出图），
     /// 增量去重 O(n)；到截止时间或精确命中足够多就停，
@@ -692,23 +750,59 @@ enum SearchEngine {
         },
         onBatch: @MainActor ([VodItem]) -> Void = { _ in }
     ) async -> [VodItem] {
-        let searchable = sites.filter { $0.searchable != 0 }
+        let searchable = deduped(sites.filter { $0.searchable != 0 })
+        warmGatewayIfNeeded(searchable)
         guard !searchable.isEmpty else { return [] }
-        let deadline = Date().addingTimeInterval(deadlineSeconds)
         var results: [VodItem] = []
         var seen = Set<String>()
         var exact = 0
-        var nextIndex = 0
+        var pending = searchable
+        var inFlightCMS = 0
+        var inFlightPlugin = 0
 
-        await withTaskGroup(of: [VodItem].self) { group in
-            func enqueue() {
-                guard nextIndex < searchable.count else { return }
-                let site = searchable[nextIndex]
-                nextIndex += 1
-                group.addTask { await fetcher(site, keyword) }
+        // 截止哨兵：到点必停。旧版只在有源返回时才查截止，
+        // 全部源都挂着时要等各自超时（网关 90 秒）才停。
+        await withTaskGroup(of: (Site?, [VodItem]).self) { group in
+            func enqueueReady() {
+                var index = 0
+                while index < pending.count {
+                    let site = pending[index]
+                    let inFlight = site.isPlugin
+                        ? inFlightPlugin : inFlightCMS
+                    guard inFlight < laneCap(site) else {
+                        index += 1
+                        continue
+                    }
+                    pending.remove(at: index)
+                    if site.isPlugin {
+                        inFlightPlugin += 1
+                    } else {
+                        inFlightCMS += 1
+                    }
+                    group.addTask {
+                        let items = await fetchWithTimeout(
+                            site: site, keyword: keyword,
+                            fetcher: fetcher)
+                        return (site, items)
+                    }
+                }
             }
-            for _ in 0..<min(maxConcurrent, searchable.count) { enqueue() }
-            for await batch in group {
+            group.addTask {
+                try? await Task.sleep(
+                    for: .milliseconds(Int(deadlineSeconds * 1000)))
+                return (nil, [])
+            }
+            enqueueReady()
+            for await (site, batch) in group {
+                guard let site else {
+                    group.cancelAll()
+                    break
+                }
+                if site.isPlugin {
+                    inFlightPlugin -= 1
+                } else {
+                    inFlightCMS -= 1
+                }
                 if Task.isCancelled { group.cancelAll(); break }
                 let fresh = batch.filter { seen.insert($0.id).inserted }
                 if !fresh.isEmpty {
@@ -718,12 +812,11 @@ enum SearchEngine {
                 }
                 let enoughExact = earlyExactCount > 0
                     && exact >= earlyExactCount
-                if enoughExact || results.count >= resultCap
-                    || Date() >= deadline {
+                if enoughExact || results.count >= resultCap {
                     group.cancelAll()
                     break
                 }
-                enqueue()
+                enqueueReady()
             }
         }
         return Array(results.prefix(resultCap))
@@ -766,33 +859,65 @@ enum SearchEngine {
                              [String: Double]) -> Void = { _, _, _ in }
     ) async -> (exact: [VodItem], related: [VodItem],
                 elapsedBySiteKey: [String: Double]) {
-        let searchable = sites.filter { $0.searchable != 0 }
+        let searchable = deduped(sites.filter { $0.searchable != 0 })
+        warmGatewayIfNeeded(searchable)
         guard !searchable.isEmpty else { return ([], [], [:]) }
-        let deadline = Date().addingTimeInterval(deadlineSeconds)
         var exact: [VodItem] = []
         var related: [VodItem] = []
         var elapsedBySiteKey: [String: Double] = [:]
         var seen = Set<String>()
-        var nextIndex = 0
+        var pending = searchable
+        var inFlightCMS = 0
+        var inFlightPlugin = 0
 
         // 每批带回这个源的真实响应耗时，全自动选片源
         // 按速度+画质排序就靠它，不拿到达顺序冒充测速。
         await withTaskGroup(
-            of: (String, Double, [VodItem]).self) { group in
-            func enqueue() {
-                guard nextIndex < searchable.count else { return }
-                let site = searchable[nextIndex]
-                nextIndex += 1
-                group.addTask {
-                    let start = Date()
-                    let items = await fetcher(site, title)
-                    return (site.key,
-                            Date().timeIntervalSince(start), items)
+            of: (Site?, Double, [VodItem]).self) { group in
+            func enqueueReady() {
+                var index = 0
+                while index < pending.count {
+                    let site = pending[index]
+                    let inFlight = site.isPlugin
+                        ? inFlightPlugin : inFlightCMS
+                    guard inFlight < laneCap(site) else {
+                        index += 1
+                        continue
+                    }
+                    pending.remove(at: index)
+                    if site.isPlugin {
+                        inFlightPlugin += 1
+                    } else {
+                        inFlightCMS += 1
+                    }
+                    group.addTask {
+                        let start = Date()
+                        let items = await fetchWithTimeout(
+                            site: site, keyword: title,
+                            fetcher: fetcher)
+                        return (site,
+                                Date().timeIntervalSince(start), items)
+                    }
                 }
             }
-            for _ in 0..<min(maxConcurrent, searchable.count) { enqueue() }
-            for await (siteKey, elapsed, batch) in group {
-                elapsedBySiteKey[siteKey] = elapsed
+            // 截止哨兵到点硬停，不等挂死的源自己超时。
+            group.addTask {
+                try? await Task.sleep(
+                    for: .milliseconds(Int(deadlineSeconds * 1000)))
+                return (nil, deadlineSeconds, [])
+            }
+            enqueueReady()
+            for await (site, elapsed, batch) in group {
+                guard let site else {
+                    group.cancelAll()
+                    break
+                }
+                if site.isPlugin {
+                    inFlightPlugin -= 1
+                } else {
+                    inFlightCMS -= 1
+                }
+                elapsedBySiteKey[site.key] = elapsed
                 if Task.isCancelled { group.cancelAll(); break }
                 var changed = false
                 for item in batch where seen.insert(item.id).inserted {
@@ -810,12 +935,11 @@ enum SearchEngine {
                     }
                 }
                 if changed { onBatch(exact, related, elapsedBySiteKey) }
-                if exact.count >= earlyExactCount
-                    || Date() >= deadline {
+                if exact.count >= earlyExactCount {
                     group.cancelAll()
                     break
                 }
-                enqueue()
+                enqueueReady()
             }
         }
         return (exact, ranked(related, keyword: title),

@@ -81,7 +81,10 @@ public class WorkerMain {
         } catch (Throwable e) {
             Throwable cause = e instanceof InvocationTargetException
                     && e.getCause() != null ? e.getCause() : e;
-            System.err.println("[jar-worker] " + cause);
+            // 完整堆栈进日志：只打一行时 ExceptionInInitializerError
+            // 的真正 cause（缺垫片/原生库加载失败）全被吞了，
+            // 线上根本查不出根源。
+            cause.printStackTrace(System.err);
             reply.addProperty("ok", false);
             reply.addProperty("error", "JAR 源出错: " + describe(cause));
         }
@@ -112,14 +115,27 @@ public class WorkerMain {
     }
 
     private static String describe(Throwable e) {
-        String msg = e.getMessage();
-        String name = e.getClass().getSimpleName();
-        if (e instanceof NoClassDefFoundError
-                || e instanceof NoSuchMethodError
-                || e instanceof NoSuchFieldError) {
-            return name + " " + msg + "（网关宿主垫片缺这个类/方法）";
+        // ExceptionInInitializerError 本身没消息，真正原因在
+        // cause 里（缺垫片类、原生库加载失败、context 为空）。
+        // 只报外层名用户和我们都看不懂，必须透传 cause 链。
+        StringBuilder out = new StringBuilder();
+        for (Throwable cur = e; cur != null; cur = cur.getCause()) {
+            if (out.length() > 0) out.append(" ← ");
+            String msg = cur.getMessage();
+            String name = cur.getClass().getSimpleName();
+            out.append(msg == null || msg.isEmpty()
+                    ? name : name + ": " + msg);
+            if (cur instanceof NoClassDefFoundError
+                    || cur instanceof NoSuchMethodError
+                    || cur instanceof NoSuchFieldError) {
+                out.append("（网关宿主垫片缺这个类/方法）");
+            }
+            if (cur instanceof UnsatisfiedLinkError) {
+                out.append("（原生加固包，网关跑不了，换非加固仓）");
+            }
+            if (cur.getCause() == cur) break;
         }
-        return msg == null || msg.isEmpty() ? name : name + ": " + msg;
+        return out.toString();
     }
 
     private Object init(JsonObject payload) throws Exception {
@@ -145,8 +161,12 @@ public class WorkerMain {
                         Method init = initClass.getMethod(
                                 "init", Context.class);
                         init.invoke(null, context);
-                    } catch (Throwable ignored) {
-                        // 没有 Init 或初始化失败时走普通路径
+                    } catch (Throwable initError) {
+                        // 没有 Init 是正常的；有 Init 却失败要留痕，
+                        // 否则后面 Guard 源报 ExceptionInInitializerError
+                        // 时查不到是 Init 这步先死的。
+                        System.err.println("[jar-worker] Init.init 失败: "
+                                + describe(initError));
                     }
                 }
             }
