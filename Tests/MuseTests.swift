@@ -3845,24 +3845,20 @@ extension MuseTests {
     }
 
     func testPlayerProgressControlsAndDeviceStatus() {
-        // 圆形无字定版：进度条下方一排上一集/暂停/下一集/
-        // 字幕/音轨/倍速/分辨率/线路信息/画中画/投屏/收藏/
-        // 锁定/更多，画面/内核/助手/全屏收进「…」菜单。
+        // 照参考视频重排（2026-12-25）：底部只露倍速
+        // 胶囊，播放暂停在中间大键，选集/下一集带字
+        // 胶囊，其余全收进齿轮「设置」面板列表。
         XCTAssertEqual(PlayerProgressControlLogic.primaryItems(
             hasPrevious: true, hasNext: true, hasFavorite: true),
-            [.previous, .playPause, .next, .subtitles,
-             .audioTrack, .speed, .resolution, .lineInfo,
-             .pictureInPicture, .airPlay,
-             .favorite, .lock, .more])
-        // 没上下集、直播没收藏就不占位，暂停键常驻。
+            [.speed])
         XCTAssertEqual(PlayerProgressControlLogic.primaryItems(
             hasPrevious: false, hasNext: false,
             hasFavorite: false),
-            [.playPause, .subtitles, .audioTrack, .speed,
-             .resolution, .lineInfo,
-             .pictureInPicture, .airPlay, .lock, .more])
+            [.speed])
         XCTAssertEqual(PlayerProgressControlLogic.menuItems(),
-            [.aspect, .kernel, .assistant, .fullscreen])
+            [.resolution, .subtitles, .audioTrack, .aspect,
+             .kernel, .lineInfo, .favorite, .assistant,
+             .lock, .fullscreen])
         // 圆形键尺寸：横屏 48、窄屏 40，一排 13 个
         // 横屏正好放下，窄屏横滑看全不挤。
         XCTAssertEqual(PlayerProgressControlLogic

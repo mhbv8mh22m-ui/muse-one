@@ -5,16 +5,16 @@ import MediaPlayer
 import UIKit
 #endif
 
-// MARK: - 播放控件（圆形无字）
+// MARK: - 播放控件（照参考视频重排）
 //
-// 用户 2026-12-24 看了参考视频后定版：画面中间全空，
-// 没有中央圆钮、没有右侧控件；底部进度条（已播 +
-// 剩余时间）下方一排小圆形毛玻璃键，键上没有字——
-// 上一集/暂停/下一集/字幕/音轨/倍速/分辨率/线路信息/画中画/投屏/
-// 收藏/锁定/更多，暂停键白色实心、其余半透明。
-// 点字幕/音轨/倍速在键上方弹毛玻璃菜单，菜单里才
-// 有字；画面/内核/助手/全屏收进「…」更多。
-// 右下「剧集」键位置不动，左声音/右亮度竖滑不变。
+// 用户 2026-12-25 发参考视频：「按键太乱了，照这个做」。
+// 新排法（结构照视频、原创实现）：顶部返回+标题，右上
+// 时钟电量/投屏/画中画/齿轮；画面中间 -10/大播放键/+10，
+// 左边锁定、右边「跳过片头」；底部只留时间胶囊、信息
+// 小牌、下一集+选集胶囊、倍速胶囊、回竖屏键，进度条
+// 贴最底。字幕/音轨/分辨率/线路信息/画面/内核/收藏/
+// 助手等全部收进齿轮打开的右侧「设置」面板（顶部方块
+// 快捷键 + 下面列表行），不再一排 13 个圆形键挤底部。
 
 /// 播放控件的一项。primary 直接露在圆形键一排，
 /// menu 收进「…」，顺序即显示顺序。
@@ -41,32 +41,23 @@ enum PlayerProgressControl: String, CaseIterable, Identifiable {
 }
 
 enum PlayerProgressControlLogic {
-    /// 圆形键一排直接露的（效果图定版顺序）：
-    /// 上一集/暂停/下一集/字幕/音轨/倍速/分辨率/
-    /// 线路信息/画中画/投屏/收藏/锁定/更多。
-    /// 没上下集、没影片信息
-    /// （直播）就不占位。
+    /// 底部直接露的只有倍速胶囊（选集/下一集/回竖屏
+    /// 是带字胶囊单独排，播放暂停在画面中间大键）。
+    /// 其余全部收进齿轮「设置」面板，不再挤底部。
     static func primaryItems(hasPrevious: Bool, hasNext: Bool,
                              hasFavorite: Bool)
         -> [PlayerProgressControl] {
-        [.previous, .playPause, .next, .subtitles,
-         .audioTrack, .speed, .resolution, .lineInfo,
-         .pictureInPicture, .airPlay,
-         .favorite, .lock, .more]
-            .filter { item in
-                switch item {
-                case .previous: return hasPrevious
-                case .next: return hasNext
-                case .favorite: return hasFavorite
-                default: return true
-                }
-            }
+        [.speed]
     }
 
-    /// 「…」菜单里的：不常用的收起来，画面才干净。
-    /// 全屏也收这里（圆形一排不放），退出全屏从这走。
+    /// 齿轮「设置」面板列表行顺序（照参考视频）：
+    /// 片源与画质/字幕/音轨/弹幕走各自入口，画面/
+    /// 内核/助手/收藏/锁定/全屏也在这里找得到，
+    /// 一个功能都不丢。
     static func menuItems() -> [PlayerProgressControl] {
-        [.aspect, .kernel, .assistant, .fullscreen]
+        [.resolution, .subtitles, .audioTrack, .aspect,
+         .kernel, .lineInfo, .favorite, .assistant,
+         .lock, .fullscreen]
     }
 
     static func title(for item: PlayerProgressControl,

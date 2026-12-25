@@ -269,6 +269,8 @@ struct PlayerView: View {
     // tvOS 底部控制条：显示/自动隐藏 + 焦点落点
     @State private var showSubtitleSheet = false
     @State private var showMorePanel = false
+    /// 设置面板里「跳过片头片尾」行展开滑杆。
+    @State private var showSkipSettings = false
     // iOS 播放控件层：点按显隐、4 秒自动收、锁定防误触、
     // 拖进度条时暂停自动收起。
     @State private var showControls = true
@@ -506,17 +508,6 @@ struct PlayerView: View {
             // 退出全屏按钮的点按全被它吃掉、点了没反应。
             .overlay { playerControlsOverlay }
             .overlay(alignment: .top) { fullscreenTopBar }
-            // 全屏状态栏隐藏，右上角补小时钟 + 电量；
-            // 跟控件一起显示/隐藏（2026-12-24 用户要求），
-            // 控件收起或锁定时不挡画面，不拦点按。
-            .overlay(alignment: .topTrailing) {
-                if isFullscreen && showControls && !controlsLocked {
-                    PlayerDeviceStatusView()
-                        .padding(.top, 10)
-                        .padding(.trailing, 12)
-                        .transition(.opacity)
-                }
-            }
             .animation(.easeInOut(duration: 0.25),
                        value: showControls)
             // 视频画面里不放助手（2026-12-24 用户要求两个都
@@ -1190,28 +1181,32 @@ struct PlayerView: View {
     }
 
     #if os(iOS)
-    /// 全屏顶部浮层：只留返回 + 标题，顶部不堆键。
-    /// 竖屏时不显示（导航栏回来）。
+    /// 全屏顶部浮层（照参考视频）：左返回圆钮 + 标题，
+    /// 右边时钟电量胶囊 + 投屏 + 画中画 + 齿轮设置，
+    /// 其余功能全收进齿轮面板，顶部不再堆键。
     @ViewBuilder
     private var fullscreenTopBar: some View {
         if isFullscreen && showControls && !controlsLocked {
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 // 直播的返回由 LivePlayerView 常显在最上层，
                 // 这里不重复放，免得两个键叠在一起。
                 if !isLive {
-                Button { dismiss() } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.headline.weight(.bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
-                        .shadow(color: .black.opacity(0.6),
-                                radius: 4)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.droplet)
-                .accessibilityLabel("返回")
+                    Button { dismiss() } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.headline.weight(.bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                            .background(Color.black.opacity(0.38),
+                                        in: Circle())
+                            .overlay(Circle().strokeBorder(
+                                Color.white.opacity(0.28),
+                                lineWidth: 1))
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.droplet)
+                    .accessibilityLabel("返回")
                 } else {
-                    Color.clear.frame(width: 48, height: 48)
+                    Color.clear.frame(width: 44, height: 44)
                 }
                 Text(title)
                     .font(.headline)
@@ -1219,10 +1214,48 @@ struct PlayerView: View {
                     .lineLimit(1)
                     .shadow(color: .black.opacity(0.6), radius: 4)
                 Spacer()
+                PlayerDeviceStatusView()
+                AirPlayRoutePicker()
+                    .frame(width: 24, height: 24)
+                    .frame(width: 44, height: 44)
+                    .background(Color.black.opacity(0.38),
+                                in: Circle())
+                    .overlay(Circle().strokeBorder(
+                        Color.white.opacity(0.28), lineWidth: 1))
+                    .accessibilityLabel("投屏 AirPlay")
+                Button {
+                    startPictureInPicture()
+                    pokeControls()
+                } label: {
+                    Image(systemName: "pip.enter")
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .background(Color.black.opacity(0.38),
+                                    in: Circle())
+                        .overlay(Circle().strokeBorder(
+                            Color.white.opacity(0.28),
+                            lineWidth: 1))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.droplet)
+                .accessibilityLabel("画中画")
+                Button { openMorePanel() } label: {
+                    Image(systemName: "gearshape.fill")
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .background(Color.black.opacity(0.38),
+                                    in: Circle())
+                        .overlay(Circle().strokeBorder(
+                            Color.white.opacity(0.28),
+                            lineWidth: 1))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.droplet)
+                .accessibilityLabel("播放设置")
             }
-            .padding(.leading, 14)
-            // 右上角小时钟/电量胶囊占位，标题不钻到它底下。
-            .padding(.trailing, 132)
+            .padding(.horizontal, 14)
             .padding(.top, 10)
             .transition(.opacity)
         }
@@ -3076,7 +3109,7 @@ struct PlayerView: View {
                                maxHeight: CGFloat) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Text("更多设置")
+                Text("设置")
                     .font(.headline)
                 Spacer()
                 Button { closeMorePanel() } label: {
@@ -3088,15 +3121,19 @@ struct PlayerView: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("关闭更多")
+                .accessibilityLabel("关闭设置")
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
-            Divider().overlay(Color.white.opacity(0.18))
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    morePanelActions
-                    if !isLive { morePanelSkip }
+                VStack(alignment: .leading, spacing: 16) {
+                    // 照参考视频：顶部方块快捷键，
+                    // 下面一张列表卡逐行进子功能。
+                    settingsTiles
+                    settingsList
+                    if !isLive, showSkipSettings {
+                        morePanelSkip
+                    }
                     morePanelQuality
                     VStack(alignment: .leading, spacing: 10) {
                         moreSectionTitle("陪看")
@@ -3117,6 +3154,321 @@ struct PlayerView: View {
                                          style: .continuous))
         .liquidGlass(cornerRadius: 26, strong: true, onDark: true)
         .shadow(color: .black.opacity(0.45), radius: 24, y: 10)
+    }
+
+    /// 设置面板顶部方块：智能补帧（开关）/视频信息/
+    /// 喜欢/助手/画中画/投屏，选中白底黑字（照视频）。
+    private var settingsTiles: some View {
+        LazyVGrid(columns: Array(
+            repeating: GridItem(.flexible(), spacing: 10),
+            count: 3), spacing: 10) {
+            settingsTile("智能补帧", icon: "wand.and.stars",
+                         selected: frameInterpolation) {
+                frameInterpolation.toggle()
+            }
+            Menu {
+                Section("线路信息") {
+                    ForEach(lineInfoRows) { row in
+                        Label("\(row.label) \(row.value)",
+                              systemImage: row.icon)
+                    }
+                }
+            } label: {
+                settingsTileLabel("视频信息",
+                                  icon: "info.circle.fill",
+                                  selected: false)
+            }
+            .buttonStyle(.plain)
+            if vodItem != nil {
+                settingsTile(progressFavoriteOn ? "已喜欢" : "喜欢",
+                             icon: "heart.fill",
+                             selected: progressFavoriteOn) {
+                    if let vodItem {
+                        store.toggleFavorite(vodItem)
+                    }
+                }
+            }
+            settingsTile(companion ? "退出陪看" : "叫 Muse 陪看",
+                         icon: "person.crop.circle.fill",
+                         selected: companion) {
+                withAnimation { companion.toggle() }
+                if !companion { whisperText = "" }
+                syncPresence()
+                closeMorePanel()
+            }
+            settingsTile("画中画", icon: "pip.enter",
+                         selected: false) {
+                closeMorePanel()
+                startPictureInPicture()
+            }
+            #if os(iOS)
+            ZStack {
+                settingsTileLabel("投屏",
+                                  icon: "airplayvideo",
+                                  selected: false)
+                AirPlayRoutePicker()
+                    .frame(width: 44, height: 44)
+                    .opacity(0.9)
+            }
+            .accessibilityLabel("投屏 AirPlay")
+            #endif
+        }
+    }
+
+    private func settingsTileLabel(_ title: String,
+                                   icon: String,
+                                   selected: Bool) -> some View {
+        VStack(spacing: 7) {
+            Image(systemName: icon)
+                .font(.title3.weight(.semibold))
+            Text(title)
+                .font(.caption.weight(.bold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .foregroundStyle(selected ? Color.black : Color.white)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 14)
+        .background(selected ? Color.white
+                    : Color.white.opacity(0.12),
+                    in: RoundedRectangle(cornerRadius: 16,
+                                         style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 16,
+                                       style: .continuous))
+    }
+
+    private func settingsTile(_ title: String, icon: String,
+                              selected: Bool,
+                              action: @escaping () -> Void)
+        -> some View {
+        Button(action: action) {
+            settingsTileLabel(title, icon: icon,
+                              selected: selected)
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// 设置列表行：彩色图标 + 主字 + 当前值 + 箭头。
+    private func settingsRow(_ title: String, icon: String,
+                             color: Color, value: String,
+                             action: @escaping () -> Void)
+        -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(color)
+                    .frame(width: 28)
+                Text(title)
+                    .foregroundStyle(.white)
+                Spacer()
+                Text(value)
+                    .foregroundStyle(.white.opacity(0.55))
+                    .lineLimit(1)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.white.opacity(0.4))
+            }
+            .padding(.vertical, 13)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// 设置列表（照参考视频顺序）：片源与画质/字幕/
+    /// 音轨/弹幕/画面/跳过片头片尾/选集/播放内核。
+    private var settingsList: some View {
+        VStack(spacing: 0) {
+            Menu {
+                Section(resolutionMenuHeader) {
+                    ForEach(PlaybackResolution.allCases) { value in
+                        Button {
+                            setResolution(value)
+                        } label: {
+                            if value == resolution {
+                                Label(value.label,
+                                      systemImage: "checkmark")
+                            } else {
+                                Text(value.label)
+                            }
+                        }
+                    }
+                }
+                Section {
+                    Text("自适应源按档位切换，单码率源保持原画")
+                }
+            } label: {
+                settingsRowLabel("片源与画质", icon: "4k.tv.fill",
+                                 color: .purple,
+                                 value: resolution.label)
+            }
+            .buttonStyle(.plain)
+            settingsDivider
+            settingsRow("字幕", icon: "captions.bubble.fill",
+                        color: .orange,
+                        value: cues.isEmpty ? "关" : "已加载") {
+                closeMorePanel()
+                DispatchQueue.main.asyncAfter(
+                    deadline: .now() + 0.2) {
+                    showSubtitleSheet = true
+                }
+            }
+            settingsDivider
+            settingsRow("音轨", icon: "waveform",
+                        color: .pink, value: "") {
+                closeMorePanel()
+                DispatchQueue.main.asyncAfter(
+                    deadline: .now() + 0.2) {
+                    showAudioTrackSheet = true
+                }
+            }
+            settingsDivider
+            settingsRow("弹幕", icon: "text.bubble.fill",
+                        color: .cyan,
+                        value: danmaku.isEmpty ? "关" : "已加载") {
+                closeMorePanel()
+                DispatchQueue.main.asyncAfter(
+                    deadline: .now() + 0.2) {
+                    showDanmakuPrompt = true
+                }
+            }
+            settingsDivider
+            Menu {
+                ForEach(VideoAspectMode.menuOrder, id: \.self) {
+                    mode in
+                    Button { setAspectMode(mode) } label: {
+                        if mode == aspectMode {
+                            Label(mode.label,
+                                  systemImage: "checkmark")
+                        } else {
+                            Text(mode.label)
+                        }
+                    }
+                }
+            } label: {
+                settingsRowLabel("画面", icon: "aspectratio.fill",
+                                 color: .blue,
+                                 value: aspectMode.label)
+            }
+            .buttonStyle(.plain)
+            if !isLive {
+                settingsDivider
+                settingsRow("跳过片头片尾",
+                            icon: "forward.end.alt.fill",
+                            color: .green,
+                            value: skipIntro > 0 || skipOutro > 0
+                                ? "已设置" : "未设置") {
+                    withAnimation { showSkipSettings.toggle() }
+                }
+            }
+            #if os(iOS)
+            if canSwipeEpisodes {
+                settingsDivider
+                settingsRow("选集", icon: "list.bullet",
+                            color: .indigo, value: "") {
+                    closeMorePanel()
+                    DispatchQueue.main.asyncAfter(
+                        deadline: .now() + 0.25) {
+                        openEpisodePanel()
+                    }
+                }
+            }
+            #endif
+            settingsDivider
+            settingsRow("播放内核", icon: "cpu.fill",
+                        color: .teal,
+                        value: kernelDecision.badgeText) {
+                closeMorePanel()
+                DispatchQueue.main.asyncAfter(
+                    deadline: .now() + 0.2) {
+                    showKernelInfo = true
+                }
+            }
+            if onPrevious != nil || onEnded != nil || isLive {
+                settingsDivider
+                HStack(spacing: 10) {
+                    if isLive {
+                        settingsStepButton("上一台",
+                                           icon: "chevron.up") {
+                            onLiveChannelStep?(-1)
+                        }
+                        settingsStepButton("下一台",
+                                           icon: "chevron.down") {
+                            onLiveChannelStep?(1)
+                        }
+                    } else {
+                        if onPrevious != nil {
+                            settingsStepButton(
+                                "上一集",
+                                icon: "backward.end.fill") {
+                                onPrevious?()
+                            }
+                        }
+                        if onEnded != nil {
+                            settingsStepButton(
+                                "下一集",
+                                icon: "forward.end.fill") {
+                                onEnded?()
+                            }
+                        }
+                    }
+                }
+                .padding(.vertical, 10)
+            }
+        }
+        .padding(.horizontal, 14)
+        .background(Color.white.opacity(0.08),
+                    in: RoundedRectangle(cornerRadius: 20,
+                                         style: .continuous))
+    }
+
+    private var settingsDivider: some View {
+        Divider().overlay(Color.white.opacity(0.12))
+    }
+
+    private func settingsRowLabel(_ title: String,
+                                  icon: String, color: Color,
+                                  value: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(color)
+                .frame(width: 28)
+            Text(title)
+                .foregroundStyle(.white)
+            Spacer()
+            Text(value)
+                .foregroundStyle(.white.opacity(0.55))
+                .lineLimit(1)
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(.white.opacity(0.4))
+        }
+        .padding(.vertical, 13)
+        .contentShape(Rectangle())
+    }
+
+    private func settingsStepButton(
+        _ title: String, icon: String,
+        action: @escaping () -> Void) -> some View {
+        Button {
+            closeMorePanel()
+            action()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.caption.weight(.bold))
+                Text(title)
+                    .font(.subheadline.weight(.bold))
+            }
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .background(Color.white.opacity(0.12),
+                        in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     private func moreSectionTitle(_ title: String) -> some View {
@@ -3445,9 +3797,9 @@ extension PlayerView {
                             }
                         })
                 if controlsLocked {
-                    // 锁定后只剩右侧一颗解锁水滴，不挡画面。
+                    // 锁定后只剩左边一颗解锁圆钮（照参考
+                    // 视频锁定键位置），不挡画面。
                     HStack {
-                        Spacer()
                         Button {
                             controlsLocked = false
                             pokeControls()
@@ -3456,22 +3808,26 @@ extension PlayerView {
                                 .font(.headline)
                                 .foregroundStyle(.white)
                                 .frame(width: 48, height: 48)
-                                .playerDropletCircle(selected: true)
+                                .background(Color.black.opacity(0.38),
+                                            in: Circle())
+                                .overlay(Circle().strokeBorder(
+                                    Color.white.opacity(0.28),
+                                    lineWidth: 1))
                                 .contentShape(Circle())
                         }
                         .buttonStyle(.droplet)
                         .accessibilityLabel("解锁控件")
+                        Spacer()
                     }
-                    .padding(.trailing, 14)
+                    .padding(.leading, 14)
                 } else if showControls {
                     VStack(spacing: 0) {
                         Spacer()
-                        // 圆形控件定版：全屏画面中间全空，
-                        // 暂停键在底部圆形一排里；只有竖屏
-                        // 信息页视频块矮，中央键留着好点。
-                        // 弧形剧集打开时中央键让位。
-                        if effectivePortrait, !showEpisodePanel {
-                            centerControls
+                        // 照参考视频：画面中间 -10/大播放键/
+                        // +10，左边锁定、右边跳过片头；
+                        // 选集扇面打开时中间键让位。
+                        if !showEpisodePanel {
+                            centerControlsRow
                         }
                         Spacer()
                         bottomControls
@@ -3481,8 +3837,8 @@ extension PlayerView {
                 }
                 // 右下角「剧集」呼出键：点开弧形选集，
                 // 再点收回；跟控件一起显隐，不挡画面。
-                if canSwipeEpisodes, showControls,
-                   !controlsLocked {
+                if canSwipeEpisodes, showEpisodePanel,
+                   showControls, !controlsLocked {
                     VStack {
                         Spacer()
                         HStack {
@@ -3601,164 +3957,376 @@ extension PlayerView {
     }
 
     #if os(iOS)
+    /// 中间一排（照参考视频）：左锁定圆钮，中间
+    /// -10/大播放暂停/+10 深色圆钮，右「跳过片头」
+    /// 胶囊（只在片头段露）。竖屏视频块矮，只留中间
+    /// 三键并略缩小，锁定/跳过不挤画面。
+    private var centerControlsRow: some View {
+        HStack(spacing: 0) {
+            if !effectivePortrait {
+                Button {
+                    controlsLocked = true
+                    controlsHideTask?.cancel()
+                } label: {
+                    Image(systemName: "lock.open.fill")
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 48, height: 48)
+                        .background(Color.black.opacity(0.38),
+                                    in: Circle())
+                        .overlay(Circle().strokeBorder(
+                            Color.white.opacity(0.28),
+                            lineWidth: 1))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.droplet)
+                .accessibilityLabel("锁定控件")
+                Spacer()
+            }
+            centerControls
+            if !effectivePortrait {
+                Spacer()
+                // 跳过片头：设了片头秒数跳到那一点，
+                // 没设快进 90 秒；过了片头段自动消失。
+                if !isLive, nowSeconds < (skipIntro > 0
+                        ? skipIntro : 180) {
+                    Button {
+                        seekAbsolute(skipIntro > 0
+                            ? skipIntro : nowSeconds + 90)
+                        pokeControls()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "forward.fill")
+                                .font(.caption.weight(.bold))
+                            Text("跳过片头")
+                                .font(.subheadline.weight(.bold))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 11)
+                        .background(Color.black.opacity(0.45),
+                                    in: Capsule())
+                        .overlay(Capsule().strokeBorder(
+                            Color.white.opacity(0.28),
+                            lineWidth: 1))
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.droplet)
+                    .accessibilityLabel("跳过片头")
+                } else {
+                    Color.clear.frame(width: 118, height: 44)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+    }
+
     private var centerControls: some View {
-        HStack(spacing: 44) {
+        HStack(spacing: 36) {
             Button { seekRelative(-10); pokeControls() } label: {
                 Image(systemName: "gobackward.10")
-                    .font(.system(size: 30, weight: .semibold))
+                    .font(.system(size: 26, weight: .semibold))
                     .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.6), radius: 5)
-                    .frame(width: 64, height: 64)
-                    .contentShape(Rectangle())
+                    .frame(width: 58, height: 58)
+                    .background(Color.black.opacity(0.42),
+                                in: Circle())
+                    .overlay(Circle().strokeBorder(
+                        Color.white.opacity(0.22), lineWidth: 1))
+                    .contentShape(Circle())
             }
             .buttonStyle(.droplet)
             .accessibilityLabel("快退 10 秒")
             Button { togglePlayPause() } label: {
-                Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 44, weight: .bold))
+                Image(systemName: isPlaying
+                      ? "pause.fill" : "play.fill")
+                    .font(.system(size: 34, weight: .bold))
                     .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.6), radius: 6)
-                    .frame(width: 84, height: 84)
-                    .contentShape(Rectangle())
+                    .frame(width: 76, height: 76)
+                    .background(Color.black.opacity(0.5),
+                                in: Circle())
+                    .overlay(Circle().strokeBorder(
+                        Color.white.opacity(0.25), lineWidth: 1))
+                    .contentShape(Circle())
             }
             .buttonStyle(.droplet)
             .accessibilityLabel(isPlaying ? "暂停" : "播放")
             Button { seekRelative(10); pokeControls() } label: {
                 Image(systemName: "goforward.10")
-                    .font(.system(size: 30, weight: .semibold))
+                    .font(.system(size: 26, weight: .semibold))
                     .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.6), radius: 5)
-                    .frame(width: 64, height: 64)
-                    .contentShape(Rectangle())
+                    .frame(width: 58, height: 58)
+                    .background(Color.black.opacity(0.42),
+                                in: Circle())
+                    .overlay(Circle().strokeBorder(
+                        Color.white.opacity(0.22), lineWidth: 1))
+                    .contentShape(Circle())
             }
             .buttonStyle(.droplet)
             .accessibilityLabel("快进 10 秒")
         }
-        .shadow(color: .black.opacity(0.5), radius: 8)
+        .shadow(color: .black.opacity(0.4), radius: 8)
         // 竖屏页视频块矮，中央键略缩小不挤进度条。
         .scaleEffect(effectivePortrait ? 0.82 : 1)
     }
 
-    /// 底部：进度条 + 时间在上，下面一排圆形无字键
-    /// （效果图定版）。竖屏信息页视频块矮，圆形一排
-    /// 不挤画面，功能在下方信息区，只留进度条。
-    /// 弧形剧集打开时圆形一排让位，右下剧集键不动。
+    /// 底部（照参考视频重排）：上面一行左边时间胶囊，
+    /// 右边信息小牌（清晰度/内核/网速，拿不到不显示）
+    /// + 下一集·选集胶囊 + 倍速胶囊 + 回竖屏键；
+    /// 进度条贴最底整幅。竖屏信息页只留进度条一行，
+    /// 功能在下方信息区。选集扇面打开时胶囊行让位，
+    /// 右下浮动「剧集」键负责收起。
     private var bottomControls: some View {
-        VStack(spacing: 10) {
-            if !isLive && durationSeconds > 0 {
-                HStack(spacing: 10) {
-                    Text(timeText(scrubValue ?? nowSeconds))
-                    GeometryReader { geo in
-                        Slider(
-                            value: Binding(
-                                get: { scrubValue ?? nowSeconds },
-                                set: {
-                                    scrubValue = $0
-                                    scrubThumbnails.request(
-                                        urlString: urlString,
-                                        headers: headers,
-                                        seconds: $0,
-                                        duration: durationSeconds)
-                                }),
-                            in: 0...max(durationSeconds, 1)
-                        ) { editing in
-                            if editing {
-                                isScrubbing = true
-                                scrubThumbnails.request(
-                                    urlString: urlString,
-                                    headers: headers,
-                                    seconds: scrubValue
-                                        ?? nowSeconds,
-                                    duration: durationSeconds)
-                            } else {
-                                isScrubbing = false
-                                scrubThumbnails.cancelPending()
-                                if let target = scrubValue {
-                                    seekAbsolute(target)
-                                    scrubValue = nil
-                                    pokeControls()
-                                }
-                            }
-                        }
-                        .tint(.white)
-                        .overlay(alignment: .topLeading) {
-                            if isScrubbing {
-                                scrubPreview(trackWidth: geo.size.width)
-                                    // 圆形一排在进度条下方，
-                                    // 略图卡只抬到进度条上方。
-                                    .offset(y: -132)
-                            }
-                        }
-                    }
-                    .frame(height: 28)
-                    Text("-" + timeText(max(durationSeconds
-                        - (scrubValue ?? nowSeconds), 0)))
-                    if effectivePortrait {
-                        portraitFullscreenButton
-                    } else if canReturnToPortrait {
-                        landscapeReturnButton
-                    }
+        VStack(spacing: 8) {
+            if effectivePortrait {
+                portraitProgressRow
+            } else {
+                if !showEpisodePanel {
+                    fullscreenCapsuleRow
                 }
-                .font(.subheadline.monospacedDigit().weight(.semibold))
-                .foregroundStyle(.white)
-                .shadow(color: .black.opacity(0.55), radius: 3)
-            } else if effectivePortrait
-                        || canReturnToPortrait {
-                // 时长还没出来也露方向键：竖屏页露横屏键，
-                // 横屏全屏露回竖屏键，不用等出时长。
-                HStack {
-                    Spacer()
-                    if effectivePortrait {
-                        portraitFullscreenButton
-                    } else {
-                        landscapeReturnButton
-                    }
+                if !isLive && durationSeconds > 0 {
+                    progressSlider
                 }
-                .foregroundStyle(.white)
-            }
-            if !effectivePortrait, !showEpisodePanel {
-                progressControlRow
             }
         }
-        .padding(.leading, 16)
-        .padding(.trailing, effectivePortrait ? 12 : 16)
+        .padding(.horizontal, 16)
         .padding(.top, 16)
-        .padding(.bottom, 12)
+        .padding(.bottom, 10)
         .background(
             LinearGradient(colors: [.clear, .black.opacity(0.55)],
                            startPoint: .top, endPoint: .bottom)
                 .allowsHitTesting(false))
     }
 
-    /// 圆形无字一排（效果图定版顺序）：上一集/暂停/
-    /// 下一集/字幕/音轨/倍速/分辨率/画中画/投屏/收藏/
-    /// 锁定/更多，居中排在进度条下方；窄屏横滑看全。
-    /// 右下剧集键在进度条上方，不和这一排叠。
-    private var progressPrimaryItems: [PlayerProgressControl] {
-        PlayerProgressControlLogic.primaryItems(
-            hasPrevious: isLive
-                ? onLiveChannelStep != nil : onPrevious != nil,
-            hasNext: isLive
-                ? onLiveChannelStep != nil : onEnded != nil,
-            hasFavorite: vodItem != nil)
+    /// 竖屏页底部：已播/剩余 + 进度条 + 横屏键。
+    @ViewBuilder
+    private var portraitProgressRow: some View {
+        if !isLive && durationSeconds > 0 {
+            HStack(spacing: 10) {
+                Text(timeText(scrubValue ?? nowSeconds))
+                progressSlider
+                Text("-" + timeText(max(durationSeconds
+                    - (scrubValue ?? nowSeconds), 0)))
+                portraitFullscreenButton
+            }
+            .font(.subheadline.monospacedDigit().weight(.semibold))
+            .foregroundStyle(.white)
+            .shadow(color: .black.opacity(0.55), radius: 3)
+        } else {
+            HStack {
+                Spacer()
+                portraitFullscreenButton
+            }
+            .foregroundStyle(.white)
+        }
     }
 
-    private var progressControlRow: some View {
-        let diameter = PlayerProgressControlLogic
-            .circleDiameter(containerWidth: windowSize.width)
-        let spacing = PlayerProgressControlLogic
-            .circleSpacing(containerWidth: windowSize.width)
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: spacing) {
-                ForEach(progressPrimaryItems) { item in
-                    progressControlItem(item, diameter: diameter)
+    private var progressSlider: some View {
+        GeometryReader { geo in
+            Slider(
+                value: Binding(
+                    get: { scrubValue ?? nowSeconds },
+                    set: {
+                        scrubValue = $0
+                        scrubThumbnails.request(
+                            urlString: urlString,
+                            headers: headers,
+                            seconds: $0,
+                            duration: durationSeconds)
+                    }),
+                in: 0...max(durationSeconds, 1)
+            ) { editing in
+                if editing {
+                    isScrubbing = true
+                    scrubThumbnails.request(
+                        urlString: urlString,
+                        headers: headers,
+                        seconds: scrubValue ?? nowSeconds,
+                        duration: durationSeconds)
+                } else {
+                    isScrubbing = false
+                    scrubThumbnails.cancelPending()
+                    if let target = scrubValue {
+                        seekAbsolute(target)
+                        scrubValue = nil
+                        pokeControls()
+                    }
                 }
             }
-            .padding(.horizontal, 2)
-            .frame(minWidth: max(windowSize.width - 32, 0),
-                   alignment: .center)
+            .tint(.white)
+            .overlay(alignment: .topLeading) {
+                if isScrubbing {
+                    scrubPreview(trackWidth: geo.size.width)
+                        .offset(y: -132)
+                }
+            }
         }
-        .frame(height: diameter)
+        .frame(height: 28)
+    }
+
+    /// 信息小牌：真实清晰度/内核/网速，拿不到不编。
+    private var infoChips: [String] {
+        var chips: [String] = []
+        if let size = currentVideoSize {
+            var stats = BufferingStats()
+            stats.videoWidth = Double(size.width)
+            stats.videoHeight = Double(size.height)
+            if let clarity = stats.clarityLine {
+                chips.append(clarity.replacingOccurrences(
+                    of: "清晰度 ", with: ""))
+            }
+        }
+        chips.append(kernelDecision.badgeText)
+        if let trafficSpeed {
+            chips.append(NetworkSpeed.format(
+                bytesPerSecond: trafficSpeed))
+        }
+        return chips
+    }
+
+    private func bottomCapsule<Content: View>(
+        @ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: 6) { content() }
+            .font(.subheadline.weight(.bold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(Color.black.opacity(0.45),
+                        in: Capsule())
+            .overlay(Capsule().strokeBorder(
+                Color.white.opacity(0.28), lineWidth: 1))
+            .contentShape(Capsule())
+    }
+
+    private var fullscreenCapsuleRow: some View {
+        HStack(spacing: 10) {
+            // 左：时间胶囊（直播露「直播」）。
+            bottomCapsule {
+                if isLive {
+                    Image(systemName: "dot.radiowaves.left.and.right")
+                        .font(.caption.weight(.bold))
+                    Text("直播")
+                } else {
+                    Text("\(timeText(scrubValue ?? nowSeconds)) / \(timeText(durationSeconds))")
+                        .monospacedDigit()
+                }
+            }
+            Spacer()
+            // 右：信息小牌，窄屏只露清晰度不挤胶囊。
+            ForEach(Array(infoChips.enumerated()),
+                    id: \.offset) { index, chip in
+                if windowSize.width >= 700 || index == 0 {
+                    Text(chip)
+                        .font(.caption.weight(.bold))
+                        .monospacedDigit()
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(Color.black.opacity(0.45),
+                                    in: Capsule())
+                        .overlay(Capsule().strokeBorder(
+                            Color.white.opacity(0.22),
+                            lineWidth: 1))
+                }
+            }
+            if isLive {
+                if onLiveChannelStep != nil {
+                    bottomCapsule {
+                        Button { onLiveChannelStep?(-1)
+                            pokeControls() } label: {
+                            Image(systemName: "chevron.up")
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("上一台")
+                        Divider().frame(height: 16)
+                            .overlay(Color.white.opacity(0.3))
+                        Button { onLiveChannelStep?(1)
+                            pokeControls() } label: {
+                            Image(systemName: "chevron.down")
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("下一台")
+                    }
+                }
+            } else if canSwipeEpisodes || onEnded != nil {
+                // 下一集 + 选集一个胶囊两个区（照视频）。
+                bottomCapsule {
+                    if onEnded != nil {
+                        Button { onEnded?(); pokeControls() }
+                            label: {
+                            Image(systemName: "forward.end.fill")
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("下一集")
+                        Divider().frame(height: 16)
+                            .overlay(Color.white.opacity(0.3))
+                    }
+                    if canSwipeEpisodes {
+                        Button { openEpisodePanel() } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName:
+                                    "rectangle.stack.fill")
+                                    .font(.caption.weight(.bold))
+                                Text("选集")
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("打开选集")
+                    }
+                }
+            }
+            // 倍速胶囊：点开选档，当前档带对勾。
+            Menu {
+                ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0],
+                        id: \.self) { value in
+                    Button {
+                        rate = value
+                        if isPlaying {
+                            player?.rate = Float(value)
+                        }
+                        pokeControls()
+                    } label: {
+                        if rate == value {
+                            Label("\(value, specifier: "%g")×",
+                                  systemImage: "checkmark")
+                        } else {
+                            Text("\(value, specifier: "%g")×")
+                        }
+                    }
+                }
+            } label: {
+                bottomCapsule {
+                    Image(systemName: "text.bubble")
+                        .font(.caption.weight(.bold))
+                    Text(rate == 1 ? "倍速"
+                         : "\(rate, specifier: "%g")×")
+                        .monospacedDigit()
+                }
+            }
+            .accessibilityLabel("倍速，当前 \(String(format: "%g", rate)) 倍")
+            if canReturnToPortrait {
+                landscapeReturnButton
+            } else {
+                Button {
+                    setFullscreen(!isFullscreen)
+                } label: {
+                    Image(systemName: isFullscreen
+                          ? "arrow.down.right.and.arrow.up.left"
+                          : "arrow.up.left.and.arrow.down.right")
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .background(Color.black.opacity(0.45),
+                                    in: Circle())
+                        .overlay(Circle().strokeBorder(
+                            Color.white.opacity(0.28),
+                            lineWidth: 1))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.droplet)
+                .accessibilityLabel(isFullscreen
+                    ? "退出全屏" : "全屏")
+            }
+        }
     }
 
     private var progressFavoriteOn: Bool {
