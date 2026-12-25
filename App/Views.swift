@@ -4658,6 +4658,16 @@ struct SettingsView: View {
     // 不靠设置首页弹窗（副页里不出现，要返回才看得到）。
     @State private var liveBusy = false
     @State private var pullingLives = false
+    // 设置里仓行/源行长按同款四项（置顶/源测试/刷新/删除）：
+    // 测试弹限定范围的检测页，刷新状态写在行里当场可见。
+    @State private var settingsWarehouseToTest: SubscriptionRecord?
+    @State private var settingsWarehouseToDelete: SubscriptionRecord?
+    @State private var settingsRefreshingWarehouses: Set<String> = []
+    @State private var settingsWarehouseStatus: [String: String] = [:]
+    @State private var settingsSiteToTest: Site?
+    @State private var settingsSiteToDelete: Site?
+    @State private var settingsRefreshingSites: Set<String> = []
+    @State private var settingsSiteStatus: [String: String] = [:]
     @State private var liveStatus: String?
     @State private var liveSucceeded: Bool?
     @State private var pluginStatus: String?
@@ -5423,22 +5433,146 @@ struct SettingsView: View {
                         VStack(alignment: .leading) {
                             // 和点播源/全部订阅源一样显示中文仓名，
                             // 不露拼音文件名（feimao → 肥猫）。
-                            Text(subscription.displayName)
-                                .lineLimit(1).truncationMode(.tail)
-                            Text("\(subscription.sites.count) 个来源")
+                            HStack(spacing: 5) {
+                                Text(subscription.displayName)
+                                    .lineLimit(1).truncationMode(.tail)
+                                if store.isPinned(
+                                    warehouse: subscription) {
+                                    Image(systemName: "pin.fill")
+                                        .font(.caption)
+                                        .foregroundStyle(Theme.amber)
+                                }
+                            }
+                            Text(settingsWarehouseSubtitle(subscription))
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
                         Spacer()
+                        if settingsRefreshingWarehouses
+                            .contains(subscription.urlString) {
+                            ProgressView().controlSize(.small)
+                        }
                         Button(role: .destructive) {
-                            store.subscriptions.removeAll { $0.id == subscription.id }
+                            settingsWarehouseToDelete = subscription
                         } label: {
                             Image(systemName: "trash")
                         }
                         .buttonStyle(.droplet)
                     }
+                    .contentShape(Rectangle())
+                    .contextMenu {
+                        ForEach(WarehouseSourceMenuAction.allCases,
+                                id: \.self) { action in
+                            Button(role: action == .delete
+                                   ? .destructive : nil) {
+                                handleSettingsWarehouseMenu(
+                                    action, record: subscription)
+                            } label: {
+                                Label(action.title(
+                                    pinned: store.isPinned(
+                                        warehouse: subscription),
+                                    refreshing:
+                                        settingsRefreshingWarehouses
+                                        .contains(
+                                            subscription.urlString)),
+                                      systemImage: action.systemImage(
+                                        pinned: store.isPinned(
+                                            warehouse: subscription)))
+                            }
+                            .disabled(action == .refresh
+                                      && settingsRefreshingWarehouses
+                                        .contains(
+                                            subscription.urlString))
+                        }
+                    }
                 }
+            }
+        }
+        .sheet(item: $settingsWarehouseToTest) { record in
+            NavigationStack {
+                DetectSitesView(
+                    scopeTitle: "源测试 · \(record.displayName)",
+                    scopedSites: store.sites(inWarehouse: record),
+                    scopedWarehouseName: record.displayName,
+                    autoStart: true,
+                    showsCloseButton: true)
+            }
+        }
+        .confirmationDialog("删除这个仓？",
+                            isPresented: Binding(
+                                get: {
+                                    settingsWarehouseToDelete != nil
+                                },
+                                set: { if !$0 {
+                                    settingsWarehouseToDelete = nil
+                                } }),
+                            titleVisibility: .visible) {
+            Button("删除", role: .destructive) {
+                if let record = settingsWarehouseToDelete {
+                    withAnimation {
+                        store.removeWarehouse(record)
+                    }
+                }
+                settingsWarehouseToDelete = nil
+            }
+            Button("取消", role: .cancel) {
+                settingsWarehouseToDelete = nil
+            }
+        } message: {
+            Text("仓里的源会一起移除，之后可以重新导入。")
+        }
+    }
+
+    private func settingsWarehouseSubtitle(
+        _ record: SubscriptionRecord
+    ) -> String {
+        var parts = ["\(record.sites.count) 个来源"]
+        if let status = settingsWarehouseStatus[record.urlString] {
+            parts.append(status)
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func handleSettingsWarehouseMenu(
+        _ action: WarehouseSourceMenuAction,
+        record: SubscriptionRecord
+    ) {
+        switch action {
+        case .pin:
+            store.togglePin(warehouse: record)
+        case .test:
+            settingsWarehouseToTest = record
+        case .refresh:
+            refreshSettingsWarehouse(record)
+        case .delete:
+            settingsWarehouseToDelete = record
+        }
+    }
+
+    /// 设置里长按仓「刷新」：只刷这一个仓，状态写在行里。
+    private func refreshSettingsWarehouse(
+        _ record: SubscriptionRecord
+    ) {
+        guard !settingsRefreshingWarehouses
+            .contains(record.urlString) else { return }
+        settingsRefreshingWarehouses.insert(record.urlString)
+        settingsWarehouseStatus[record.urlString] = "刷新中…"
+        Task {
+            do {
+                let updated = try await store
+                    .refreshWarehouse(record)
+                settingsWarehouseStatus[record.urlString] =
+                    "已刷新 · \(updated.sites.count) 个源"
+            } catch {
+                settingsWarehouseStatus[record.urlString] =
+                    "刷新失败，保留旧数据"
+            }
+            settingsRefreshingWarehouses.remove(record.urlString)
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            if !settingsRefreshingWarehouses
+                .contains(record.urlString) {
+                settingsWarehouseStatus[record.urlString] = nil
             }
         }
     }
@@ -5667,8 +5801,16 @@ struct SettingsView: View {
             ForEach(speedResults, id: \.site.key) { entry in
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(entry.site.name).lineLimit(1)
-                        Text([speedWarehouseNames[entry.site.key],
+                        HStack(spacing: 5) {
+                            Text(entry.site.name).lineLimit(1)
+                            if store.isPinned(site: entry.site) {
+                                Image(systemName: "pin.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(Theme.amber)
+                            }
+                        }
+                        Text([settingsSiteStatus[entry.site.key],
+                              speedWarehouseNames[entry.site.key],
                               entry.site.kind.label,
                               entry.result.failureReason]
                             .compactMap { $0 }.joined(separator: " · "))
@@ -5677,6 +5819,10 @@ struct SettingsView: View {
                             .lineLimit(1)
                     }
                     Spacer()
+                    if settingsRefreshingSites
+                        .contains(entry.site.key) {
+                        ProgressView().controlSize(.small)
+                    }
                     if entry.result.outcome == .ok {
                         Text("\(entry.result.ms) ms")
                             .foregroundStyle(Theme.amber)
@@ -5690,6 +5836,106 @@ struct SettingsView: View {
                             .font(.subheadline.bold())
                     }
                 }
+                .contentShape(Rectangle())
+                .contextMenu {
+                    ForEach(WarehouseSourceMenuAction.allCases,
+                            id: \.self) { action in
+                        Button(role: action == .delete
+                               ? .destructive : nil) {
+                            handleSettingsSiteMenu(
+                                action, site: entry.site)
+                        } label: {
+                            Label(action.title(
+                                pinned: store.isPinned(
+                                    site: entry.site),
+                                refreshing: settingsRefreshingSites
+                                    .contains(entry.site.key)),
+                                  systemImage: action.systemImage(
+                                    pinned: store.isPinned(
+                                        site: entry.site)))
+                        }
+                        .disabled(action == .refresh
+                                  && settingsRefreshingSites
+                                    .contains(entry.site.key))
+                    }
+                }
+            }
+        }
+        .sheet(item: $settingsSiteToTest) { site in
+            NavigationStack {
+                DetectSitesView(
+                    scopeTitle: "源测试 · \(site.name)",
+                    scopedSites: [site],
+                    scopedWarehouseName: speedWarehouseNames[site.key]
+                        ?? store.warehouseName(forSiteKey: site.key),
+                    autoStart: true,
+                    showsCloseButton: true)
+            }
+        }
+        .confirmationDialog("删除这个源？",
+                            isPresented: Binding(
+                                get: { settingsSiteToDelete != nil },
+                                set: { if !$0 {
+                                    settingsSiteToDelete = nil
+                                } }),
+                            titleVisibility: .visible) {
+            Button("删除", role: .destructive) {
+                if let site = settingsSiteToDelete {
+                    store.deleteSite(site)
+                    speedResults.removeAll {
+                        $0.site.key == site.key
+                    }
+                }
+                settingsSiteToDelete = nil
+            }
+            Button("取消", role: .cancel) {
+                settingsSiteToDelete = nil
+            }
+        } message: {
+            Text("会从点播源和搜索里移除，仓刷新也不会加回来；之后可在管理 → 隐藏或显示源里恢复。")
+        }
+    }
+
+    private func handleSettingsSiteMenu(
+        _ action: WarehouseSourceMenuAction, site: Site
+    ) {
+        switch action {
+        case .pin:
+            store.togglePin(site: site)
+        case .test:
+            settingsSiteToTest = site
+        case .refresh:
+            refreshSettingsSite(site)
+        case .delete:
+            settingsSiteToDelete = site
+        }
+    }
+
+    /// 设置里长按源「刷新」：重拉所在仓，行里换上源的
+    /// 最新定义，状态写在副标题里当场可见。
+    private func refreshSettingsSite(_ site: Site) {
+        guard !settingsRefreshingSites.contains(site.key)
+        else { return }
+        settingsRefreshingSites.insert(site.key)
+        settingsSiteStatus[site.key] = "刷新中…"
+        Task {
+            do {
+                let refreshed = try await store.refreshSite(site)
+                PinnedPosterCache.shared
+                    .remove(forSiteKey: site.key)
+                if let index = speedResults.firstIndex(
+                    where: { $0.site.key == site.key }) {
+                    speedResults[index].site = refreshed
+                }
+                settingsSiteStatus[site.key] = "已刷新"
+            } catch {
+                settingsSiteStatus[site.key] =
+                    "刷新失败，保留旧数据"
+            }
+            settingsRefreshingSites.remove(site.key)
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            if !settingsRefreshingSites.contains(site.key) {
+                settingsSiteStatus[site.key] = nil
             }
         }
     }
