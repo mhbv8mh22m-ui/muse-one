@@ -18,13 +18,13 @@ enum MuseDesign {
 
     // 浮动玻璃外壳：侧栏面板四边离屏边留一圈，
     // 浮在氛围背景上，不是贴边分区。
-    static let sidebarWidth: CGFloat = 168
-    static let sidebarMargin: CGFloat = 16
-    static let sidebarCornerRadius: CGFloat = 30
+    static let sidebarWidth: CGFloat = ReferenceBrowsePolicy.sidebarWidth
+    static let sidebarMargin: CGFloat = ReferenceBrowsePolicy.sidebarMargin
+    static let sidebarCornerRadius: CGFloat = ReferenceBrowsePolicy.sidebarCornerRadius
     /// 内容让位 = 边距 + 栏宽 + 呼吸。
     static let contentLeadingInset: CGFloat =
-        sidebarMargin + sidebarWidth + 12
-    static let sidebarRowHeight: CGFloat = 44
+        sidebarMargin + sidebarWidth + 18
+    static let sidebarRowHeight: CGFloat = 46
     static let sidebarIconSize: CGFloat = 19
     static let sidebarFontSize: CGFloat = 15
 

@@ -2036,7 +2036,6 @@ extension MuseTests {
 
     func testPosterWallCustomization() {
         var settings = PosterWallSettings()
-        settings.cardScale = 1.3
         settings.itemsPerRow = 12
         settings.hidden = ["douban:tv-jp"]
         settings.renamed = ["douban:movie-hot": "我爱看的"]
@@ -2917,8 +2916,8 @@ extension MuseTests {
         // 置顶 = 左侧栏（内容左让位，栏只占沟槽不压界面）；
         // 简化 = 纯文字玻璃胶囊浮在海报上方（内容不让位，
         // 玻璃清透不压海报色）。
-        XCTAssertEqual(PadLayout.sidebarWidth, 168)
-        XCTAssertEqual(PadLayout.contentLeadingInset(pinned: true), 196)
+        XCTAssertEqual(PadLayout.sidebarWidth, 248)
+        XCTAssertEqual(PadLayout.contentLeadingInset(pinned: true), 284)
         XCTAssertEqual(PadLayout.contentLeadingInset(pinned: false), 0)
         XCTAssertEqual(PadLayout.contentTopInset(pinned: true), 0)
         XCTAssertEqual(PadLayout.contentTopInset(pinned: false), 0)
@@ -2928,8 +2927,8 @@ extension MuseTests {
         // 隶变体太细压亮海报看不见，已撤。
         XCTAssertEqual(PadLayout.topBarFontSize, 15)
         // 侧栏浮动面板：四边留边距、大圆角，浮在背景上。
-        XCTAssertEqual(PadLayout.sidebarMargin, 16)
-        XCTAssertEqual(PadLayout.sidebarCornerRadius, 30)
+        XCTAssertEqual(PadLayout.sidebarMargin, 18)
+        XCTAssertEqual(PadLayout.sidebarCornerRadius, 28)
         // 安全区让位装得下栏本身加边距呼吸。
         XCTAssertGreaterThan(PadLayout.contentLeadingInset(pinned: true),
                              PadLayout.sidebarWidth)
@@ -2950,23 +2949,6 @@ extension MuseTests {
         XCTAssertEqual(
             PadSidebarOrder.toggling(.settings, pinnedRaw: "now"),
             "now")
-    }
-
-    func testCineBrowseTopTen() {
-        // Top 10：保序取前十、同名去重、不足不凑数。
-        let items = (1...14).map {
-            DiscoverItem(id: "\($0)", title: "片\($0)",
-                         poster: nil, rating: nil, year: nil,
-                         overview: nil)
-        }
-        XCTAssertEqual(CineBrowse.topTen(items).map(\.title),
-                       (1...10).map { "片\($0)" })
-        var dup = items
-        dup.insert(items[0], at: 1)
-        XCTAssertEqual(CineBrowse.topTen(dup).count, 10)
-        XCTAssertEqual(CineBrowse.topTen(dup)[1].title, "片2")
-        XCTAssertEqual(CineBrowse.topTen(Array(items.prefix(3))).count, 3)
-        XCTAssertTrue(CineBrowse.topTen([]).isEmpty)
     }
 
     func testDeepSeaBrowseTokens() {
@@ -3358,17 +3340,6 @@ extension MuseTests {
             DiscoverHeroLayout.imageMaxPixel, 1600)
         XCTAssertLessThanOrEqual(
             DiscoverHeroLayout.cardMaxPixel, 900)
-        // 排列对得上设置：选几列就是几列。
-        XCTAssertEqual(DiscoverGridLayout.columns(
-            layout: "grid2"), 2)
-        XCTAssertEqual(DiscoverGridLayout.columns(
-            layout: "grid3"), 3)
-        XCTAssertEqual(DiscoverGridLayout.columns(
-            layout: "grid4"), 4)
-        XCTAssertEqual(DiscoverGridLayout.masonryColumns(
-            isPad: true), 4)
-        XCTAssertEqual(DiscoverGridLayout.masonryColumns(
-            isPad: false), 2)
         // 竖海报偏上裁切保脸：偏移为负但不超超出量；
         // 手机窄屏超出少，偏移也小，不会露空边。
         let pad = DiscoverHeroLayout.focalOffset(
@@ -3391,10 +3362,10 @@ extension MuseTests {
         XCTAssertEqual(MuseDesign.padLandscapeSize.height, 820)
         XCTAssertEqual(MuseDesign.padPortraitSize.width, 820)
         XCTAssertEqual(MuseDesign.padPortraitSize.height, 1180)
-        XCTAssertEqual(MuseDesign.sidebarWidth, 168)
-        XCTAssertEqual(MuseDesign.sidebarMargin, 16)
-        XCTAssertEqual(MuseDesign.sidebarCornerRadius, 30)
-        XCTAssertEqual(MuseDesign.contentLeadingInset, 196)
+        XCTAssertEqual(MuseDesign.sidebarWidth, 248)
+        XCTAssertEqual(MuseDesign.sidebarMargin, 18)
+        XCTAssertEqual(MuseDesign.sidebarCornerRadius, 28)
+        XCTAssertEqual(MuseDesign.contentLeadingInset, 284)
         XCTAssertEqual(MuseDesign.topBarHeight, 46)
         XCTAssertEqual(MuseDesign.pagePaddingPad, 34)
         XCTAssertEqual(MuseDesign.pagePaddingPhone, 20)
@@ -3530,197 +3501,24 @@ extension MuseTests {
             .imageScale(scroll: 5000, heroHeight: hero), 1.09)
     }
 
-    func testDiscoverFloatingLayer() {
-        // 底部海报浮层：整排压住大图下沿，静止
-        // 已有投影；上下拖动阴影变大、卡片微放大、
-        // 整排上拉多浮/下拉多沉，延伸底上拉淡下。
-        XCTAssertTrue(
-            DiscoverHeroLayout.lowerRowFloatsOverHero)
+    func testReferenceDiscoverShelves() {
+        // 参考式货架：大图高度随屏高、货架面上盖、
+        // 竖屏列数自适应、热度行按顺序。
+        let hero = ReferenceBrowsePolicy.heroHeight(
+            viewport: CGSize(width: 1180, height: 820), isPad: true)
+        XCTAssertEqual(hero, 623.2, accuracy: 0.1)
         XCTAssertGreaterThan(
-            DiscoverFloatingPolicy.overlap(isPad: true),
-            DiscoverFloatingPolicy.overlap(isPad: false))
-        XCTAssertGreaterThan(
-            DiscoverFloatingPolicy.overlap(isPad: false), 0)
-        // 现在播放同款浮层，压得更深（继续观看大卡）。
-        XCTAssertGreaterThan(
-            DiscoverFloatingPolicy.nowOverlap(isPad: true),
-            DiscoverFloatingPolicy.overlap(isPad: true))
-        XCTAssertGreaterThan(
-            DiscoverFloatingPolicy.nowOverlap(isPad: false),
-            DiscoverFloatingPolicy.overlap(isPad: false))
-        XCTAssertEqual(DiscoverFloatingPolicy
-            .lift(scroll: 0), 0, accuracy: 0.001)
-        XCTAssertEqual(DiscoverFloatingPolicy
-            .rowOffset(scroll: 0), 0, accuracy: 0.01)
-        XCTAssertEqual(DiscoverFloatingPolicy
-            .cardScale(scroll: 0), 1, accuracy: 0.001)
-        XCTAssertGreaterThan(DiscoverFloatingPolicy
-            .shadowRadius(scroll: 0), 0)
-        // 上拉：浮得更高、阴影更大更深、底板淡下。
-        XCTAssertLessThan(DiscoverFloatingPolicy
-            .rowOffset(scroll: 240), 0)
-        XCTAssertGreaterThan(DiscoverFloatingPolicy
-            .shadowRadius(scroll: 240),
-            DiscoverFloatingPolicy.shadowRadius(scroll: 0))
-        XCTAssertGreaterThan(DiscoverFloatingPolicy
-            .shadowOpacity(scroll: 240),
-            DiscoverFloatingPolicy.shadowOpacity(scroll: 0))
-        XCTAssertGreaterThan(DiscoverFloatingPolicy
-            .cardScale(scroll: 240), 1)
-        XCTAssertLessThan(DiscoverFloatingPolicy
-            .sheetOpacity(scroll: 240), 0.3)
-        // 下拉过滚：整排下沉离开大图，底板不淡。
-        XCTAssertGreaterThan(DiscoverFloatingPolicy
-            .rowOffset(scroll: -160), 0)
-        XCTAssertEqual(DiscoverFloatingPolicy
-            .sheetOpacity(scroll: -160), 1, accuracy: 0.001)
-        // 软曲线：拉得越远增量越小，不生硬到点停。
-        let early = DiscoverFloatingPolicy.lift(scroll: 200)
-            - DiscoverFloatingPolicy.lift(scroll: 100)
-        let late = DiscoverFloatingPolicy.lift(scroll: 900)
-            - DiscoverFloatingPolicy.lift(scroll: 800)
-        XCTAssertGreaterThan(early, late)
-        XCTAssertLessThan(DiscoverFloatingPolicy
-            .lift(scroll: 5000), 1.01)
-    }
-
-    func testDiscoverPanoramaHero() {
-        // 全景大图：下面只留一排横向卡，横卡矮、
-        // 大图加高占屏，背景随大海报延伸；
-        // 卡片大小调节仍能缩放；热度行按轮播顺序。
-        let pad = DiscoverHeroLayout.panoramaHeight(
-            isPad: true, isTV: false, isMac: false, cardScale: 1)
-        let phone = DiscoverHeroLayout.panoramaHeight(
-            isPad: false, isTV: false, isMac: false, cardScale: 1)
-        XCTAssertEqual(pad, 800, accuracy: 0.01)
-        XCTAssertEqual(phone, 760, accuracy: 0.01)
-        XCTAssertEqual(DiscoverHeroLayout.rowsBelowHero, 1)
-        XCTAssertTrue(DiscoverHeroLayout.lowerRowIsLandscape)
-        XCTAssertEqual(DiscoverHeroLayout.lowerCardAspect,
-                       16.0 / 9.0, accuracy: 0.01)
-        XCTAssertTrue(
-            DiscoverHeroLayout.backgroundExtendsFromHero)
-        // 下面海报正常显示、不给侧栏让位；
-        // 字体也一样不让位。
-        XCTAssertTrue(
-            DiscoverHeroLayout.lowerRowIgnoresSidebarInset)
-        XCTAssertTrue(
-            DiscoverHeroLayout.textIgnoresSidebarInset)
-        XCTAssertGreaterThan(
-            DiscoverHeroLayout.panoramaHeight(
-                isPad: true, isTV: false, isMac: false,
-                cardScale: 1.4), pad)
+            ReferenceBrowsePolicy.shelfOverlap(isPad: true), 0)
+        XCTAssertEqual(DiscoverHeroLayout.portraitColumns(
+            width: 820, isPad: true), 5)
+        XCTAssertEqual(DiscoverHeroLayout.portraitColumns(
+            width: 402, isPad: false), 3)
         XCTAssertEqual(DiscoverHeroLayout.rankLabel(index: 0),
                        "本周热度第 1")
-        XCTAssertEqual(DiscoverHeroLayout.rankLabel(index: 4),
-                       "本周热度第 5")
-        // 竖屏下排改竖式海报：2:3、列数随屏宽
-        // 自适应（iPad 竖屏 5 列、手机 3 列、窄窗
-        // 更少、卡调大列数变少）、行数随片单长；
-        // 竖屏大图随屏高收，给下排留空间，
-        // 横屏全景高度不变。
-        XCTAssertTrue(
-            DiscoverHeroLayout.portraitLowerIsVertical)
-        XCTAssertEqual(DiscoverHeroLayout.portraitCardAspect,
-                       2.0 / 3.0, accuracy: 0.01)
-        XCTAssertEqual(DiscoverHeroLayout.portraitColumns(
-            width: 820, isPad: true, cardScale: 1), 5)
-        XCTAssertEqual(DiscoverHeroLayout.portraitColumns(
-            width: 402, isPad: false, cardScale: 1), 3)
-        XCTAssertLessThan(DiscoverHeroLayout.portraitColumns(
-            width: 500, isPad: true, cardScale: 1), 5)
-        XCTAssertLessThan(DiscoverHeroLayout.portraitColumns(
-            width: 820, isPad: true, cardScale: 1.4), 5)
-        XCTAssertEqual(DiscoverHeroLayout.portraitRows(
-            itemCount: 20, columns: 5), 4)
-        XCTAssertEqual(DiscoverHeroLayout.portraitRows(
-            itemCount: 20, columns: 3), 7)
-        XCTAssertEqual(DiscoverHeroLayout.portraitRows(
-            itemCount: 0, columns: 5), 0)
-        let padPortrait = DiscoverHeroLayout
-            .portraitHeroHeight(viewportHeight: 1180,
-                                isPad: true, cardScale: 1)
-        XCTAssertEqual(padPortrait, 708, accuracy: 0.01)
-        XCTAssertLessThan(padPortrait, pad)
-        let phonePortrait = DiscoverHeroLayout
-            .portraitHeroHeight(viewportHeight: 874,
-                                isPad: false, cardScale: 1)
-        XCTAssertLessThan(phonePortrait, phone)
-        XCTAssertGreaterThan(874 - phonePortrait, 300)
-        // 竖屏大海报还是正常显示：只有竖海报也整幅
-        // 铺满，不做右边一张卡加左边模糊垫底；
-        // 横屏只有竖海报才整张靠右防裁脸；
-        // 有横版剧照两种方向都整幅。
-        XCTAssertTrue(
-            DiscoverHeroLayout.portraitHeroFillsFullBleed)
         XCTAssertTrue(DiscoverHeroLayout.heroFillsFullBleed(
             isPortrait: true, hasBackdrop: false))
         XCTAssertFalse(DiscoverHeroLayout.heroFillsFullBleed(
             isPortrait: false, hasBackdrop: false))
-        XCTAssertTrue(DiscoverHeroLayout.heroFillsFullBleed(
-            isPortrait: true, hasBackdrop: true))
-        XCTAssertTrue(DiscoverHeroLayout.heroFillsFullBleed(
-            isPortrait: false, hasBackdrop: true))
-        // 横屏底排整排露在第一屏（1431 真机反馈：
-        // 固定 800 把底排顶出 iPad 横屏屏外只露边）。
-        // iPad 横屏屏高 820：大图收至 688，底排
-        // （标题+留白+122 横卡，浮层重叠 64）
-        // 整排在屏内；屏够高时仍是全景 800。
-        let padLandscape = DiscoverHeroLayout
-            .landscapeHeroHeight(viewportHeight: 820,
-                                 isPad: true, cardScale: 1)
-        XCTAssertEqual(padLandscape, 688, accuracy: 0.01)
-        XCTAssertLessThanOrEqual(
-            padLandscape - 64 + 64 + 122, 820)
-        XCTAssertEqual(DiscoverHeroLayout
-            .landscapeHeroHeight(viewportHeight: 1200,
-                                 isPad: true, cardScale: 1),
-            800, accuracy: 0.01)
-        // 手机横屏屏高 393：大图收至 265，
-        // 底排整排露得出来，不再被顶到屏外。
-        let phoneLandscape = DiscoverHeroLayout
-            .landscapeHeroHeight(viewportHeight: 393,
-                                 isPad: false, cardScale: 1)
-        XCTAssertEqual(phoneLandscape, 265, accuracy: 0.01)
-        XCTAssertLessThanOrEqual(
-            phoneLandscape - 48 + 64 + 102, 393)
-        // 尺寸还没量到时回落全景高度，不闪矮图。
-        XCTAssertEqual(DiscoverHeroLayout
-            .landscapeHeroHeight(viewportHeight: 0,
-                                 isPad: true, cardScale: 1),
-            800, accuracy: 0.01)
-    }
-
-    func testDiscoverMasonryIrregularSizes() {
-        // 不规律大小：高矮真的不一、同一部片稳定同高，
-        // 分列不丢不重、列底尽量齐。
-        let ids = (0..<40).map { "movie-\($0)" }
-        let ratios = ids.enumerated().map {
-            DiscoverMasonryLayout.heightRatio(
-                id: $0.element, index: $0.offset)
-        }
-        XCTAssertGreaterThan(Set(ratios).count, 3)
-        XCTAssertEqual(
-            DiscoverMasonryLayout.heightRatio(
-                id: "movie-7", index: 7),
-            DiscoverMasonryLayout.heightRatio(
-                id: "movie-7", index: 7))
-        XCTAssertTrue(ratios.allSatisfy { $0 >= 0.8 && $0 <= 1.5 })
-        let columns = DiscoverMasonryLayout.columns(
-            ids: ids, columnCount: 2)
-        XCTAssertEqual(columns.count, 2)
-        XCTAssertEqual(columns.flatMap { $0 }.sorted(),
-                       Array(0..<40))
-        let heights = columns.map { column in
-            column.reduce(CGFloat(0)) {
-                $0 + DiscoverMasonryLayout.heightRatio(
-                    id: ids[$1], index: $1)
-            }
-        }
-        XCTAssertLessThan(abs(heights[0] - heights[1]), 1.6)
-        XCTAssertEqual(
-            DiscoverMasonryLayout.columns(
-                ids: ids, columnCount: 0).count, 1)
     }
 
     func testTouchAdjustLogic() {
@@ -3980,5 +3778,29 @@ extension MuseTests {
             reduceMotion: true), 0)
         XCTAssertEqual(SplashTransitionPolicy.splashExitOffsetX(
             reduceMotion: true), 0)
+    }
+
+    func testReferenceBrowsePolicy() {
+        // 参考式重写几何锁：侧栏宽、货架上盖、
+        // 横卡 16:9、竖卡 2:3、倾斜方向、双列列表。
+        XCTAssertEqual(ReferenceBrowsePolicy.sidebarWidth, 248)
+        XCTAssertEqual(ReferenceBrowsePolicy.contentLeadingInset, 284)
+        let land = ReferenceBrowsePolicy.landscapeCardSize(isPad: true)
+        XCTAssertEqual(land.width / land.height, 16.0 / 9.0,
+                       accuracy: 0.02)
+        let port = ReferenceBrowsePolicy.portraitCardSize(isPad: true)
+        XCTAssertEqual(port.width / port.height, 2.0 / 3.0,
+                       accuracy: 0.02)
+        XCTAssertLessThan(ReferenceBrowsePolicy.tiltDegrees(phase: -1), 0)
+        XCTAssertEqual(ReferenceBrowsePolicy.tiltDegrees(phase: 0), 0)
+        XCTAssertGreaterThan(ReferenceBrowsePolicy.tiltDegrees(phase: 1), 0)
+        XCTAssertEqual(ReferenceBrowsePolicy.listColumns(
+            viewport: CGSize(width: 1180, height: 820), isPad: true), 2)
+        XCTAssertEqual(ReferenceBrowsePolicy.listColumns(
+            viewport: CGSize(width: 820, height: 1180), isPad: true), 1)
+        let hero = ReferenceBrowsePolicy.heroHeight(
+            viewport: CGSize(width: 1180, height: 820), isPad: true)
+        XCTAssertLessThan(hero, 820)
+        XCTAssertGreaterThan(hero, 500)
     }
 }

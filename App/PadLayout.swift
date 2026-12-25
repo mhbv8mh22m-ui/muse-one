@@ -149,6 +149,7 @@ struct PadAmbientBackground: View {
 /// 左侧浮动玻璃导航轨：顶部 Muse 本人（会动，点开助手），
 /// 中间页签竖排，设置钉在底部。选中水滴蓝胶囊滑移。
 struct PadSidebar: View {
+    @EnvironmentObject private var store: Store
     let tabs: [AppTab]
     @Binding var selection: AppTab
     var onAssistant: () -> Void
@@ -165,23 +166,79 @@ struct PadSidebar: View {
     }
     private var hasSettings: Bool { tabs.contains(.settings) }
 
+    // 参考式分组侧栏：搜索/添加资源库在上，
+    // 「发现」组、「追剧」组带真实计数，设置钉底。
+    // 页签不在可用列表时整行不出现，不造假入口。
+    private var discoverTabs: [AppTab] {
+        [.discover, .live, .library, .drive, .local]
+            .filter { tabs.contains($0) }
+    }
+    private var watchingTabs: [AppTab] {
+        [.now, .favorites, .sources]
+            .filter { tabs.contains($0) }
+    }
+    private func count(for tab: AppTab) -> Int? {
+        switch tab {
+        case .now:
+            let n = Set(store.history.map(\.item.title)).count
+            return n > 0 ? n : nil
+        case .favorites:
+            return store.favorites.isEmpty ? nil : store.favorites.count
+        case .sources:
+            return store.subscriptions.isEmpty
+                ? nil : store.subscriptions.count
+        default:
+            return nil
+        }
+    }
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 14)
+            .padding(.top, 14)
+            .padding(.bottom, 4)
+    }
+    private var divider: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.10))
+            .frame(height: 1)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 2) {
             brand
-                .padding(.bottom, 10)
+                .padding(.bottom, 6)
             pinToggle
-                .padding(.bottom, 8)
-            ForEach(mainTabs) { tab in
-                row(tab)
+                .padding(.bottom, 6)
+            if tabs.contains(.search) {
+                row(.search)
+            }
+            if tabs.contains(.sources) {
+                row(.sources, titleOverride: "添加资源库")
+            }
+            divider
+            if !discoverTabs.isEmpty {
+                sectionHeader("发现")
+                ForEach(discoverTabs) { tab in
+                    row(tab)
+                }
+            }
+            if !watchingTabs.isEmpty {
+                sectionHeader("追剧")
+                ForEach(watchingTabs) { tab in
+                    row(tab, count: count(for: tab))
+                }
             }
             Spacer(minLength: 12)
-            // 简化：品牌位本身就是助手入口，不再重复一行助手。
             if hasSettings {
                 row(.settings)
             }
         }
-        .padding(.horizontal, pinned ? 10 : 8)
-        .padding(.vertical, 16)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 18)
         .animation(reduceMotion ? nil
                    : .spring(response: 0.42, dampingFraction: 0.72),
                    value: selection)
@@ -265,7 +322,8 @@ struct PadSidebar: View {
         .accessibilityLabel("简化导航，把整栏移到顶部")
     }
 
-    private func row(_ tab: AppTab) -> some View {
+    private func row(_ tab: AppTab, titleOverride: String? = nil,
+                     count: Int? = nil) -> some View {
         let selected = selection == tab
         let custom = AppearanceCustom.iconColor(
             slot: "tab.\(tab.rawValue)",
@@ -285,7 +343,7 @@ struct PadSidebar: View {
                     .frame(width: 26)
                     .symbolEffect(.bounce, value: selected)
                 if pinned {
-                    Text(tab.title)
+                    Text(titleOverride ?? tab.title)
                         .font(.system(size: MuseDesign.sidebarFontSize,
                                       weight: selected ? .bold : .semibold))
                         .foregroundStyle(selected ? tint : .primary)
@@ -298,6 +356,11 @@ struct PadSidebar: View {
                             .foregroundStyle(Color.blue.opacity(0.8))
                     }
                     Spacer(minLength: 0)
+                    if let count {
+                        Text("\(count)")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
             .padding(.horizontal, pinned ? 12 : 0)

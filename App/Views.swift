@@ -821,89 +821,61 @@ struct EmptyHint: View {
     }
 }
 
-// MARK: - Watch Now（播放历史首页）
+// MARK: - Watch Now（正在播放）
 //
-// 真机反馈：撤掉大字字体区（ONE / 今晚看点不一样 / 现在观看），
-// 首页直接显示播放历史——顶部最近播放大海报沉浸式铺满，
-// 下方历史大海报墙；问 Muse / 今晚看这个只留紧凑入口。
-// 还没有历史时，顶部用今晚推荐大海报兜底，不留空白大字区。
+// 2026-12-25 定版重写：放弃旧版全幅大海报轮播 +
+// 浮层 + 视差 + 继续观看横排 + 历史网格墙，
+// 按参考软件的结构节奏原创重排（只借结构，
+// 品牌/图标/素材/代码均为 Muse One 自己的）：
+// 深紫氛围底随当前海报换光 → 顶部大竖海报倾斜
+// 轮播（中间正对放大、两边交替倾斜变暗，点中间
+// 续播）→ 紧凑历史列表（iPad 横屏双列、竖屏/
+// 手机单列）→ 置顶源 / 今晚推荐 / 收藏横滑货架
+// → 全部订阅源卡。不加日历/云存储/Trakt/观影
+// 统计/追剧提醒。
 
-/// 现在播放纵向滚动位置：驱动大海报视差 +
-/// 底部海报浮层，和发现页同一套。
-private struct NowScrollOffsetKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat,
-                       nextValue: () -> CGFloat) {
-        value = nextValue()
-    }
+/// 顶部轮播一张卡的数据：有历史是续播卡，
+/// 没历史时用今晚推荐兜底（点中间开播）。
+private struct NowCarouselEntry: Identifiable {
+    let id: String
+    let item: VodItem
+    /// 非 nil = 历史续播；nil = 今晚推荐。
+    let history: HistoryEntry?
+    /// 卡内集数进度 / 推荐理由一行。
+    let line: String
 }
 
 struct NowView: View {
     @EnvironmentObject private var store: Store
     @AppStorage("aiMemory") private var aiMemory = ""
-    @State private var heroIndex = 0
-    @State private var historyHeroIndex = 0
+    /// 轮播当前正对中间的那张（nil = 第一张）。
+    @State private var centerID: String?
     @State private var palette: PosterRGB?
     @State private var catalogCandidates: [VodItem] = []
     @State private var catalogPage = 0
     @State private var loadingMoreCatalog = false
     @State private var catalogExhausted = false
     @State private var resumeEntry: HistoryEntry?
-    /// 顶部大海报正在播预告的片名（nil=没在播）与静音状态：
-    /// 预告静音自动播，点右下喇叭开声，换片自动回静音。
-    @State private var heroTrailerTitle: String?
-    @State private var heroTrailerMuted = true
-    /// 纵向滚动距离（上拉正、下拉负）：大海报
-    /// 视差 + 底部海报浮层用，跟手指走。
-    @State private var heroScrollOffset: CGFloat = 0
+    @State private var tonightItem: VodItem?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var parallaxScroll: CGFloat {
-        #if os(iOS)
-        return reduceMotion ? 0 : heroScrollOffset
-        #else
-        return 0
-        #endif
+    private var isPad: Bool { PadLayout.isPad }
+
+    private var pagePadding: CGFloat {
+        isPad ? ReferenceBrowsePolicy.contentPaddingPad
+              : ReferenceBrowsePolicy.contentPaddingPhone
     }
 
-    /// 底部内容浮层压住大海报下沿的高度（同
-    /// 发现页，真机要求现在播放也这样）；只在
-    /// 手机/iPad，TV/Mac 保持原样。
-    private var floatingOverlap: CGFloat {
-        #if os(iOS)
-        return DiscoverFloatingPolicy.nowOverlap(
-            isPad: PadLayout.isPad)
-        #else
-        return 0
-        #endif
-    }
-
-    /// 顶部大海报轮播：最近 8 部历史（同片只留最新一条），
-    /// 手指横滑翻页、不自动轮播，点哪张续播哪部。
-    private var heroEntries: [HistoryEntry] {
+    /// 历史同片只留最新一条（轮播与列表共用）。
+    private var dedupedHistory: [HistoryEntry] {
         var seen = Set<String>()
-        return Array(store.history.filter {
-            seen.insert($0.item.title).inserted
-        }.prefix(8))
-    }
-
-    /// 当前轮播到的那部（下标越界时收回第一部）。
-    private var currentHeroEntry: HistoryEntry? {
-        let entries = heroEntries
-        guard !entries.isEmpty else { return nil }
-        return entries[min(historyHeroIndex, entries.count - 1)]
-    }
-
-    /// 历史海报墙：同片只留最新一条，顶部那部不在墙里重复。
-    private var historyWallEntries: [HistoryEntry] {
-        var seen = Set<String>()
-        let deduped = store.history.filter {
+        return store.history.filter {
             seen.insert($0.item.title).inserted
         }
-        return Array(deduped.dropFirst())
     }
 
-    /// 候选：收藏 + 历史优先，不够时补第一个源的首页片单。
+    /// 今晚候选：收藏 + 历史优先，不够时补
+    /// 第一个源的首页片单。
     private var candidates: [VodItem] {
         var seen = Set<String>()
         return (store.favorites + store.history.map(\.item)
@@ -917,7 +889,6 @@ struct NowView: View {
                                      history: store.history).map(\.genre)
     }
 
-    /// 今晚这一部：偏好/口味打分第一；换一部时顺位往后。
     private var tonightPicks: [AssistantPick] {
         AssistantRecommender.rank(
             candidates: candidates, mood: nil, genre: nil,
@@ -927,235 +898,69 @@ struct NowView: View {
             seed: AssistantPhrases.daySeed, tasteGenres: tasteGenres)
     }
 
-    private var featured: AssistantPick? {
-        let picks = tonightPicks
-        guard !picks.isEmpty else { return nil }
-        return picks[heroIndex % picks.count]
+    /// 顶部轮播：最近 8 部历史；没有历史时
+    /// 今晚推荐前 8 部兜底，不留空顶。
+    private var carouselEntries: [NowCarouselEntry] {
+        let history = dedupedHistory.prefix(8)
+        if !history.isEmpty {
+            return history.map { entry in
+                NowCarouselEntry(
+                    id: "history-" + entry.id,
+                    item: entry.item,
+                    history: entry,
+                    line: episodeLine(entry))
+            }
+        }
+        return tonightPicks.prefix(8).map { pick in
+            NowCarouselEntry(
+                id: "tonight-" + pick.item.id,
+                item: pick.item,
+                history: nil,
+                line: TonightPick.reasonText(pick))
+        }
     }
 
-    /// 顶部大海报：有历史轮播历史大海报，没有用今晚推荐。
-    /// 氛围色/耳语卡都跟当前轮播到的那部走。
-    private var heroItem: VodItem? {
-        currentHeroEntry?.item ?? featured?.item
+    /// 当前正对中间的那张（下标失效时收回第一张）；
+    /// 整页氛围光跟着它换。
+    private var currentEntry: NowCarouselEntry? {
+        let entries = carouselEntries
+        return entries.first { $0.id == centerID } ?? entries.first
     }
 
     private var ambience: PosterRGB {
         (palette ?? PosterRGB.fallback(
-            forTitle: heroItem?.title ?? "Muse One")).ambience
-    }
-
-    private var heroHeight: CGFloat {
-        #if os(macOS)
-        return 460
-        #else
-        // 沉浸大图占满上部大半屏，氛围色漫到整页。
-        // iPad 横屏屏高有限，收一点让下面内容露头。
-        return PadLayout.isPad ? 656 : 640
-        #endif
+            forTitle: currentEntry?.item.title ?? "Muse One")).ambience
     }
 
     private var historyTitleCount: Int {
         Set(store.history.map(\.item.title)).count
     }
 
-    /// 继续观看横排：同片只留最新一条，最多 10 部。
-    private var continueEntries: [HistoryEntry] {
-        var seen = Set<String>()
-        return Array(store.history.filter {
-            seen.insert($0.item.title).inserted
-        }.prefix(10))
-    }
-
     var body: some View {
         NavigationStack {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    topHero
-                        // 顶部大海报自己播预告（静音），不再飘粒子；
-                        // 喇叭键浮在轮播圆点上方，点一下开声。
-                        .overlay(alignment: .bottomTrailing) {
-                            if heroTrailerTitle != nil {
-                                HeroTrailerMuteButton(
-                                    muted: $heroTrailerMuted)
-                                    .padding(.trailing, 16)
-                                    .padding(.bottom,
-                                             92 + floatingOverlap)
-                                    .opacity(DiscoverParallaxPolicy
-                                        .infoOpacity(
-                                            scroll: parallaxScroll))
-                            }
+            GeometryReader { geo in
+                ScrollView {
+                    LazyVStack(
+                        alignment: .leading,
+                        spacing: ReferenceBrowsePolicy.shelfSpacing) {
+                        header
+                        carouselSection(viewport: geo.size)
+                        if !dedupedHistory.isEmpty {
+                            historySection(viewport: geo.size)
                         }
-                        .overlay(alignment: .topTrailing) { heroToolbar }
-                        // 视差覆盖（同发现页）：上拉大海报
-                        // 钉住只慢移约三分之一，下面的浮层
-                        // 盖上来；补偿封顶，滚过头大图
-                        // 正常离开不跟到页底。
-                        .offset(y: min(
-                            DiscoverParallaxPolicy
-                                .heroOffset(scroll: parallaxScroll),
-                            heroHeight * 0.7))
-                        .zIndex(0)
-                    // 底部海报浮层（同发现页）：整段下部
-                    // 内容抬起来压在大海报下沿上，上下
-                    // 拖动时再多浮/多沉一点，卡片投影
-                    // 随拖动变大，感觉浮在上面。
-                    VStack(alignment: .leading,
-                           spacing: DeepSeaBrowse.sectionSpacing(
-                            isPad: PadLayout.isPad)) {
-                    if !continueEntries.isEmpty {
-                        HStack {
-                            sectionTitle("继续观看", subtitle: "接着上次看",
-                                         onHero: true)
-                            Spacer()
-                            NavigationLink {
-                                PlaybackHistoryView()
-                                    .environmentObject(store)
-                            } label: {
-                                Image(systemName: "chevron.right")
-                                    .font(.headline.bold())
-                                    .foregroundStyle(.secondary)
-                                    .padding(8)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.droplet)
-                            .accessibilityLabel("全部播放历史")
-                        }
-                        .padding(.trailing, 6)
-                        continueRow
+                        pinnedSection
+                        tonightSection
+                        favoritesSection
+                        subscriptionsSection
                     }
-
-                    // 置顶源：观看历史（继续观看）下面直接露
-                    // 出来并展开海报墙，不用先去点播源页找；
-                    // 和源页共用同一张卡（点源名进完整海报
-                    // 墙、海报点开进详情、图钉可取消置顶）。
-                    // 没置顶源时整段不占位。
-                    if !store.pinnedSites.isEmpty {
-                        sectionTitle("置顶源",
-                                     subtitle: "\(store.pinnedSites.count) 个",
-                                     onHero: continueEntries.isEmpty)
-                        ForEach(store.pinnedSites) { site in
-                            PinnedSitePosterWall(
-                                site: site,
-                                warehouseName: store
-                                    .warehouseName(forSiteKey: site.key))
-                                .padding(.horizontal, 10)
-                        }
-                    }
-
-                    // 今晚推荐：有历史时也直接给一排玻璃卡，
-                    // 不用点进助手才知道今晚看什么。
-                    if tonightPicks.count > 1 {
-                        sectionTitle("今晚推荐", subtitle: "Muse 按你的口味挑",
-                                     onHero: continueEntries.isEmpty
-                                         && store.pinnedSites.isEmpty)
-                        TonightRecommendationRow(picks: tonightPicks) { item in
-                            tonightDestination(item)
-                        }
-                    }
-
-                    if store.subscriptions.isEmpty && store.playlists.isEmpty {
-                        EmptyHint(
-                            title: "还没有订阅",
-                            message: "去「设置」导入你自己的 TVBox 订阅或直播列表，Muse One 本身不提供任何内容。"
-                        )
-                        .padding(.horizontal, 6)
-                    }
-
-                    if !historyWallEntries.isEmpty {
-                        sectionTitle("播放历史 · \(historyTitleCount) 部")
-                        LazyVGrid(columns: historyColumns, spacing: 12) {
-                            ForEach(historyWallEntries) { entry in
-                                HistoryGridCard(entry: entry) {
-                                    resumeEntry = entry
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 12)
-                        .deepSeaShelf()
-                        .padding(.horizontal, 10)
-                    }
-
-                    if !store.favorites.isEmpty {
-                        sectionTitle("我的收藏", subtitle: "\(store.favorites.count) 部")
-                        LazyVGrid(columns: posterColumns, spacing: 6) {
-                            ForEach(store.favorites) { item in
-                                NavigationLink {
-                                    DetailView(item: item)
-                                } label: {
-                                    PosterCard(item: item)
-                                }
-                                .buttonStyle(.droplet)
-                            }
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 12)
-                        .deepSeaShelf()
-                        .padding(.horizontal, 10)
-                    }
-
-                    // 所有仓收进一张「全部订阅源」卡，界面不摊开；
-                    // 点卡进去看仓，再点仓看源。
-                    if !store.subscriptions.isEmpty {
-                        NavigationLink {
-                            AllSubscriptionsView()
-                        } label: {
-                            AllSubscriptionsCard()
-                        }
-                        .buttonStyle(.droplet)
-                        .padding(.horizontal, 6)
-                    }
-                    }
-                    .padding(.top, DeepSeaBrowse.sectionSpacing(
-                        isPad: PadLayout.isPad))
-                    .offset(y: -floatingOverlap
-                            + DiscoverFloatingPolicy
-                                .rowOffset(scroll: parallaxScroll))
-                    .zIndex(1)
-                    // 浮层顶部压暗渐变：静止时垫在第一排
-                    // 后面和大图下沿融在一起、标题看得清；
-                    // 上拉拖动时淡下去，小海报直接浮在
-                    // 变暗的大图上，不像一块面板盖上来。
-                    .background {
-                        VStack(spacing: 0) {
-                            LinearGradient(
-                                colors: [.black.opacity(0.55),
-                                         .clear],
-                                startPoint: .top,
-                                endPoint: .bottom)
-                            .frame(height: 240)
-                            Spacer(minLength: 0)
-                        }
-                        .opacity(DiscoverFloatingPolicy
-                            .sheetOpacity(scroll: parallaxScroll))
-                        .allowsHitTesting(false)
-                    }
-                }
-                .padding(.bottom, 8 + floatingOverlap)
-                .background {
-                    GeometryReader { geo in
-                        Color.clear.preference(
-                            key: NowScrollOffsetKey.self,
-                            value: geo.frame(
-                                in: .named("nowScroll")).minY)
-                    }
+                    .padding(.top, 10)
+                    .padding(.bottom, 28)
                 }
             }
-            .coordinateSpace(name: "nowScroll")
-            .onPreferenceChange(NowScrollOffsetKey.self) { minY in
-                let offset = -minY
-                if abs(offset - heroScrollOffset) >= 1 {
-                    heroScrollOffset = offset
-                }
-            }
-            #if os(iOS)
-            // 顶部大海报贴顶铺满，连状态栏下一起填，不留大字区
-            .ignoresSafeArea(.container, edges: .top)
-            #endif
             .background { ambienceBackground }
             .navigationTitle("现在播放")
             #if os(iOS)
-            // 不要标题栏：最近播放海报直接占满上部
+            // 不要标题栏：页头与轮播直接占上部
             .toolbar(.hidden, for: .navigationBar)
             #endif
             .assistantEdgeSwipe()
@@ -1166,480 +971,545 @@ struct NowView: View {
                     playerDestination(resumeEntry)
                 }
             }
-            .task(id: heroItem?.id) {
+            .navigationDestination(isPresented: Binding(
+                get: { tonightItem != nil },
+                set: { if !$0 { tonightItem = nil } })) {
+                if let tonightItem {
+                    tonightDestination(tonightItem)
+                }
+            }
+            .task(id: currentEntry?.id) {
                 palette = await PosterPalette.load(
-                    urlString: heroItem?.pic)
+                    urlString: currentEntry?.item.pic)
             }
             .task {
-                // 自动加载第一批源片单补今晚候选，不用手动触发。
+                // 自动加载第一批源片单补今晚候选，
+                // 不用手动触发。
                 await loadMoreCatalog()
             }
-            // 大图不自动轮播（同发现页定版）：
-            // 手指横滑翻页，停在哪张看哪张。
-            .onChange(of: historyHeroIndex) { _, _ in
-                // 换片预告回静音，不突然出声。
-                heroTrailerMuted = true
-            }
-            .task(id: heroEntries.map(\.id).joined(separator: ",")) {
+            .task(id: carouselEntries.map(\.id)
+                    .joined(separator: ",")) {
                 // 轮播海报提前进缓存，换图不闪占位。
-                PosterImageLoader.prefetch(urls: heroEntries
+                PosterImageLoader.prefetch(urls: carouselEntries
                     .compactMap { $0.item.pic.flatMap(URL.init(string:)) })
             }
+            .onChange(of: carouselEntries.map(\.id)) { _, ids in
+                if let centerID, !ids.contains(centerID) {
+                    self.centerID = nil
+                }
+            }
         }
     }
 
-    /// 全屏氛围色随海报：海报主色从顶部漫开整页，
-    /// 换一部片整页换一种光，浅色落回近白保可读。
-    private var ambienceBackground: some View {
-        ZStack {
-            AmbienceSpillBackground(ambience: ambience)
-            // 静态氛围光（同发现页）：动态光团撤掉，
-            // 滚动不卡、切页不重影，氛围色照常随海报走。
-            Circle()
-                .fill(ambience.scaled(1.4).color.opacity(0.16))
-                .frame(width: 520, height: 520)
-                .blur(radius: 120)
-                .offset(x: -300, y: -280)
-        }
-    }
+    // MARK: 页头（标题 + 历史入口 + 助手入口）
 
-    /// 顶部沉浸式大海报：历史大海报轮播（点按续播当前这部），
-    /// 没有历史时是今晚推荐（点按开播）。
-    @ViewBuilder
-    private var topHero: some View {
-        if !heroEntries.isEmpty {
-            TabView(selection: $historyHeroIndex) {
-                ForEach(Array(heroEntries.enumerated()),
-                        id: \.offset) { index, entry in
-                    NavigationLink {
-                        playerDestination(entry)
-                    } label: {
-                        heroPoster(
-                            item: entry.item,
-                            badge: index == 0 ? "最近播放" : "播放历史",
-                            subtitle: historySubtitle(entry),
-                            actionTitle: "继续",
-                            progress: entry.progressFraction,
-                            isActive: index == historyHeroIndex)
-                    }
-                    .buttonStyle(.droplet)
-                    .tag(index)
-                }
-            }
-            #if os(macOS)
-            .tabViewStyle(.automatic)
-            #else
-            // 圆点自己画：系统圆点在最底部，会被耳语卡压住
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            #endif
-            .frame(height: heroHeight)
-            .overlay(alignment: .bottomTrailing) {
-                if heroEntries.count > 1 {
-                    HStack(spacing: 5) {
-                        ForEach(heroEntries.indices, id: \.self) { index in
-                            Capsule()
-                                .fill(.white.opacity(
-                                    index == historyHeroIndex ? 0.95 : 0.4))
-                                .frame(width: index == historyHeroIndex
-                                       ? 18 : 7, height: 7)
-                        }
-                    }
-                    .padding(.trailing, 16)
-                    .padding(.bottom, 46 + floatingOverlap)
-                    .opacity(DiscoverParallaxPolicy
-                        .infoOpacity(scroll: parallaxScroll))
-                    .allowsHitTesting(false)
-                    .animation(.easeInOut(duration: 0.3),
-                               value: historyHeroIndex)
-                }
-            }
-        } else if let pick = featured {
-            NavigationLink {
-                tonightDestination(pick.item)
-            } label: {
-                heroPoster(
-                    item: pick.item,
-                    badge: "今晚看这个",
-                    subtitle: TonightPick.reasonText(pick),
-                    actionTitle: "今晚看这个",
-                    isActive: true)
-            }
-            .buttonStyle(.droplet)
-        } else {
-            // 还没订阅也没有历史：暖色大海报占位，不留大字区
-            ZStack(alignment: .bottomLeading) {
-                LinearGradient(
-                    colors: [ambience.scaled(1.7).color,
-                             ambience.scaled(1.1).color],
-                    startPoint: .topLeading, endPoint: .bottomTrailing)
-                VStack(alignment: .leading, spacing: 6) {
-                    Image(systemName: "play.fill")
-                        .font(.title.bold())
-                        .foregroundStyle(.white)
-                    Text("导入订阅后，最近播放的大海报会出现在这里")
-                        .font(.headline)
-                        .foregroundStyle(.white)
-                        .lineLimit(2)
-                }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 52 + floatingOverlap)
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: heroHeight)
-            .clipped()
-        }
-    }
-
-    private func heroPoster(item: VodItem, badge: String,
-                            subtitle: String,
-                            actionTitle: String,
-                            progress: Double? = nil,
-                            isActive: Bool = false) -> some View {
-        ZStack(alignment: .bottomLeading) {
-            if let pic = item.pic, let picURL = URL(string: pic) {
-                CachedPosterImage(url: picURL,
-                                  maxPixel: PosterImageLoader.heroMaxPixel) { image in
-                    // 共用大图层：iPad 横屏竖海报靠右
-                    // 渐隐，手机竖屏整幅铺满。
-                    GeometryReader { geo in
-                        CineHeroImage(
-                            image: image,
-                            width: geo.size.width,
-                            height: heroHeight,
-                            mode: PadLayout.isPad
-                                && geo.size.width > geo.size.height
-                                ? .posterRight : .fill)
-                    }
-                } placeholder: {
-                    LinearGradient(
-                        colors: [ambience.scaled(1.7).color,
-                                 ambience.scaled(1.1).color],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing)
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: heroHeight)
-                .clipped()
-                .scaleEffect(DiscoverParallaxPolicy
-                    .imageScale(scroll: parallaxScroll,
-                                heroHeight: heroHeight),
-                             anchor: .center)
-            } else {
-                LinearGradient(
-                    colors: [ambience.scaled(1.7).color,
-                             ambience.scaled(1.1).color],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: heroHeight)
-            }
-            // 当前这张大海报自己播预告：海报打底，约 1 秒后
-            // 静音淡入，查不到预告就一直是海报。
-            HeroTrailerOverlay(
-                title: item.title, year: item.year,
-                isActive: isActive, muted: heroTrailerMuted
-            ) { title, playing in
-                if playing {
-                    heroTrailerTitle = title
-                } else if heroTrailerTitle == title {
-                    heroTrailerTitle = nil
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: heroHeight)
-            .clipped()
-            // 纵向视差（同发现页）：上拉画面微微放大、
-            // 下拉缩下，浮层盖上来时大图退成背景。
-            .scaleEffect(DiscoverParallaxPolicy
-                .imageScale(scroll: parallaxScroll,
-                            heroHeight: heroHeight),
-                         anchor: .center)
-            LinearGradient(colors: [.clear, .black.opacity(0.82)],
-                           startPoint: .center, endPoint: .bottom)
-            // 顶部压暗：状态栏浮在海报上也看得清
-            LinearGradient(colors: [.black.opacity(0.45), .clear],
-                           startPoint: .top, endPoint: .center)
-            // 头图下沿融进页面氛围色，和下面货架没有硬边
-            DeepSeaHeroMelt()
-            Color.black.opacity(DiscoverParallaxPolicy
-                .dimOpacity(scroll: parallaxScroll,
-                            heroHeight: heroHeight))
-                .frame(height: heroHeight)
-                .allowsHitTesting(false)
-
-            VStack(alignment: .leading, spacing: 10) {
-                Text(badge)
-                    .font(.subheadline.bold())
-                    .foregroundStyle(Theme.amber)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 5)
-                    .liquidGlassCapsule(tint: Theme.amber, onDark: true)
-                Text(item.title)
-                    .font(.system(size: PadLayout.isPad
-                                      ? MuseDesign.heroTitlePad
-                                      : MuseDesign.heroTitlePhone,
-                                  weight: .black,
-                                  design: .rounded))
+    private var header: some View {
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("现在播放")
+                    .font(.system(size: isPad ? 30 : 26,
+                                  weight: .black))
                     .foregroundStyle(.white)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.65)
-                    .shadow(color: .black.opacity(0.5), radius: 8, y: 2)
-                if !subtitle.isEmpty {
-                    Text(subtitle)
-                        .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.88))
-                        .lineLimit(2)
-                }
-                HStack(spacing: 10) {
-                    HStack(spacing: 8) {
-                        if let progress {
-                            ZStack {
-                                Circle().stroke(.black.opacity(0.25),
-                                                lineWidth: 3.5)
-                                Circle()
-                                    .trim(from: 0,
-                                          to: max(0.02, progress))
-                                    .stroke(.black,
-                                            style: StrokeStyle(
-                                                lineWidth: 3.5,
-                                                lineCap: .round))
-                                    .rotationEffect(.degrees(-90))
-                            }
-                            .frame(width: 20, height: 20)
-                        } else {
-                            Image(systemName: "play.fill")
-                        }
-                        Text(actionTitle).fontWeight(.bold)
-                        if let progress {
-                            Text("\(Int((progress * 100).rounded()))%")
-                                .fontWeight(.bold)
-                        }
-                    }
-                    .font(.headline)
-                    .foregroundStyle(Theme.onAmber)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 11)
-                    .background(Theme.amberGradient, in: Capsule())
-                    .shadow(color: Theme.amber.opacity(0.45), radius: 12)
-                    // 次按钮玻璃胶囊：影院式双按钮，整图可点
-                    HStack(spacing: 7) {
-                        Image(systemName: "info.circle")
-                        Text("更多").fontWeight(.semibold)
-                    }
-                    .font(.headline)
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 11)
-                    .liquidGlassCapsule(onDark: true)
-                    .allowsHitTesting(false)
-                }
+                Text(dedupedHistory.isEmpty
+                     ? "今晚看点不一样" : "接着上次看")
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.62))
             }
-            .padding(.horizontal, PadLayout.isPad
-                         ? MuseDesign.pagePaddingPad
-                         : MuseDesign.pagePaddingPhone)
-            // 底部浮层压住大图下沿，片名信息上移
-            // 让出那一截；上拉时先淡出上漂。
-            .padding(.bottom, 52 + floatingOverlap)
-            .padding(.top, 16)
-            .opacity(DiscoverParallaxPolicy
-                .infoOpacity(scroll: parallaxScroll))
-            .offset(y: DiscoverParallaxPolicy
-                .infoOffset(scroll: parallaxScroll))
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: heroHeight)
-        .clipped()
-        .animation(.easeInOut(duration: 0.5), value: item.id)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(badge)，\(item.title)，\(subtitle)")
-    }
-
-    /// 头图右上：换一部 / 播放历史玻璃胶囊 + 最右侧助手本人
-    /// 头像入口（助手不在底栏了，固定在现在播放右上角）。
-    private var heroToolbar: some View {
-        HStack(spacing: 8) {
-          HStack(spacing: 4) {
-            if heroEntries.count > 1 || tonightPicks.count > 1 {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.45)) {
-                        if heroEntries.count > 1 {
-                            historyHeroIndex = (historyHeroIndex + 1)
-                                % heroEntries.count
-                        } else {
-                            heroIndex += 1
-                        }
-                    }
-                } label: {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                        .font(.headline)
-                        .foregroundStyle(.white)
-                        .frame(width: 40, height: 36)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.droplet)
-                .accessibilityLabel("换一部")
-            }
+            Spacer(minLength: 0)
             NavigationLink {
                 PlaybackHistoryView().environmentObject(store)
             } label: {
                 Image(systemName: "clock.arrow.circlepath")
                     .font(.headline)
                     .foregroundStyle(.white)
-                    .frame(width: 40, height: 36)
-                    .contentShape(Rectangle())
+                    .frame(width: 42, height: 42)
+                    .contentShape(Circle())
             }
             .buttonStyle(.droplet)
+            .liquidGlassCircle(onDark: true)
             .accessibilityLabel("播放历史")
-          }
-          .padding(.horizontal, 6)
-          .padding(.vertical, 3)
-          .liquidGlassCapsule(onDark: true)
-          .topBarGlassRim(onDark: true)
-          AssistantCornerButton(onDark: true, prominent: true)
+            AssistantCornerButton(onDark: true, prominent: true)
         }
-        .padding(.top, 54)
-        .padding(.trailing, 12)
-        .environment(\.colorScheme, .dark)
+        .padding(.horizontal, pagePadding)
     }
 
-    /// 继续观看：3D 海报翻页（参考视频「在看」页）——
-    /// 中间一张正对放大、两边倾斜，背景随海报换色，
-    /// 点中间续播。TV 保持宽卡横排（遥控器焦点）。
-    @ViewBuilder
-    private var continueRow: some View {
-        #if os(tvOS)
-        continueWideRow
-        #else
-        ContinueCoverFlow(entries: continueEntries,
-                          floatScroll: parallaxScroll) { entry in
-            resumeEntry = entry
+    // MARK: 深紫氛围底（随当前海报换光）
+
+    private var ambienceBackground: some View {
+        ZStack {
+            ReferenceBrowsePolicy.shelfGradient
+            // 深紫底光：顶部最浓，向下融进货架面。
+            LinearGradient(
+                colors: [Color(red: 0.24, green: 0.12, blue: 0.42)
+                            .opacity(0.85),
+                         .clear],
+                startPoint: .top, endPoint: .center)
+            // 当前海报的主色像光一样漫在顶部，
+            // 换一张卡整页换一种光。
+            Circle()
+                .fill(ambience.scaled(1.5).color.opacity(0.42))
+                .frame(width: 560, height: 560)
+                .blur(radius: 130)
+                .offset(x: -180, y: -320)
+            Circle()
+                .fill(ambience.color.opacity(0.30))
+                .frame(width: 420, height: 420)
+                .blur(radius: 120)
+                .offset(x: 260, y: -140)
         }
-        #endif
+        .ignoresSafeArea()
+        .animation(.easeInOut(duration: 0.7), value: ambience)
     }
 
-    private var continueWideRow: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(alignment: .top, spacing: 12) {
-                ForEach(continueEntries) { entry in
-                    continueCard(entry)
-                        .onTapGesture { resumeEntry = entry }
+    // MARK: 顶部倾斜大卡轮播（继续观看）
+
+    private func carouselSection(viewport: CGSize) -> some View {
+        let entries = carouselEntries
+        return Group {
+            if entries.isEmpty {
+                carouselPlaceholder
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    ReferenceShelfHeader(
+                        title: dedupedHistory.isEmpty
+                            ? "今晚推荐" : "继续观看",
+                        subtitle: dedupedHistory.isEmpty
+                            ? "Muse 按你的口味挑" : "点中间那张接着看")
+                        .padding(.horizontal, pagePadding)
+                    tiltedCarousel(entries: entries,
+                                   viewport: viewport)
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
         }
-        .cinePeekFade()
-        .deepSeaShelf()
-        .padding(.horizontal, 10)
     }
 
-    /// 继续观看大卡尺寸：iPad 上再大一号，宽幅海报更舒展。
-    private var continueCardWidth: CGFloat { PadLayout.isPad ? 348 : 252 }
-    private var continueCardHeight: CGFloat { PadLayout.isPad ? 196 : 142 }
+    /// 一排大竖海报横滑：中间正对放大，两边
+    /// 交替 3D 倾斜并变暗；点两边先滑到中间，
+    /// 点中间才续播 / 开播。
+    private func tiltedCarousel(entries: [NowCarouselEntry],
+                                viewport: CGSize) -> some View {
+        let cardSize = ReferenceBrowsePolicy.tiltedCardSize(isPad: isPad)
+        let currentID = currentEntry?.id
+        // 两端留白 = 半屏减半卡，第一张与最后一张
+        // 都能正对中间。
+        let sideMargin = max(pagePadding,
+                             (viewport.width - cardSize.width) / 2)
+        return ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(
+                spacing: ReferenceBrowsePolicy.cardSpacing + 6) {
+                ForEach(entries) { entry in
+                    tiltedCard(entry, size: cardSize,
+                               isCenter: entry.id == currentID)
+                        .id(entry.id)
+                        .scrollTransition(
+                            .interactive, axis: .horizontal
+                        ) { content, phase in
+                            let amount = min(abs(phase.value), 1)
+                            return content
+                                .rotation3DEffect(
+                                    .degrees(reduceMotion
+                                        ? 0
+                                        : ReferenceBrowsePolicy
+                                            .tiltDegrees(
+                                                phase: phase.value)),
+                                    axis: (x: 0, y: 1, z: 0),
+                                    perspective: 0.55)
+                                .scaleEffect(reduceMotion
+                                    ? 1
+                                    : ReferenceBrowsePolicy
+                                        .tiltScale(phase: phase.value)
+                                        * CGFloat(1.03 - 0.03 * amount))
+                                .opacity(1 - amount * 0.38)
+                        }
+                }
+            }
+            .scrollTargetLayout()
+            // 倾斜 / 放大 / 投影的呼吸空间，不被裁。
+            .padding(.vertical, 14)
+        }
+        .scrollTargetBehavior(.viewAligned)
+        .scrollPosition(id: $centerID)
+        .contentMargins(.horizontal, sideMargin,
+                        for: .scrollContent)
+    }
 
-    private func continueCard(_ entry: HistoryEntry) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+    private func tiltedCard(_ entry: NowCarouselEntry,
+                            size: CGSize,
+                            isCenter: Bool) -> some View {
+        let radius = ReferenceBrowsePolicy.cardCornerRadius + 4
+        return Button {
+            if isCenter {
+                if let history = entry.history {
+                    resumeEntry = history
+                } else {
+                    tonightItem = entry.item
+                }
+            } else {
+                withAnimation(.easeInOut(duration: 0.45)) {
+                    centerID = entry.id
+                }
+            }
+        } label: {
             ZStack(alignment: .bottomLeading) {
                 CachedPosterImage(
                     url: entry.item.pic.flatMap(URL.init(string:)),
                     maxPixel: PosterImageLoader.wallMaxPixel) { image in
                     image.resizable().scaledToFill()
-                } placeholder: {
-                    ZStack {
-                        LinearGradient(
-                            colors: [Theme.amber.opacity(0.45),
-                                     Theme.amberDeep.opacity(0.30)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing)
-                        Image(systemName: "film")
-                            .font(.title)
-                            .foregroundStyle(.white.opacity(0.85))
+                } placeholder: { MusePosterPlaceholder() }
+                .frame(width: size.width, height: size.height)
+                .clipped()
+                LinearGradient(colors: [.clear,
+                                        .black.opacity(0.85)],
+                               startPoint: .center, endPoint: .bottom)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(entry.item.displayTitle)
+                        .font(.system(size: isPad ? 19 : 17,
+                                      weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    // 片名下：评分 / 年份 / 类型，
+                    // 真实数据才显示，不编造。
+                    ReferenceMetaLine(rating: ratingText(entry.item),
+                                      year: entry.item.year,
+                                      genres: genres(entry.item))
+                    if !entry.line.isEmpty {
+                        HStack(spacing: 5) {
+                            Image(systemName: entry.history == nil
+                                  ? "sparkles" : "play.fill")
+                                .font(.system(size: 10,
+                                              weight: .bold))
+                            Text(entry.line)
+                                .font(.caption)
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(.white.opacity(0.88))
                     }
                 }
-                .frame(width: continueCardWidth, height: continueCardHeight)
-                .clipped()
-                LinearGradient(colors: [.clear, .black.opacity(0.65)],
-                               startPoint: .center, endPoint: .bottom)
-                if let fraction = entry.progressFraction {
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(.white.opacity(0.35))
-                            Capsule().fill(Theme.amber)
+                .padding(14)
+                .padding(.bottom,
+                         entry.history?.progressFraction == nil
+                             ? 0 : 6)
+                if let fraction = entry.history?.progressFraction {
+                    VStack {
+                        Spacer()
+                        GeometryReader { geo in
+                            Capsule()
+                                .fill(Color(red: 1, green: 0.45,
+                                            blue: 0.25))
                                 .frame(width: geo.size.width
-                                       * max(0.02, fraction))
+                                       * CGFloat(min(max(fraction, 0), 1)),
+                                       height: 3)
                         }
+                        .frame(height: 3)
                     }
-                    .frame(height: 4)
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, 8)
                 }
             }
-            .frame(width: continueCardWidth, height: continueCardHeight)
-            .clipShape(RoundedRectangle(cornerRadius: 16))
-            .overlay(alignment: .topLeading) {
-                Button {
-                    store.toggleFavorite(entry.item)
+            .frame(width: size.width, height: size.height)
+            .clipShape(RoundedRectangle(cornerRadius: radius,
+                                        style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: radius,
+                                 style: .continuous)
+                    .strokeBorder(.white.opacity(isCenter ? 0.35 : 0.10),
+                                  lineWidth: 1)
+            }
+            .shadow(color: .black.opacity(0.45), radius: 16, y: 8)
+        }
+        .buttonStyle(.droplet)
+        .accessibilityLabel(isCenter
+            ? "\(entry.item.displayTitle)，\(entry.line)，点按\(entry.history == nil ? "开播" : "继续播放")"
+            : "\(entry.item.displayTitle)，点按滑到中间")
+    }
+
+    /// 还没历史也没有推荐候选时的占位卡，
+    /// 不留空白大字区。
+    private var carouselPlaceholder: some View {
+        ZStack(alignment: .bottomLeading) {
+            LinearGradient(
+                colors: [Color(red: 0.30, green: 0.16, blue: 0.48),
+                         Color(red: 0.13, green: 0.08, blue: 0.24)],
+                startPoint: .topLeading, endPoint: .bottomTrailing)
+            VStack(alignment: .leading, spacing: 8) {
+                Image(systemName: "play.fill")
+                    .font(.title.bold())
+                    .foregroundStyle(.white)
+                Text("还没有在看的")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                Text("导入订阅、挑一部开播后，继续观看会出现在这里。")
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.75))
+                    .lineLimit(2)
+            }
+            .padding(20)
+        }
+        .frame(height: isPad ? 300 : 240)
+        .clipShape(RoundedRectangle(cornerRadius: 20,
+                                    style: .continuous))
+        .padding(.horizontal, pagePadding)
+    }
+
+    // MARK: 紧凑历史列表（双列 / 单列）
+
+    /// 轮播正下方：小横缩略图左、片名 + 集数
+    /// 进度 + 评分右，行间细分隔。iPad 横屏
+    /// 双列，竖屏与手机单列。
+    private func historySection(viewport: CGSize) -> some View {
+        let columns = ReferenceBrowsePolicy.listColumns(
+            viewport: viewport, isPad: isPad)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                ReferenceShelfHeader(
+                    title: "播放历史",
+                    subtitle: "\(historyTitleCount) 部")
+                NavigationLink {
+                    PlaybackHistoryView().environmentObject(store)
                 } label: {
-                    Image(systemName: store.isFavorite(entry.item)
-                          ? "heart.fill" : "heart")
-                        .font(.subheadline.bold())
-                        .foregroundStyle(store.isFavorite(entry.item)
-                                         ? Theme.amber : .white)
-                        .padding(7)
-                        .liquidGlassCircle(onDark: true)
+                    Image(systemName: "chevron.right")
+                        .font(.headline.bold())
+                        .foregroundStyle(.white.opacity(0.6))
+                        .padding(8)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.droplet)
-                .padding(8)
-                .accessibilityLabel(store.isFavorite(entry.item)
-                                    ? "取消收藏" : "收藏")
+                .accessibilityLabel("全部播放历史")
             }
-            .overlay(alignment: .bottomTrailing) {
-                if let fraction = entry.progressFraction {
-                    ProgressRingPill(fraction: fraction)
-                        .padding(8)
-                        .padding(.bottom, 6)
+            .padding(.horizontal, pagePadding)
+            LazyVGrid(
+                columns: Array(
+                    repeating: GridItem(.flexible(), spacing: 28,
+                                        alignment: .top),
+                    count: columns),
+                alignment: .leading, spacing: 0) {
+                ForEach(Array(dedupedHistory.prefix(12))) { entry in
+                    historyRow(entry)
                 }
             }
-            Text(entry.item.title)
-                .font(.headline)
-                .lineLimit(1)
-            Text(continueSubtitle(entry))
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            .padding(.horizontal, pagePadding)
         }
-        .frame(width: continueCardWidth, alignment: .leading)
-        .posterReveal(seed: entry.item.title)
     }
 
-    private func continueSubtitle(_ entry: HistoryEntry) -> String {
+    private func historyRow(_ entry: HistoryEntry) -> some View {
+        Button {
+            resumeEntry = entry
+        } label: {
+            VStack(spacing: 0) {
+                HStack(alignment: .center, spacing: 12) {
+                    ReferenceArtwork(
+                        posterURL: entry.item.pic
+                            .flatMap(URL.init(string:)),
+                        backdropURL: nil,
+                        size: CGSize(width: isPad ? 118 : 104,
+                                     height: isPad ? 66 : 59),
+                        maxPixel: 600)
+                        .clipShape(RoundedRectangle(
+                            cornerRadius: 10, style: .continuous))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(entry.item.displayTitle)
+                            .font(.system(size: 15,
+                                          weight: .semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Text(episodeLine(entry))
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.62))
+                            .lineLimit(1)
+                        HStack(spacing: 8) {
+                            ReferenceMetaLine(
+                                rating: ratingText(entry.item),
+                                year: entry.item.year,
+                                genres: genres(entry.item),
+                                compact: true)
+                            if let percent = entry.progressPercentText {
+                                Text("已看 \(percent)")
+                                    .font(.caption2)
+                                    .foregroundStyle(
+                                        .white.opacity(0.55))
+                            }
+                        }
+                        if let fraction = entry.progressFraction {
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    Capsule()
+                                        .fill(.white.opacity(0.18))
+                                    Capsule()
+                                        .fill(Color(red: 1,
+                                                    green: 0.45,
+                                                    blue: 0.25))
+                                        .frame(width: geo.size.width
+                                               * CGFloat(min(
+                                                   max(fraction, 0),
+                                                   1)))
+                                }
+                            }
+                            .frame(height: 3)
+                            .padding(.top, 2)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "play.circle.fill")
+                        .font(.title3)
+                        .foregroundStyle(.white.opacity(0.75))
+                }
+                .padding(.vertical, 10)
+                Rectangle()
+                    .fill(Color.white.opacity(0.08))
+                    .frame(height: 0.5)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button {
+                store.toggleFavorite(entry.item)
+            } label: {
+                Label(store.isFavorite(entry.item)
+                      ? "取消收藏" : "收藏",
+                      systemImage: store.isFavorite(entry.item)
+                          ? "heart.slash" : "heart")
+            }
+            Button(role: .destructive) {
+                store.removeHistory(entry)
+            } label: {
+                Label("删除这条历史", systemImage: "trash")
+            }
+        }
+        .accessibilityLabel(
+            "\(entry.item.displayTitle)，\(episodeLine(entry))，点按继续播放")
+    }
+
+    // MARK: 横滑货架（置顶源 / 今晚推荐 / 收藏）
+
+    /// 置顶源：观看历史下面直接露出来并展开
+    /// 海报墙，不用先去点播源页找；没置顶源
+    /// 时整段不占位。
+    @ViewBuilder
+    private var pinnedSection: some View {
+        if !store.pinnedSites.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                ReferenceShelfHeader(
+                    title: "置顶源",
+                    subtitle: "\(store.pinnedSites.count) 个")
+                    .padding(.horizontal, pagePadding)
+                ForEach(store.pinnedSites) { site in
+                    PinnedSitePosterWall(
+                        site: site,
+                        warehouseName: store
+                            .warehouseName(forSiteKey: site.key))
+                        .padding(.horizontal, pagePadding)
+                }
+            }
+        }
+    }
+
+    /// 今晚推荐横滑卡排；没历史时轮播本身就是
+    /// 今晚推荐，这里不重复一排。
+    @ViewBuilder
+    private var tonightSection: some View {
+        if !dedupedHistory.isEmpty, tonightPicks.count > 1 {
+            VStack(alignment: .leading, spacing: 6) {
+                ReferenceShelfHeader(title: "今晚推荐",
+                                     subtitle: "Muse 按你的口味挑")
+                    .padding(.horizontal, pagePadding)
+                TonightRecommendationRow(picks: tonightPicks) { item in
+                    tonightDestination(item)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var favoritesSection: some View {
+        if !store.favorites.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                ReferenceShelfHeader(
+                    title: "我的收藏",
+                    subtitle: "\(store.favorites.count) 部")
+                    .padding(.horizontal, pagePadding)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(
+                        spacing: ReferenceBrowsePolicy.cardSpacing) {
+                        ForEach(store.favorites) { item in
+                            NavigationLink {
+                                DetailView(item: item)
+                            } label: {
+                                ReferencePortraitCard(
+                                    title: item.displayTitle,
+                                    rating: ratingText(item),
+                                    year: item.year,
+                                    posterURL: item.pic
+                                        .flatMap(URL.init(string:)),
+                                    size: ReferenceBrowsePolicy
+                                        .portraitCardSize(isPad: isPad))
+                            }
+                            .buttonStyle(.droplet)
+                        }
+                    }
+                    .padding(.horizontal, pagePadding)
+                    .padding(.vertical, 8)
+                }
+            }
+        }
+    }
+
+    // MARK: 空状态 / 全部订阅源卡
+
+    @ViewBuilder
+    private var subscriptionsSection: some View {
+        if store.subscriptions.isEmpty && store.playlists.isEmpty {
+            EmptyHint(
+                title: "还没有订阅",
+                message: "去「设置」导入你自己的 TVBox 订阅或直播列表，Muse One 本身不提供任何内容。"
+            )
+            .glassCard(cornerRadius: 20)
+            .padding(.horizontal, pagePadding)
+        } else if !store.subscriptions.isEmpty {
+            // 所有仓收进一张「全部订阅源」卡，
+            // 界面不摊开；点卡进去看仓，再点仓看源。
+            NavigationLink {
+                AllSubscriptionsView()
+            } label: {
+                AllSubscriptionsCard()
+            }
+            .buttonStyle(.droplet)
+            .padding(.horizontal, pagePadding)
+        }
+    }
+
+    // MARK: 小件
+
+    private func episodeLine(_ entry: HistoryEntry) -> String {
         var parts = [entry.episodeTitle]
         if entry.positionSeconds > 5 {
-            parts.append("从 \(WatchTime.text(entry.positionSeconds)) 继续")
+            parts.append(
+                "从 \(WatchTime.text(entry.positionSeconds)) 继续")
         }
-        return parts.filter { !$0.isEmpty }.joined(separator: " · ")
+        return parts.filter { !$0.isEmpty }
+            .joined(separator: " · ")
     }
 
-    /// 历史三列墙（电视自适应大列）。
-    private var historyColumns: [GridItem] {
-        #if os(tvOS)
-        [GridItem(.adaptive(minimum: 230), spacing: 18)]
-        #else
-        Array(repeating: GridItem(.flexible(), spacing: 14),
-              count: PadLayout.isPad ? 5 : 3)
-        #endif
-    }
-
-    private func historySubtitle(_ entry: HistoryEntry) -> String {
-        var parts = [entry.episodeTitle]
-        if entry.positionSeconds > 5 {
-            let total = Int(entry.positionSeconds)
-            parts.append("看到 \(total / 60):\(String(format: "%02d", total % 60))")
+    /// 评分只显示源给的真实分数，0 / 空不编造。
+    private func ratingText(_ item: VodItem) -> String? {
+        guard let score = item.score?
+                .trimmingCharacters(in: .whitespaces),
+              let value = Double(score), value > 0 else {
+            return nil
         }
-        return parts.filter { !$0.isEmpty }.joined(separator: " · ")
+        return score
     }
 
-    private func playerDestination(_ entry: HistoryEntry) -> some View {
+    private func genres(_ item: VodItem) -> [String] {
+        guard let typeName = item.typeName else { return [] }
+        return typeName
+            .components(separatedBy: CharacterSet(
+                charactersIn: ",/、| "))
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+    }
+
+    private func playerDestination(
+        _ entry: HistoryEntry) -> some View {
         PlayerView(
             title: "\(entry.item.title) · \(entry.episodeTitle)",
             urlString: entry.episodeURL,
@@ -1652,10 +1522,10 @@ struct NowView: View {
         )
     }
 
-    /// 一键开播：有剧集直达播放，没有先去详情补拉选集。
+    /// 一键开播：有剧集直达播放，没有先去
+    /// 详情补拉选集；看过就续上次那集。
     @ViewBuilder
     private func tonightDestination(_ item: VodItem) -> some View {
-        // 看过就续上次那集，没看过才从第一集，避免跳集回去。
         if let episode = store.resumeEpisode(for: item)
             ?? item.episodeGroups.first?.episodes.first {
             ResolvePlayView(item: item, episode: episode)
@@ -1665,8 +1535,7 @@ struct NowView: View {
     }
 
     /// 拉一页源首页片单补今晚候选，去重后追加；
-    /// 拉空/重复/失败即停，
-    /// 避免自动重试打转。续播/收藏/历史不受影响。
+    /// 拉空 / 重复 / 失败即停，避免自动重试打转。
     private func loadMoreCatalog() async {
         guard !loadingMoreCatalog, !catalogExhausted,
               let site = store.supportedSites.first else { return }
@@ -1690,23 +1559,6 @@ struct NowView: View {
             catalogExhausted = true
         }
     }
-
-    private func sectionTitle(_ text: String,
-                              subtitle: String? = nil,
-                              onHero: Bool = false) -> some View {
-        // 深海影院行标题：光柱记号 + 粗标题 + 箭头，
-        // 和发现页横排同一语言。浮层第一排标题压在
-        // 大海报下沿上，白字 + 阴影才看得清。
-        CineRowHeader(title: text, subtitle: subtitle)
-            .foregroundStyle(onHero && floatingOverlap > 0
-                             ? Color.white : Color.primary)
-            .shadow(color: onHero && floatingOverlap > 0
-                    ? .black.opacity(0.55) : .clear,
-                    radius: 5, y: 1)
-            .padding(.horizontal, 14)
-            .padding(.top, 6)
-    }
-
 }
 
 // MARK: - Sources (点播源)
