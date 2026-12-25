@@ -545,37 +545,44 @@ enum EpisodeStripLogic {
     /// 手机横屏 150pt，不撑出画面、两边还露
     /// 得到相邻集，知道能左右滑。
     static func cardWidth(containerWidth: CGFloat) -> CGFloat {
-        containerWidth >= 1000 ? 190 : 150
+        containerWidth >= 1000 ? CGFloat(190) : CGFloat(150)
     }
 
     static func cardHeight(containerWidth: CGFloat) -> CGFloat {
-        cardWidth(containerWidth: containerWidth) * 9 / 16
+        let width: CGFloat = cardWidth(containerWidth: containerWidth)
+        return width * CGFloat(0.5625)
     }
 
     /// 两端留白 = 半屏减半卡，第一集与最后一集
     /// 都能滑到正中间，不贴边停。
     static func sideMargin(containerWidth: CGFloat) -> CGFloat {
-        max(16, (containerWidth
-                 - cardWidth(containerWidth: containerWidth)) / 2)
+        let card: CGFloat = cardWidth(containerWidth: containerWidth)
+        let half: CGFloat = (containerWidth - card) / CGFloat(2)
+        return max(CGFloat(16), half)
     }
 
     /// 选集条离屏底的预留：给底部胶囊行 +
     /// 进度条 + 底边距留位，条正好压在它们上方，
     /// 不盖住时间/选集/倍速和进度条。
+    /// 数值已预先算好（胶囊高 + 行距 + 进度条高
+    /// + 底边距 + 呼吸位）：大屏 44+8+24+48+10，
+    /// 小屏 40+8+22+14+8。不要写回字面量连加，
+    /// 云端编译器曾在这一行类型检查超时
+    ///（Release #51，2026-12-26）。
     static func bottomReserve(isLarge: Bool) -> CGFloat {
-        // 胶囊高 + 行距 + 进度条高 + 底边距 + 呼吸位
-        isLarge ? 44 + 8 + 24 + 48 + 10
-            : 40 + 8 + 22 + 14 + 8
+        isLarge ? CGFloat(134) : CGFloat(92)
     }
 
     /// 离中心越远越小越淡（scrollTransition 相位
     /// -1...1）：中间最大最亮，两边收一档。
     static func scale(phaseValue: Double) -> CGFloat {
-        1 - min(abs(phaseValue), 1) * 0.08
+        let clamped: Double = min(abs(phaseValue), 1)
+        return CGFloat(1 - clamped * 0.08)
     }
 
     static func opacity(phaseValue: Double) -> Double {
-        1 - min(abs(phaseValue), 1) * 0.28
+        let clamped: Double = min(abs(phaseValue), 1)
+        return 1 - clamped * 0.28
     }
 
     /// 底部「选集」键常驻条件：点播 + 有影片信息
