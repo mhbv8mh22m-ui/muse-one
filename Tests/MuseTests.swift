@@ -1086,6 +1086,20 @@ extension MuseTests {
             PosterImageLoader.highestQualityURL(signed), signed)
         XCTAssertEqual(
             PosterImageLoader.candidateURLs(for: signed), [signed])
+        // 小卡按需下图：选集剧照只下 w780，不下原图
+        // 跟正片抢带宽；海报墙仍下原图保清晰。
+        XCTAssertEqual(
+            PosterImageLoader.sizedURL(
+                URL(string: "https://image.tmdb.org/t/p/original/a.jpg")!,
+                maxPixel: PosterImageLoader.episodeMaxPixel)
+                .absoluteString,
+            "https://image.tmdb.org/t/p/w780/a.jpg")
+        XCTAssertEqual(
+            PosterImageLoader.sizedURL(
+                URL(string: "https://image.tmdb.org/t/p/w500/a.jpg")!,
+                maxPixel: PosterImageLoader.wallMaxPixel)
+                .absoluteString,
+            "https://image.tmdb.org/t/p/original/a.jpg")
     }
 }
 
@@ -1418,6 +1432,20 @@ extension MuseTests {
         XCTAssertFalse(PlaybackWatchdog.noFrameTimedOut(
             secondsSinceAdvance: 60,
             hasStartedPlayback: true, isLive: false))
+        // 首帧超时按网速伸缩：没数据 5 秒早换，
+        // 数据在走给 14 秒不重下，没测到按 8 秒。
+        XCTAssertTrue(PlaybackWatchdog.noFrameTimedOut(
+            secondsSinceAdvance: 5,
+            hasStartedPlayback: false, isLive: false,
+            speedBytesPerSecond: 9_000))
+        XCTAssertFalse(PlaybackWatchdog.noFrameTimedOut(
+            secondsSinceAdvance: 8,
+            hasStartedPlayback: false, isLive: false,
+            speedBytesPerSecond: 515_000))
+        XCTAssertTrue(PlaybackWatchdog.noFrameTimedOut(
+            secondsSinceAdvance: 14,
+            hasStartedPlayback: false, isLive: false,
+            speedBytesPerSecond: 515_000))
         // 点播放恢复：终态必重启；进度冻够 4 秒重启
         // （没出画面/播到一半定格都算）；刚推进过
         // 不重启，免越点越慢。
@@ -4106,12 +4134,26 @@ extension MuseTests {
             2_500_000)
         XCTAssertEqual(PlaybackResolution
             .effectivePeakBitRate(userCap: 0, stallCap: 0), 0)
-        // 起播先低档出画：点播自动也封 2.5Mbps，
+        // 起播先低档出画：点播自动封 1.6Mbps，
         // 用户更低档优先，直播不套起播档。
         XCTAssertEqual(PlaybackResolution
             .startupPeakBitRate(userCap: 0, stallCap: 0,
                                 isLive: false),
-            2_500_000)
+            1_600_000)
+        // 升档要等缓冲攒够：顺播 8 秒但前方只剩
+        // 2 秒不升，攒够 6 秒升，20 秒兜底升。
+        XCTAssertFalse(PlaybackResolution
+            .shouldReleaseStartupCap(
+                playedSeconds: 8, bufferedAheadSeconds: 2))
+        XCTAssertTrue(PlaybackResolution
+            .shouldReleaseStartupCap(
+                playedSeconds: 8, bufferedAheadSeconds: 6))
+        XCTAssertTrue(PlaybackResolution
+            .shouldReleaseStartupCap(
+                playedSeconds: 20, bufferedAheadSeconds: 0))
+        XCTAssertFalse(PlaybackResolution
+            .shouldReleaseStartupCap(
+                playedSeconds: 7, bufferedAheadSeconds: 30))
         XCTAssertEqual(PlaybackResolution
             .startupPeakBitRate(userCap: 1_000_000,
                                 stallCap: 0, isLive: false),

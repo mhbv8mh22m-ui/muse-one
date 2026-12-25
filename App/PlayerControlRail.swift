@@ -298,13 +298,16 @@ enum PlaybackResolution: String, CaseIterable, Identifiable {
         }
     }
 
-    /// 起播码率上限：点播自适应流先按 2.5Mbps
+    /// 起播码率上限：点播自适应流先按 1.6Mbps
     /// 选档出画，顺播几秒再放开到用户档位。
-    /// 慢网（实测约 3Mbps）一上来选 1080P 高码率
-    /// 档，前方缓冲只剩 1 秒、越播越卡；先低档
-    /// 出画再升档，单码率源不受影响保持原画。
-    /// 直播保延迟不套这档，用户/自救更低的上限
-    /// 仍然优先。
+    /// 慢网实测约 400KB/s（约 3.2Mbps）时旧
+    /// 2.5Mbps 档仍贴着带宽上限，前方缓冲只剩
+    /// 1 秒、越播越卡；1.6Mbps 约 480P-720P，
+    /// 出画快且能攒下缓冲，单码率源不受影响
+    /// 保持原画。直播保延迟不套这档，用户/自救
+    /// 更低的上限仍然优先。
+    static let startupPeakBitRateCap: Double = 1_600_000
+
     static func startupPeakBitRate(userCap: Double,
                                    stallCap: Double,
                                    isLive: Bool) -> Double {
@@ -312,7 +315,22 @@ enum PlaybackResolution: String, CaseIterable, Identifiable {
             userCap: userCap, stallCap: stallCap)
         guard !isLive else { return effective }
         return effective > 0
-            ? min(effective, 2_500_000) : 2_500_000
+            ? min(effective, startupPeakBitRateCap)
+            : startupPeakBitRateCap
+    }
+
+    /// 起播低档放开时机：顺播够 8 秒且前方缓冲
+    /// 攒够 6 秒才升档；缓冲还薄就升档会立刻
+    /// 再卡。顺播满 20 秒兜底放开，不一直低清；
+    /// 拿不到缓冲数据按旧逻辑 8 秒放开。
+    static func shouldReleaseStartupCap(
+        playedSeconds: Double,
+        bufferedAheadSeconds: Double?) -> Bool {
+        guard playedSeconds >= 8 else { return false }
+        if playedSeconds >= 20 { return true }
+        guard let buffered = bufferedAheadSeconds,
+              buffered.isFinite else { return true }
+        return buffered >= 6
     }
 
     /// 强核 hls-bitrate 选项值：自动取最高档，

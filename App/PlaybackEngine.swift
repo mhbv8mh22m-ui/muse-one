@@ -320,11 +320,33 @@ enum PlaybackWatchdog {
     /// 绕开卡住的那一小片分片。
     static let inPlaceSeekBackSeconds: Double = 2
 
+    /// 首帧超时按下载实况伸缩：几乎没数据（<20KB/s）
+    /// 5 秒就换核/换线，不干等满 8 秒；数据在走
+    /// （>250KB/s）说明线在送、只是首帧/解码慢，
+    /// 给到 14 秒，免得换核把已下载的全丢掉重下
+    /// （2026-12-25 真机：已加载几 MB 还不出画，
+    /// 换核重下越换越卡）。没测到网速按旧 8 秒。
+    static func noFrameTimeout(
+        isLive: Bool,
+        speedBytesPerSecond: Double?) -> Double {
+        guard let speed = speedBytesPerSecond,
+              speed.isFinite, speed >= 0 else {
+            return initialTimeout(isLive: isLive)
+        }
+        if speed < 20_000 { return 5 }
+        if speed > 250_000 { return 14 }
+        return initialTimeout(isLive: isLive)
+    }
+
     static func noFrameTimedOut(secondsSinceAdvance: Double,
                                 hasStartedPlayback: Bool,
-                                isLive: Bool) -> Bool {
+                                isLive: Bool,
+                                speedBytesPerSecond: Double? = nil)
+        -> Bool {
         !hasStartedPlayback
-            && secondsSinceAdvance >= initialTimeout(isLive: isLive)
+            && secondsSinceAdvance >= noFrameTimeout(
+                isLive: isLive,
+                speedBytesPerSecond: speedBytesPerSecond)
     }
 }
 

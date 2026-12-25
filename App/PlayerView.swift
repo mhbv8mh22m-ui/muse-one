@@ -2176,10 +2176,15 @@ struct PlayerView: View {
                 recoveryAttempt = 0
                 recoveryPosition = 0
             }
-            // 起播低码率顺播够 8 秒：放开到用户档位，
-            // 自适应流自己升档，不一直低清。
+            // 起播低码率顺播够 8 秒且前方缓冲攒够：
+            // 放开到用户档位自适应升档；缓冲还薄就
+            // 升档会立刻再卡（慢网真机反馈）。
             if startupBitrateCapActive, hasStartedPlayback,
-               nowSeconds - startupAnchorSeconds >= 8 {
+               PlaybackResolution.shouldReleaseStartupCap(
+                   playedSeconds: nowSeconds
+                       - startupAnchorSeconds,
+                   bufferedAheadSeconds:
+                       bufferedAheadSeconds()) {
                 startupBitrateCapActive = false
                 applyResolutionToSystemItem(player?.currentItem)
             }
@@ -2307,7 +2312,8 @@ struct PlayerView: View {
             if PlaybackWatchdog.noFrameTimedOut(
                 secondsSinceAdvance: elapsed,
                 hasStartedPlayback: hasStartedPlayback,
-                isLive: isLive) {
+                isLive: isLive,
+                speedBytesPerSecond: trafficSpeed) {
                 setBuffering(true)
                 handleWatchdogTimeout()
             }
@@ -2781,6 +2787,21 @@ struct PlayerView: View {
         Section {
             Text("自适应源按档位切换，单码率源保持原画")
         }
+    }
+
+    /// 系统核前方已缓冲秒数；拿不到返回 nil，
+    /// 起播升档判定按旧逻辑处理，不编造。
+    private func bufferedAheadSeconds() -> Double? {
+        guard let item = player?.currentItem else {
+            return nil
+        }
+        let position = item.currentTime().seconds
+        guard position.isFinite,
+              let end = item.loadedTimeRanges
+                  .map({ $0.timeRangeValue.end.seconds })
+                  .filter({ $0.isFinite }).max()
+        else { return nil }
+        return max(0, end - position)
     }
 
     /// 把分辨率档位应用到系统核：尺寸上限 +
@@ -5290,7 +5311,7 @@ extension PlayerView {
             ZStack(alignment: .bottomLeading) {
                 CachedPosterImage(
                     url: imageURL,
-                    maxPixel: PosterImageLoader.wallMaxPixel) {
+                    maxPixel: PosterImageLoader.episodeMaxPixel) {
                     image in
                     image.resizable().scaledToFill()
                         .frame(width: cardWidth, height: height)

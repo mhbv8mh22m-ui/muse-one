@@ -46,6 +46,11 @@ enum PosterImageLoader {
     /// 解进内存。头图铺满屏宽，单独放到 2400px。
     static let wallMaxPixel = 1600
     static let heroMaxPixel = 2400
+    /// 选集剧照卡解码上限：卡宽约 260pt，780px 够
+    /// Retina；旧版按海报墙 1600 取 TMDB 原图，
+    /// 一排剧照几 MB 跟正片抢 4G 带宽、起播更卡
+    /// （2026-12-25 真机慢网反馈）。
+    static let episodeMaxPixel = 780
 
     /// 内存缓存按解码后像素计，系统内存紧张时 NSCache
     /// 自动回收；滚动回看命中缓存零网络零解码。
@@ -100,22 +105,21 @@ enum PosterImageLoader {
                                      1800, 2400]
 
     static func cached(url: URL, maxPixel: Int) -> CGImage? {
-        let upgraded = highestQualityURL(url)
         if let exact = memoryCache.object(
-            forKey: key(upgraded, maxPixel) as NSString) {
+            forKey: cacheKey(url, maxPixel) as NSString) {
             return exact.image
         }
         // 优先够大的最小一张，其次已有最大的。
         for size in knownSizes.filter({ $0 >= maxPixel }) {
             if let hit = memoryCache.object(
-                forKey: key(upgraded, size) as NSString) {
+                forKey: cacheKey(url, size) as NSString) {
                 return hit.image
             }
         }
         for size in knownSizes.filter({ $0 < maxPixel })
             .sorted(by: >) {
             if let hit = memoryCache.object(
-                forKey: key(upgraded, size) as NSString) {
+                forKey: cacheKey(url, size) as NSString) {
                 return hit.image
             }
         }
@@ -125,11 +129,10 @@ enum PosterImageLoader {
     /// 只认够大的缓存（小图顶帧可以，不能当终图糊着）。
     static func cachedAtLeast(url: URL,
                               maxPixel: Int) -> CGImage? {
-        let upgraded = highestQualityURL(url)
         for size in ([maxPixel] + knownSizes)
             .filter({ $0 >= maxPixel }).sorted() {
             if let hit = memoryCache.object(
-                forKey: key(upgraded, size) as NSString) {
+                forKey: cacheKey(url, size) as NSString) {
                 return hit.image
             }
         }
@@ -160,7 +163,7 @@ enum PosterImageLoader {
     }
 
     static func load(url: URL, maxPixel: Int) async -> CGImage? {
-        let cacheKey = key(highestQualityURL(url), maxPixel)
+        let cacheKey = cacheKey(url, maxPixel)
         if let hit = cachedAtLeast(url: url, maxPixel: maxPixel) {
             return hit
         }
@@ -209,6 +212,39 @@ enum PosterImageLoader {
 
     private static func key(_ url: URL, _ maxPixel: Int) -> String {
         "\(maxPixel)|\(url.absoluteString)"
+    }
+
+    /// 缓存键按实际要下的尺寸地址算：同一张图小卡
+    /// 下 w780、大图下原图，互不冒充也不重复占。
+    private static func cacheKey(_ url: URL,
+                                 _ maxPixel: Int) -> String {
+        key(sizedURL(url, maxPixel: maxPixel), maxPixel)
+    }
+
+    /// 按解码上限选图床尺寸：TMDB 小卡只下 w780、
+    /// 中卡 w1280，海报墙/头图才下原图。旧版一律
+    /// 升原图再本地缩小，慢网下剧照/小卡白抢正片
+    /// 带宽。其它图床沿用最高清升级。
+    static func sizedURL(_ url: URL, maxPixel: Int) -> URL {
+        let host = url.host?.lowercased() ?? ""
+        guard host == "image.tmdb.org" else {
+            return highestQualityURL(url)
+        }
+        let size: String
+        switch maxPixel {
+        case ...342: size = "w342"
+        case ...500: size = "w500"
+        case ...780: size = "w780"
+        case ...1280: size = "w1280"
+        default: return highestQualityURL(url)
+        }
+        var text = url.absoluteString
+        for known in ["w92", "w154", "w185", "w342", "w500",
+                      "w780", "w1280", "h632", "original"] {
+            text = text.replacingOccurrences(
+                of: "/t/p/\(known)/", with: "/t/p/\(size)/")
+        }
+        return URL(string: text) ?? url
     }
 
     /// 豆瓣图床防盗链：不带 Referer 直接 418（真机实测发现页
@@ -282,15 +318,17 @@ enum PosterImageLoader {
         return URL(string: text) ?? url
     }
 
-    /// 先试最高清地址，失败再试源给的原地址。
-    static func candidateURLs(for url: URL) -> [URL] {
-        let upgraded = highestQualityURL(url)
-        return upgraded == url ? [url] : [upgraded, url]
+    /// 先试按需尺寸地址，失败再试源给的原地址。
+    static func candidateURLs(for url: URL,
+                              maxPixel: Int = wallMaxPixel)
+        -> [URL] {
+        let sized = sizedURL(url, maxPixel: maxPixel)
+        return sized == url ? [url] : [sized, url]
     }
 
     private static func fetchAndDecode(url: URL,
                                        maxPixel: Int) async -> CGImageBox? {
-        for candidate in candidateURLs(for: url) {
+        for candidate in candidateURLs(for: url, maxPixel: maxPixel) {
             if let box = await fetchOnce(url: candidate,
                                          maxPixel: maxPixel,
                                          ignoreCache: false) {

@@ -380,7 +380,7 @@ enum EpisodeArtworkLookup {
                 let number = offset + episode.number
                 result[number] = EpisodeArtwork(
                     stillURL: episode.stillPath.map {
-                        "https://image.tmdb.org/t/p/original\($0)"
+                        "https://image.tmdb.org/t/p/w780\($0)"
                     },
                     name: episode.name,
                     runtimeMinutes: episode.runtime)
@@ -496,7 +496,7 @@ struct EpisodePosterCard: View {
                 Color.primary.opacity(onDark ? 0.14 : 0.08)
                 CachedPosterImage(
                     url: imageURL,
-                    maxPixel: PosterImageLoader.wallMaxPixel) {
+                    maxPixel: PosterImageLoader.episodeMaxPixel) {
                     image in
                     image.resizable().scaledToFill()
                 } placeholder: {
@@ -1248,7 +1248,7 @@ struct PortraitEpisodeCard: View {
                 Color.white.opacity(0.08)
                 CachedPosterImage(
                     url: imageURL,
-                    maxPixel: PosterImageLoader.wallMaxPixel) {
+                    maxPixel: PosterImageLoader.episodeMaxPixel) {
                     image in
                     image.resizable().scaledToFill()
                 } placeholder: {
