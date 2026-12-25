@@ -3982,24 +3982,29 @@ extension PlayerView {
                     .padding(.leading, controlsLayout.edgeInset)
                 } else if showControls {
                     VStack(spacing: 0) {
-                        if effectivePortrait {
-                            Spacer()
-                        } else {
-                            Spacer()
-                                .frame(height: controlsLayout
-                                    .centerTopSpacer)
-                        }
-                        // 照参考视频：画面中间 -10/大播放键/
-                        // +10，左边锁定、右边跳过片头；
-                        // 选集扇面打开时中间键让位。
-                        if !showEpisodePanel {
-                            centerControlsRow
-                        }
                         Spacer()
+                        // 竖屏视频块矮，中间三键留在
+                        // 视频块里居中；横屏在下面按
+                        // 整幅画面正中单独定位（旧版
+                        // 固定顶部间距把播放键顶到
+                        // 画面上方，2026-12-25 真机反馈）。
+                        if effectivePortrait,
+                           !showEpisodePanel {
+                            centerControlsRow
+                            Spacer()
+                        }
                         bottomControls
                     }
                     // 收起/露出淡入淡出，不硬跳。
                     .transition(.opacity)
+                }
+                // 横屏中间键：-10/大播放键/+10 在
+                // 整幅画面正中，左边锁定、右边跳过
+                // 片头；选集扇面打开时让位。
+                if showControls, !controlsLocked,
+                   !effectivePortrait, !showEpisodePanel {
+                    centerControlsRow
+                        .transition(.opacity)
                 }
                 // 右下角「剧集」呼出键：点开弧形选集，
                 // 再点收回；跟控件一起显隐，不挡画面。
@@ -4128,68 +4133,78 @@ extension PlayerView {
     /// 胶囊（只在片头段露）。竖屏视频块矮，只留中间
     /// 三键并略缩小，锁定/跳过不挤画面。
     private var centerControlsRow: some View {
-        HStack(spacing: 0) {
-            if !effectivePortrait {
-                Button {
-                    controlsLocked = true
-                    controlsHideTask?.cancel()
-                } label: {
-                    Image(systemName: "lock.open.fill")
-                        .font(.system(
-                            size: controlsLayout.isLarge
-                                ? 22 : 18,
-                            weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: controlsLayout.lockButton,
-                               height: controlsLayout.lockButton)
-                        .background(Color.black.opacity(
-                            controlsLayout.fillOpacity),
-                                    in: Circle())
-                        .overlay(Circle().strokeBorder(
-                            Color.white.opacity(controlsLayout.borderOpacity),
-                            lineWidth: 1))
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.droplet)
-                .accessibilityLabel("锁定控件")
-                Spacer()
-            }
+        // 中间三键独立居中，锁定/跳过片头分居
+        // 左右不参与排版——旧版三者同排，右边
+        // 胶囊比左边圆钮宽，把播放键挤偏左。
+        ZStack {
             centerControls
             if !effectivePortrait {
-                Spacer()
-                // 跳过片头：设了片头秒数跳到那一点，
-                // 没设快进 90 秒；过了片头段自动消失。
-                if !isLive, nowSeconds < (skipIntro > 0
-                        ? skipIntro : 180) {
+                HStack(spacing: 0) {
                     Button {
-                        seekAbsolute(skipIntro > 0
-                            ? skipIntro : nowSeconds + 90)
-                        pokeControls()
+                        controlsLocked = true
+                        controlsHideTask?.cancel()
                     } label: {
-                        Text("跳过片头")
+                        Image(systemName: "lock.open.fill")
                             .font(.system(
-                                size: controlsLayout.bottomFontSize,
+                                size: controlsLayout.isLarge
+                                    ? 22 : 18,
                                 weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: controlsLayout.skipWidth,
-                               height: controlsLayout.skipHeight)
-                        .background(Color.black.opacity(
-                            controlsLayout.fillOpacity),
-                                    in: Capsule())
-                        .overlay(Capsule().strokeBorder(
-                            Color.white.opacity(controlsLayout.borderOpacity),
-                            lineWidth: 1))
-                        .contentShape(Capsule())
+                            .foregroundStyle(.white)
+                            .frame(
+                                width: controlsLayout.lockButton,
+                                height: controlsLayout.lockButton)
+                            .background(Color.black.opacity(
+                                controlsLayout.fillOpacity),
+                                        in: Circle())
+                            .overlay(Circle().strokeBorder(
+                                Color.white.opacity(
+                                    controlsLayout.borderOpacity),
+                                lineWidth: 1))
+                            .contentShape(Circle())
                     }
                     .buttonStyle(.droplet)
-                    .accessibilityLabel("跳过片头")
-                } else {
-                    Color.clear.frame(width: controlsLayout.skipWidth,
-                                          height: controlsLayout.skipHeight)
+                    .accessibilityLabel("锁定控件")
+                    Spacer()
+                    // 跳过片头：设了片头秒数跳到那一点，
+                    // 没设快进 90 秒；过了片头段自动消失。
+                    if !isLive, nowSeconds < (skipIntro > 0
+                            ? skipIntro : 180) {
+                        Button {
+                            seekAbsolute(skipIntro > 0
+                                ? skipIntro : nowSeconds + 90)
+                            pokeControls()
+                        } label: {
+                            Text("跳过片头")
+                                .font(.system(
+                                    size: controlsLayout
+                                        .bottomFontSize,
+                                    weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(
+                                    width: controlsLayout.skipWidth,
+                                    height: controlsLayout
+                                        .skipHeight)
+                                .background(Color.black.opacity(
+                                    controlsLayout.fillOpacity),
+                                            in: Capsule())
+                                .overlay(Capsule().strokeBorder(
+                                    Color.white.opacity(
+                                        controlsLayout
+                                            .borderOpacity),
+                                    lineWidth: 1))
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.droplet)
+                        .accessibilityLabel("跳过片头")
+                    } else {
+                        Color.clear.frame(
+                            width: controlsLayout.skipWidth,
+                            height: controlsLayout.skipHeight)
+                    }
                 }
+                .padding(.horizontal, controlsLayout.edgeInset)
             }
         }
-        .padding(.horizontal, controlsLayout.edgeInset)
     }
 
     private var centerControls: some View {

@@ -161,7 +161,6 @@ struct PlayerControlsFidelityLayout: Equatable {
     var statusFontSize: CGFloat { isLarge ? 17 : 12 }
     var statusHeight: CGFloat { isLarge ? 40 : 28 }
     var statusMinWidth: CGFloat { isLarge ? 104 : 76 }
-    var centerTopSpacer: CGFloat { isLarge ? 78 : 30 }
     var lockButton: CGFloat { isLarge ? 56 : 46 }
     var centerSideButton: CGFloat { isLarge ? 68 : 54 }
     var centerPlayButton: CGFloat { isLarge ? 90 : 70 }
