@@ -51,11 +51,8 @@ struct PlayerView: View {
     var onEnded: (() -> Void)?
     /// 上一集（助手「上一集」指令用）；无选集上下文时为 nil。
     var onPrevious: (() -> Void)?
-    /// 直播自动换源回调（LivePlayerView 注入）：返回 true 表示
-    /// 已自动切到同频道其他线路，本页不用再走卡顿/失败自救；
-    /// 返回 false（单线路/线路试完）继续原有重连/换核逻辑。
-    var onLiveStall: (() -> Bool)?
-    var onLiveFailure: (() -> Bool)?
+    // 不自动换线：直播卡顿/失败只在当前线路同线重试，
+    // 手动换线/换台在直播页亲手操作。
     /// 直播时遥控上下键直接换台（少按几下，不用开数字键盘）。
     var onLiveChannelStep: ((Int) -> Void)?
     /// 竖屏播放页入口（点播详情选集进来）：设备竖向时上面
@@ -69,16 +66,8 @@ struct PlayerView: View {
     /// 全屏/竖屏模式变化回调：换集重建播放页时保持当前模式，
     /// 全屏连播不掉回竖屏页。
     var onFullscreenChange: ((Bool) -> Void)?
-    /// 起播自动换线（ResolvePlayView 注入）：两核都不出
-    /// 画面时切同集另一条线路，返回 true 表示已换线；
-    /// 死线换核没用，换线才起得来。直播不用（有换源）。
-    var onStartupFailure: (() -> Bool)?
-    /// 自动换线后新页顶部的短提示（哪条线不出画面、
-    /// 已换哪条），进页露一次自动消失。
-    var startupNotice: String?
-    /// 起播自动换线第几条（0 起，ResolvePlayView 注入）：
-    /// 前两条线第一核不出画就换线，第三条起先换核。
-    var startupLineAttempt: Int = 0
+    // 不自动换线：起播不出画面只在当前线路同线重试，
+    // 手动选集/选线交回 ResolvePlayView 解析新地址。
 
     /// 实际请求头：插件头 + 默认浏览器 UA（见
     /// PlaybackHeaders），三核共用同一套。
@@ -1113,9 +1102,6 @@ struct PlayerView: View {
                 resetWatchdogTimers()
                 setBuffering(true)
                 start()
-                if let startupNotice, !startupNotice.isEmpty {
-                    showBanner(startupNotice)
-                }
                 syncPresence()
                 maybeWhisper(companionEmotion, force: true)
             }
@@ -1261,7 +1247,7 @@ struct PlayerView: View {
         #endif
         #else
         EmptyHint(title: "此格式 AVPlayer 播不了",
-                  message: "请换一条 HLS / MP4 线路。")
+                  message: "请手动换一条 HLS / MP4 线路。")
         #endif
     }
 
@@ -1580,8 +1566,7 @@ struct PlayerView: View {
             recoveryExhausted: recoveryExhausted) {
             setBuffering(true)
         }
-        // 直播多线路：先给自动换源判定（卡够次数就换线）。
-        if isLive, let onLiveStall, onLiveStall() { return }
+        // 直播不自动换源：卡顿只在当前线路降档自救。
         let now = Date()
         // 同一次卡顿连发通知只记一次，免得一次卡顿
         // 就误判反复卡顿、清晰度直接降到底。
@@ -1647,8 +1632,8 @@ struct PlayerView: View {
         recoveryGeneration += 1
     }
 
-    /// 播放失败统一入口：自动模式先退避重连、再自动换核；
-    /// 手动选核不擅自换，只提示（见 KernelFallbackPlanner）。
+    /// 播放失败统一入口：不自动换线，同一条线退避重试；
+    /// 格式本身播不了才停下请用户手动换（见 planner）。
     private func handleFailure(_ kind: PlaybackFailureKind) {
         guard PlaybackWatchdog.shouldAct(
             failureHandled: failureHandled,
@@ -1656,26 +1641,8 @@ struct PlayerView: View {
             userPaused: false) else { return }
         failureHandled = true
         recoveryPosition = nowSeconds
-        // 直播多线路：失败立刻自动换线，不等退避重连；
-        // 没线路可换时回调返回 false，继续下面的重连/换核。
-        // 换线成功也要解除已处理标记：新线再失败还要能自救，
-        // 不能把标记留着堵死后续看门狗。
-        if isLive, let onLiveFailure, onLiveFailure() {
-            failureHandled = false
-            return
-        }
-        // AV-only：点播没出画面先换同集另一条线路，
-        // 不在死线上重连；没线路可换才落到 planner
-        // 给同线一次快重试。
-        var triedStartupLineSwitch = false
-        if !hasStartedPlayback, !isLive,
-           let onStartupFailure {
-            triedStartupLineSwitch = true
-            if onStartupFailure() {
-                failureHandled = false
-                return
-            }
-        }
+        // 点播/直播都不自动换线：落到 planner 给
+        // 同一条线退避重试，手动换线随时可用。
         let current = kernelDecision.choice
         // kernelOverride 是自动换核留下的当前核，不等于用户
         // 手动选核；自动模式必须继续按 auto 判定，否则换过
@@ -1722,18 +1689,13 @@ struct PlayerView: View {
             // failureHandled 会一直挂着堵死看门狗
             // （VP9/直播协议救回 AV 被映射回 VLC）。
             // 先算映射后真落到哪一核：落回同核就
-            // 换线/收尾，落到别的核按真落点报。
+            // 收尾请手动换，落到别的核按真落点报。
             let decided = SmartKernel.decide(
                 urlString: urlString,
                 preference: to.preferenceValue,
                 isLiveHint: isLive).choice
             if decided == current {
                 failureHandled = false
-                if !hasStartedPlayback, !isLive,
-                   let onStartupFailure,
-                   onStartupFailure() {
-                    return
-                }
                 giveUpRecovery(message: message)
                 return
             }
@@ -1746,13 +1708,8 @@ struct PlayerView: View {
                 : "这条线不出画面 · 已换\(decided.rawValue)试试")
             kernelOverride = decided.preferenceValue
         case .giveUp(let message):
-            // 收尾前先自动换线（入口已试过就不重复试）。
-            if !triedStartupLineSwitch,
-               !hasStartedPlayback, !isLive,
-               let onStartupFailure, onStartupFailure() {
-                failureHandled = false
-                return
-            }
+            // 只剩格式本身播不了会走到这里：不自动
+            // 换线，停下明说，由用户亲手换。
             giveUpRecovery(message: message)
         }
     }
@@ -2165,12 +2122,10 @@ struct PlayerView: View {
         lastWatchdogTick = now
     }
 
-    /// 看门狗超时：还没出画面直接换核救回，不在同一核
-    /// 上反复重连同一条挂死的线路。手动 VLC/强核播
-    /// 系统核主场格式不出画面也救回 AV（找片源与点播
-    /// 都卡过）；已出画面中途冻住先原地自救（降档
+    /// 看门狗超时：不自动换线。还没出画面就在同一条
+    /// 线退避重试；已出画面中途冻住先原地自救（降档
     /// 退 2 秒续播，不拆播放器丢已缓冲），还不行再
-    /// 重连、换核。直播先走换线判定（handleFailure）。
+    /// 同线重连。手动换线/换台随时可用。
     private func handleWatchdogTimeout() {
         guard PlaybackWatchdog.shouldAct(
             failureHandled: failureHandled,
@@ -2178,15 +2133,6 @@ struct PlayerView: View {
             userPaused: userPaused) else { return }
         resetWatchdogTimers()
         if !hasStartedPlayback, !isLive {
-            // 两核都不出画面多半是线死了：先换同集
-            // 另一条线路，不再轮第三核干等。
-            if StartupLineFallback.shouldSwitchLine(
-                hasStartedPlayback: hasStartedPlayback,
-                triedKernelCount: triedKernels.count,
-                lineAttempt: startupLineAttempt),
-               let onStartupFailure, onStartupFailure() {
-                return
-            }
             let current = kernelDecision.choice
             if let next = KernelFallbackPlanner
                 .noFrameRescueKernel(
@@ -2211,12 +2157,8 @@ struct PlayerView: View {
                     return
                 }
             }
-            // 三核都试过还不出画面：别再轮流重连，
-            // 直接收尾提示换线路（planner 会 giveUp）。
-            if triedKernels.count >= 2 {
-                recoveryAttempt = ReconnectPolicy.maxAttempts(
-                    isLive: false)
-            }
+            // 还不出画面：落到统一失败入口，同一条线
+            // 退避重试，不放弃、不自动换线。
         }
         if PlaybackWatchdog.shouldRecoverInPlace(
             hasStartedPlayback: hasStartedPlayback,
@@ -2715,7 +2657,7 @@ struct PlayerView: View {
     private func start() {
         guard !useExternalKernel, player == nil else { return }
         // AV-only：MKV / RTSP 等明确播不了的不黑屏干等，
-        // 直接走失败入口自动换线；没线明说换 HLS / MP4。
+        // 直接走失败入口停下明说，请用户手动换线。
         if PlaybackKernelAvailability.avOnlyTrial,
            SmartKernel.isKnownUnsupportedByAV(urlString) {
             handleFailure(.unsupported)
@@ -2723,13 +2665,11 @@ struct PlayerView: View {
         }
         guard let url = PlaybackURLNormalizer.url(
             from: urlString) else {
-            // 地址清洗后仍无效：先自动换线，没有线可换
-            // 就明说，不静默无限缓冲装卡死。
-            if !isLive, let onStartupFailure,
-               onStartupFailure() { return }
+            // 地址清洗后仍无效：同线重试没意义，不自动
+            // 换线，明说请用户亲手换，不静默无限缓冲。
             recoveryExhausted = true
             setBuffering(false, markStarted: false)
-            showBanner("这条线地址不对 · 回选集换一条线路",
+            showBanner("这条线地址不对 · 请手动换一条线路",
                        persistent: true)
             return
         }
@@ -2876,7 +2816,7 @@ struct PlayerView: View {
             Task { @MainActor in
                 nowSeconds = time.seconds
                 // 续播落点不算出画：真播过锚点才标，
-                // 首帧看门狗/自动换线不被误关。
+                // 首帧看门狗/同线重试不被误关。
                 if PlaybackStartedLogic.isRealStart(
                     position: time.seconds,
                     anchorSeconds: startupAnchorSeconds) {
@@ -6010,6 +5950,6 @@ extension PlayerView {
 
     private var kernelOptions:
         [(value: String, name: String, summary: String)] {
-        [("av", "AVPlayer", "试用只留 AV，不出画面自动换线")]
+        [("av", "AVPlayer", "试用只留 AV，不自动换线、只同线重试")]
     }
 }

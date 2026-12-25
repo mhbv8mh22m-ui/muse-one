@@ -585,7 +585,7 @@ extension MuseTests {
 
     func testTwoSmartKernel() {
         // AV-only 试用：任何格式/旧手动偏好都只走 AVPlayer；
-        // MKV / RTSP 如实说明播不了，靠自动换线。
+        // MKV / RTSP 如实说明播不了，请手动换线。
         XCTAssertTrue(PlaybackKernelAvailability.avOnlyTrial)
         XCTAssertEqual(SmartKernel.decide(
             urlString: "https://x.test/a.mkv").choice, .system)
@@ -1188,10 +1188,10 @@ extension MuseTests {
     // MARK: 内核升级（自动换核/重连/卡顿分级/轨道/第三核预留）
 
     func testKernelFallbackPlanner() {
-        // AV-only 试用：永不换核。格式不支持直接收尾
-        // （播放页据此自动换线）；没出画面同线快重试
-        // 一次再收尾；已出画面中途失败退避重连，
-        // 重连用尽收尾提示换线。
+        // AV-only 试用：永不换核、永不自动换线。
+        // 格式不支持直接收尾请手动换；没出画面、
+        // 已出画面中途失败、直播失败都同线退避重试，
+        // 15 秒封顶一直试，不放弃。
         XCTAssertNil(KernelFallbackPlanner.nextKernel(
             current: .system, tried: []))
         XCTAssertFalse(KernelFallbackPlanner.otherKernelCanPlay(
@@ -1201,22 +1201,25 @@ extension MuseTests {
                 current: .system, preference: preference,
                 failure: .unsupported, attempt: 0, isLive: false,
                 otherKernelCanPlay: true) {
-            } else { XCTFail("AV-only 格式不支持应收尾换线") }
+            } else { XCTFail("AV-only 格式不支持应收尾请手动换") }
         }
-        if case .reconnect(let delay, _) =
+        if case .reconnect(let delay, let message) =
             KernelFallbackPlanner.nextAction(
                 current: .system, preference: "av",
                 failure: .network, attempt: 0, isLive: false,
                 otherKernelCanPlay: false,
                 hasStartedPlayback: false) {
             XCTAssertEqual(delay, 0.5)
-        } else { XCTFail("没出画面没线可换应同线快重试一次") }
-        if case .giveUp = KernelFallbackPlanner.nextAction(
-            current: .system, preference: "av",
-            failure: .network, attempt: 1, isLive: false,
-            otherKernelCanPlay: false,
-            hasStartedPlayback: false) {
-        } else { XCTFail("没出画面重试后应收尾换线") }
+            XCTAssertTrue(message.contains("同线重试"))
+        } else { XCTFail("没出画面应同线重试") }
+        if case .reconnect(let delay, _) =
+            KernelFallbackPlanner.nextAction(
+                current: .system, preference: "av",
+                failure: .network, attempt: 9, isLive: false,
+                otherKernelCanPlay: false,
+                hasStartedPlayback: false) {
+            XCTAssertEqual(delay, 15)
+        } else { XCTFail("没出画面重试多次仍应同线重试不放弃") }
         if case .reconnect(let delay, _) =
             KernelFallbackPlanner.nextAction(
                 current: .system, preference: "av",
@@ -1224,11 +1227,13 @@ extension MuseTests {
                 otherKernelCanPlay: false) {
             XCTAssertEqual(delay, 0.5)
         } else { XCTFail("已出画面网络失败应先重连") }
-        if case .giveUp = KernelFallbackPlanner.nextAction(
-            current: .system, preference: "av",
-            failure: .network, attempt: 3, isLive: false,
-            otherKernelCanPlay: false) {
-        } else { XCTFail("重连用尽应收尾换线，不换核") }
+        if case .reconnect(let delay, _) =
+            KernelFallbackPlanner.nextAction(
+                current: .system, preference: "av",
+                failure: .network, attempt: 9, isLive: true,
+                otherKernelCanPlay: false) {
+            XCTAssertEqual(delay, 15)
+        } else { XCTFail("直播失败多次仍应同线重试不换源") }
         XCTAssertEqual(ReconnectPolicy.delay(attempt: 0), 0.5)
         XCTAssertEqual(ReconnectPolicy.delay(attempt: 1), 2)
         XCTAssertEqual(ReconnectPolicy.delay(attempt: 3), 8)
@@ -1311,25 +1316,26 @@ extension MuseTests {
             ["user-agent": "X"])["user-agent"], "X")
         XCTAssertEqual(PlaybackHeaders.vlcOptionName(
             forHeader: "Referer"), "http-referrer")
-        // 已解锁：起播不出画、解析失败都自动换线；
-        // 已出画面不换，试满 maxLines 条收尾。
-        XCTAssertFalse(PlaybackLineLock.locked)
-        XCTAssertTrue(PlaybackLineLock.allowsAutoSwitch)
-        XCTAssertTrue(StartupLineFallback.shouldSwitchLine(
+        // 不自动换线：起播不出画、解析失败都同线重试；
+        // 格式本身播不了才停下请手动换。
+        XCTAssertFalse(SameLineRetryPolicy.allowsAutoSwitch)
+        XCTAssertTrue(SameLineRetryPolicy.shouldRetrySameLine(
+            failure: .network))
+        XCTAssertTrue(SameLineRetryPolicy.shouldRetrySameLine(
+            failure: .unknown))
+        XCTAssertFalse(SameLineRetryPolicy.shouldRetrySameLine(
+            failure: .unsupported))
+        XCTAssertEqual(SameLineRetryPolicy.delay(attempt: 0), 0.5)
+        XCTAssertEqual(SameLineRetryPolicy.delay(attempt: 9), 15)
+        XCTAssertFalse(StartupLineFallback.shouldSwitchLine(
             hasStartedPlayback: false, triedKernelCount: 0,
             lineAttempt: 0))
-        XCTAssertTrue(StartupLineFallback.shouldSwitchLine(
-            hasStartedPlayback: false, triedKernelCount: 1,
-            lineAttempt: 2))
-        XCTAssertFalse(StartupLineFallback.shouldSwitchLine(
-            hasStartedPlayback: true, triedKernelCount: 2,
-            lineAttempt: 0))
-        XCTAssertTrue(ResolveDeadline
+        XCTAssertTrue(StartupLineFallback.shouldRetrySameLine(
+            hasStartedPlayback: false))
+        XCTAssertFalse(ResolveDeadline
             .shouldSwitchLineOnFailure(triedLineCount: 0))
         XCTAssertTrue(ResolveDeadline
-            .shouldSwitchLineOnFailure(triedLineCount: 3))
-        XCTAssertFalse(ResolveDeadline
-            .shouldSwitchLineOnFailure(triedLineCount: 4))
+            .shouldRetrySameLineOnFailure())
         // 真出画：续播落点本身不算，真播过锚点才算。
         XCTAssertFalse(PlaybackStartedLogic.isRealStart(
             position: 824, anchorSeconds: 824))
@@ -1410,7 +1416,7 @@ extension MuseTests {
             preference: "av"))
         XCTAssertFalse(PlaybackKernelDefault.allowsAutoSwitch(
             preference: "vlc"))
-        // AV-only：MKV 也只走 AV 并说明播不了、自动换线。
+        // AV-only：MKV 也只走 AV 并说明播不了、请手动换线。
         XCTAssertEqual(SmartKernel.decide(
             urlString: "https://x.test/a.m3u8",
             preference: "av").choice, .system)
@@ -1930,54 +1936,12 @@ extension MuseTests {
         XCTAssertTrue(over.isReadyToTune(channelCount: 15))
     }
 
-    func testLiveFailoverPlanner() {
-        let now = Date()
-        // 失败立刻换到下一条没试过的线路。
-        var result = LiveFailoverPlanner.decide(
-            event: .failure, currentLine: 0, lineCount: 3,
-            triedLines: [0], stallTimes: [], now: now)
-        XCTAssertEqual(result.decision, .switchTo(1))
-        // 已试过 0、1，当前在 1 失败 -> 换 2；全试过 -> exhausted。
-        result = LiveFailoverPlanner.decide(
-            event: .failure, currentLine: 1, lineCount: 3,
-            triedLines: [0, 1], stallTimes: [], now: now)
-        XCTAssertEqual(result.decision, .switchTo(2))
-        result = LiveFailoverPlanner.decide(
-            event: .failure, currentLine: 2, lineCount: 3,
-            triedLines: [0, 1, 2], stallTimes: [], now: now)
-        XCTAssertEqual(result.decision, .exhausted)
-        // 单线路失败不换线，交回原有重连逻辑。
-        result = LiveFailoverPlanner.decide(
-            event: .failure, currentLine: 0, lineCount: 1,
-            triedLines: [0], stallTimes: [], now: now)
-        XCTAssertEqual(result.decision, .exhausted)
-
-        // 卡顿：60 秒内第 3 次才换线，旧卡顿出窗口不计数。
-        var stalls: [Date] = []
-        for _ in 0..<2 {
-            result = LiveFailoverPlanner.decide(
-                event: .stall, currentLine: 0, lineCount: 2,
-                triedLines: [0], stallTimes: stalls, now: now)
-            XCTAssertEqual(result.decision, .stay)
-            stalls = result.stallTimes
-        }
-        result = LiveFailoverPlanner.decide(
-            event: .stall, currentLine: 0, lineCount: 2,
-            triedLines: [0], stallTimes: stalls, now: now)
-        XCTAssertEqual(result.decision, .switchTo(1))
-        result = LiveFailoverPlanner.decide(
-            event: .stall, currentLine: 0, lineCount: 2,
-            triedLines: [0],
-            stallTimes: [now.addingTimeInterval(-120),
-                         now.addingTimeInterval(-90)],
-            now: now)
-        XCTAssertEqual(result.decision, .stay)
-        XCTAssertEqual(result.stallTimes.count, 1)
-        // 单线路反复卡顿不换线（走降码率/换核自救）。
-        result = LiveFailoverPlanner.decide(
-            event: .stall, currentLine: 0, lineCount: 1,
-            triedLines: [0], stallTimes: [now, now], now: now)
-        XCTAssertEqual(result.decision, .stay)
+    func testLiveNoAutoSwitchPolicy() {
+        // 直播不自动换源：策略层恒不允许自动切换，
+        // 卡顿/失败同线重试，手动换线见控制器测试。
+        XCTAssertFalse(SameLineRetryPolicy.allowsAutoSwitch)
+        XCTAssertTrue(SameLineRetryPolicy.shouldRetrySameLine(
+            failure: .network))
     }
 }
 
@@ -2015,7 +1979,7 @@ extension MuseTests {
     }
 
     @MainActor
-    func testLiveStartupStallGrace() {
+    func testLiveManualLineSwitchOnly() {
         let entries = LiveLineup.entries(from: [
             LiveChannel(name: "CCTV-1", group: "央视",
                         urlString: "https://a.example/1.m3u8", logo: nil),
@@ -2024,13 +1988,10 @@ extension MuseTests {
         ])
         let controller = LivePlaybackController(entries: entries,
                                                 startIndex: 0)
-        // 已解锁：刚切入的起播宽限内卡顿不换线；
-        // 播放失败自动切到下一条线，手动换线照常。
-        XCTAssertTrue(controller.handleStall(
-            generation: controller.generation))
+        // 不自动换源：控制器没有自动切换入口，
+        // 起播停在当前线；只有亲手换线才切过去。
         XCTAssertEqual(controller.lineIndex, 0)
-        XCTAssertTrue(controller.handleFailure(
-            generation: controller.generation))
+        controller.switchLineManually(1)
         XCTAssertEqual(controller.lineIndex, 1)
         controller.switchLineManually(0)
         XCTAssertEqual(controller.lineIndex, 0)
@@ -4588,21 +4549,20 @@ extension MuseTests {
             .network)
         XCTAssertEqual(PlaybackFailureClassifier.kind(
             error: nil), .unknown)
-        // 没出画面就失败：AV-only 第一次同线快重试
-        // （播放页会先自动换线），第二次收尾换线；
-        // 已出画面仍先重连；直播不抢换线逻辑。
+        // 没出画面就失败：AV-only 一直同线重试，
+        // 不自动换线；已出画面、直播同样同线重连。
         if case .reconnect = KernelFallbackPlanner.nextAction(
             current: .system, preference: "auto",
             failure: .network, attempt: 0, isLive: false,
             otherKernelCanPlay: true,
             hasStartedPlayback: false) {
-        } else { XCTFail("首帧第一次失败应快重试") }
-        if case .giveUp = KernelFallbackPlanner.nextAction(
+        } else { XCTFail("首帧第一次失败应同线重试") }
+        if case .reconnect = KernelFallbackPlanner.nextAction(
             current: .system, preference: "auto",
             failure: .network, attempt: 1, isLive: false,
             otherKernelCanPlay: true,
             hasStartedPlayback: false) {
-        } else { XCTFail("首帧第二次失败应收尾换线") }
+        } else { XCTFail("首帧第二次失败仍应同线重试") }
         if case .reconnect = KernelFallbackPlanner.nextAction(
             current: .system, preference: "auto",
             failure: .network, attempt: 1, isLive: false,
@@ -4620,7 +4580,7 @@ extension MuseTests {
             failure: .network, attempt: 1, isLive: true,
             otherKernelCanPlay: true,
             hasStartedPlayback: false) {
-        } else { XCTFail("直播应先走换线/重连") }
+        } else { XCTFail("直播应同线重连不换源") }
         // 卡顿通知去重：3 秒内同一次卡顿只记一次。
         let now = Date()
         XCTAssertTrue(StallEscalation.shouldRecordStall(
