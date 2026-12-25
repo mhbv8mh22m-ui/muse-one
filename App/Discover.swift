@@ -72,9 +72,14 @@ enum DiscoverHeroLayout {
     /// 下面一排海报正常显示、不给侧栏让位（真机
     /// 要求）：横排从左边缘按正常边距排，浮动玻璃
     /// 侧栏压在上面，海报从玻璃底下透出来，横滑
-    /// 就能把被压住的那张滑出来看全。行标题和
-    /// 其他文字页仍避开侧栏，保证看得清。
+    /// 就能把被压住的那张滑出来看全。
     static let lowerRowIgnoresSidebarInset = true
+    /// 字体也一样不让位（真机要求）：大图片名/评分/
+    /// 按钮、行标题、左上「发现」都从左边缘正常排，
+    /// 浮动玻璃侧栏压在上面、字从玻璃底下透出来，
+    /// 不再单独给文字留一条沟槽。设置等文字页仍
+    /// 避开侧栏，保证列表看得清、点得到。
+    static let textIgnoresSidebarInset = true
 
     /// 大图左下热度行：第几名就是轮播顺序，不编造。
     static func rankLabel(index: Int) -> String {
@@ -578,6 +583,11 @@ struct DiscoverView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, PadLayout.isPad ? 34 : 20)
         .padding(.bottom, 30)
+        // 字体不给侧栏让位：片名/评分/按钮从左边缘
+        // 正常排，浮动玻璃侧栏压在上面透出字来。
+        #if !os(tvOS)
+        .ignoresSafeArea(.container, edges: .leading)
+        #endif
     }
 
     /// 评分行：绿「豆」标 + 分数 + 分类 + 年份，
@@ -877,8 +887,13 @@ struct DiscoverView: View {
             }
         }
         #if os(iOS)
-        // 头图贴顶铺满，连状态栏下一起填
-        .ignoresSafeArea(.container, edges: .top)
+        // 头图贴顶铺满，连状态栏下一起填；iPad 上
+        // 海报和字体都不给浮动侧栏让位，整页从左
+        // 边缘正常排、从玻璃底下透出来（手机竖屏
+        // 没有侧栏，左边照常避开刘海）。
+        .ignoresSafeArea(.container,
+                         edges: PadLayout.isPad
+                             ? [.top, .leading] : .top)
         #endif
     }
 
@@ -988,6 +1003,12 @@ struct DiscoverView: View {
         }
         .padding(.horizontal, 14)
         .padding(.top, 2)
+        // 「发现」大字也不给侧栏让位，从左边缘正常
+        // 排、从浮动玻璃底下透出来；右上助手/…位置
+        // 不变（Spacer 把它们顶在右端）。
+        #if !os(tvOS)
+        .ignoresSafeArea(.container, edges: .leading)
+        #endif
         .environment(\.colorScheme, .dark)
     }
 
@@ -1179,13 +1200,13 @@ struct DiscoverView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 4)
             }
-            // 兜底一排同样不给侧栏让位，海报从左
-            // 边缘正常排、从玻璃底下透出来。
-            #if !os(tvOS)
-            .ignoresSafeArea(.container, edges: .leading)
-            #endif
         }
         .padding(.vertical, 14)
+        // 兜底一排海报和行标题字体都不给侧栏让位，
+        // 从左边缘正常排、从玻璃底下透出来。
+        #if !os(tvOS)
+        .ignoresSafeArea(.container, edges: .leading)
+        #endif
     }
 
     /// 横排模式一次拉全部类：并发请求、保序，

@@ -3309,9 +3309,12 @@ extension MuseTests {
                        16.0 / 9.0, accuracy: 0.01)
         XCTAssertTrue(
             DiscoverHeroLayout.backgroundExtendsFromHero)
-        // 下面海报正常显示、不给侧栏让位。
+        // 下面海报正常显示、不给侧栏让位；
+        // 字体也一样不让位。
         XCTAssertTrue(
             DiscoverHeroLayout.lowerRowIgnoresSidebarInset)
+        XCTAssertTrue(
+            DiscoverHeroLayout.textIgnoresSidebarInset)
         XCTAssertGreaterThan(
             DiscoverHeroLayout.panoramaHeight(
                 isPad: true, isTV: false, isMac: false,
