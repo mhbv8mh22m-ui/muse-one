@@ -3672,6 +3672,14 @@ struct SearchView: View {
     @State private var sheetDrag: CGFloat = 0
     @State private var sheetDetailItem: VodItem?
     @State private var fetchingSheetDetail = false
+    /// 搜到同名就后台预拉前三源详情：选集先露出来，
+    /// 点源不用再串行等详情（对照参考视频的差距）。
+    @State private var prefetchedDetails: [String: VodItem] = [:]
+    @State private var prefetchingDetailIDs: Set<String> = []
+    /// 最优源第一集/续播集提前解析好的直链，点开直接播。
+    @State private var prefetchedPlay:
+        [String: APIClient.PlayResult] = [:]
+    @State private var prewarmingPlayKeys: Set<String> = []
     @State private var showAllSheetEpisodes = false
 
     /// 从发现页带片名进来且没改关键词：只认同名精确结果。
@@ -3704,6 +3712,13 @@ struct SearchView: View {
     /// 背景图：点进来带的剧照 / 海报优先；
     /// 没带（换源入口等）等最优源回来用它的海报，
     /// 再没有就深海底，不留白屏。
+    /// 蜂窝上搜源期间预告先让路：海报照露，预告等
+    /// 搜完或同名够了再播，不跟搜源抢一条 4G。
+    private var trailerAllowed: Bool {
+        !CacheSettings.isExpensiveNetwork
+            || !searching || results.count >= 8
+    }
+
     private var backdropURLString: String? {
         context?.backgroundURLString
             ?? rankedSources.first?.pic
@@ -3979,7 +3994,7 @@ struct SearchView: View {
                 HeroTrailerOverlay(
                     title: initialKeyword,
                     year: context?.year,
-                    isActive: true,
+                    isActive: trailerAllowed,
                     muted: trailerMuted,
                     doubanID: context?.doubanID,
                     doubanType: context?.doubanType,
@@ -4192,7 +4207,7 @@ struct SearchView: View {
             }
         } label: {
             HStack(spacing: 7) {
-                if searching {
+                if searching && results.isEmpty {
                     ProgressView()
                         .controlSize(.small)
                         .tint(.black)
@@ -4375,8 +4390,13 @@ struct SearchView: View {
         let selected = episode.id
             == item.episodeGroups.first?
             .episodes.first?.id
+        let play = prefetchedPlay[item.id + "|" + episode.id]
         return NavigationLink {
-            ResolvePlayView(item: item, episode: episode)
+            ResolvePlayView(
+                item: item, episode: episode,
+                initialResolvedURL: play?.url,
+                initialHeaders: play?.headers ?? [:],
+                initialEpisodeID: play == nil ? nil : episode.id)
         } label: {
             DetailEpisodeChip(
                 label: label, selected: selected,
@@ -4467,6 +4487,12 @@ struct SearchView: View {
     /// 展开浮层时拉最优源详情补简介/选集；拉不到
     /// 就只用发现页带来的简介，不挡找片源播放。
     private func fetchSheetDetailIfNeeded() async {
+        if sheetDetailItem == nil,
+           let best = rankedSources.first,
+           let prefetched = prefetchedDetails[best.id] {
+            sheetDetailItem = prefetched
+            return
+        }
         guard sheetDetailItem == nil,
               !fetchingSheetDetail,
               let best = rankedSources.first,
@@ -4513,6 +4539,11 @@ struct SearchView: View {
                     ProgressView()
                         .controlSize(.small)
                         .tint(.white)
+                    Text(rankedSources.isEmpty
+                         ? "先搜前 30 个源"
+                         : "已找到 \(rankedSources.count) 个")
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.75))
                 }
                 Spacer(minLength: 0)
                 Button {
@@ -4562,7 +4593,10 @@ struct SearchView: View {
                             rankedSources.enumerated()),
                             id: \.element.id) { index, item in
                             NavigationLink {
-                                AutoPlayBestView(item: item)
+                                AutoPlayBestView(
+                                    item: prefetchedDetails[item.id]
+                                        ?? item,
+                                    prefetchedPlay: prefetchedPlay)
                             } label: {
                                 // 只显示名称和分辨率，
                                 // 不带名次、速度、图标。
@@ -4624,6 +4658,81 @@ struct SearchView: View {
         .shadow(color: .black.opacity(0.35),
                 radius: 6, y: 2)
         .frame(maxWidth: .infinity)
+    }
+
+
+    /// 搜到同名立刻预拉前三源详情（不等点源、不等展开
+    /// 浮层）：选集和简介先备好，点哪源都少等一截。
+    /// 只拉前三，不跟搜源抢带宽；已带选集的直接收下。
+    private func scheduleDetailPrefetch() {
+        guard isPreciseSearch else { return }
+        for item in rankedSources.prefix(3) {
+            if !item.episodeGroups.isEmpty {
+                if prefetchedDetails[item.id] == nil {
+                    prefetchedDetails[item.id] = item
+                    notePrefetchedDetail(item)
+                }
+                continue
+            }
+            guard prefetchedDetails[item.id] == nil,
+                  !prefetchingDetailIDs.contains(item.id),
+                  let site = store.site(forKey: item.siteKey)
+            else { continue }
+            prefetchingDetailIDs.insert(item.id)
+            Task { @MainActor in
+                let full = try? await APIClient.detail(
+                    site: site, vodId: item.vodId)
+                guard let full,
+                      !full.episodeGroups.isEmpty else { return }
+                prefetchedDetails[item.id] = full
+                notePrefetchedDetail(full)
+            }
+        }
+    }
+
+    private func notePrefetchedDetail(_ item: VodItem) {
+        if sheetDetailItem == nil,
+           rankedSources.first?.id == item.id {
+            sheetDetailItem = item
+        }
+        prewarmBestPlayback()
+    }
+
+    /// 最优源的续播集/第一集提前解析直链并预热资产
+    /// 元数据：用户点开时播放器不用从零加载。
+    /// 需要网页嗅探的跳过，不提前开网页抢带宽。
+    private func prewarmBestPlayback() {
+        guard let best = rankedSources.first,
+              let detail = prefetchedDetails[best.id],
+              let episode = store.resumeEpisode(for: detail)
+                ?? detail.episodeGroups.first?.episodes.first
+        else { return }
+        let key = detail.id + "|" + episode.id
+        guard prefetchedPlay[key] == nil,
+              prefetchedPlay.count < 2,
+              !prewarmingPlayKeys.contains(key) else { return }
+        prewarmingPlayKeys.insert(key)
+        let site = store.site(forKey: detail.siteKey)
+        Task { @MainActor in
+            defer { prewarmingPlayKeys.remove(key) }
+            guard let result = try? await APIClient.resolvePlay(
+                site: site, flag: episode.sourceName,
+                episodeURL: episode.urlString),
+                  !result.needsSniffing,
+                  let url = URL(string: result.url)
+            else { return }
+            prefetchedPlay[key] = result
+            let asset = result.headers.isEmpty
+                ? AVURLAsset(url: url)
+                : AVURLAsset(url: url, options: [
+                    "AVURLAssetHTTPHeaderFieldsKey":
+                        result.headers
+                ])
+            NextEpisodeAssetCache.shared.store(
+                urlString: result.url, asset: asset)
+            asset.loadValuesAsynchronously(
+                forKeys: ["playable", "duration", "tracks"]) {}
+        }
     }
 
     /// 滑动返回动作：先停搜索再清路径弹回发现页，
@@ -4706,25 +4815,36 @@ struct SearchView: View {
         relatedResults = []
         showRelated = false
         elapsedBySiteKey = [:]
+        prefetchedDetails = [:]
+        prefetchingDetailIDs = []
+        prefetchedPlay = [:]
+        prewarmingPlayKeys = []
+        sheetDetailItem = nil
         var terms = history.filter { $0 != query }
         terms.insert(query, at: 0)
         historyRaw = terms.prefix(12).joined(separator: "\n")
         if isPreciseSearch {
             // 发现页点海报：只认同名，相关结果单独兜底，
             // 完全不符的直接丢掉，不再刷满一屏。
+            let priorityKeys = store.pinnedSiteKeys
+                + (store.customSearchOrder
+                   ? store.searchOrderKeys : [])
             let found = await SearchEngine.searchPrecise(
-                sites: store.supportedSites, title: query
+                sites: store.supportedSites, title: query,
+                prioritySiteKeys: priorityKeys
             ) { exact, related, elapsed in
                 if !Task.isCancelled {
                     results = exact
                     relatedResults = related
                     elapsedBySiteKey = elapsed
+                    scheduleDetailPrefetch()
                 }
             }
             if !Task.isCancelled {
                 results = found.exact
                 relatedResults = found.related
                 elapsedBySiteKey = found.elapsedBySiteKey
+                scheduleDetailPrefetch()
             }
         } else {
             // 限流并发+流式出结果+12 秒截止，不等最慢的源。
@@ -4744,6 +4864,7 @@ struct SearchView: View {
 struct AutoPlayBestView: View {
     @EnvironmentObject private var store: Store
     @State var item: VodItem
+    var prefetchedPlay: [String: APIClient.PlayResult] = [:]
     @State private var failed = false
 
     private var episode: Episode? {
@@ -4754,7 +4875,13 @@ struct AutoPlayBestView: View {
     var body: some View {
         Group {
             if let episode {
-                ResolvePlayView(item: item, episode: episode)
+                let play = prefetchedPlay[item.id + "|" + episode.id]
+                ResolvePlayView(
+                    item: item, episode: episode,
+                    initialResolvedURL: play?.url,
+                    initialHeaders: play?.headers ?? [:],
+                    initialEpisodeID: play == nil
+                        ? nil : episode.id)
             } else if failed {
                 VStack(spacing: 14) {
                     EmptyHint(title: "没打开",
@@ -8936,6 +9063,10 @@ struct ResolvePlayView: View {
     /// 不拿直链再走一遍插件解析（会解析失败）。
     /// 换集后 episode 换成选集原始地址，照常解析。
     var initialResolvedURL: String?
+    var initialHeaders: [String: String] = [:]
+    /// 预解析直链对应哪一集：原始集地址与直链不同，
+    /// 靠集 id 对上才用，换集后照常重新解析。
+    var initialEpisodeID: String?
     /// 只给明确的全屏上下文用（TV、横屏选集条换集）：
     /// 手机/iPad 的正在播放、历史、助手续播都不传，
     /// 竖着进信息页、横着自动全屏。
@@ -8948,10 +9079,14 @@ struct ResolvePlayView: View {
 
     init(item: VodItem, episode: Episode,
          initialResolvedURL: String? = nil,
+         initialHeaders: [String: String] = [:],
+         initialEpisodeID: String? = nil,
          startsFullscreen: Bool = false) {
         self.item = item
         _episode = State(initialValue: episode)
         self.initialResolvedURL = initialResolvedURL
+        self.initialHeaders = initialHeaders
+        self.initialEpisodeID = initialEpisodeID
         self.startsFullscreen = startsFullscreen
         _preferFullscreen = State(
             initialValue: startsFullscreen)
@@ -8998,9 +9133,11 @@ struct ResolvePlayView: View {
             resolved = nil
             error = nil
             if let initialResolvedURL,
-               episode.urlString == initialResolvedURL {
+               episode.urlString == initialResolvedURL
+                || episode.id == initialEpisodeID {
                 resolved = APIClient.PlayResult(
-                    url: initialResolvedURL, headers: [:],
+                    url: initialResolvedURL,
+                    headers: initialHeaders,
                     needsSniffing: false)
                 return
             }

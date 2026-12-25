@@ -712,6 +712,145 @@ enum AutoSourcePicker {
     }
 }
 
+
+/// 搜源分波策略（2026-12-26 对照参考视频）：人家只先搜
+/// 前 30 个源、结果先露选集，不是一上来 75 个全冲。
+/// 我们旧版全部源一起开、蜂窝上 32+10 路互相抢带宽，
+/// 看着就慢。改成：置顶/自定义顺序优先，其次上次真搜到
+/// 同名且快的源；第一波最多 30 个（保底留插件名额，
+/// 4K 常在插件源里），同名攒够 8 个就停，不够才搜其余。
+enum SourceSearchPolicy {
+    static let firstWaveLimit = 30
+    static let enoughExactToSkipRest = 8
+    static let reservedPluginSlots = 6
+
+    static func lanes(expensiveNetwork: Bool)
+        -> (cms: Int, plugin: Int) {
+        expensiveNetwork ? (12, 4) : (32, 10)
+    }
+
+    static func ordered(
+        _ sites: [Site], priorityKeys: [String] = [],
+        records: [String: SourceSearchMemory.Record] = [:]
+    ) -> [Site] {
+        var seenPriority = Set<String>()
+        let uniquePriority = priorityKeys.filter {
+            seenPriority.insert($0).inserted
+        }
+        let priority = Dictionary(uniqueKeysWithValues:
+            uniquePriority.enumerated()
+                .map { ($0.element, $0.offset) })
+        return sites.enumerated().sorted { a, b in
+            let pa = priority[a.element.key] ?? Int.max
+            let pb = priority[b.element.key] ?? Int.max
+            if pa != pb { return pa < pb }
+            let ra = records[a.element.key]
+            let rb = records[b.element.key]
+            let ba = bucket(ra), bb = bucket(rb)
+            if ba != bb { return ba < bb }
+            let ea = ra?.elapsed ?? .infinity
+            let eb = rb?.elapsed ?? .infinity
+            if ea != eb { return ea < eb }
+            return a.offset < b.offset
+        }.map(\.element)
+    }
+
+    private static func bucket(
+        _ record: SourceSearchMemory.Record?) -> Int {
+        guard let record else { return 2 }
+        if record.exactFound { return 0 }
+        return record.responded ? 1 : 3
+    }
+
+    /// 第一波：最多 30 个；插件源保底 6 个名额，
+    /// 免得快 CMS 把带 4K 的插件源全挤出第一波。
+    static func firstWave(
+        _ ordered: [Site], priorityKeys: [String] = []
+    ) -> [Site] {
+        guard ordered.count > firstWaveLimit else { return ordered }
+        var selected = Array(ordered.prefix(firstWaveLimit))
+        let priority = Set(priorityKeys)
+        let wantPlugins = min(reservedPluginSlots,
+                              ordered.filter(\.isPlugin).count)
+        var pluginCount = selected.filter(\.isPlugin).count
+        if pluginCount < wantPlugins {
+            let selectedKeys = Set(selected.map(\.key))
+            for candidate in ordered
+            where candidate.isPlugin
+                && !selectedKeys.contains(candidate.key) {
+                guard pluginCount < wantPlugins,
+                      let replaceIndex = selected.lastIndex(where: {
+                          !$0.isPlugin
+                              && !priority.contains($0.key)
+                      }) else { break }
+                selected[replaceIndex] = candidate
+                pluginCount += 1
+            }
+        }
+        // 换入的插件按原排序位置站队，不打乱优先级。
+        let rank = Dictionary(uniqueKeysWithValues:
+            ordered.enumerated().map { ($0.element.key, $0.offset) })
+        return selected.sorted {
+            (rank[$0.key] ?? .max) < (rank[$1.key] ?? .max)
+        }
+    }
+
+    static func waves(
+        _ sites: [Site], priorityKeys: [String] = [],
+        records: [String: SourceSearchMemory.Record] = [:]
+    ) -> (first: [Site], rest: [Site]) {
+        let ordered = ordered(sites, priorityKeys: priorityKeys,
+                              records: records)
+        let first = firstWave(ordered, priorityKeys: priorityKeys)
+        let firstKeys = Set(first.map(\.key))
+        return (first, ordered.filter { !firstKeys.contains($0.key) })
+    }
+}
+
+/// 上次搜源的真实成绩：哪个源真搜到同名、用时多少，
+/// 记下来下次排前面。只记速度与是否命中，不记片名。
+enum SourceSearchMemory {
+    struct Record: Codable, Equatable {
+        var elapsed: Double
+        var exactFound: Bool
+        var responded: Bool
+        var updatedAt: Double
+    }
+
+    static let defaultsKey = "sourceSearchMemoryV1"
+    private static let lock = NSLock()
+
+    static func load() -> [String: Record] {
+        guard let data = UserDefaults.standard
+            .data(forKey: defaultsKey),
+              let records = try? JSONDecoder()
+                .decode([String: Record].self, from: data)
+        else { return [:] }
+        return records
+    }
+
+    static func record(siteKey: String, elapsed: Double,
+                       exactFound: Bool, responded: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        var records = load()
+        records[siteKey] = Record(
+            elapsed: elapsed, exactFound: exactFound,
+            responded: responded,
+            updatedAt: Date().timeIntervalSince1970)
+        // 只留最近 400 个源，旧成绩不无限涨。
+        if records.count > 400 {
+            let keep = records.sorted {
+                $0.value.updatedAt > $1.value.updatedAt
+            }.prefix(400)
+            records = Dictionary(uniqueKeysWithValues:
+                keep.map { ($0.key, $0.value) })
+        }
+        if let data = try? JSONEncoder().encode(records) {
+            UserDefaults.standard.set(data, forKey: defaultsKey)
+        }
+    }
+}
+
 enum SearchEngine {
     /// 分道并发：CMS 是普通 HTTP 请求，便宜，32 路一起查；
     /// 插件源要跑 JS/网关，10 路封顶别把网关和本机压爆。
@@ -723,11 +862,14 @@ enum SearchEngine {
     static let resultCap = 300
     /// 单源搜索超时：找源是广撒网，单个源超过这个时间
     /// 直接放弃换下一个，不等它自己的 90 秒网关超时。
-    static let cmsTimeoutSeconds: Double = 6
-    static let pluginTimeoutSeconds: Double = 10
+    static let cmsTimeoutSeconds: Double = 5
+    static let pluginTimeoutSeconds: Double = 8
 
-    private static func laneCap(_ site: Site) -> Int {
-        site.isPlugin ? pluginConcurrent : cmsConcurrent
+    private static func laneCap(
+        _ site: Site, expensiveNetwork: Bool = false) -> Int {
+        let lanes = SourceSearchPolicy.lanes(
+            expensiveNetwork: expensiveNetwork)
+        return site.isPlugin ? lanes.plugin : lanes.cms
     }
 
     private static func timeoutSeconds(_ site: Site) -> Double {
@@ -789,6 +931,7 @@ enum SearchEngine {
         onBatch: @MainActor ([VodItem]) -> Void = { _ in }
     ) async -> [VodItem] {
         let searchable = deduped(sites.filter { $0.searchable != 0 })
+        let expensiveNetwork = CacheSettings.isExpensiveNetwork
         warmGatewayIfNeeded(searchable)
         guard !searchable.isEmpty else { return [] }
         var results: [VodItem] = []
@@ -807,7 +950,7 @@ enum SearchEngine {
                     let site = pending[index]
                     let inFlight = site.isPlugin
                         ? inFlightPlugin : inFlightCMS
-                    guard inFlight < laneCap(site) else {
+                    guard inFlight < laneCap(site, expensiveNetwork: expensiveNetwork) else {
                         index += 1
                         continue
                     }
@@ -890,6 +1033,9 @@ enum SearchEngine {
         sites: [Site], title: String,
         deadlineSeconds: Double = 12,
         earlyExactCount: Int = 20,
+        prioritySiteKeys: [String] = [],
+        expensiveNetwork: Bool? = nil,
+        learnedRecords: [String: SourceSearchMemory.Record]? = nil,
         fetcher: @escaping @Sendable (Site, String) async -> [VodItem] = {
             (try? await APIClient.search(site: $0, keyword: $1)) ?? []
         },
@@ -898,13 +1044,22 @@ enum SearchEngine {
     ) async -> (exact: [VodItem], related: [VodItem],
                 elapsedBySiteKey: [String: Double]) {
         let searchable = deduped(sites.filter { $0.searchable != 0 })
-        warmGatewayIfNeeded(searchable)
+        let expensiveNetwork = expensiveNetwork
+            ?? CacheSettings.isExpensiveNetwork
+        // 分波：先搜最可能出片的前 30 个，同名够了就停；
+        // 不够才把其余源放进来。网关只在第一波有插件源
+        // 时才唤醒，不为用不上的插件白占带宽。
+        let waves = SourceSearchPolicy.waves(
+            searchable, priorityKeys: prioritySiteKeys,
+            records: learnedRecords ?? SourceSearchMemory.load())
+        warmGatewayIfNeeded(waves.first)
         guard !searchable.isEmpty else { return ([], [], [:]) }
         var exact: [VodItem] = []
         var related: [VodItem] = []
         var elapsedBySiteKey: [String: Double] = [:]
         var seen = Set<String>()
-        var pending = searchable
+        var pending = waves.first
+        var rest = waves.rest
         var inFlightCMS = 0
         var inFlightPlugin = 0
 
@@ -918,7 +1073,7 @@ enum SearchEngine {
                     let site = pending[index]
                     let inFlight = site.isPlugin
                         ? inFlightPlugin : inFlightCMS
-                    guard inFlight < laneCap(site) else {
+                    guard inFlight < laneCap(site, expensiveNetwork: expensiveNetwork) else {
                         index += 1
                         continue
                     }
@@ -956,6 +1111,16 @@ enum SearchEngine {
                     inFlightCMS -= 1
                 }
                 elapsedBySiteKey[site.key] = elapsed
+                if learnedRecords == nil {
+                    SourceSearchMemory.record(
+                        siteKey: site.key, elapsed: elapsed,
+                        exactFound: batch.contains {
+                            TitleMatch.isExact(
+                                title: $0.title, keyword: title)
+                        },
+                        responded: elapsed
+                            < timeoutSeconds(site) - 0.05)
+                }
                 if Task.isCancelled { group.cancelAll(); break }
                 var changed = false
                 for item in batch where seen.insert(item.id).inserted {
@@ -976,6 +1141,20 @@ enum SearchEngine {
                 if exact.count >= earlyExactCount {
                     group.cancelAll()
                     break
+                }
+                // 第一波跑完：同名够 8 个直接收工，
+                // 不再搜其余几十个源抢带宽；不够才放行第二波。
+                if pending.isEmpty, inFlightCMS == 0,
+                   inFlightPlugin == 0, !rest.isEmpty {
+                    if exact.count
+                        >= SourceSearchPolicy
+                            .enoughExactToSkipRest {
+                        group.cancelAll()
+                        break
+                    }
+                    pending = rest
+                    rest = []
+                    warmGatewayIfNeeded(pending)
                 }
                 enqueueReady()
             }

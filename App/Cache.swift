@@ -30,7 +30,8 @@ final class NetworkMonitor: ObservableObject {
             let expensive = path.isExpensive
             let connected = path.status == .satisfied
             CacheSettings.updateNetworkSnapshot(
-                isOnWiFiOrWired: wifiOrWired)
+                isOnWiFiOrWired: wifiOrWired,
+                isExpensive: expensive)
             Task { @MainActor in
                 self?.isOnWiFiOrWired = wifiOrWired
                 self?.isExpensive = expensive
@@ -46,7 +47,8 @@ final class NetworkMonitor: ObservableObject {
         isExpensive = path.isExpensive
         isConnected = path.status == .satisfied
         CacheSettings.updateNetworkSnapshot(
-            isOnWiFiOrWired: isOnWiFiOrWired)
+            isOnWiFiOrWired: isOnWiFiOrWired,
+            isExpensive: isExpensive)
     }
 
     var statusText: String {
@@ -103,11 +105,23 @@ enum CacheSettings {
     // 也能同步判定，不用跨主线程等 NetworkMonitor。
     private static let networkLock = NSLock()
     private static var wifiOrWiredSnapshot = false
+    private static var expensiveSnapshot = false
 
-    static func updateNetworkSnapshot(isOnWiFiOrWired: Bool) {
+    static func updateNetworkSnapshot(
+        isOnWiFiOrWired: Bool, isExpensive: Bool = false) {
         networkLock.lock()
         wifiOrWiredSnapshot = isOnWiFiOrWired
+        expensiveSnapshot = isExpensive
         networkLock.unlock()
+    }
+
+    /// 蜂窝/热点等计费网络：搜源降并发、详情预告先让路，
+    /// 不让几十个请求和预告在一条 4G 上互相抢带宽。
+    static var isExpensiveNetwork: Bool {
+        networkLock.lock()
+        let expensive = expensiveSnapshot
+        networkLock.unlock()
+        return expensive
     }
 
     /// 现在能不能做缓存/下载类动作（离线下载、海报预取、

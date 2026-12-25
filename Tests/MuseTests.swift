@@ -904,6 +904,65 @@ extension MuseTests {
     }
 
 
+
+    func testSourceSearchPolicyWavesAndLanes() {
+        // 蜂窝降并发，Wi-Fi 全开。
+        XCTAssertEqual(
+            SourceSearchPolicy.lanes(expensiveNetwork: true).cms, 12)
+        XCTAssertEqual(
+            SourceSearchPolicy.lanes(expensiveNetwork: true).plugin, 4)
+        XCTAssertEqual(
+            SourceSearchPolicy.lanes(expensiveNetwork: false).cms, 32)
+        // 上次真搜到同名且快的排前面，置顶永远最前。
+        let slow = perfSite("slow")
+        let fast = perfSite("fast")
+        let pinned = perfSite("pinned")
+        let records: [String: SourceSearchMemory.Record] = [
+            "slow": .init(elapsed: 4, exactFound: true,
+                          responded: true, updatedAt: 1),
+            "fast": .init(elapsed: 0.4, exactFound: true,
+                          responded: true, updatedAt: 1),
+        ]
+        let ordered = SourceSearchPolicy.ordered(
+            [slow, fast, pinned], priorityKeys: ["pinned"],
+            records: records)
+        XCTAssertEqual(ordered.map(\.key),
+                       ["pinned", "fast", "slow"])
+        // 第一波最多 30 个，插件源保底 6 个名额。
+        var many = (0..<40).map { perfSite("c\($0)") }
+        many += (0..<10).map {
+            Site(key: "j\($0)", name: "j\($0)", type: 3,
+                 api: "csp_J\($0)")
+        }
+        let waves = SourceSearchPolicy.waves(many)
+        XCTAssertEqual(waves.first.count, 30)
+        XCTAssertEqual(
+            waves.first.filter(\.isPlugin).count, 6)
+        XCTAssertEqual(waves.rest.count, 20)
+    }
+
+    @MainActor
+    func testSearchPreciseFirstWaveEnoughSkipsRest() async {
+        // 前 30 个同名够 8 个就收工，其余源根本不查。
+        let sites = (0..<40).map { perfSite("f\($0)") }
+        let probe = ConcurrencyProbe()
+        let found = await SearchEngine.searchPrecise(
+            sites: sites, title: "片", deadlineSeconds: 10,
+            earlyExactCount: 40, learnedRecords: [:],
+            fetcher: { site, _ in
+                await probe.enter()
+                await probe.leave()
+                return [VodItem(siteKey: site.key,
+                                siteName: site.name,
+                                vodId: "1", title: "片")]
+            })
+        XCTAssertGreaterThanOrEqual(found.exact.count, 8)
+        let peak = await probe.peak
+        XCTAssertGreaterThan(peak, 0)
+        // 第一波 30 个全查完才判定够不够，不查第 31 个起。
+        XCTAssertEqual(found.elapsedBySiteKey.count, 30)
+    }
+
     func testAutoSourcePickerFastestBestFirst() {
         // 快的 1080P 胜过慢吞吞的 4K：最快最好是综合分，
         // 不是只拼画质也不是只拼速度。

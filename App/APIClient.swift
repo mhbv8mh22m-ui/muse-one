@@ -511,10 +511,12 @@ enum APIClient {
             )
             return try decodeCMS(json).list.map { $0.toVodItem(site: site) }
         }
+        // 搜源是广撒网：单枪快通道，不重试、不等 20 秒，
+        // 慢源让位给下一波（外层还有 5 秒硬截止）。
         let response = try await cmsRequest(site: site, query: [
             URLQueryItem(name: "ac", value: "detail"),
             URLQueryItem(name: "wd", value: keyword)
-        ])
+        ], timeout: 6, retries: 0)
         return response.list.map { $0.toVodItem(site: site) }
     }
 
@@ -525,10 +527,12 @@ enum APIClient {
             )
             return try decodeCMS(json).list.first?.toVodItem(site: site)
         }
+        // 点源后拉详情在起播链路上：同样快通道，
+        // 失败就换源，不在这一家身上重试耗十几秒。
         let response = try await cmsRequest(site: site, query: [
             URLQueryItem(name: "ac", value: "detail"),
             URLQueryItem(name: "ids", value: vodId)
-        ])
+        ], timeout: 8, retries: 0)
         return response.list.first?.toVodItem(site: site)
     }
 }
