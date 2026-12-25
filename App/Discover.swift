@@ -69,6 +69,12 @@ enum DiscoverHeroLayout {
     static let lowerRowIsLandscape = true
     static let lowerCardAspect: CGFloat = 16.0 / 9.0
     static let backgroundExtendsFromHero = true
+    /// 下面一排海报正常显示、不给侧栏让位（真机
+    /// 要求）：横排从左边缘按正常边距排，浮动玻璃
+    /// 侧栏压在上面，海报从玻璃底下透出来，横滑
+    /// 就能把被压住的那张滑出来看全。行标题和
+    /// 其他文字页仍避开侧栏，保证看得清。
+    static let lowerRowIgnoresSidebarInset = true
 
     /// 大图左下热度行：第几名就是轮播顺序，不编造。
     static func rankLabel(index: Int) -> String {
@@ -1109,8 +1115,14 @@ struct DiscoverView: View {
         }
         .padding(.bottom, 28)
         // 背景随大海报延伸下来：同一张图模糊压暗垫在
-        // 横排后面，翻页换图跟着换，和大图连成一幅。
-        .background { heroExtensionBackground }
+        // 横排后面，翻页换图跟着换，和大图连成一幅；
+        // 延伸背景同样不给侧栏让位，铺到左边缘。
+        .background {
+            heroExtensionBackground
+                #if !os(tvOS)
+                .ignoresSafeArea(.container, edges: .leading)
+                #endif
+        }
         .environment(\.colorScheme, .dark)
     }
 
@@ -1167,6 +1179,11 @@ struct DiscoverView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 4)
             }
+            // 兜底一排同样不给侧栏让位，海报从左
+            // 边缘正常排、从玻璃底下透出来。
+            #if !os(tvOS)
+            .ignoresSafeArea(.container, edges: .leading)
+            #endif
         }
         .padding(.vertical, 14)
     }

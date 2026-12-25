@@ -133,6 +133,12 @@ struct CineTop10Row: View {
                 .padding(.horizontal, PadLayout.isPad ? 34 : 20)
                 .padding(.vertical, 4)
             }
+            // 海报排不给浮动侧栏让位：从左边缘正常
+            // 排，侧栏玻璃压在上面透出海报，横滑看全；
+            // 上面的行标题仍在安全区里、看得清。
+            #if !os(tvOS)
+            .ignoresSafeArea(.container, edges: .leading)
+            #endif
         }
         .padding(.top, 14)
         .padding(.bottom, 6)
