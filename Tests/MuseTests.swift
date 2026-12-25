@@ -3607,6 +3607,34 @@ extension MuseTests {
             isPortrait: true, hasBackdrop: true))
         XCTAssertTrue(DiscoverHeroLayout.heroFillsFullBleed(
             isPortrait: false, hasBackdrop: true))
+        // 横屏底排整排露在第一屏（1431 真机反馈：
+        // 固定 800 把底排顶出 iPad 横屏屏外只露边）。
+        // iPad 横屏屏高 820：大图收至 688，底排
+        // （标题+留白+122 横卡，浮层重叠 64）
+        // 整排在屏内；屏够高时仍是全景 800。
+        let padLandscape = DiscoverHeroLayout
+            .landscapeHeroHeight(viewportHeight: 820,
+                                 isPad: true, cardScale: 1)
+        XCTAssertEqual(padLandscape, 688, accuracy: 0.01)
+        XCTAssertLessThanOrEqual(
+            padLandscape - 64 + 64 + 122, 820)
+        XCTAssertEqual(DiscoverHeroLayout
+            .landscapeHeroHeight(viewportHeight: 1200,
+                                 isPad: true, cardScale: 1),
+            800, accuracy: 0.01)
+        // 手机横屏屏高 393：大图收至 265，
+        // 底排整排露得出来，不再被顶到屏外。
+        let phoneLandscape = DiscoverHeroLayout
+            .landscapeHeroHeight(viewportHeight: 393,
+                                 isPad: false, cardScale: 1)
+        XCTAssertEqual(phoneLandscape, 265, accuracy: 0.01)
+        XCTAssertLessThanOrEqual(
+            phoneLandscape - 48 + 64 + 102, 393)
+        // 尺寸还没量到时回落全景高度，不闪矮图。
+        XCTAssertEqual(DiscoverHeroLayout
+            .landscapeHeroHeight(viewportHeight: 0,
+                                 isPad: true, cardScale: 1),
+            800, accuracy: 0.01)
     }
 
     func testDiscoverMasonryIrregularSizes() {

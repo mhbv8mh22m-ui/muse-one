@@ -123,6 +123,28 @@ enum DiscoverHeroLayout {
         return min(panorama,
                    max(400, viewportHeight * share))
     }
+    /// 横屏大图高度随屏高收（真机反馈 1431）：
+    /// 固定 800 在 iPad 横屏（屏高约 820）把下面
+    /// 一排横卡顶到屏外、只露一条边，看着像没
+    /// 显示。横屏先给底排留出整排高度（行标题 +
+    /// 上下留白 + 横卡，扣掉浮层压住大图的重叠
+    /// 和屏底小边距），剩下的才给大海报；屏够高
+    /// 时仍是全景高度，不无谓变矮。
+    static func landscapeHeroHeight(viewportHeight: CGFloat,
+                                    isPad: Bool,
+                                    cardScale: Double) -> CGFloat {
+        let panorama = panoramaHeight(isPad: isPad, isTV: false,
+                                      isMac: false,
+                                      cardScale: cardScale)
+        guard viewportHeight > 0 else { return panorama }
+        let cardHeight = (isPad ? 122 : 102) * CGFloat(cardScale)
+        // 行标题约 24 + 间距 8 + 横滑区上下留白 32。
+        let rowBlock = 64 + cardHeight
+        let reserve = rowBlock
+            - DiscoverFloatingPolicy.overlap(isPad: isPad) + 10
+        return min(panorama,
+                   max(240, viewportHeight - reserve))
+    }
     static let backgroundExtendsFromHero = true
     /// 底部小海报做浮层（真机要求）：整排压在
     /// 大海报下沿上，上下拖动时浮在上面，
@@ -469,16 +491,18 @@ struct DiscoverView: View {
             cardScale: wall.cardScale)
         #else
         // 竖屏大图随屏高收，给下排竖海报留出空间；
-        // 横屏保持全景高度、一排横卡露头。
+        // 横屏同样随屏高收，先保证下面一排横卡整排
+        // 露在第一屏（固定 800 会把底排顶出屏外）。
         if isPortraitLayout {
             return DiscoverHeroLayout.portraitHeroHeight(
                 viewportHeight: viewportSize.height,
                 isPad: PadLayout.isPad,
                 cardScale: wall.cardScale)
         }
-        return DiscoverHeroLayout.panoramaHeight(
-            isPad: PadLayout.isPad, isTV: false,
-            isMac: false, cardScale: wall.cardScale)
+        return DiscoverHeroLayout.landscapeHeroHeight(
+            viewportHeight: viewportSize.height,
+            isPad: PadLayout.isPad,
+            cardScale: wall.cardScale)
         #endif
     }
 
