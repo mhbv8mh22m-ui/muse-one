@@ -28,6 +28,10 @@ struct LiquidGlassModifier<S: Shape>: ViewModifier {
     /// 已改回与发现页自定义栏同一套系统玻璃），
     /// 新表面默认不要用这一档。
     var softEdge: Bool = false
+    /// 外壳档（侧栏/顶栏/挂件/详情返回键共用）：
+    /// 承载文字，永不全透明——regular 玻璃 + 深海/
+    /// 白衬底，浓度随玻璃强度走，亮海报上字也清楚。
+    var shell: Bool = false
 
     @Environment(\.accessibilityReduceTransparency)
     private var reduceTransparency
@@ -52,14 +56,25 @@ struct LiquidGlassModifier<S: Shape>: ViewModifier {
         // 白底上 clear 会被系统压成深灰，黑字根本看不清（真机
         // 反馈），所以浅色底一律 regular 无色玻璃，strong 档
         // （底栏/卡片）同样 regular 保可读；tint 不带颜色。
-        var glass = clear ? Glass.clear
-            : (strong || (Theme.isLight && !onDark))
-            ? Glass.regular : Glass.clear
+        // 承载文字的表面永不 clear：clear 只留给压在
+        // 视频/海报上、无文字的装饰层。顶栏曾走 clear
+        // 档，亮海报上白字糊成一团（真机录屏）。
+        var glass = (clear && !shell && !strong)
+            ? Glass.clear : Glass.regular
         _ = tint
-        // 深色 strong 档（底栏/卡片/侧栏）染一层深海色：
-        // 纯 regular 在黑底上发灰、像没擦干净，染深海后
-        // 和背景同一片海，白字也更稳。浅色不动（真机夸过）。
-        if strong && !Theme.isLight && !onDark {
+        if shell {
+            // 外壳统一衬底：深色深海、浅色白，浓度
+            // 随玻璃强度（滑杆在系统玻璃上重新有效）。
+            let base = (Theme.isLight && !onDark)
+                ? MuseDesign.shellTintLight
+                : MuseDesign.shellTintDark
+            glass = glass.tint(base.opacity(
+                MuseDesign.shellTintOpacity(
+                    intensity: intensity, strong: strong)))
+        } else if strong && !Theme.isLight && !onDark {
+            // 深色 strong 档（底栏/卡片）染一层深海色：
+            // 纯 regular 在黑底上发灰、像没擦干净，染深海后
+            // 和背景同一片海，白字也更稳。浅色不动（真机夸过）。
             glass = glass.tint(
                 Color(red: 0.05, green: 0.10, blue: 0.16)
                     .opacity(0.55))
@@ -86,6 +101,13 @@ struct LiquidGlassModifier<S: Shape>: ViewModifier {
         // 纯透明档几乎不压底色（真机反馈：不压背景
         // 海报颜色），只留材质折射和边缘高光像玻璃；
         // 白字可读靠文字轻阴影，不靠压暗海报。
+        if shell {
+            let opacity = MuseDesign.shellWashOpacity(
+                intensity: intensity, strong: strong)
+            return (Theme.isLight && !onDark)
+                ? Color.white.opacity(opacity)
+                : MuseDesign.shellTintDark.opacity(opacity)
+        }
         if clear { return Color.black.opacity(0.03) }
         let base = strong ? 0.62 : 0.34
         let opacity = base + intensity * (strong ? 0.18 : 0.22)
@@ -118,7 +140,7 @@ struct LiquidGlassModifier<S: Shape>: ViewModifier {
                 shape.stroke(
                     LinearGradient(
                         colors: softEdge ? [
-                            .white.opacity(0.22),
+                            .white.opacity(MuseDesign.rimMidOpacity),
                             .white.opacity(0.06),
                             .white.opacity(0.10),
                             .white.opacity(0.12),
@@ -170,12 +192,14 @@ extension View {
                                strong: Bool = false,
                                onDark: Bool = false,
                                clear: Bool = false,
-                               softEdge: Bool = false) -> some View {
+                               softEdge: Bool = false,
+                               shell: Bool = false) -> some View {
         modifier(LiquidGlassModifier(shape: shape, tint: tint,
                                      interactive: interactive,
                                      strong: strong, onDark: onDark,
                                      clear: clear,
-                                     softEdge: softEdge))
+                                     softEdge: softEdge,
+                                     shell: shell))
     }
 
     /// 液态玻璃圆角卡片。
@@ -184,11 +208,13 @@ extension View {
                      interactive: Bool = false,
                      strong: Bool = false,
                      onDark: Bool = false,
-                     clear: Bool = false) -> some View {
+                     clear: Bool = false,
+                     shell: Bool = false) -> some View {
         liquidGlass(in: RoundedRectangle(cornerRadius: cornerRadius,
                                          style: .continuous),
                     tint: tint, interactive: interactive,
-                    strong: strong, onDark: onDark, clear: clear)
+                    strong: strong, onDark: onDark, clear: clear,
+                    shell: shell)
     }
 
     /// 液态玻璃胶囊（按钮/chip/浮层控件）。
@@ -197,11 +223,12 @@ extension View {
                             strong: Bool = false,
                             onDark: Bool = false,
                             clear: Bool = false,
-                            softEdge: Bool = false) -> some View {
+                            softEdge: Bool = false,
+                            shell: Bool = false) -> some View {
         liquidGlass(in: Capsule(), tint: tint,
                     interactive: interactive, strong: strong,
                     onDark: onDark, clear: clear,
-                    softEdge: softEdge)
+                    softEdge: softEdge, shell: shell)
     }
 
     /// 顶栏玻璃收边：系统 glassEffect 只给折射，
@@ -215,9 +242,9 @@ extension View {
                 .stroke(
                     LinearGradient(
                         colors: [
-                            .white.opacity(onDark ? 0.85 : 0.95),
+                            .white.opacity(onDark ? MuseDesign.rimTopOpacityDark : MuseDesign.rimTopOpacityLight),
                             .white.opacity(0.22),
-                            .white.opacity(onDark ? 0.45 : 0.35),
+                            .white.opacity(onDark ? MuseDesign.rimBottomOpacityDark : MuseDesign.rimBottomOpacityLight),
                         ],
                         startPoint: .top, endPoint: .bottom),
                     lineWidth: 1.1)
@@ -227,14 +254,15 @@ extension View {
             // 顶部内高光：光打在玻璃上沿的薄亮面。
             Capsule()
                 .fill(LinearGradient(
-                    colors: [.white.opacity(onDark ? 0.20 : 0.42),
+                    colors: [.white.opacity(onDark ? MuseDesign.rimInnerHighlightOpacity : 0.42),
                              .clear],
                     startPoint: .top,
                     endPoint: UnitPoint(x: 0.5, y: 0.55)))
                 .allowsHitTesting(false)
         }
-        .shadow(color: .black.opacity(onDark ? 0.42 : 0.16),
-                radius: 16, y: 7)
+        .shadow(color: .black.opacity(
+                    onDark ? MuseDesign.shellShadowOpacity : 0.16),
+                radius: MuseDesign.capsuleShadowRadius, y: 6)
     }
 
     /// 侧栏玻璃收边：整块浮动面板的镜面高光描边 +
@@ -248,9 +276,9 @@ extension View {
             shape.stroke(
                 LinearGradient(
                     colors: [
-                        .white.opacity(onDark ? 0.70 : 0.95),
+                        .white.opacity(onDark ? MuseDesign.rimTopOpacityDark : MuseDesign.rimTopOpacityLight),
                         .white.opacity(0.16),
-                        .white.opacity(onDark ? 0.38 : 0.35),
+                        .white.opacity(onDark ? MuseDesign.rimBottomOpacityDark : MuseDesign.rimBottomOpacityLight),
                     ],
                     startPoint: .top, endPoint: .bottom),
                 lineWidth: 1.1)
@@ -258,24 +286,26 @@ extension View {
         }
         .overlay {
             shape.fill(LinearGradient(
-                colors: [.white.opacity(onDark ? 0.14 : 0.36),
+                colors: [.white.opacity(onDark ? MuseDesign.rimInnerHighlightOpacity : 0.36),
                          .clear],
                 startPoint: .top,
                 endPoint: UnitPoint(x: 0.5, y: 0.4)))
                 .allowsHitTesting(false)
         }
-        .shadow(color: .black.opacity(onDark ? 0.45 : 0.18),
-                radius: 26, y: 12)
+        .shadow(color: .black.opacity(
+                    onDark ? MuseDesign.shellShadowOpacity : 0.18),
+                radius: MuseDesign.sidebarShadowRadius, y: 10)
     }
 
     /// 液态玻璃圆钮。
     func liquidGlassCircle(tint: Color? = nil,
                            interactive: Bool = true,
                            strong: Bool = false,
-                           onDark: Bool = false) -> some View {
+                           onDark: Bool = false,
+                           shell: Bool = false) -> some View {
         liquidGlass(in: Circle(), tint: tint,
                     interactive: interactive, strong: strong,
-                    onDark: onDark)
+                    onDark: onDark, shell: shell)
     }
 }
 

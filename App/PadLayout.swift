@@ -13,25 +13,25 @@ import UIKit
 
 enum PadLayout {
     /// 侧栏展开宽度（图标+文字横排，不挤）。
-    static let sidebarWidth: CGFloat = 152
+    static let sidebarWidth: CGFloat = MuseDesign.sidebarWidth
     /// 简化后整栏移到顶部：居中悬浮的纯文字玻璃胶囊
     /// （真机反馈：不要图标只要字体，像参考图那样浮在
     /// 海报上、玻璃透出背景颜色、不压海报色），高度 44（再缩小一圈）。
-    static let topBarHeight: CGFloat = 44
+    static let topBarHeight: CGFloat = MuseDesign.topBarHeight
     /// 顶栏字体：和发现页挂件（自定义/数据源胶囊、右上
     /// 图标胶囊）同一套系统字——15pt 半粗、选中加粗。
     /// 隶变体笔画细，压在亮海报上看不见（真机反馈），
     /// 撤掉，顶栏和挂件统一。
-    static let topBarFontSize: CGFloat = 15
+    static let topBarFontSize: CGFloat = MuseDesign.topBarFontSize
     /// 侧栏浮动边距与圆角：整块玻璃面板四边离屏边
     /// 留一圈，浮在背景上（参考图效果），不是贴边分区。
-    static let sidebarMargin: CGFloat = 14
-    static let sidebarCornerRadius: CGFloat = 28
+    static let sidebarMargin: CGFloat = MuseDesign.sidebarMargin
+    static let sidebarCornerRadius: CGFloat = MuseDesign.sidebarCornerRadius
     /// 内容安全区左让位 = 14 边距 + 152 侧栏 + 10 呼吸。
     /// 内容本身全宽铺到侧栏底下（背景/氛围色连成一幅，
     /// 玻璃折射的是后面的画面），只靠安全区让文字和
     /// 列表避开侧栏，不再把 TabView 框硬挤出一条沟槽。
-    static let contentLeadingInset: CGFloat = 176
+    static let contentLeadingInset: CGFloat = MuseDesign.contentLeadingInset
     /// 简化：纯文字玻璃胶囊直接浮在内容（海报）上方，
     /// 内容不留沟槽——玻璃是清透的，背景海报颜色原样
     /// 透出来，不被栏压暗/染色（真机反馈按参考图做）。
@@ -126,9 +126,21 @@ struct PadAmbientBackground: View {
     var body: some View {
         ZStack {
             Theme.background
-            // 动态背景：深海光团缓慢漂移呼吸，侧栏玻璃
-            // 折射的是活的光，不是死图。
-            DynamicAmbientBlobs()
+            // 静态氛围光：动态光团 20fps 大模糊重绘是
+            // 滚动停顿与切页重影的帮凶，撤掉；静态
+            // 两团柔光足够玻璃折射，画面安静。
+            Circle()
+                .fill(Color(red: 0.15, green: 0.35, blue: 0.55)
+                    .opacity(Theme.isLight ? 0.10 : 0.20))
+                .frame(width: 520, height: 520)
+                .blur(radius: 120)
+                .offset(x: -320, y: -260)
+            Circle()
+                .fill(Color(red: 0.45, green: 0.25, blue: 0.45)
+                    .opacity(Theme.isLight ? 0.07 : 0.14))
+                .frame(width: 460, height: 460)
+                .blur(radius: 120)
+                .offset(x: 420, y: 300)
         }
         .ignoresSafeArea()
     }
@@ -170,6 +182,9 @@ struct PadSidebar: View {
         }
         .padding(.horizontal, pinned ? 10 : 8)
         .padding(.vertical, 16)
+        .animation(reduceMotion ? nil
+                   : .spring(response: 0.42, dampingFraction: 0.72),
+                   value: selection)
         .frame(width: PadLayout.sidebarWidth)
         .animation(reduceMotion ? nil
                    : .spring(response: 0.42, dampingFraction: 0.78),
@@ -178,7 +193,7 @@ struct PadSidebar: View {
         // 液态玻璃浮动面板：清透折射后面的背景，
         // 镜面收边 + 投影让它浮起来，不像一块分区。
         .liquidGlass(cornerRadius: PadLayout.sidebarCornerRadius,
-                     strong: true)
+                     strong: true, shell: true)
         .sidebarGlassRim(onDark: !Theme.isLight)
         .padding(.leading, PadLayout.sidebarMargin)
         .padding(.vertical, PadLayout.sidebarMargin)
@@ -258,19 +273,20 @@ struct PadSidebar: View {
             isLight: Theme.isLight)
         let tint = selected ? (custom ?? .blue) : (custom ?? .primary)
         return Button {
-            withAnimation(reduceMotion ? nil
-                          : .spring(response: 0.42,
-                                    dampingFraction: 0.72)) {
-                selection = tab
-            }
+            // 裸设 selection：withAnimation 包住会把
+            // TabView 页面切换一起动画化，新旧两页
+            // 交叉淡入就是切页重影。水滴滑动靠容器
+            // .animation(value: selection) 限定在栏内。
+            selection = tab
         } label: {
             HStack(spacing: 11) {
-                StyledIcon(base: tab.icon, color: tint, size: 19)
+                StyledIcon(base: tab.icon, color: tint,
+                           size: MuseDesign.sidebarIconSize)
                     .frame(width: 26)
                     .symbolEffect(.bounce, value: selected)
                 if pinned {
                     Text(tab.title)
-                        .font(.system(size: 15,
+                        .font(.system(size: MuseDesign.sidebarFontSize,
                                       weight: selected ? .bold : .semibold))
                         .foregroundStyle(selected ? tint : .primary)
                         .lineLimit(1)
@@ -285,7 +301,7 @@ struct PadSidebar: View {
                 }
             }
             .padding(.horizontal, pinned ? 12 : 0)
-            .padding(.vertical, 10)
+            .frame(height: MuseDesign.sidebarRowHeight)
             .frame(maxWidth: .infinity)
             .background {
                 if selected {
@@ -379,6 +395,9 @@ struct PadTopBar: View {
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
         .frame(height: PadLayout.topBarHeight)
+        .animation(reduceMotion ? nil
+                   : .spring(response: 0.42, dampingFraction: 0.72),
+                   value: selection)
         // 整排按理想宽展开，胶囊跟着变宽，不压缩文字。
         .fixedSize(horizontal: true, vertical: false)
         // 和发现页「自定义」胶囊同一套透明玻璃
@@ -387,7 +406,7 @@ struct PadTopBar: View {
         // 边缘聚光 + 按压液态形变，海报颜色透出来
         // 不发灰。之前顶栏走 softEdge 自绘磨砂档，
         // 绕开了系统玻璃，所以比自定义栏灰、没质感。
-        .liquidGlassCapsule(onDark: !isLight)
+        .liquidGlassCapsule(onDark: !isLight, shell: true)
         // 顶栏玻璃收边：上沿高光 + 下沿折射 + 投影，
         // 浮在亮海报上边缘也清楚，不压海报颜色。
         .topBarGlassRim(onDark: !isLight)
@@ -408,7 +427,7 @@ struct PadTopBar: View {
             }
         } label: {
             Image(systemName: "sidebar.left")
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(size: MuseDesign.sidebarFontSize, weight: .semibold))
                 .foregroundStyle(idleColor)
                 .shadow(color: textShadow, radius: 3, y: 1)
                 .frame(width: 36, height: 36)
@@ -421,11 +440,11 @@ struct PadTopBar: View {
     private func pill(_ tab: AppTab) -> some View {
         let selected = selection == tab
         return Button {
-            withAnimation(reduceMotion ? nil
-                          : .spring(response: 0.42,
-                                    dampingFraction: 0.72)) {
-                selection = tab
-            }
+            // 裸设 selection：withAnimation 包住会把
+            // TabView 页面切换一起动画化，新旧两页
+            // 交叉淡入就是切页重影。水滴滑动靠容器
+            // .animation(value: selection) 限定在栏内。
+            selection = tab
         } label: {
             // 纯文字，不要图标；选中红字，未选深色白字/
             // 浅色黑字，轻阴影保海报上也看得清。
@@ -440,7 +459,7 @@ struct PadTopBar: View {
                 .lineLimit(1)
                 .fixedSize()
                 .padding(.horizontal, 12)
-                .frame(height: 36)
+                .frame(height: MuseDesign.topBarPillHeight)
                 .background {
                     if selected {
                         // 选中水滴：玻璃小胶囊，上亮下透，

@@ -414,25 +414,26 @@ enum WarehouseMorePolicy {
         return columns * rows
     }
 
-    /// 已展开 pagesShown 屏时实际显示几个（不超过总数）。
-    static func visibleCount(total: Int, pagesShown: Int,
+    /// 实际显示几个：没点「更多」只列满一屏，
+    /// 点一次「更多」加载全部（不再逐屏展开）。
+    static func visibleCount(total: Int, expanded: Bool,
                              pageSize: Int) -> Int {
         guard total > 0, pageSize > 0 else { return 0 }
-        return min(total, max(1, pagesShown) * pageSize)
+        return expanded ? total : min(total, pageSize)
     }
 
     /// 下面还要不要加「更多」。
-    static func hasMore(total: Int, pagesShown: Int,
+    static func hasMore(total: Int, expanded: Bool,
                         pageSize: Int) -> Bool {
-        visibleCount(total: total, pagesShown: pagesShown,
+        visibleCount(total: total, expanded: expanded,
                      pageSize: pageSize) < total
     }
 
     /// 还没列出的仓有几个（「更多」按钮上写清）。
-    static func remainingCount(total: Int, pagesShown: Int,
+    static func remainingCount(total: Int, expanded: Bool,
                                pageSize: Int) -> Int {
         max(0, total - visibleCount(total: total,
-                                    pagesShown: pagesShown,
+                                    expanded: expanded,
                                     pageSize: pageSize))
     }
 }

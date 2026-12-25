@@ -54,6 +54,11 @@ struct MuseApp: App {
     /// iPad 导航形态（与 PadSidebar/PadTopBar 同键）：
     /// 置顶 = 左侧栏，简化 = 整栏移到顶部做顶栏。
     @AppStorage(PadLayout.pinnedKey) private var padSidebarPinned = true
+    /// 沉浸推入页（详情/找片源）计数：>0 时根层
+    /// 浮动外壳撤出，不漏进详情页叠双顶栏。
+    @AppStorage(MuseDesign.shellSuppressedCountKey)
+    private var shellSuppressedCount = 0
+    private var shellSuppressed: Bool { shellSuppressedCount > 0 }
 
     /// 是否用 iPad 大屏外壳（左栏/顶栏 + 内容硬让位）；播放全屏时撤掉。
     private var usePadShell: Bool {
@@ -81,6 +86,9 @@ struct MuseApp: App {
         AppearanceCustom.applyDarkDefaultMigration()
         // 防上次异常退出残留「播放中」标记把底栏藏没了。
         UserDefaults.standard.set(false, forKey: "musePlayerActive")
+        // 防上次异常退出残留外壳抑制计数把导航藏没了。
+        UserDefaults.standard.set(
+            0, forKey: MuseDesign.shellSuppressedCountKey)
         // 音频会话推迟到真正播放时激活（PlayerView.start），
         // 冷启动少一步系统调用，也不抢占其他 App 的音频。
     }
@@ -89,6 +97,8 @@ struct MuseApp: App {
     /// input can clear the floating glass bar (taller now that
     /// tab labels are a size larger) instead of hiding under it.
     private var bottomBarClearance: CGFloat {
+        // 沉浸详情页底栏撤出，留白收小，内容贴底。
+        if shellSuppressed { return 18 }
         // 底栏稍微放大（图标 20 + 11pt 标签），实际高约 58；
         // 68 留足不藏最后一行又不浪费屏。tvOS 焦点放大后更高，多留一点。
         #if os(tvOS)
@@ -235,8 +245,11 @@ struct MuseApp: App {
                        value: effectivePadPinned)
             .animation(.spring(response: 0.42, dampingFraction: 0.82),
                        value: usePadShell)
+            .animation(.spring(response: 0.35, dampingFraction: 0.85),
+                       value: shellSuppressed)
             .overlay(alignment: .leading) {
-                if usePadShell && effectivePadPinned {
+                if usePadShell && effectivePadPinned
+                    && !shellSuppressed {
                     PadSidebar(tabs: tabs, selection: $selection) {
                         if AIConnection.assistantEnabled {
                             showAssistant = true
@@ -247,7 +260,8 @@ struct MuseApp: App {
                 }
             }
             .overlay(alignment: .top) {
-                if usePadShell && !effectivePadPinned {
+                if usePadShell && !effectivePadPinned
+                    && !shellSuppressed {
                     PadTopBar(
                         tabs: tabs, selection: $selection,
                         onAssistant: {
@@ -281,7 +295,8 @@ struct MuseApp: App {
             }
             .overlay(alignment: .bottom) {
               Group {
-                if !KeyboardBarPolicy.shouldShowBottomBar(
+                if shellSuppressed
+                    || !KeyboardBarPolicy.shouldShowBottomBar(
                     keyboardVisible: keyboardVisible,
                     playerActive: playerActive,
                     usePadShell: usePadShell) {

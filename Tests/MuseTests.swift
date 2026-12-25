@@ -1909,7 +1909,7 @@ extension MuseTests {
 
     func testWarehouseMorePolicy() {
         // 满一屏 + 更多：先只列一屏，下面加「更多」，
-        // 点一次再展开一屏，不全部列出。
+        // 点一次加载全部。
         // iPad 横屏全部订阅源：4 列 × 3 行 = 12。
         XCTAssertEqual(
             WarehouseMorePolicy.pageSize(
@@ -1925,33 +1925,33 @@ extension MuseTests {
             WarehouseMorePolicy.pageSize(
                 viewportWidth: 1120, viewportHeight: 740,
                 minCardWidth: 248, reservedHeight: 320), 8)
-        // 40 个仓：一屏 12，还剩 28；点三次更多列完，
-        // 列完下面不再有「更多」。
+        // 40 个仓：一屏 12，还剩 28；点一次「更多」
+        // 加载全部，列完下面变「收起」不再有「更多」。
         XCTAssertEqual(
             WarehouseMorePolicy.visibleCount(
-                total: 40, pagesShown: 1, pageSize: 12), 12)
+                total: 40, expanded: false, pageSize: 12), 12)
         XCTAssertTrue(
             WarehouseMorePolicy.hasMore(
-                total: 40, pagesShown: 1, pageSize: 12))
+                total: 40, expanded: false, pageSize: 12))
         XCTAssertEqual(
             WarehouseMorePolicy.remainingCount(
-                total: 40, pagesShown: 1, pageSize: 12), 28)
+                total: 40, expanded: false, pageSize: 12), 28)
         XCTAssertEqual(
             WarehouseMorePolicy.visibleCount(
-                total: 40, pagesShown: 3, pageSize: 12), 36)
-        XCTAssertEqual(
-            WarehouseMorePolicy.visibleCount(
-                total: 40, pagesShown: 4, pageSize: 12), 40)
+                total: 40, expanded: true, pageSize: 12), 40)
         XCTAssertFalse(
             WarehouseMorePolicy.hasMore(
-                total: 40, pagesShown: 4, pageSize: 12))
+                total: 40, expanded: true, pageSize: 12))
+        XCTAssertEqual(
+            WarehouseMorePolicy.remainingCount(
+                total: 40, expanded: true, pageSize: 12), 0)
         // 仓少于一屏：全列出来，不加「更多」。
         XCTAssertEqual(
             WarehouseMorePolicy.visibleCount(
-                total: 8, pagesShown: 1, pageSize: 12), 8)
+                total: 8, expanded: false, pageSize: 12), 8)
         XCTAssertFalse(
             WarehouseMorePolicy.hasMore(
-                total: 8, pagesShown: 1, pageSize: 12))
+                total: 8, expanded: false, pageSize: 12))
     }
 
     func testSourceManagement() {
@@ -2917,19 +2917,19 @@ extension MuseTests {
         // 置顶 = 左侧栏（内容左让位，栏只占沟槽不压界面）；
         // 简化 = 纯文字玻璃胶囊浮在海报上方（内容不让位，
         // 玻璃清透不压海报色）。
-        XCTAssertEqual(PadLayout.sidebarWidth, 152)
-        XCTAssertEqual(PadLayout.contentLeadingInset(pinned: true), 176)
+        XCTAssertEqual(PadLayout.sidebarWidth, 168)
+        XCTAssertEqual(PadLayout.contentLeadingInset(pinned: true), 196)
         XCTAssertEqual(PadLayout.contentLeadingInset(pinned: false), 0)
         XCTAssertEqual(PadLayout.contentTopInset(pinned: true), 0)
         XCTAssertEqual(PadLayout.contentTopInset(pinned: false), 0)
         // 顶栏是居中纯文字小胶囊，不占满横屏。
-        XCTAssertEqual(PadLayout.topBarHeight, 44)
+        XCTAssertEqual(PadLayout.topBarHeight, 46)
         // 顶栏字体和挂件同一套系统字（15pt 半粗/加粗），
         // 隶变体太细压亮海报看不见，已撤。
         XCTAssertEqual(PadLayout.topBarFontSize, 15)
         // 侧栏浮动面板：四边留边距、大圆角，浮在背景上。
-        XCTAssertEqual(PadLayout.sidebarMargin, 14)
-        XCTAssertEqual(PadLayout.sidebarCornerRadius, 28)
+        XCTAssertEqual(PadLayout.sidebarMargin, 16)
+        XCTAssertEqual(PadLayout.sidebarCornerRadius, 30)
         // 安全区让位装得下栏本身加边距呼吸。
         XCTAssertGreaterThan(PadLayout.contentLeadingInset(pinned: true),
                              PadLayout.sidebarWidth)
@@ -3385,6 +3385,45 @@ extension MuseTests {
             -(1100 * 9.0 / 16.0 - 460) / 2, accuracy: 0.01)
     }
 
+    func testMuseDesignTokensAndDiscoverDedup() {
+        // 彻底改版设计参数唯一出处：效果图与真机同源。
+        XCTAssertEqual(MuseDesign.padLandscapeSize.width, 1180)
+        XCTAssertEqual(MuseDesign.padLandscapeSize.height, 820)
+        XCTAssertEqual(MuseDesign.padPortraitSize.width, 820)
+        XCTAssertEqual(MuseDesign.padPortraitSize.height, 1180)
+        XCTAssertEqual(MuseDesign.sidebarWidth, 168)
+        XCTAssertEqual(MuseDesign.sidebarMargin, 16)
+        XCTAssertEqual(MuseDesign.sidebarCornerRadius, 30)
+        XCTAssertEqual(MuseDesign.contentLeadingInset, 196)
+        XCTAssertEqual(MuseDesign.topBarHeight, 46)
+        XCTAssertEqual(MuseDesign.pagePaddingPad, 34)
+        XCTAssertEqual(MuseDesign.pagePaddingPhone, 20)
+        // 外壳玻璃衬底：强度拉满也压得住亮海报，
+        // 拉最低仍有底，不会透到看不清字。
+        XCTAssertGreaterThan(
+            MuseDesign.shellTintOpacity(intensity: 0,
+                                        strong: false), 0.2)
+        XCTAssertLessThan(
+            MuseDesign.shellTintOpacity(intensity: 1,
+                                        strong: true), 0.7)
+        XCTAssertGreaterThan(
+            MuseDesign.shellTintOpacity(intensity: 1,
+                                        strong: false),
+            MuseDesign.shellTintOpacity(intensity: 0,
+                                        strong: false))
+        // 片单去重：同 id/同片名只留第一张，保序，
+        // 分页不再刷出重复片单。
+        let items = [
+            DiscoverItem(id: "1", title: "甲"),
+            DiscoverItem(id: "2", title: "乙"),
+            DiscoverItem(id: "1", title: "甲"),
+            DiscoverItem(id: "3", title: "乙"),
+            DiscoverItem(id: "4", title: "丙"),
+        ]
+        XCTAssertEqual(DiscoverFeed.deduped(items).map(\.id),
+                       ["1", "2", "4"])
+    }
+
     func testCinemaPagingTransition() {
         // 翻页过渡：停稳无偏移无缩放；滑到一半画面
         // 视差、信息反向滑且淡出；3D 海报两边倾斜。
@@ -3403,7 +3442,7 @@ extension MuseTests {
         // 下一张从中间扩展：还没停稳时明显缩小成
         // 圆角卡，越接近停稳越大、圆角越小。
         XCTAssertEqual(CinemaPagingPolicy
-            .pageScale(phase: 1), 0.7, accuracy: 0.01)
+            .pageScale(phase: 1), 0.82, accuracy: 0.01)
         XCTAssertGreaterThan(CinemaPagingPolicy
             .pageScale(phase: 0.5), 0.85)
         XCTAssertLessThan(CinemaPagingPolicy

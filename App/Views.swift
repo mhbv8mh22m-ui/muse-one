@@ -509,16 +509,12 @@ struct PosterWallSkeleton: View {
 
     private func tile(_ index: Int) -> some View {
         RoundedRectangle(cornerRadius: 10)
-            .fill(LinearGradient(
-                colors: [Theme.amber.opacity(0.35),
-                         Theme.amberDeep.opacity(0.18),
-                         Color.black.opacity(onDark ? 0.35 : 0.06)],
-                startPoint: .topLeading, endPoint: .bottomTrailing))
+            .fill(MuseDesign.placeholderGradient)
             .aspectRatio(2 / 3, contentMode: .fit)
             .overlay {
                 Image(systemName: "film")
                     .font(.title3)
-                    .foregroundStyle(Theme.amber.opacity(0.7))
+                    .foregroundStyle(.white.opacity(0.28))
             }
             .opacity(pulse || reduceMotion ? 1 : 0.35)
             .offset(y: pulse || reduceMotion ? 0 : 18)
@@ -540,11 +536,7 @@ struct OriginalPosterImage: View {
         ZStack {
             // 空边垫深色渐变（不用同图模糊：海报墙
             // 每张都模糊会拖慢滚动）。
-            LinearGradient(
-                colors: [Theme.amberDeep.opacity(0.55),
-                         Color.black.opacity(0.85)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing)
+            MuseDesign.placeholderGradient
             image.resizable().scaledToFit()
         }
         .aspectRatio(2 / 3, contentMode: .fit)
@@ -562,15 +554,7 @@ struct PosterCard: View {
             CachedPosterImage(url: item.pic.flatMap(URL.init(string:))) { image in
                 OriginalPosterImage(image: image)
             } placeholder: {
-                ZStack {
-                    LinearGradient(
-                        colors: [Theme.amber.opacity(0.45),
-                                 Theme.amberDeep.opacity(0.30)],
-                        startPoint: .topLeading, endPoint: .bottomTrailing)
-                    Image(systemName: "film")
-                        .font(.largeTitle)
-                        .foregroundStyle(.white.opacity(0.85))
-                }
+                MusePosterPlaceholder()
                 .aspectRatio(2 / 3, contentMode: .fill)
             }
             // 底部渐变托住大标题，只留主字、不再有海报下方小字行
@@ -585,23 +569,22 @@ struct PosterCard: View {
                 .shadow(color: .black.opacity(0.45), radius: 4, y: 1)
                 .padding(10)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .clipShape(RoundedRectangle(
+            cornerRadius: MuseDesign.posterCornerRadius,
+            style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [Theme.amber.opacity(0.7),
-                                 .white.opacity(0.15),
-                                 Theme.amberDeep.opacity(0.5)],
-                        startPoint: .topLeading, endPoint: .bottomTrailing),
-                    lineWidth: focused ? 3.5 : 1))
+            RoundedRectangle(
+                cornerRadius: MuseDesign.posterCornerRadius,
+                style: .continuous)
+                .strokeBorder(.white.opacity(focused ? 0.9 : 0.14),
+                              lineWidth: focused ? 3.5 : 1))
         .overlay(alignment: .topTrailing) {
             if let score = item.score, !score.isEmpty, score != "0.0" {
                 Text(score)
                     .font(.caption.bold())
                     .padding(.horizontal, 6).padding(.vertical, 2)
-                    .liquidGlassCapsule(tint: Theme.amber, onDark: true)
-                    .foregroundStyle(Theme.amber)
+                    .background(.black.opacity(0.55), in: Capsule())
+                    .foregroundStyle(.white)
                     .padding(6)
             }
         }
@@ -624,7 +607,6 @@ struct PosterCard: View {
         .animation(.spring(response: 0.28, dampingFraction: 0.8),
                    value: focused)
         #endif
-        .posterReveal(seed: item.title)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(posterAccessibilityLabel)
     }
@@ -861,7 +843,6 @@ struct NowView: View {
     @AppStorage("aiMemory") private var aiMemory = ""
     @State private var heroIndex = 0
     @State private var historyHeroIndex = 0
-    @State private var lastHistoryHeroChange = Date()
     @State private var palette: PosterRGB?
     @State private var catalogCandidates: [VodItem] = []
     @State private var catalogPage = 0
@@ -872,7 +853,6 @@ struct NowView: View {
     /// 预告静音自动播，点右下喇叭开声，换片自动回静音。
     @State private var heroTrailerTitle: String?
     @State private var heroTrailerMuted = true
-    @State private var lastFeaturedChange = Date()
     /// 纵向滚动距离（上拉正、下拉负）：大海报
     /// 视差 + 底部海报浮层用，跟手指走。
     @State private var heroScrollOffset: CGFloat = 0
@@ -899,7 +879,7 @@ struct NowView: View {
     }
 
     /// 顶部大海报轮播：最近 8 部历史（同片只留最新一条），
-    /// 自动轮播 + 可手动滑，点哪张续播哪部。
+    /// 手指横滑翻页、不自动轮播，点哪张续播哪部。
     private var heroEntries: [HistoryEntry] {
         var seen = Set<String>()
         return Array(store.history.filter {
@@ -970,7 +950,7 @@ struct NowView: View {
         #else
         // 沉浸大图占满上部大半屏，氛围色漫到整页。
         // iPad 横屏屏高有限，收一点让下面内容露头。
-        return PadLayout.isPad ? 500 : 580
+        return PadLayout.isPad ? 656 : 640
         #endif
     }
 
@@ -1194,28 +1174,9 @@ struct NowView: View {
                 // 自动加载第一批源片单补今晚候选，不用手动触发。
                 await loadMoreCatalog()
             }
-            .task {
-                // 历史大海报自动轮播：没预告每 5 秒换一部，
-                // 预告播起来多停一会儿看完一段；手动滑过
-                // 后重新计时。减少动态效果时不自动换。
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(1))
-                    guard !reduceMotion, heroEntries.count > 1,
-                          Date().timeIntervalSince(
-                              lastHistoryHeroChange)
-                            >= HeroTrailerPolicy.dwellSeconds(
-                                trailerPlaying: heroTrailerTitle != nil)
-                    else {
-                        continue
-                    }
-                    withAnimation(.easeInOut(duration: 0.55)) {
-                        historyHeroIndex = (historyHeroIndex + 1)
-                            % heroEntries.count
-                    }
-                }
-            }
+            // 大图不自动轮播（同发现页定版）：
+            // 手指横滑翻页，停在哪张看哪张。
             .onChange(of: historyHeroIndex) { _, _ in
-                lastHistoryHeroChange = Date()
                 // 换片预告回静音，不突然出声。
                 heroTrailerMuted = true
             }
@@ -1223,27 +1184,6 @@ struct NowView: View {
                 // 轮播海报提前进缓存，换图不闪占位。
                 PosterImageLoader.prefetch(urls: heroEntries
                     .compactMap { $0.item.pic.flatMap(URL.init(string:)) })
-            }
-            .task {
-                // 今晚推荐自动轮播（无历史时顶部大海报跟着
-                // 换）：没预告 6 秒一换，预告播起来多停；
-                // 减少动态效果时不自动换。
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(1))
-                    let dwell = heroTrailerTitle != nil
-                        ? HeroTrailerPolicy.dwellSeconds(
-                            trailerPlaying: true) : 6
-                    guard !reduceMotion, tonightPicks.count > 1,
-                          Date().timeIntervalSince(
-                              lastFeaturedChange) >= dwell else {
-                        continue
-                    }
-                    lastFeaturedChange = Date()
-                    heroTrailerMuted = true
-                    withAnimation(.easeInOut(duration: 0.55)) {
-                        heroIndex += 1
-                    }
-                }
             }
         }
     }
@@ -1253,11 +1193,13 @@ struct NowView: View {
     private var ambienceBackground: some View {
         ZStack {
             AmbienceSpillBackground(ambience: ambience)
-            // 动态背景：氛围光团缓慢漂移，整页是活的
-            DynamicAmbientBlobs(
-                colors: [ambience.scaled(1.4).color, Theme.amber,
-                         Color(red: 0.15, green: 0.75, blue: 0.70)],
-                opacityScale: 0.8)
+            // 静态氛围光（同发现页）：动态光团撤掉，
+            // 滚动不卡、切页不重影，氛围色照常随海报走。
+            Circle()
+                .fill(ambience.scaled(1.4).color.opacity(0.16))
+                .frame(width: 520, height: 520)
+                .blur(radius: 120)
+                .offset(x: -300, y: -280)
         }
     }
 
@@ -1357,7 +1299,60 @@ struct NowView: View {
             if let pic = item.pic, let picURL = URL(string: pic) {
                 CachedPosterImage(url: picURL,
                                   maxPixel: PosterImageLoader.heroMaxPixel) { image in
-                    image.resizable().scaledToFill()
+                    // 同发现页：iPad 横屏竖海报整张靠右、
+                    // 左缘渐隐进模糊底，不硬铺满裁脸；
+                    // 手机竖屏整幅铺满正常显示。
+                    GeometryReader { geo in
+                        if PadLayout.isPad,
+                           geo.size.width > geo.size.height {
+                            ZStack(alignment: .trailing) {
+                                image.resizable().scaledToFill()
+                                    .frame(width: geo.size.width,
+                                           height: heroHeight)
+                                    .blur(radius: 36)
+                                    .saturation(1.12)
+                                    .overlay(Color.black
+                                        .opacity(0.42))
+                                    .drawingGroup()
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: .black
+                                                  .opacity(0.55),
+                                              location: 0),
+                                        .init(color: .black
+                                                  .opacity(0.18),
+                                              location: 0.55),
+                                        .init(color: .clear,
+                                              location: 0.85),
+                                    ],
+                                    startPoint: .leading,
+                                    endPoint: .trailing)
+                                image.resizable().scaledToFit()
+                                    .frame(height: heroHeight)
+                                    .mask {
+                                        LinearGradient(
+                                            stops: [
+                                                .init(color: .clear,
+                                                      location: 0),
+                                                .init(color: .black,
+                                                      location: 0.22),
+                                                .init(color: .black,
+                                                      location: 1),
+                                            ],
+                                            startPoint: .leading,
+                                            endPoint: .trailing)
+                                    }
+                            }
+                            .frame(width: geo.size.width,
+                                   height: heroHeight)
+                            .clipped()
+                        } else {
+                            image.resizable().scaledToFill()
+                                .frame(width: geo.size.width,
+                                       height: heroHeight)
+                                .clipped()
+                        }
+                    }
                 } placeholder: {
                     LinearGradient(
                         colors: [ambience.scaled(1.7).color,
@@ -1423,7 +1418,10 @@ struct NowView: View {
                     .padding(.vertical, 5)
                     .liquidGlassCapsule(tint: Theme.amber, onDark: true)
                 Text(item.title)
-                    .font(.system(size: 44, weight: .black,
+                    .font(.system(size: PadLayout.isPad
+                                      ? MuseDesign.heroTitlePad
+                                      : MuseDesign.heroTitlePhone,
+                                  weight: .black,
                                   design: .rounded))
                     .foregroundStyle(.white)
                     .lineLimit(2)
@@ -1479,7 +1477,9 @@ struct NowView: View {
                     .allowsHitTesting(false)
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, PadLayout.isPad
+                         ? MuseDesign.pagePaddingPad
+                         : MuseDesign.pagePaddingPhone)
             // 底部浮层压住大图下沿，片名信息上移
             // 让出那一截；上拉时先淡出上漂。
             .padding(.bottom, 52 + floatingOverlap)
@@ -1914,12 +1914,12 @@ struct AllSubscriptionsView: View {
     @State private var refreshingWarehouseURLs: Set<String> = []
     @State private var warehouseStatus: [String: String] = [:]
     /// 满一屏 + 更多：先只列满一屏的仓，下面加「更多」，
-    /// 点一次再展开一屏，不全部列出。窗口尺寸量出来
+    /// 点一次加载全部，再点收起。窗口尺寸量出来
     /// 算一屏几张，旋转/分屏跟着变。
     @State private var viewportSize = CGSize(
         width: PadLayout.isPad ? 1180 : 390,
         height: PadLayout.isPad ? 820 : 844)
-    @State private var warehousePagesShown = 1
+    @State private var warehouseExpanded = false
 
     private var warehousePageSize: Int {
         #if os(tvOS)
@@ -1938,7 +1938,7 @@ struct AllSubscriptionsView: View {
         Array(store.subscriptionsPinnedFirst.prefix(
             WarehouseMorePolicy.visibleCount(
                 total: store.subscriptionsPinnedFirst.count,
-                pagesShown: warehousePagesShown,
+                expanded: warehouseExpanded,
                 pageSize: warehousePageSize)))
     }
 
@@ -1965,23 +1965,23 @@ struct AllSubscriptionsView: View {
                 }
                 if WarehouseMorePolicy.hasMore(
                     total: store.subscriptionsPinnedFirst.count,
-                    pagesShown: warehousePagesShown,
+                    expanded: warehouseExpanded,
                     pageSize: warehousePageSize) {
                     WarehouseMoreButton(
                         remaining: WarehouseMorePolicy
                             .remainingCount(
                                 total: store
                                     .subscriptionsPinnedFirst.count,
-                                pagesShown: warehousePagesShown,
+                                expanded: warehouseExpanded,
                                 pageSize: warehousePageSize)) {
                         withAnimation(.easeInOut(duration: 0.3)) {
-                            warehousePagesShown += 1
+                            warehouseExpanded = true
                         }
                     }
-                } else if warehousePagesShown > 1 {
+                } else if warehouseExpanded {
                     WarehouseMoreButton(remaining: nil) {
                         withAnimation(.easeInOut(duration: 0.3)) {
-                            warehousePagesShown = 1
+                            warehouseExpanded = false
                         }
                     }
                 }
@@ -3268,6 +3268,10 @@ struct DetailView: View {
             .padding(.bottom, 18)
         }
         .cinemaBackground()
+        .hidesPadShell()
+        #if os(iOS)
+        .ignoresSafeArea(.container, edges: .leading)
+        #endif
         .navigationTitle(item.displayTitle)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -3424,7 +3428,9 @@ struct SearchView: View {
         if initialKeyword.isEmpty {
             NavigationStack { content }
         } else {
-            content
+            // 推入详情：根层外壳撤出，只留自己的返回键，
+            // 不再双顶栏叠压。
+            content.hidesPadShell()
         }
     }
 
@@ -3646,15 +3652,59 @@ struct SearchView: View {
                         .flatMap(URL.init(string:)),
                     maxPixel: PosterImageLoader.heroMaxPixel
                 ) { image in
-                    Color.clear
-                        .frame(width: geo.size.width,
-                               height: geo.size.height)
-                        .overlay {
+                    if context?.backdrop == nil, PadLayout.isPad,
+                       geo.size.width > geo.size.height {
+                        // 只有竖海报：整张靠右、左缘渐隐进
+                        // 模糊底，不糊满横屏裁字裁脸。
+                        ZStack(alignment: .trailing) {
                             image.resizable().scaledToFill()
                                 .frame(width: geo.size.width,
                                        height: geo.size.height)
+                                .blur(radius: 36)
+                                .saturation(1.12)
+                                .overlay(Color.black.opacity(0.42))
+                                .drawingGroup()
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .black.opacity(0.55),
+                                          location: 0),
+                                    .init(color: .black.opacity(0.18),
+                                          location: 0.55),
+                                    .init(color: .clear,
+                                          location: 0.85),
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing)
+                            image.resizable().scaledToFit()
+                                .frame(height: geo.size.height)
+                                .mask {
+                                    LinearGradient(
+                                        stops: [
+                                            .init(color: .clear,
+                                                  location: 0),
+                                            .init(color: .black,
+                                                  location: 0.22),
+                                            .init(color: .black,
+                                                  location: 1),
+                                        ],
+                                        startPoint: .leading,
+                                        endPoint: .trailing)
+                                }
                         }
+                        .frame(width: geo.size.width,
+                               height: geo.size.height)
                         .clipped()
+                    } else {
+                        Color.clear
+                            .frame(width: geo.size.width,
+                                   height: geo.size.height)
+                            .overlay {
+                                image.resizable().scaledToFill()
+                                    .frame(width: geo.size.width,
+                                           height: geo.size.height)
+                            }
+                            .clipped()
+                    }
                 } placeholder: {
                     LinearGradient(
                         colors: [
@@ -3707,8 +3757,8 @@ struct SearchView: View {
                 .frame(maxWidth: PadLayout.isPad
                        ? AutoSourceCardLayout.padCardMaxWidth
                        : AutoSourceCardLayout.phoneCardMaxWidth)
-                .liquidGlass(cornerRadius: 18,
-                             onDark: true, clear: true)
+                .liquidGlass(cornerRadius: 22,
+                             onDark: true, shell: true)
                 .environment(\.colorScheme, .dark)
                 .foregroundStyle(.white)
                 .shadow(color: .black.opacity(0.35),
@@ -3736,7 +3786,9 @@ struct SearchView: View {
                 HStack(alignment: .bottom, spacing: 14) {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(initialKeyword)
-                            .font(.system(size: 34,
+                            .font(.system(size: PadLayout.isPad
+                                              ? MuseDesign.detailTitlePad
+                                              : MuseDesign.detailTitlePhone,
                                           weight: .bold,
                                           design: .serif))
                             .lineLimit(2)
@@ -3789,10 +3841,15 @@ struct SearchView: View {
                 .transition(.opacity)
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.bottom, 20)
+        .padding(.horizontal, PadLayout.isPad
+                     ? MuseDesign.pagePaddingPad
+                     : MuseDesign.pagePaddingPhone)
+        .padding(.bottom, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity,
                alignment: .bottom)
+        #if os(iOS)
+        .ignoresSafeArea(.container, edges: .leading)
+        #endif
         .animation(.easeInOut(duration: 0.25),
                    value: showSourceList)
     }
@@ -3926,8 +3983,8 @@ struct SearchView: View {
         .frame(maxWidth: PadLayout.isPad
                ? AutoSourceCardLayout.padCardMaxWidth
                : AutoSourceCardLayout.phoneCardMaxWidth)
-        .liquidGlass(cornerRadius: 18,
-                     onDark: true, clear: true)
+        .liquidGlass(cornerRadius: 22,
+                     onDark: true, shell: true)
         .environment(\.colorScheme, .dark)
         .foregroundStyle(.white)
         .shadow(color: .black.opacity(0.35),
@@ -3946,10 +4003,10 @@ struct SearchView: View {
         }
     }
 
-    /// 推入模式自带顶栏：一行紧凑透明（返回键 +
-    /// 搜索框 + 助手），浮在海报 / 预告上不挡画面；
-    /// 返回键保留，全屏滑动返回同时可用。改了片名
-    /// 背景撤掉后，顶栏跟着回普通玻璃配色。
+    /// 推入模式自带顶栏：海报详情只留返回圆钮
+    /// （外壳已撤出，不再双顶栏）；改了片名、背景
+    /// 撤掉后才回搜索框 + 助手。返回键保留，
+    /// 全屏滑动返回同时可用。
     private var pushedHeader: some View {
         HStack(spacing: 10) {
             Button { goBack() } label: {
@@ -3961,8 +4018,12 @@ struct SearchView: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.droplet)
-            .liquidGlassCircle(onDark: showsPosterBackdrop)
+            .liquidGlassCircle(onDark: showsPosterBackdrop,
+                               shell: true)
             .accessibilityLabel("返回")
+            if showsPosterBackdrop {
+                Spacer()
+            } else {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(showsPosterBackdrop
@@ -3983,10 +4044,13 @@ struct SearchView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .liquidGlassCapsule(onDark: showsPosterBackdrop,
-                                clear: showsPosterBackdrop)
+                                shell: true)
             AssistantCornerButton(onDark: showsPosterBackdrop)
+            }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, PadLayout.isPad
+                     ? MuseDesign.pagePaddingPad
+                     : MuseDesign.pagePaddingPhone)
         .padding(.top, 6)
         .padding(.bottom, 8)
         .shadow(color: showsPosterBackdrop
@@ -4760,11 +4824,11 @@ struct SettingsView: View {
     @State private var settingsRefreshingWarehouses: Set<String> = []
     @State private var settingsWarehouseStatus: [String: String] = [:]
     // 设置里订阅源和全部订阅源同款图片卡，满一屏后
-    // 下面加「更多」逐屏展开，不全部列出。
+    // 下面加「更多」，点一次加载全部。
     @State private var settingsViewportSize = CGSize(
         width: PadLayout.isPad ? 1180 : 390,
         height: PadLayout.isPad ? 820 : 844)
-    @State private var settingsWarehousePagesShown = 1
+    @State private var settingsWarehouseExpanded = false
     @State private var settingsSiteToTest: Site?
     @State private var settingsSiteToDelete: Site?
     @State private var settingsRefreshingSites: Set<String> = []
@@ -5546,8 +5610,8 @@ struct SettingsView: View {
                     Spacer()
                 }
                 // 和全部订阅源同款图片卡：中文仓名白字压左下，
-                // 置顶排最前。满一屏后下面加「更多」逐屏
-                // 展开，不全部列出（几十个仓一列到底太长）。
+                // 置顶排最前。满一屏后下面加「更多」，
+                // 点一次加载全部，再点收起。
                 LazyVGrid(columns: settingsWarehouseColumns,
                           spacing: 10) {
                     ForEach(visibleSettingsWarehouses) { record in
@@ -5556,25 +5620,25 @@ struct SettingsView: View {
                 }
                 if WarehouseMorePolicy.hasMore(
                     total: store.subscriptionsPinnedFirst.count,
-                    pagesShown: settingsWarehousePagesShown,
+                    expanded: settingsWarehouseExpanded,
                     pageSize: settingsWarehousePageSize) {
                     WarehouseMoreButton(
                         remaining: WarehouseMorePolicy
                             .remainingCount(
                                 total: store
                                     .subscriptionsPinnedFirst.count,
-                                pagesShown:
-                                    settingsWarehousePagesShown,
+                                expanded:
+                                    settingsWarehouseExpanded,
                                 pageSize:
                                     settingsWarehousePageSize)) {
                         withAnimation(.easeInOut(duration: 0.3)) {
-                            settingsWarehousePagesShown += 1
+                            settingsWarehouseExpanded = true
                         }
                     }
-                } else if settingsWarehousePagesShown > 1 {
+                } else if settingsWarehouseExpanded {
                     WarehouseMoreButton(remaining: nil) {
                         withAnimation(.easeInOut(duration: 0.3)) {
-                            settingsWarehousePagesShown = 1
+                            settingsWarehouseExpanded = false
                         }
                     }
                 }
@@ -5647,7 +5711,7 @@ struct SettingsView: View {
         Array(store.subscriptionsPinnedFirst.prefix(
             WarehouseMorePolicy.visibleCount(
                 total: store.subscriptionsPinnedFirst.count,
-                pagesShown: settingsWarehousePagesShown,
+                expanded: settingsWarehouseExpanded,
                 pageSize: settingsWarehousePageSize)))
     }
 

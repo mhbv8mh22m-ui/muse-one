@@ -119,10 +119,13 @@ struct CineTop10Row: View {
                 .foregroundStyle(.white)
                 .shadow(color: .black.opacity(0.55),
                         radius: 5, y: 1)
-                .padding(.horizontal, PadLayout.isPad ? 34 : 20)
+                .padding(.horizontal, PadLayout.isPad
+                     ? MuseDesign.pagePaddingPad
+                     : MuseDesign.pagePaddingPhone)
                 .accessibilityAddTraits(.isHeader)
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 14) {
+                LazyHStack(alignment: .top,
+                           spacing: MuseDesign.rowSpacing) {
                     ForEach(Array(items.enumerated()),
                             id: \.element.id) { index, item in
                         // 值导航进发现页路径，返回清路径才弹得回
@@ -134,7 +137,9 @@ struct CineTop10Row: View {
                             "第 \(index + 1) 名，\(item.title)，点开搜索片源")
                     }
                 }
-                .padding(.horizontal, PadLayout.isPad ? 34 : 20)
+                .padding(.horizontal, PadLayout.isPad
+                     ? MuseDesign.pagePaddingPad
+                     : MuseDesign.pagePaddingPhone)
                 // 上下留足浮层阴影的空间，拖动时
                 // 投影变大也不被横滑区裁掉。
                 .padding(.vertical, 16)
@@ -182,13 +187,13 @@ struct CineTop10Row: View {
         }
         .frame(width: cardWidth, height: cardHeight)
         .clipped()
-        .clipShape(RoundedRectangle(cornerRadius: 14,
+        .clipShape(RoundedRectangle(cornerRadius: MuseDesign.posterCornerRadius,
                                     style: .continuous))
         // 浮层收边 + 投影：静止就离开大图一层，
         // 上下拖动时阴影变大变深、卡片微微放大，
         // 感觉是浮在大海报上面的。
         .overlay {
-            RoundedRectangle(cornerRadius: 14,
+            RoundedRectangle(cornerRadius: MuseDesign.posterCornerRadius,
                              style: .continuous)
                 .strokeBorder(
                     .white.opacity(DiscoverFloatingPolicy
@@ -235,7 +240,7 @@ struct CineTop10Row: View {
                     image.resizable().scaledToFit()
                 }
             }
-        } placeholder: { Theme.amberGradient }
+        } placeholder: { MusePosterPlaceholder() }
         .frame(width: cardWidth, height: cardHeight)
         .clipped()
     }

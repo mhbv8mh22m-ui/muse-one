@@ -439,6 +439,18 @@ struct DiscoverView: View {
     @State private var viewportSize: CGSize = .zero
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    init() {
+        // 彻底改版一次性迁移：旧版存的网格布局会把
+        // 新设计（一排横卡+浮层）挡在外面，真机上
+        // 下边还是大竖海报墙。首帧前就迁回 rows，
+        // 之后用户在「…」里改布局照常尊重。
+        let defaults = UserDefaults.standard
+        if !defaults.bool(forKey: "discoverLayoutV2Migrated") {
+            defaults.set(true, forKey: "discoverLayoutV2Migrated")
+            defaults.set("rows", forKey: "discoverLayout")
+        }
+    }
+
     /// 是否竖屏排版（只手机/iPad；TV/Mac 不动）。
     /// 尺寸还没量到时手机按竖屏、iPad 按横屏起步，
     /// 避免首帧闪一下错排版。
@@ -607,19 +619,48 @@ struct DiscoverView: View {
                         image.resizable().scaledToFill()
                             .frame(width: geo.size.width,
                                    height: heroHeight)
-                            .blur(radius: 26)
-                            .overlay(Color.black.opacity(0.38))
+                            .blur(radius: 36)
+                            .saturation(1.12)
+                            .overlay(Color.black.opacity(0.42))
                             .drawingGroup()
+                        // 左侧压暗收住：片名区安静，
+                        // 向右渐渐放开接到海报本身，
+                        // 不再是左右两张图拼的硬缝。
+                        LinearGradient(
+                            stops: [
+                                .init(color: .black.opacity(0.55),
+                                      location: 0),
+                                .init(color: .black.opacity(0.18),
+                                      location: 0.55),
+                                .init(color: .clear, location: 0.85),
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing)
                         image.resizable().scaledToFit()
                             .frame(height: heroHeight)
-                            .shadow(color: .black.opacity(0.45),
+                            // 海报左缘渐隐进模糊底，
+                            // 接缝融成一整幅。
+                            .mask {
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: .clear,
+                                              location: 0),
+                                        .init(color: .black,
+                                              location: 0.22),
+                                        .init(color: .black,
+                                              location: 1),
+                                    ],
+                                    startPoint: .leading,
+                                    endPoint: .trailing)
+                            }
+                            .shadow(color: .black.opacity(0.35),
                                     radius: 18, x: -8)
                     }
                     .frame(width: geo.size.width,
                            height: heroHeight)
                     .clipped()
                 }
-            } placeholder: { Theme.amberGradient }
+            } placeholder: { MusePosterPlaceholder() }
             .frame(width: geo.size.width, height: heroHeight)
             .clipped()
         }
@@ -737,7 +778,9 @@ struct DiscoverView: View {
             .shadow(color: .black.opacity(0.55), radius: 6, y: 2)
 
             Text(item.title)
-                .font(.system(size: PadLayout.isPad ? 58 : 44,
+                .font(.system(size: PadLayout.isPad
+                                  ? MuseDesign.heroTitlePad
+                                  : MuseDesign.heroTitlePhone,
                               weight: .black, design: .serif))
                 .foregroundStyle(.white)
                 .lineLimit(2)
@@ -764,7 +807,9 @@ struct DiscoverView: View {
                 .padding(.top, 2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, PadLayout.isPad ? 34 : 20)
+        .padding(.horizontal, PadLayout.isPad
+                     ? MuseDesign.pagePaddingPad
+                     : MuseDesign.pagePaddingPhone)
         // 底部小海报是浮在大图下沿的浮层，片名
         // 信息上移让出浮层压住的那一截，不叠字。
         .padding(.bottom, 30 + floatingOverlap)
@@ -985,10 +1030,12 @@ struct DiscoverView: View {
                               maxPixel: 600) { image in
                 // 原比例完整显示，不裁切（同海报墙）。
                 OriginalPosterImage(image: image)
-            } placeholder: { Theme.amberGradient }
+            } placeholder: { MusePosterPlaceholder() }
             .frame(width: 84 * wall.cardScale,
                    height: 120 * wall.cardScale)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .clipShape(RoundedRectangle(
+                cornerRadius: MuseDesign.posterCornerRadius,
+                style: .continuous))
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.title).font(.headline)
                     .lineLimit(2)
@@ -1077,7 +1124,7 @@ struct DiscoverView: View {
     private var emptyBackdrop: some View {
         // 海报还没出来时垫一层暖色底，透明大字不浮在白底上
         if sortedItems.isEmpty {
-            Theme.amberGradient
+            MuseDesign.placeholderGradient
                 .frame(height: 340)
                 #if os(iOS)
                 .ignoresSafeArea(.container, edges: .top)
@@ -1168,12 +1215,12 @@ struct DiscoverView: View {
 
     @ViewBuilder
     private var mainContent: some View {
-        if loading {
+        if loading && sortedItems.isEmpty {
             ScrollView {
                 PosterWallSkeleton(label: "海报加载中…")
                     .padding(.top, 120)
             }
-        } else if let error {
+        } else if let error, sortedItems.isEmpty {
             EmptyHint(title: "加载失败", message: error)
                 .padding(.top, 120)
         } else {
@@ -1198,6 +1245,15 @@ struct DiscoverView: View {
     private func migrateLayoutOnce() {
         if !rowsMigrated {
             rowsMigrated = true
+            layout = "rows"
+        }
+        // V2 迁移在 init 里已做（首帧前），这里兜底
+        // 同步 @AppStorage 镜像，避免旧值回写。
+        if layout != "rows",
+           !UserDefaults.standard.bool(
+               forKey: "discoverLayoutV2Applied") {
+            UserDefaults.standard.set(
+                true, forKey: "discoverLayoutV2Applied")
             layout = "rows"
         }
         // 大图不自动轮播（真机要求）：手指左右滑翻页，
@@ -1271,15 +1327,10 @@ struct DiscoverView: View {
     /// 自定义/数据源/分类/布局/排序/刷新全收进「…」，
     /// 不再三颗胶囊浮在海报上压字。
     private var headerOverlay: some View {
+        // 左上「发现」大字撤掉：和顶栏/侧栏选中项
+        // 重复，滚动时钉在左上压海报像水印（真机
+        // 录屏）。只留右上助手和「…」。
         HStack(alignment: .top) {
-            Text("发现")
-                .font(.system(size: 56, weight: .black,
-                              design: .rounded))
-                .tracking(8)
-                .foregroundStyle(.white.opacity(0.38))
-                .shadow(color: .black.opacity(0.35),
-                        radius: 6, y: 2)
-                .accessibilityAddTraits(.isHeader)
             Spacer()
             headerControls
         }
@@ -1313,7 +1364,7 @@ struct DiscoverView: View {
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 3)
-        .liquidGlassCapsule(onDark: true)
+        .liquidGlassCapsule(onDark: true, shell: true)
         .topBarGlassRim(onDark: true)
         .padding(.top, 14)
     }
@@ -1635,8 +1686,12 @@ struct DiscoverView: View {
         // 期间切了数据源/分类或任务被取消，旧结果直接丢弃
         guard generation == loadGeneration,
               !Task.isCancelled else { return }
-        rows = fetched
-        items = fetched.first?.items ?? []
+        rows = fetched.map { row in
+            DiscoverRow(id: row.id, label: row.label,
+                        items: DiscoverFeed.deduped(row.items))
+        }
+        items = DiscoverFeed.deduped(
+            fetched.first?.items ?? [])
         hasMore = false
         if fetched.isEmpty {
             error = "分类海报没加载出来，点右上刷新再试。"
@@ -1701,7 +1756,7 @@ struct DiscoverView: View {
             let (fetched, more) = try await fetchPage(1)
             guard generation == loadGeneration,
                   !Task.isCancelled else { return }
-            items = fetched
+            items = DiscoverFeed.deduped(fetched)
             hasMore = more
         } catch {
             guard generation == loadGeneration,
@@ -1723,8 +1778,14 @@ struct DiscoverView: View {
             let (fetched, more) = try await fetchPage(page + 1)
             guard generation == loadGeneration,
                   !Task.isCancelled else { return }
-            let known = Set(items.map(\.id))
-            let fresh = fetched.filter { !known.contains($0.id) }
+            // 按 id 和片名双重去重：分页接口会把
+            // 同一部片换 id 再给一遍，海报墙就重复。
+            let knownIDs = Set(items.map(\.id))
+            let knownTitles = Set(items.map(\.title))
+            let fresh = DiscoverFeed.deduped(fetched).filter {
+                !knownIDs.contains($0.id)
+                    && !knownTitles.contains($0.title)
+            }
             if fresh.isEmpty {
                 hasMore = false
             } else {
@@ -1818,6 +1879,16 @@ struct DiscoverView: View {
 
 /// 豆瓣热门（免配置）：发现页与助手推荐共用同一份数据。
 enum DiscoverFeed {
+    /// 片单去重：同 id 或同片名只留第一张，保序。
+    static func deduped(_ items: [DiscoverItem])
+        -> [DiscoverItem] {
+        var seenIDs = Set<String>()
+        var seenTitles = Set<String>()
+        return items.filter {
+            seenIDs.insert($0.id).inserted
+                && seenTitles.insert($0.title).inserted
+        }
+    }
     /// TMDB 分类：全部趋势/电影/剧集走 trending，
     /// 题材走 discover/movie 按热度排（genre id 为
     /// TMDB 电影题材编号）。
@@ -1978,17 +2049,13 @@ struct DiscoverCard: View {
                     maxPixel: DiscoverHeroLayout.cardMaxPixel
                 ) { image in
                     ZStack {
-                        LinearGradient(
-                            colors: [Theme.amberDeep.opacity(0.55),
-                                     Color.black.opacity(0.85)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing)
+                        MuseDesign.placeholderGradient
                         image.resizable().scaledToFit()
                     }
                     .aspectRatio(aspectRatio, contentMode: .fit)
                     .clipped()
                 } placeholder: {
-                    Theme.amberGradient
+                    MusePosterPlaceholder()
                         .aspectRatio(aspectRatio, contentMode: .fill)
                 }
                 if let rating = item.rating {
@@ -2004,8 +2071,12 @@ struct DiscoverCard: View {
                         .padding(6)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10)
+            .clipShape(RoundedRectangle(
+                cornerRadius: MuseDesign.posterCornerRadius,
+                style: .continuous))
+            .overlay(RoundedRectangle(
+                cornerRadius: MuseDesign.posterCornerRadius,
+                style: .continuous))
                 .strokeBorder(Theme.amber,
                               lineWidth: focused ? 3.5 : 0))
             // 片名排在海报下面一行，不再压图叠字，
@@ -2067,7 +2138,7 @@ struct DiscoverRowCard: View {
                             image.resizable().scaledToFit()
                         }
                     }
-                } placeholder: { Theme.amberGradient }
+                } placeholder: { MusePosterPlaceholder() }
                 .frame(width: cardSize.width,
                        height: cardSize.height)
                 .clipped()
@@ -2099,8 +2170,12 @@ struct DiscoverRowCard: View {
                         colors: [.clear, .black.opacity(0.62)],
                         startPoint: .top, endPoint: .bottom))
             }
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12)
+            .clipShape(RoundedRectangle(
+                cornerRadius: MuseDesign.posterCornerRadius,
+                style: .continuous))
+            .overlay(RoundedRectangle(
+                cornerRadius: MuseDesign.posterCornerRadius,
+                style: .continuous))
                 .strokeBorder(
                     .white.opacity(focused ? 1
                         : DiscoverFloatingPolicy

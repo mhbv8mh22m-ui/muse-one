@@ -92,9 +92,48 @@ enum PosterImageLoader {
         }
     }
 
+    /// 各处实际用到的解码尺寸。同一张海报在头图/海报墙/
+    /// 小卡之间跨尺寸复用：返回上一页时先拿已有尺寸顶上，
+    /// 不再因为尺寸不同重解码闪占位。
+    private static let knownSizes = [48, 300, 400, 600, 700,
+                                     720, 800, 900, 1600,
+                                     1800, 2400]
+
     static func cached(url: URL, maxPixel: Int) -> CGImage? {
-        memoryCache.object(
-            forKey: key(highestQualityURL(url), maxPixel) as NSString)?.image
+        let upgraded = highestQualityURL(url)
+        if let exact = memoryCache.object(
+            forKey: key(upgraded, maxPixel) as NSString) {
+            return exact.image
+        }
+        // 优先够大的最小一张，其次已有最大的。
+        for size in knownSizes.filter({ $0 >= maxPixel }) {
+            if let hit = memoryCache.object(
+                forKey: key(upgraded, size) as NSString) {
+                return hit.image
+            }
+        }
+        for size in knownSizes.filter({ $0 < maxPixel })
+            .sorted(by: >) {
+            if let hit = memoryCache.object(
+                forKey: key(upgraded, size) as NSString) {
+                return hit.image
+            }
+        }
+        return nil
+    }
+
+    /// 只认够大的缓存（小图顶帧可以，不能当终图糊着）。
+    static func cachedAtLeast(url: URL,
+                              maxPixel: Int) -> CGImage? {
+        let upgraded = highestQualityURL(url)
+        for size in ([maxPixel] + knownSizes)
+            .filter({ $0 >= maxPixel }).sorted() {
+            if let hit = memoryCache.object(
+                forKey: key(upgraded, size) as NSString) {
+                return hit.image
+            }
+        }
+        return nil
     }
 
     /// 失败负缓存：坏海报链接（404/防盗链）滚动时不再反复重试，
@@ -122,8 +161,8 @@ enum PosterImageLoader {
 
     static func load(url: URL, maxPixel: Int) async -> CGImage? {
         let cacheKey = key(highestQualityURL(url), maxPixel)
-        if let hit = memoryCache.object(forKey: cacheKey as NSString) {
-            return hit.image
+        if let hit = cachedAtLeast(url: url, maxPixel: maxPixel) {
+            return hit
         }
         if isRecentlyFailed(cacheKey) { return nil }
         // 同一张海报多处同时出现（首页/收藏/搜索）只下一次。
@@ -319,9 +358,13 @@ struct CachedPosterImage<Content: View, Placeholder: View>: View {
     @State private var loaded: CGImage?
     @State private var loadedKey = ""
 
+    private var taskKey: String {
+        "\(url?.absoluteString ?? "")|\(maxPixel)"
+    }
+
     var body: some View {
         Group {
-            if let image = (loadedKey == (url?.absoluteString ?? "")
+            if let image = (loadedKey == taskKey
                             ? loaded : nil) ?? url.flatMap({
                 PosterImageLoader.cached(url: $0, maxPixel: maxPixel)
             }) {
@@ -331,13 +374,13 @@ struct CachedPosterImage<Content: View, Placeholder: View>: View {
                 placeholder()
             }
         }
-        .task(id: url?.absoluteString ?? "") {
+        .task(id: taskKey) {
             guard let url else { loaded = nil; loadedKey = ""; return }
             // 单元格复用换了海报：先清掉上一张，绝不串图闪现。
-            if loadedKey != url.absoluteString { loaded = nil }
-            loadedKey = url.absoluteString
-            if let hit = PosterImageLoader.cached(url: url,
-                                                  maxPixel: maxPixel) {
+            if loadedKey != taskKey { loaded = nil }
+            loadedKey = taskKey
+            if let hit = PosterImageLoader.cachedAtLeast(
+                url: url, maxPixel: maxPixel) {
                 loaded = hit
                 return
             }

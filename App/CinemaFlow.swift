@@ -17,11 +17,11 @@ enum CinemaPagingPolicy {
     /// 大图视差只留一点：主效果是下一张从中间
     /// 扩展，横移太多会抢了扩展的感觉。
     static func imageParallax(phase: Double) -> CGFloat {
-        CGFloat(phase) * 24
+        CGFloat(phase) * 16
     }
     /// 片名信息反向滑：比画面快，先一步落位。
     static func infoSlide(phase: Double) -> CGFloat {
-        CGFloat(phase) * -84
+        CGFloat(phase) * -56
     }
     static func infoOpacity(phase: Double) -> Double {
         max(0, 1 - abs(phase) * 1.15)
@@ -34,15 +34,15 @@ enum CinemaPagingPolicy {
         let progress = 1 - min(1, abs(phase))
         // 缓出：前段展开快、落位前收住，不生硬。
         let eased = 1 - pow(1 - progress, 2)
-        return 0.7 + 0.3 * CGFloat(eased)
+        return 0.82 + 0.18 * CGFloat(eased)
     }
     static func pageOpacity(phase: Double) -> Double {
-        0.45 + 0.55 * (1 - min(1, abs(phase)))
+        0.72 + 0.28 * (1 - min(1, abs(phase)))
     }
     /// 扩展中的圆角：中间小卡时圆角明显，
     /// 展开到整幅时归零接满屏。
     static func pageCornerRadius(phase: Double) -> CGFloat {
-        CGFloat(min(1, abs(phase))) * 30
+        CGFloat(min(1, abs(phase))) * 24
     }
     /// 3D 海报翻页：两边向中间倾，中间正对。
     static func coverRotation(phase: Double) -> Double {
@@ -234,7 +234,7 @@ struct DiscoverWideRow: View {
                         image.resizable().scaledToFit()
                     }
                 }
-            } placeholder: { Theme.amberGradient }
+            } placeholder: { MusePosterPlaceholder() }
             .frame(width: cardWidth, height: cardHeight)
             .clipped()
             LinearGradient(colors: [.clear,
@@ -301,7 +301,7 @@ struct DiscoverCategoryCards: View {
                         url: URL(string: item.poster ?? ""),
                         maxPixel: 400) { image in
                         image.resizable().scaledToFit()
-                    } placeholder: { Theme.amberGradient }
+                    } placeholder: { MusePosterPlaceholder() }
                     .frame(width: 44, height: 66)
                     .clipShape(RoundedRectangle(cornerRadius: 7))
                     .rotationEffect(.degrees(
@@ -406,7 +406,7 @@ struct DiscoverScoreBoard: View {
                             url: URL(string: item.poster ?? ""),
                             maxPixel: 300) { image in
                             image.resizable().scaledToFit()
-                        } placeholder: { Theme.amberGradient }
+                        } placeholder: { MusePosterPlaceholder() }
                         .frame(width: 34, height: 50)
                         .clipShape(RoundedRectangle(
                             cornerRadius: 6))
@@ -530,7 +530,7 @@ struct ContinueCoverFlow: View {
                         .flatMap(URL.init(string:)),
                     maxPixel: 700) { image in
                     image.resizable().scaledToFit()
-                } placeholder: { Theme.amberGradient }
+                } placeholder: { MusePosterPlaceholder() }
                 .frame(width: cardWidth, height: cardHeight)
                 .clipped()
                 if let fraction = entry.progressFraction {
