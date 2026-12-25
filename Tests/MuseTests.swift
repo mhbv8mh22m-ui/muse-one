@@ -4929,9 +4929,25 @@ extension MuseTests {
         // 底部预留盖住胶囊行 + 进度条 + 底边距，
         // 选集条压在它们上方不遮挡。
         XCTAssertEqual(EpisodeStripLogic.bottomReserve(
-            isLarge: true), 134)
+            isLarge: true), 154)
         XCTAssertEqual(EpisodeStripLogic.bottomReserve(
-            isLarge: false), 92)
+            isLarge: false), 114)
+        // 进度条拖动换算：点哪到哪、越界钳住、
+        // 没时长不乱跳（透明 Slider 拖不动已改
+        // 自绘手势，触摸区 44pt）。
+        XCTAssertEqual(ProgressScrubLogic.hitHeight, 44)
+        XCTAssertEqual(ProgressScrubLogic.seconds(
+            locationX: 200, trackWidth: 400,
+            duration: 3600), 1800)
+        XCTAssertEqual(ProgressScrubLogic.seconds(
+            locationX: -50, trackWidth: 400,
+            duration: 3600), 0)
+        XCTAssertEqual(ProgressScrubLogic.seconds(
+            locationX: 999, trackWidth: 400,
+            duration: 3600), 3600)
+        XCTAssertEqual(ProgressScrubLogic.seconds(
+            locationX: 200, trackWidth: 0,
+            duration: 3600), 0)
         // 中间最大最亮，两边收一档。
         XCTAssertEqual(EpisodeStripLogic.scale(phaseValue: 0), 1)
         XCTAssertLessThan(EpisodeStripLogic.scale(phaseValue: 1),

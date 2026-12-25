@@ -4540,8 +4540,9 @@ extension PlayerView {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
                 // 效果图同款进度条外观：5pt 轨道 +
-                // 白色已播段 + 22pt 圆钮；拖动仍走
-                // 下面透明的系统 Slider，行为不变。
+                // 白色已播段 + 22pt 圆钮。拖动走下面
+                // 自绘手势（旧版透明 Slider 透明度太低
+                // 系统不接触摸，2026-12-26 拖不动）。
                 Capsule()
                     .fill(Color.white.opacity(0.32))
                     .frame(height: controlsLayout
@@ -4566,39 +4567,39 @@ extension PlayerView {
                             - controlsLayout.progressThumb)))
                     .shadow(color: .black.opacity(0.35),
                             radius: 3)
-                Slider(
-                value: Binding(
-                    get: { scrubValue ?? nowSeconds },
-                    set: {
-                        scrubValue = $0
+            }
+            .frame(maxWidth: .infinity,
+                   maxHeight: .infinity,
+                   alignment: .leading)
+            .contentShape(Rectangle())
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        let target = ProgressScrubLogic
+                            .seconds(
+                                locationX: value.location.x,
+                                trackWidth: geo.size.width,
+                                duration: durationSeconds)
+                        isScrubbing = true
+                        scrubValue = target
                         scrubThumbnails.request(
                             urlString: urlString,
                             headers: headers,
-                            seconds: $0,
+                            seconds: target,
                             duration: durationSeconds)
-                    }),
-                in: 0...max(durationSeconds, 1)
-            ) { editing in
-                if editing {
-                    isScrubbing = true
-                    scrubThumbnails.request(
-                        urlString: urlString,
-                        headers: headers,
-                        seconds: scrubValue ?? nowSeconds,
-                        duration: durationSeconds)
-                } else {
-                    isScrubbing = false
-                    scrubThumbnails.cancelPending()
-                    if let target = scrubValue {
-                        seekAbsolute(target)
-                        scrubValue = nil
-                        pokeControls()
                     }
-                }
-            }
-                .opacity(0.001)
-                .accessibilityLabel("播放进度")
-            }
+                    .onEnded { _ in
+                        isScrubbing = false
+                        scrubThumbnails.cancelPending()
+                        if let target = scrubValue {
+                            seekAbsolute(target)
+                            scrubValue = nil
+                        }
+                        pokeControls()
+                    })
+            .accessibilityLabel("播放进度")
+            .accessibilityValue(
+                timeText(scrubValue ?? nowSeconds))
             .overlay(alignment: .topLeading) {
                 if isScrubbing {
                     scrubPreview(trackWidth: geo.size.width)
@@ -4606,7 +4607,7 @@ extension PlayerView {
                 }
             }
         }
-        .frame(height: controlsLayout.progressHeight)
+        .frame(height: ProgressScrubLogic.hitHeight)
     }
 
     private var progressFraction: CGFloat {

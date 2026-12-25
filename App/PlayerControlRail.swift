@@ -138,6 +138,26 @@ enum PlayerProgressControlLogic {
     }
 }
 
+/// 进度条拖动换算（2026-12-26 用户反馈拖不动）：
+/// 旧版在自绘轨道上盖一层 opacity 0.001 的系统
+/// Slider，UIKit 对 alpha<0.01 的视图直接跳过
+/// hitTest，手指根本落不到 Slider 上；且触摸区
+/// 只有 22pt 高、贴着屏幕底边。改自绘拖动：
+/// 整条 44pt 高都可拖，落点横坐标直接换算秒数，
+/// 点哪跳哪、拖到哪预览到哪，松手才 seek。
+enum ProgressScrubLogic {
+    /// 触摸区高度：视觉轨道仍 5pt，手指区 44pt。
+    static let hitHeight: CGFloat = 44
+
+    static func seconds(locationX: CGFloat,
+                        trackWidth: CGFloat,
+                        duration: Double) -> Double {
+        guard trackWidth > 0, duration > 0 else { return 0 }
+        let fraction = min(max(locationX / trackWidth, 0), 1)
+        return Double(fraction) * duration
+    }
+}
+
 /// 播放控件还原参数（2026-12-25 用户问效果图能否
 /// 做得一样、要求提升还原）：数值直接按已确认的
 /// 1180×820 iPad 横屏效果图量取——顶栏圆钮 52、
@@ -564,13 +584,14 @@ enum EpisodeStripLogic {
     /// 选集条离屏底的预留：给底部胶囊行 +
     /// 进度条 + 底边距留位，条正好压在它们上方，
     /// 不盖住时间/选集/倍速和进度条。
-    /// 数值已预先算好（胶囊高 + 行距 + 进度条高
-    /// + 底边距 + 呼吸位）：大屏 44+8+24+48+10，
-    /// 小屏 40+8+22+14+8。不要写回字面量连加，
+    /// 数值已预先算好（胶囊高 + 行距 + 进度条
+    /// 触摸区高 + 底边距 + 呼吸位）：大屏
+    /// 44+8+44+48+10，小屏 40+8+44+14+8。
+    /// 不要写回字面量连加，
     /// 云端编译器曾在这一行类型检查超时
     ///（Release #51，2026-12-26）。
     static func bottomReserve(isLarge: Bool) -> CGFloat {
-        isLarge ? CGFloat(134) : CGFloat(92)
+        isLarge ? CGFloat(154) : CGFloat(114)
     }
 
     /// 离中心越远越小越淡（scrollTransition 相位
