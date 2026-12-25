@@ -14,7 +14,9 @@ import SwiftUI
 // 原创实现（共用层见 ReferenceBrowse.swift）；
 // 不加日历、云存储、Trakt、观影统计、追剧提醒。
 // 旧布局模式（分类横排/网格/列表/不规律大小）已删，
-// 自定义只保留分类、数据源与排序。
+// 自定义保留分类、数据源、排序，以及每个分类
+// 自己的海报卡片定义（特大/大/中/小 × 横/竖，
+// 默认自动跟随货架错落节奏）。
 
 /// 发现页片目：豆瓣热门 + TMDB 趋势（用户自己的密钥）。
 struct DiscoverItem: Identifiable {
@@ -196,6 +198,106 @@ struct DiscoverActor: Identifiable {
     var profile: String?
 }
 
+/// 海报卡片方向：自动跟随货架错落节奏，或
+/// 该分类整排统一竖版 / 横版。
+enum DiscoverCardOrientation: String, Codable, CaseIterable {
+    case auto
+    case portrait
+    case landscape
+
+    var label: String {
+        switch self {
+        case .auto: return "自动"
+        case .portrait: return "竖版"
+        case .landscape: return "横版"
+        }
+    }
+}
+
+/// 海报卡片大小四档：特大、大、中、小。
+enum DiscoverCardSize: String, Codable, CaseIterable {
+    case extraLarge
+    case large
+    case medium
+    case small
+
+    var label: String {
+        switch self {
+        case .extraLarge: return "特大"
+        case .large: return "大"
+        case .medium: return "中"
+        case .small: return "小"
+        }
+    }
+}
+
+/// 一个分类的海报卡片定义：方向 + 大小。
+/// 自动时大小不生效（整排按货架节奏横竖错落）；
+/// 选了竖版/横版后整排统一成所选大小，
+/// 竖版 2:3、横版 16:9，手机尺寸整体收一档。
+struct DiscoverCardDefinition: Codable, Equatable {
+    var orientation: DiscoverCardOrientation = .auto
+    var size: DiscoverCardSize = .medium
+
+    init(orientation: DiscoverCardOrientation = .auto,
+         size: DiscoverCardSize = .medium) {
+        self.orientation = orientation
+        self.size = size
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case orientation, size
+    }
+
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        orientation = try box.decodeIfPresent(
+            DiscoverCardOrientation.self,
+            forKey: .orientation) ?? .auto
+        size = try box.decodeIfPresent(
+            DiscoverCardSize.self, forKey: .size) ?? .medium
+    }
+
+    /// 定义标签，如「特大竖」「中横」；自动就叫自动。
+    var label: String {
+        switch orientation {
+        case .auto: return "自动"
+        case .portrait: return size.label + "竖"
+        case .landscape: return size.label + "横"
+        }
+    }
+
+    /// 整排统一的卡片规格；自动返回 nil，
+    /// 调用方继续用货架轮换样式。
+    func cardSpec(isPad: Bool)
+        -> (isLandscape: Bool, size: CGSize)? {
+        switch orientation {
+        case .auto:
+            return nil
+        case .portrait:
+            let width: CGFloat
+            switch size {
+            case .extraLarge: width = isPad ? 232 : 176
+            case .large: width = isPad ? 188 : 144
+            case .medium: width = isPad ? 148 : 116
+            case .small: width = isPad ? 112 : 88
+            }
+            return (false, CGSize(width: width,
+                                  height: width * 1.5))
+        case .landscape:
+            let width: CGFloat
+            switch size {
+            case .extraLarge: width = isPad ? 440 : 336
+            case .large: width = isPad ? 360 : 288
+            case .medium: width = isPad ? 264 : 208
+            case .small: width = isPad ? 200 : 160
+            }
+            return (true, CGSize(width: width,
+                                 height: width * 9 / 16))
+        }
+    }
+}
+
 /// 自定义分类：豆瓣按标签（电影/剧集），TMDB 按题材或关键词。
 struct PosterWallCustomCategory: Codable, Identifiable, Equatable {
     var id: String
@@ -211,9 +313,11 @@ struct PosterWallCategoryEntry: Identifiable {
     var isCustom: Bool
 }
 
-/// 发现自定义设置：只剩分类（显隐/顺序/改名/新增）
-/// 与取数个数，JSON 存 AppStorage，改完即时生效。
-/// 旧版存的卡片大小/间距/布局字段解码时自动忽略。
+/// 发现自定义设置：分类（显隐/顺序/改名/新增）、
+/// 每个分类的海报卡片定义与取数个数，JSON 存
+/// AppStorage，改完即时生效。旧版存的卡片大小/
+/// 间距/布局字段解码时自动忽略；新字段缺失时
+/// 用默认值，旧设置不会因为加字段被整份丢掉。
 struct PosterWallSettings: Codable, Equatable {
     var itemsPerRow: Int = 20
     var heroCount: Int = 8
@@ -221,6 +325,63 @@ struct PosterWallSettings: Codable, Equatable {
     var order: [String] = []
     var renamed: [String: String] = [:]
     var custom: [PosterWallCustomCategory] = []
+    /// 每分类卡片定义，键为 "数据源:分类id"，
+    /// 豆瓣与 TMDB 同 id 分类互不串扰；没存的
+    /// 分类就是自动。
+    var cardDefinitions: [String: DiscoverCardDefinition] = [:]
+
+    init(itemsPerRow: Int = 20, heroCount: Int = 8,
+         hidden: [String] = [], order: [String] = [],
+         renamed: [String: String] = [:],
+         custom: [PosterWallCustomCategory] = [],
+         cardDefinitions:
+            [String: DiscoverCardDefinition] = [:]) {
+        self.itemsPerRow = itemsPerRow
+        self.heroCount = heroCount
+        self.hidden = hidden
+        self.order = order
+        self.renamed = renamed
+        self.custom = custom
+        self.cardDefinitions = cardDefinitions
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case itemsPerRow, heroCount, hidden, order
+        case renamed, custom, cardDefinitions
+    }
+
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        itemsPerRow = try box.decodeIfPresent(
+            Int.self, forKey: .itemsPerRow) ?? 20
+        heroCount = try box.decodeIfPresent(
+            Int.self, forKey: .heroCount) ?? 8
+        hidden = try box.decodeIfPresent(
+            [String].self, forKey: .hidden) ?? []
+        order = try box.decodeIfPresent(
+            [String].self, forKey: .order) ?? []
+        renamed = try box.decodeIfPresent(
+            [String: String].self, forKey: .renamed) ?? [:]
+        custom = try box.decodeIfPresent(
+            [PosterWallCustomCategory].self,
+            forKey: .custom) ?? []
+        cardDefinitions = try box.decodeIfPresent(
+            [String: DiscoverCardDefinition].self,
+            forKey: .cardDefinitions) ?? [:]
+    }
+
+    /// 某分类的卡片定义（没定义过就是自动）。
+    func cardDefinition(source: String, id: String)
+        -> DiscoverCardDefinition {
+        cardDefinitions[key(source, id)]
+            ?? DiscoverCardDefinition()
+    }
+
+    mutating func setCardDefinition(
+        _ definition: DiscoverCardDefinition,
+        source: String, id: String) {
+        cardDefinitions[key(source, id)] = definition
+    }
 
     static func decode(_ json: String) -> PosterWallSettings {
         guard let data = json.data(using: .utf8),
@@ -828,7 +989,8 @@ struct DiscoverView: View {
                                    compact: true)
             }
             // 编辑功能放货架最底部：滑到底就能改分类
-            // 显隐/排序/改名/新增，不用再钻右上「…」。
+            // 显隐/排序/改名/新增/卡片定义，
+            // 不用再钻右上「…」。
             bottomEditButton
             // 横屏滚到货架底自动续载下一页（去重追加）。
             Color.clear
@@ -883,24 +1045,53 @@ struct DiscoverView: View {
                         ForEach(Array(today.enumerated()),
                                 id: \.element.id) { index, item in
                             NavigationLink(value: item.sourceContext) {
-                                ReferenceLandscapeCard(
-                                    title: item.title,
-                                    rating: item.rating,
-                                    year: item.year,
-                                    posterURL: posterURL(item),
-                                    backdropURL: backdropURL(item),
-                                    // 第一名大横卡、其余中横，
-                                    // 大小错落不一排等大。
-                                    size: index == 0
-                                        ? (isPad
-                                            ? CGSize(width: 360,
-                                                     height: 202)
-                                            : CGSize(width: 288,
-                                                     height: 162))
-                                        : ReferenceBrowsePolicy
-                                            .landscapeCardSize(
-                                                isPad: isPad),
-                                    rank: index + 1)
+                                // 当前分类定义了卡片就整排
+                                // 按定义（横竖大小统一）；
+                                // 自动时第一名大横卡、
+                                // 其余中横，大小错落。
+                                if let spec = wall.cardDefinition(
+                                    source: source,
+                                    id: currentCategoryID)
+                                    .cardSpec(isPad: isPad) {
+                                    if spec.isLandscape {
+                                        ReferenceLandscapeCard(
+                                            title: item.title,
+                                            rating: item.rating,
+                                            year: item.year,
+                                            posterURL:
+                                                posterURL(item),
+                                            backdropURL:
+                                                backdropURL(item),
+                                            size: spec.size,
+                                            rank: index + 1)
+                                    } else {
+                                        ReferencePortraitCard(
+                                            title: item.title,
+                                            rating: item.rating,
+                                            year: item.year,
+                                            posterURL:
+                                                posterURL(item),
+                                            size: spec.size)
+                                    }
+                                } else {
+                                    ReferenceLandscapeCard(
+                                        title: item.title,
+                                        rating: item.rating,
+                                        year: item.year,
+                                        posterURL: posterURL(item),
+                                        backdropURL:
+                                            backdropURL(item),
+                                        size: index == 0
+                                            ? (isPad
+                                                ? CGSize(width: 360,
+                                                         height: 202)
+                                                : CGSize(width: 288,
+                                                         height: 162))
+                                            : ReferenceBrowsePolicy
+                                                .landscapeCardSize(
+                                                    isPad: isPad),
+                                        rank: index + 1)
+                                }
                             }
                             .buttonStyle(.droplet)
                             .accessibilityLabel(
@@ -918,9 +1109,11 @@ struct DiscoverView: View {
     /// 已在今日热播/竖屏网格里，不重复）。以前只露
     /// 一排「推荐」，其余十几个分类的海报全藏着，
     /// 往下滑几下就到底——现在全部排出来，滑到底
-    /// 才是分类浏览与高分榜。排版按 DiscoverShelfStyle
-    /// 轮换：中竖、中横、大竖、横竖混合、小竖、大横，
-    /// 有横有竖、有大有小，不每排一个模子。
+    /// 才是分类浏览与高分榜。没定义卡片的分类排版
+    /// 按 DiscoverShelfStyle 轮换：中竖、中横、大竖、
+    /// 横竖混合、小竖、大横，有横有竖、有大有小；
+    /// 在编辑里给分类定义了特大/大/中/小 × 横/竖的，
+    /// 整排统一按定义，不再轮换。
     @ViewBuilder
     private var categoryPosterShelves: some View {
         let others = rows.filter {
@@ -953,8 +1146,11 @@ struct DiscoverView: View {
                     spacing: ReferenceBrowsePolicy.cardSpacing) {
                     ForEach(Array(row.items.enumerated()),
                             id: \.element.id) { index, item in
-                        let spec = style.cardSpec(
-                            isPad: isPad, itemIndex: index)
+                        let spec = wall.cardDefinition(
+                            source: source, id: row.id)
+                            .cardSpec(isPad: isPad)
+                            ?? style.cardSpec(
+                                isPad: isPad, itemIndex: index)
                         NavigationLink(value: item.sourceContext) {
                             if spec.isLandscape {
                                 ReferenceLandscapeCard(
@@ -1139,7 +1335,7 @@ struct DiscoverView: View {
     }
 
     /// 底部编辑：货架滑到底的大按钮，点开分类编辑
-    /// （显隐/排序/改名/新增）。只留主字，整行可点，
+    /// （显隐/排序/改名/新增/卡片定义）。只留主字，
     /// 按压有水滴回馈；分类还没加载出来也能点。
     private var bottomEditButton: some View {
         Button {
@@ -1165,7 +1361,7 @@ struct DiscoverView: View {
                     cornerRadius: 18, style: .continuous))
         }
         .buttonStyle(.droplet)
-        .accessibilityLabel("编辑分类，显隐、排序、改名、新增")
+        .accessibilityLabel("编辑分类，显隐、排序、改名、新增、卡片大小")
         .padding(.horizontal, contentPadding)
     }
 
@@ -2793,9 +2989,10 @@ enum DiscoverFeed {
     }
 }
 
-/// 自定义发现：只保留数据源、排序与分类
-/// （显隐/顺序/改名/新增），改完即时生效并记住。
-/// 旧布局/卡片大小/间距设置已随定版重写删除。
+/// 自定义发现：数据源、排序与分类（显隐/顺序/
+/// 改名/新增），每个分类还能定义自己的海报卡片
+/// （特大/大/中/小 × 横/竖，默认自动），
+/// 改完即时生效并记住。
 struct PosterWallCustomizeView: View {
     @Binding var settings: PosterWallSettings
     /// 与发现页「…」菜单共用同一个排序选择。
@@ -2880,39 +3077,156 @@ struct PosterWallCustomizeView: View {
         let all = settings.categories(source: editSource,
                                       includeHidden: true)
         let index = all.firstIndex { $0.id == entry.id } ?? 0
-        return HStack(spacing: 10) {
-            TextField("分类名", text: renameBinding(entry))
-                .lineLimit(1)
-            Spacer()
-            Button {
-                move(entry.id, by: -1)
-            } label: {
-                Image(systemName: "chevron.up")
-            }
-            .disabled(index == 0)
-            Button {
-                move(entry.id, by: 1)
-            } label: {
-                Image(systemName: "chevron.down")
-            }
-            .disabled(index >= all.count - 1)
-            Button {
-                toggleHidden(entry.id)
-            } label: {
-                Image(systemName: isHidden(entry.id)
-                      ? "eye.slash" : "eye")
-            }
-            if entry.isCustom {
-                Button(role: .destructive) {
-                    settings.custom.removeAll {
-                        $0.id == entry.id }
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                TextField("分类名", text: renameBinding(entry))
+                    .lineLimit(1)
+                Spacer()
+                Button {
+                    move(entry.id, by: -1)
                 } label: {
-                    Image(systemName: "trash")
+                    Image(systemName: "chevron.up")
+                }
+                .disabled(index == 0)
+                Button {
+                    move(entry.id, by: 1)
+                } label: {
+                    Image(systemName: "chevron.down")
+                }
+                .disabled(index >= all.count - 1)
+                Button {
+                    toggleHidden(entry.id)
+                } label: {
+                    Image(systemName: isHidden(entry.id)
+                          ? "eye.slash" : "eye")
+                }
+                if entry.isCustom {
+                    Button(role: .destructive) {
+                        settings.custom.removeAll {
+                            $0.id == entry.id }
+                    } label: {
+                        Image(systemName: "trash")
+                    }
                 }
             }
+            cardDefinitionControls(entry)
         }
         .buttonStyle(.droplet)
         .opacity(isHidden(entry.id) ? 0.45 : 1)
+    }
+
+    /// 海报卡片定义：方向（自动/竖版/横版）+
+    /// 大小（特大/大/中/小）两排分段选择，左边
+    /// 小预览按所选横竖大小成比例，点哪档当场
+    /// 记住；自动时大小不生效、预览置灰，
+    /// 整排跟随货架横竖错落。
+    private func cardDefinitionControls(
+        _ entry: PosterWallCategoryEntry
+    ) -> some View {
+        let definition = settings.cardDefinition(
+            source: editSource, id: entry.id)
+        return HStack(alignment: .center, spacing: 12) {
+            cardPreview(definition)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Text("卡片")
+                        .font(.subheadline.weight(.semibold))
+                    Text(definition.label)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                Picker("卡片方向",
+                       selection: orientationBinding(entry)) {
+                    ForEach(DiscoverCardOrientation.allCases,
+                            id: \.self) { orientation in
+                        Text(orientation.label)
+                            .tag(orientation)
+                    }
+                }
+                .pickerStyle(.segmented)
+                Picker("卡片大小",
+                       selection: sizeBinding(entry)) {
+                    ForEach(DiscoverCardSize.allCases,
+                            id: \.self) { size in
+                        Text(size.label).tag(size)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .disabled(definition.orientation == .auto)
+                .opacity(definition.orientation == .auto
+                         ? 0.4 : 1)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(
+            "\(entry.label)海报卡片\(definition.label)")
+    }
+
+    /// 卡片小预览：宽高比与真卡一致（竖 2:3、
+    /// 横 16:9），大小四档成比例缩放。
+    private func cardPreview(
+        _ definition: DiscoverCardDefinition
+    ) -> some View {
+        let scale: CGFloat
+        switch definition.size {
+        case .extraLarge: scale = 1
+        case .large: scale = 0.82
+        case .medium: scale = 0.64
+        case .small: scale = 0.48
+        }
+        let size: CGSize
+        switch definition.orientation {
+        case .landscape:
+            size = CGSize(width: 54 * scale,
+                          height: 54 * scale * 9 / 16)
+        case .auto, .portrait:
+            size = CGSize(width: 34 * scale,
+                          height: 34 * scale * 1.5)
+        }
+        return RoundedRectangle(cornerRadius: 5,
+                                style: .continuous)
+            .fill(definition.orientation == .auto
+                  ? Color.secondary.opacity(0.25)
+                  : Color.accentColor.opacity(0.55))
+            .frame(width: size.width, height: size.height)
+            .frame(width: 56, height: 52)
+    }
+
+    private func orientationBinding(
+        _ entry: PosterWallCategoryEntry
+    ) -> Binding<DiscoverCardOrientation> {
+        Binding(
+            get: {
+                settings.cardDefinition(
+                    source: editSource,
+                    id: entry.id).orientation
+            },
+            set: { orientation in
+                var definition = settings.cardDefinition(
+                    source: editSource, id: entry.id)
+                definition.orientation = orientation
+                settings.setCardDefinition(
+                    definition, source: editSource,
+                    id: entry.id)
+            })
+    }
+
+    private func sizeBinding(
+        _ entry: PosterWallCategoryEntry
+    ) -> Binding<DiscoverCardSize> {
+        Binding(
+            get: {
+                settings.cardDefinition(
+                    source: editSource, id: entry.id).size
+            },
+            set: { size in
+                var definition = settings.cardDefinition(
+                    source: editSource, id: entry.id)
+                definition.size = size
+                settings.setCardDefinition(
+                    definition, source: editSource,
+                    id: entry.id)
+            })
     }
 
     @ViewBuilder

@@ -2325,6 +2325,74 @@ extension MuseTests {
         XCTAssertTrue(DiscoverFeed.tmdbURL(
             category: "keyword:周星驰", key: "k", page: 1)
             .contains("/search/multi?"))
+        // 每分类卡片定义：特大/大/中/小 × 横/竖，
+        // 自动不统一规格、跟随货架错落。
+        XCTAssertNil(DiscoverCardDefinition()
+            .cardSpec(isPad: true))
+        XCTAssertEqual(DiscoverCardOrientation.allCases
+            .map(\.label), ["自动", "竖版", "横版"])
+        XCTAssertEqual(DiscoverCardSize.allCases
+            .map(\.label), ["特大", "大", "中", "小"])
+        for isPad in [true, false] {
+            let portrait = DiscoverCardSize.allCases.map {
+                DiscoverCardDefinition(
+                    orientation: .portrait, size: $0)
+                    .cardSpec(isPad: isPad)!
+            }
+            XCTAssertTrue(portrait.allSatisfy {
+                !$0.isLandscape
+                    && abs($0.size.height
+                           - $0.size.width * 1.5) < 0.01
+            })
+            XCTAssertEqual(portrait.map(\.size.width),
+                           portrait.map(\.size.width)
+                               .sorted(by: >))
+            let landscape = DiscoverCardSize.allCases.map {
+                DiscoverCardDefinition(
+                    orientation: .landscape, size: $0)
+                    .cardSpec(isPad: isPad)!
+            }
+            XCTAssertTrue(landscape.allSatisfy {
+                $0.isLandscape
+                    && abs($0.size.height
+                           - $0.size.width * 9 / 16) < 0.01
+            })
+            XCTAssertEqual(landscape.map(\.size.width),
+                           landscape.map(\.size.width)
+                               .sorted(by: >))
+            // 手机每档都比 iPad 收一档，不撑出画面。
+            if !isPad {
+                XCTAssertLessThan(portrait[0].size.width, 232)
+                XCTAssertLessThan(landscape[0].size.width, 440)
+            }
+        }
+        XCTAssertEqual(DiscoverCardDefinition(
+            orientation: .portrait,
+            size: .extraLarge).label, "特大竖")
+        XCTAssertEqual(DiscoverCardDefinition(
+            orientation: .landscape,
+            size: .small).label, "小横")
+        // 定义按数据源隔离、JSON 往返不丢；
+        // 旧版 JSON 没有卡片定义字段也能解，
+        // 原有显隐/改名不被整份丢掉。
+        var defined = PosterWallSettings()
+        defined.setCardDefinition(
+            DiscoverCardDefinition(
+                orientation: .landscape, size: .large),
+            source: "douban", id: "tv-kr")
+        XCTAssertEqual(defined.cardDefinition(
+            source: "douban", id: "tv-kr").label, "大横")
+        XCTAssertEqual(defined.cardDefinition(
+            source: "tmdb", id: "tv-kr").label, "自动")
+        XCTAssertEqual(PosterWallSettings.decode(defined.json),
+                       defined)
+        let legacy = PosterWallSettings.decode(
+            "{\"hidden\":[\"douban:tv-jp\"],"
+            + "\"renamed\":{\"douban:movie-hot\":\"我爱看的\"}}")
+        XCTAssertEqual(legacy.hidden, ["douban:tv-jp"])
+        XCTAssertEqual(legacy.renamed["douban:movie-hot"],
+                       "我爱看的")
+        XCTAssertTrue(legacy.cardDefinitions.isEmpty)
     }
 
     func testTrailerPick() {
