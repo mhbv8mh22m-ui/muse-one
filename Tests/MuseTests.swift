@@ -3422,6 +3422,21 @@ extension MuseTests {
         ]
         XCTAssertEqual(DiscoverFeed.deduped(items).map(\.id),
                        ["1", "2", "4"])
+        // 换 id 的同片（标点不同）也去重；同名不同
+        // 年份是两部片，保留。
+        let paged = [
+            DiscoverItem(id: "movie-9", title: "流浪地球",
+                         year: "2019"),
+            DiscoverItem(id: "tmdb-9", title: "流浪地球！",
+                         year: "2019"),
+            DiscoverItem(id: "movie-10", title: "流浪地球",
+                         year: "2023"),
+        ]
+        XCTAssertEqual(DiscoverFeed.deduped(paged).map(\.id),
+                       ["movie-9", "movie-10"])
+        // 类型映射：认识的给中文，不认识的略过。
+        XCTAssertEqual(DiscoverFeed.genreNames(
+            ids: [28, 878, 999999]), ["动作", "科幻"])
     }
 
     func testCinemaPagingTransition() {

@@ -1299,59 +1299,16 @@ struct NowView: View {
             if let pic = item.pic, let picURL = URL(string: pic) {
                 CachedPosterImage(url: picURL,
                                   maxPixel: PosterImageLoader.heroMaxPixel) { image in
-                    // 同发现页：iPad 横屏竖海报整张靠右、
-                    // 左缘渐隐进模糊底，不硬铺满裁脸；
-                    // 手机竖屏整幅铺满正常显示。
+                    // 共用大图层：iPad 横屏竖海报靠右
+                    // 渐隐，手机竖屏整幅铺满。
                     GeometryReader { geo in
-                        if PadLayout.isPad,
-                           geo.size.width > geo.size.height {
-                            ZStack(alignment: .trailing) {
-                                image.resizable().scaledToFill()
-                                    .frame(width: geo.size.width,
-                                           height: heroHeight)
-                                    .blur(radius: 36)
-                                    .saturation(1.12)
-                                    .overlay(Color.black
-                                        .opacity(0.42))
-                                    .drawingGroup()
-                                LinearGradient(
-                                    stops: [
-                                        .init(color: .black
-                                                  .opacity(0.55),
-                                              location: 0),
-                                        .init(color: .black
-                                                  .opacity(0.18),
-                                              location: 0.55),
-                                        .init(color: .clear,
-                                              location: 0.85),
-                                    ],
-                                    startPoint: .leading,
-                                    endPoint: .trailing)
-                                image.resizable().scaledToFit()
-                                    .frame(height: heroHeight)
-                                    .mask {
-                                        LinearGradient(
-                                            stops: [
-                                                .init(color: .clear,
-                                                      location: 0),
-                                                .init(color: .black,
-                                                      location: 0.22),
-                                                .init(color: .black,
-                                                      location: 1),
-                                            ],
-                                            startPoint: .leading,
-                                            endPoint: .trailing)
-                                    }
-                            }
-                            .frame(width: geo.size.width,
-                                   height: heroHeight)
-                            .clipped()
-                        } else {
-                            image.resizable().scaledToFill()
-                                .frame(width: geo.size.width,
-                                       height: heroHeight)
-                                .clipped()
-                        }
+                        CineHeroImage(
+                            image: image,
+                            width: geo.size.width,
+                            height: heroHeight,
+                            mode: PadLayout.isPad
+                                && geo.size.width > geo.size.height
+                                ? .posterRight : .fill)
                     }
                 } placeholder: {
                     LinearGradient(
@@ -3306,6 +3263,8 @@ struct SourceSearchContext: Hashable {
     /// 没有就不显示，不编造）。
     var rating: String? = nil
     var overview: String? = nil
+    /// 类型（TMDB 给的，没有就不显示）。
+    var genres: [String] = []
 
     /// 背景优先横版剧照，没有用竖版海报铺满。
     var backgroundURLString: String? { backdrop ?? poster }
@@ -3574,7 +3533,7 @@ struct SearchView: View {
                 }
             }
             .cinemaBackground()
-            .navigationTitle(initialKeyword.isEmpty ? "搜索" : "搜索片源")
+            .navigationTitle(initialKeyword.isEmpty ? "搜索" : "")
             #if os(iOS)
             // 从发现页推入时不用系统导航栏：根页隐藏标题栏
             // 会连带把这页标题和搜索框藏掉，只剩胶囊浮在
@@ -3617,7 +3576,8 @@ struct SearchView: View {
                 }
             }
             .onDisappear { searchTask?.cancel() }
-            .searchable(text: $keyword, prompt: "片名")
+            .museSearchable(enabled: initialKeyword.isEmpty,
+                            text: $keyword, prompt: "片名")
             .task {
                 // 带片名进来立刻搜（防抖任务只管 2 字以上，
                 // 单字片名靠这里兜底；重复触发会取消上一轮）。
@@ -3652,59 +3612,16 @@ struct SearchView: View {
                         .flatMap(URL.init(string:)),
                     maxPixel: PosterImageLoader.heroMaxPixel
                 ) { image in
-                    if context?.backdrop == nil, PadLayout.isPad,
-                       geo.size.width > geo.size.height {
-                        // 只有竖海报：整张靠右、左缘渐隐进
-                        // 模糊底，不糊满横屏裁字裁脸。
-                        ZStack(alignment: .trailing) {
-                            image.resizable().scaledToFill()
-                                .frame(width: geo.size.width,
-                                       height: geo.size.height)
-                                .blur(radius: 36)
-                                .saturation(1.12)
-                                .overlay(Color.black.opacity(0.42))
-                                .drawingGroup()
-                            LinearGradient(
-                                stops: [
-                                    .init(color: .black.opacity(0.55),
-                                          location: 0),
-                                    .init(color: .black.opacity(0.18),
-                                          location: 0.55),
-                                    .init(color: .clear,
-                                          location: 0.85),
-                                ],
-                                startPoint: .leading,
-                                endPoint: .trailing)
-                            image.resizable().scaledToFit()
-                                .frame(height: geo.size.height)
-                                .mask {
-                                    LinearGradient(
-                                        stops: [
-                                            .init(color: .clear,
-                                                  location: 0),
-                                            .init(color: .black,
-                                                  location: 0.22),
-                                            .init(color: .black,
-                                                  location: 1),
-                                        ],
-                                        startPoint: .leading,
-                                        endPoint: .trailing)
-                                }
-                        }
-                        .frame(width: geo.size.width,
-                               height: geo.size.height)
-                        .clipped()
-                    } else {
-                        Color.clear
-                            .frame(width: geo.size.width,
-                                   height: geo.size.height)
-                            .overlay {
-                                image.resizable().scaledToFill()
-                                    .frame(width: geo.size.width,
-                                           height: geo.size.height)
-                            }
-                            .clipped()
-                    }
+                    // 共用大图层：只有竖海报时靠右渐隐，
+                    // 有横版剧照整幅铺满。
+                    CineHeroImage(
+                        image: image,
+                        width: geo.size.width,
+                        height: geo.size.height,
+                        mode: context?.backdrop == nil
+                            && PadLayout.isPad
+                            && geo.size.width > geo.size.height
+                            ? .posterRight : .fill)
                 } placeholder: {
                     LinearGradient(
                         colors: [
@@ -3854,14 +3771,18 @@ struct SearchView: View {
                    value: showSourceList)
     }
 
-    /// 年份 · 评分，有什么写什么。
+    /// 年份 · 类型 · 评分，有什么写什么，不编造。
     private var detailMetaLine: String? {
         var parts: [String] = []
         if let year = context?.year, !year.isEmpty {
             parts.append(year)
         }
+        if let genres = context?.genres, !genres.isEmpty {
+            parts.append(genres.prefix(3)
+                .joined(separator: " / "))
+        }
         if let rating = context?.rating, !rating.isEmpty {
-            parts.append(rating)
+            parts.append("评分 " + rating)
         }
         return parts.isEmpty ? nil
             : parts.joined(separator: " · ")

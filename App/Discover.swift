@@ -11,13 +11,16 @@ struct DiscoverItem: Identifiable {
     /// 横版剧照（TMDB backdrop）；横排卡片优先用它，
     /// 没有时拿竖版海报裁切。
     var backdrop: String? = nil
+    /// 类型（TMDB genre_ids 映射，豆瓣没有就不显示）。
+    var genres: [String] = []
 
     /// 点开找片源时带过去：找片源页拿海报 / 剧照
     /// 做整屏背景、预告接着播，小卡浮在上面。
     var sourceContext: SourceSearchContext {
         SourceSearchContext(title: title, poster: poster,
                             backdrop: backdrop, year: year,
-                            rating: rating, overview: overview)
+                            rating: rating, overview: overview,
+                            genres: genres)
     }
 }
 
@@ -424,6 +427,7 @@ struct DiscoverView: View {
     @State private var heroScrollID: Int?
     @State private var page = 1
     @State private var loadingMore = false
+    @State private var emptyPageStreak = 0
     @State private var hasMore = true
     @State private var palette: PosterRGB?
     /// 顶部大海报正在播预告的片名（nil=没在播）与静音状态：
@@ -588,78 +592,20 @@ struct DiscoverView: View {
                 url: URL(string: item.backdrop ?? item.poster ?? ""),
                 maxPixel: DiscoverHeroLayout.imageMaxPixel
             ) { image in
-                if DiscoverHeroLayout.heroFillsFullBleed(
-                    isPortrait: isPortraitLayout,
-                    hasBackdrop: item.backdrop != nil) {
-                    // 整幅铺满正常显示：横版剧照居中裁切；
-                    // 竖屏只有竖海报也整幅铺满（真机要求
-                    // 大海报正常显示，不做右边一张卡），
-                    // 偏上裁切保脸。
-                    Color.clear
-                        .frame(width: geo.size.width,
-                               height: heroHeight)
-                        .overlay {
-                            image.resizable().scaledToFill()
-                                .frame(width: geo.size.width,
-                                       height: heroHeight,
-                                       alignment: .top)
-                                .offset(y: DiscoverHeroLayout
-                                    .focalOffset(
-                                        width: geo.size.width,
-                                        height: heroHeight,
-                                        hasBackdrop:
-                                            item.backdrop != nil))
-                        }
-                        .clipped()
-                } else {
-                    // 横屏只有竖海报：不再硬铺满横幅裁脸失真。
-                    // 同图模糊垫底，整张海报原比例（2:3）
-                    // 靠右露出，左边留给片名/评分/按钮。
-                    ZStack(alignment: .trailing) {
-                        image.resizable().scaledToFill()
-                            .frame(width: geo.size.width,
-                                   height: heroHeight)
-                            .blur(radius: 36)
-                            .saturation(1.12)
-                            .overlay(Color.black.opacity(0.42))
-                            .drawingGroup()
-                        // 左侧压暗收住：片名区安静，
-                        // 向右渐渐放开接到海报本身，
-                        // 不再是左右两张图拼的硬缝。
-                        LinearGradient(
-                            stops: [
-                                .init(color: .black.opacity(0.55),
-                                      location: 0),
-                                .init(color: .black.opacity(0.18),
-                                      location: 0.55),
-                                .init(color: .clear, location: 0.85),
-                            ],
-                            startPoint: .leading,
-                            endPoint: .trailing)
-                        image.resizable().scaledToFit()
-                            .frame(height: heroHeight)
-                            // 海报左缘渐隐进模糊底，
-                            // 接缝融成一整幅。
-                            .mask {
-                                LinearGradient(
-                                    stops: [
-                                        .init(color: .clear,
-                                              location: 0),
-                                        .init(color: .black,
-                                              location: 0.22),
-                                        .init(color: .black,
-                                              location: 1),
-                                    ],
-                                    startPoint: .leading,
-                                    endPoint: .trailing)
-                            }
-                            .shadow(color: .black.opacity(0.35),
-                                    radius: 18, x: -8)
-                    }
-                    .frame(width: geo.size.width,
-                           height: heroHeight)
-                    .clipped()
-                }
+                // 共用大图层（发现/现在播放/详情同一套）：
+                // 整幅铺满或竖海报靠右渐隐，只选模式。
+                CineHeroImage(
+                    image: image,
+                    width: geo.size.width,
+                    height: heroHeight,
+                    mode: DiscoverHeroLayout.heroFillsFullBleed(
+                        isPortrait: isPortraitLayout,
+                        hasBackdrop: item.backdrop != nil)
+                        ? .fill : .posterRight,
+                    focalOffset: DiscoverHeroLayout.focalOffset(
+                        width: geo.size.width,
+                        height: heroHeight,
+                        hasBackdrop: item.backdrop != nil))
             } placeholder: { MusePosterPlaceholder() }
             .frame(width: geo.size.width, height: heroHeight)
             .clipped()
@@ -1690,8 +1636,11 @@ struct DiscoverView: View {
             DiscoverRow(id: row.id, label: row.label,
                         items: DiscoverFeed.deduped(row.items))
         }
+        // 大图与下排用所选分类的片单，不再永远
+        // 第一类（选了别的类标题与片单对不上）。
         items = DiscoverFeed.deduped(
-            fetched.first?.items ?? [])
+            rows.first { $0.id == currentCategoryID }?.items
+                ?? rows.first?.items ?? [])
         hasMore = false
         if fetched.isEmpty {
             error = "分类海报没加载出来，点右上刷新再试。"
@@ -1781,14 +1730,28 @@ struct DiscoverView: View {
             // 按 id 和片名双重去重：分页接口会把
             // 同一部片换 id 再给一遍，海报墙就重复。
             let knownIDs = Set(items.map(\.id))
-            let knownTitles = Set(items.map(\.title))
+            let knownKeys = Set(items.map {
+                TitleMatch.normalized($0.title)
+                    + "|" + ($0.year ?? "")
+            })
             let fresh = DiscoverFeed.deduped(fetched).filter {
                 !knownIDs.contains($0.id)
-                    && !knownTitles.contains($0.title)
+                    && !knownKeys.contains(
+                        TitleMatch.normalized($0.title)
+                            + "|" + ($0.year ?? ""))
             }
             if fresh.isEmpty {
-                hasMore = false
+                // 整页全是重复不等于到底：推进页码
+                // 再试，连续三页空才停。
+                emptyPageStreak += 1
+                if more && emptyPageStreak < 3 {
+                    page += 1
+                    hasMore = true
+                } else {
+                    hasMore = false
+                }
             } else {
+                emptyPageStreak = 0
                 items += fresh
                 page += 1
                 hasMore = more
@@ -1835,6 +1798,7 @@ struct DiscoverView: View {
                 var firstAirDate: String?
                 var overview: String?
                 var mediaType: String?
+                var genreIDs: [Int]?
                 enum CodingKeys: String, CodingKey {
                     case id, title, name, overview
                     case mediaType = "media_type"
@@ -1843,6 +1807,7 @@ struct DiscoverView: View {
                     case voteAverage = "vote_average"
                     case releaseDate = "release_date"
                     case firstAirDate = "first_air_date"
+                    case genreIDs = "genre_ids"
                 }
             }
             var results: [Result]
@@ -1869,7 +1834,9 @@ struct DiscoverView: View {
                     // 头图要铺满屏宽，剧照走 original 原图
                     // （横排小卡共用，缓存只存一份）。
                     "https://image.tmdb.org/t/p/original\($0)"
-                }
+                },
+                genres: DiscoverFeed.genreNames(
+                    ids: $0.genreIDs ?? [])
             )
             }
         return (mapped, page < (decoded.totalPages ?? page))
@@ -1879,16 +1846,37 @@ struct DiscoverView: View {
 
 /// 豆瓣热门（免配置）：发现页与助手推荐共用同一份数据。
 enum DiscoverFeed {
-    /// 片单去重：同 id 或同片名只留第一张，保序。
+    /// 片单去重：同 id、或归一化片名+年份相同，
+    /// 只留第一张，保序。分页接口会把同一部片换
+    /// id 再给一遍（trending 与 discover 的 id
+    /// 前缀还不同），只认 id 挡不住重复片单。
     static func deduped(_ items: [DiscoverItem])
         -> [DiscoverItem] {
         var seenIDs = Set<String>()
-        var seenTitles = Set<String>()
+        var seenKeys = Set<String>()
         return items.filter {
-            seenIDs.insert($0.id).inserted
-                && seenTitles.insert($0.title).inserted
+            let key = TitleMatch.normalized($0.title)
+                + "|" + ($0.year ?? "")
+            return seenIDs.insert($0.id).inserted
+                && seenKeys.insert(key).inserted
         }
     }
+    /// TMDB genre id → 中文类型名（详情页显示，
+    /// 不认识的 id 直接略过，不编造）。
+    static func genreNames(ids: [Int]) -> [String] {
+        let table: [Int: String] = [
+            28: "动作", 12: "冒险", 16: "动画", 35: "喜剧",
+            80: "犯罪", 99: "纪录", 18: "剧情", 10751: "家庭",
+            14: "奇幻", 36: "历史", 27: "恐怖", 10402: "音乐",
+            9648: "悬疑", 10749: "爱情", 878: "科幻",
+            10770: "电视电影", 53: "惊悚", 10752: "战争",
+            37: "西部", 10759: "动作冒险", 10762: "儿童",
+            10763: "新闻", 10764: "真人秀", 10765: "科幻奇幻",
+            10766: "肥皂剧", 10767: "脱口秀", 10768: "战争政治",
+        ]
+        return ids.compactMap { table[$0] }
+    }
+
     /// TMDB 分类：全部趋势/电影/剧集走 trending，
     /// 题材走 discover/movie 按热度排（genre id 为
     /// TMDB 电影题材编号）。
