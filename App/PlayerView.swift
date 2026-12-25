@@ -2534,6 +2534,31 @@ struct PlayerView: View {
         return "当前 \(stats.clarityLine ?? "")"
     }
 
+    /// 分辨率菜单内容（三处共用：底部胶囊、设置
+    /// 「片源与画质」、旧圆形键）：顶部明说当前真实
+    /// 分辨率，档位带对勾，单码率源保持原画说明。
+    @ViewBuilder
+    private var resolutionMenuItems: some View {
+        Section(resolutionMenuHeader) {
+            ForEach(PlaybackResolution.allCases) { value in
+                Button {
+                    setResolution(value)
+                    pokeControls()
+                } label: {
+                    if value == resolution {
+                        Label(value.label,
+                              systemImage: "checkmark")
+                    } else {
+                        Text(value.label)
+                    }
+                }
+            }
+        }
+        Section {
+            Text("自适应源按档位切换，单码率源保持原画")
+        }
+    }
+
     /// 把分辨率档位应用到系统核：尺寸上限 +
     /// 码率上限（与卡顿自救降档取更低的那个）。
     /// 自适应流当场切档，单码率源保持原画。
@@ -3280,23 +3305,7 @@ struct PlayerView: View {
     private var settingsList: some View {
         VStack(spacing: 0) {
             Menu {
-                Section(resolutionMenuHeader) {
-                    ForEach(PlaybackResolution.allCases) { value in
-                        Button {
-                            setResolution(value)
-                        } label: {
-                            if value == resolution {
-                                Label(value.label,
-                                      systemImage: "checkmark")
-                            } else {
-                                Text(value.label)
-                            }
-                        }
-                    }
-                }
-                Section {
-                    Text("自适应源按档位切换，单码率源保持原画")
-                }
+                resolutionMenuItems
             } label: {
                 settingsRowLabel("片源与画质", icon: "4k.tv.fill",
                                  color: .purple,
@@ -4071,7 +4080,8 @@ extension PlayerView {
 
     /// 底部（照参考视频重排）：上面一行左边时间胶囊，
     /// 右边信息小牌（清晰度/内核/网速，拿不到不显示）
-    /// + 下一集·选集胶囊 + 倍速胶囊 + 回竖屏键；
+    /// + 下一集·选集胶囊 + 分辨率胶囊 + 倍速胶囊
+    /// + 回竖屏键；
     /// 进度条贴最底整幅。竖屏信息页只留进度条一行，
     /// 功能在下方信息区。选集扇面打开时胶囊行让位，
     /// 右下浮动「剧集」键负责收起。
@@ -4274,6 +4284,21 @@ extension PlayerView {
                     }
                 }
             }
+            // 分辨率胶囊：底部直接切换，不用进设置；
+            // 胶囊上露当前所选档（自动/1080P…），
+            // 点开菜单顶部明说当前真实分辨率。
+            Menu {
+                resolutionMenuItems
+            } label: {
+                bottomCapsule {
+                    Image(systemName: "4k.tv.fill")
+                        .font(.caption.weight(.bold))
+                    Text(resolution.label)
+                        .monospacedDigit()
+                }
+            }
+            .accessibilityLabel(
+                "分辨率，当前 \(resolution.label)，点按切换")
             // 倍速胶囊：点开选档，当前档带对勾。
             Menu {
                 ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0],
@@ -4522,24 +4547,7 @@ extension PlayerView {
     private func resolutionProgressItem(
         diameter: CGFloat) -> some View {
         Menu {
-            Section(resolutionMenuHeader) {
-                ForEach(PlaybackResolution.allCases) { value in
-                    Button {
-                        setResolution(value)
-                        pokeControls()
-                    } label: {
-                        if value == resolution {
-                            Label(value.label,
-                                  systemImage: "checkmark")
-                        } else {
-                            Text(value.label)
-                        }
-                    }
-                }
-            }
-            Section {
-                Text("自适应源按档位切换，单码率源保持原画")
-            }
+            resolutionMenuItems
         } label: {
             progressCircleLabel(
                 icon: PlayerProgressControlLogic.icon(
