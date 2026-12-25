@@ -63,6 +63,7 @@ struct MPVPlayerView: UIViewRepresentable {
         let coordinator = context.coordinator
         coordinator.syncCallbacks(from: self)
         coordinator.setRate(rate)
+        coordinator.setStallLevel(stallLevel, isLive: isLive)
         coordinator.setSuperResolution(superResolution)
         coordinator.setResolution(resolution)
         coordinator.setAspectMode(aspectMode)
@@ -140,6 +141,9 @@ struct MPVPlayerView: UIViewRepresentable {
         private var resolution: PlaybackResolution = .auto
         private var aspectMode: VideoAspectMode = .fit
         private var videoWidth: Double = 0
+        private var appliedRate: Double?
+        private var appliedCacheSeconds: Int?
+        private var lastBufferStatsReport = Date.distantPast
 
         func syncCallbacks(from view: MPVPlayerView) {
             onEnded = view.onEnded
@@ -172,6 +176,8 @@ struct MPVPlayerView: UIViewRepresentable {
             self.resolution = resolution
             self.aspectMode = aspectMode
             videoWidth = 0
+            appliedRate = nil
+            appliedCacheSeconds = nil
             teardownPlayer()
             hasPlayed = false
             errorReported = false
@@ -208,6 +214,7 @@ struct MPVPlayerView: UIViewRepresentable {
             setOption("cache", "yes")
             setOption("cache-secs", String(cacheSeconds))
             setOption("demuxer-readahead-secs", String(cacheSeconds))
+            appliedCacheSeconds = cacheSeconds
             // 缓存秒数卡顿后可达 270 秒，高码率片不封顶
             // 内存会被 demuxer 吃爆反而卡死：前向 256MiB、
             // 回看 64MiB 封顶，秒数与字节数谁先到谁算。
@@ -368,9 +375,28 @@ struct MPVPlayerView: UIViewRepresentable {
         }
 
         func setRate(_ rate: Double) {
+            // updateUIView 每帧都来：倍速没变不重复写。
+            if let appliedRate,
+               abs(appliedRate - rate) < 0.001 { return }
             guard let handle = mpv else { return }
+            appliedRate = rate
             var value = rate
             mpv_set_property(handle, "speed", MPV_FORMAT_DOUBLE, &value)
+        }
+
+        /// 卡顿后在线加大缓存：cache-secs 是 property，
+        /// 播放中改了立刻生效，不用重连打断画面。
+        /// 旧版 stallLevel 只在起播时读，卡了也白卡。
+        func setStallLevel(_ level: Int, isLive: Bool) {
+            let seconds = Int(PlaybackBufferPolicy
+                .policy(isLive: isLive, stallLevel: level)
+                .forwardBufferSeconds)
+            guard seconds != appliedCacheSeconds,
+                  mpv != nil else { return }
+            appliedCacheSeconds = seconds
+            setPropertyString("cache-secs", String(seconds))
+            setPropertyString("demuxer-readahead-secs",
+                              String(seconds))
         }
 
         func seekRelative(_ seconds: Double) {
@@ -454,15 +480,17 @@ struct MPVPlayerView: UIViewRepresentable {
             switch String(cString: namePtr) {
             case "time-pos":
                 guard let valuePtr = property.data else { return }
+                // 先节流再进主线程：time-pos 一秒来很多次，
+                // 旧版每次都 dispatch 到主队列才判节流，
+                // 主线程被进度事件淹没、界面跟着卡。
+                guard Date().timeIntervalSince(lastTimeReport)
+                    > 0.9 else { return }
+                lastTimeReport = Date()
                 let position = valuePtr.assumingMemoryBound(
                     to: Double.self).pointee
                 let duration = getDouble("duration")
                 DispatchQueue.main.async { [weak self] in
-                    guard let self,
-                          Date().timeIntervalSince(self.lastTimeReport)
-                              > 0.9
-                    else { return }
-                    self.lastTimeReport = Date()
+                    guard let self else { return }
                     if position > 0 || duration > 0 {
                         self.onTime?(position, duration)
                     }
@@ -508,6 +536,11 @@ struct MPVPlayerView: UIViewRepresentable {
         /// cache-buffering-state 是 0...100 百分比。
         /// 拿不到的字段留空，不编造。
         private func reportBufferStats() {
+            // 缓存百分比变化很密：0.75 秒报一次足够
+            // 缓冲层显示，不每次都读五个 property。
+            guard Date().timeIntervalSince(
+                lastBufferStatsReport) >= 0.75 else { return }
+            lastBufferStatsReport = Date()
             var stats = BufferingStats()
             let seconds = getDouble("demuxer-cache-duration")
             if seconds.isFinite, seconds > 0 {

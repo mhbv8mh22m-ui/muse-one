@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 
 final class MuseTests: XCTestCase {
@@ -1125,7 +1126,7 @@ extension MuseTests {
                 current: .system, preference: "auto",
                 failure: .network, attempt: 0, isLive: false,
                 otherKernelCanPlay: true) {
-            XCTAssertEqual(delay, 1)
+            XCTAssertEqual(delay, 0.5)
         } else { XCTFail("网络失败应先重连") }
         if case .switchKernel(let to, _) =
             KernelFallbackPlanner.nextAction(
@@ -1140,7 +1141,8 @@ extension MuseTests {
             failure: .unsupported, attempt: 0, isLive: false,
             otherKernelCanPlay: false) {
         } else { XCTFail("双核都播不了应放弃") }
-        XCTAssertEqual(ReconnectPolicy.delay(attempt: 0), 1)
+        XCTAssertEqual(ReconnectPolicy.delay(attempt: 0), 0.5)
+        XCTAssertEqual(ReconnectPolicy.delay(attempt: 1), 2)
         XCTAssertEqual(ReconnectPolicy.delay(attempt: 3), 8)
         XCTAssertEqual(ReconnectPolicy.delay(attempt: 9), 15)
         XCTAssertGreaterThan(ReconnectPolicy.maxAttempts(isLive: true),
@@ -4104,6 +4106,88 @@ extension MuseTests {
         XCTAssertFalse(PlaybackBufferingLogic.avPlayerIsBuffering(
             itemReady: true, bufferEmpty: false,
             waiting: false, likelyToKeepUp: true))
+    }
+
+    func testPlaybackOptimizationLogic() {
+        // 失败分类：格式/解码不支持立刻换核，
+        // 网络错误先重连，未知不乱判。
+        XCTAssertEqual(PlaybackFailureClassifier.kind(
+            avErrorCode: .fileFormatNotRecognized),
+            .unsupported)
+        XCTAssertEqual(PlaybackFailureClassifier.kind(
+            avErrorCode: .decodeFailed), .unsupported)
+        XCTAssertEqual(PlaybackFailureClassifier.kind(
+            avErrorCode: .decoderNotFound), .unsupported)
+        XCTAssertEqual(PlaybackFailureClassifier.kind(
+            error: NSError(domain: NSURLErrorDomain,
+                           code: NSURLErrorTimedOut)),
+            .network)
+        XCTAssertEqual(PlaybackFailureClassifier.kind(
+            error: nil), .unknown)
+        // 没出画面就失败：第一次快重试，第二次
+        // 立刻换核，不等三轮退避；已出画面仍先重连；
+        // 手动选核不擅自换；直播不抢换线逻辑。
+        if case .reconnect = KernelFallbackPlanner.nextAction(
+            current: .system, preference: "auto",
+            failure: .network, attempt: 0, isLive: false,
+            otherKernelCanPlay: true,
+            hasStartedPlayback: false) {
+        } else { XCTFail("首帧第一次失败应快重试") }
+        if case .switchKernel(let to, _) =
+            KernelFallbackPlanner.nextAction(
+                current: .system, preference: "auto",
+                failure: .network, attempt: 1, isLive: false,
+                otherKernelCanPlay: true,
+                hasStartedPlayback: false) {
+            XCTAssertEqual(to, .vlc)
+        } else { XCTFail("首帧第二次失败应立刻换核") }
+        if case .reconnect = KernelFallbackPlanner.nextAction(
+            current: .system, preference: "auto",
+            failure: .network, attempt: 1, isLive: false,
+            otherKernelCanPlay: true,
+            hasStartedPlayback: true) {
+        } else { XCTFail("已出画面应先重连接着进度") }
+        if case .reconnect = KernelFallbackPlanner.nextAction(
+            current: .system, preference: "av",
+            failure: .network, attempt: 1, isLive: false,
+            otherKernelCanPlay: true,
+            hasStartedPlayback: false) {
+        } else { XCTFail("手动选核不应自动换核") }
+        if case .reconnect = KernelFallbackPlanner.nextAction(
+            current: .system, preference: "auto",
+            failure: .network, attempt: 1, isLive: true,
+            otherKernelCanPlay: true,
+            hasStartedPlayback: false) {
+        } else { XCTFail("直播应先走换线/重连") }
+        // 卡顿通知去重：3 秒内同一次卡顿只记一次。
+        let now = Date()
+        XCTAssertTrue(StallEscalation.shouldRecordStall(
+            lastRecorded: nil, now: now))
+        XCTAssertFalse(StallEscalation.shouldRecordStall(
+            lastRecorded: now, now: now.addingTimeInterval(1)))
+        XCTAssertTrue(StallEscalation.shouldRecordStall(
+            lastRecorded: now, now: now.addingTimeInterval(3)))
+        // seek 容差：点播快进 1 秒、拖动 2 秒、
+        // 直播 0（不跳出直播边缘）。
+        XCTAssertEqual(PlaybackSeekLogic.toleranceSeconds(
+            isLive: false), 1)
+        XCTAssertEqual(PlaybackSeekLogic.toleranceSeconds(
+            isLive: false, isScrub: true), 2)
+        XCTAssertEqual(PlaybackSeekLogic.toleranceSeconds(
+            isLive: true, isScrub: true), 0)
+        // 缓冲状态没变不写界面，变了/刚出画面才写。
+        XCTAssertFalse(PlaybackBufferingWriteLogic.shouldWrite(
+            currentBuffering: true, nextBuffering: true,
+            markStarted: false, hasStartedPlayback: false))
+        XCTAssertFalse(PlaybackBufferingWriteLogic.shouldWrite(
+            currentBuffering: false, nextBuffering: false,
+            markStarted: true, hasStartedPlayback: true))
+        XCTAssertTrue(PlaybackBufferingWriteLogic.shouldWrite(
+            currentBuffering: false, nextBuffering: false,
+            markStarted: true, hasStartedPlayback: false))
+        XCTAssertTrue(PlaybackBufferingWriteLogic.shouldWrite(
+            currentBuffering: true, nextBuffering: false,
+            markStarted: false, hasStartedPlayback: true))
     }
 
     func testPortraitPlayerLogic() {

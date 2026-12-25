@@ -94,6 +94,63 @@ enum PlaybackFailureKind: Equatable {
     case unknown
 }
 
+/// 失败分类：旧版系统核失败一律当网络错误，格式/编码
+/// 不支持也要同核重连三轮才换核，起播白等十几秒。
+/// 现在认 AVError 的格式/解码类错误码，立刻换核；
+/// NSURLError 认网络，其余未知交给首帧策略判定。
+enum PlaybackFailureClassifier {
+    static func kind(avErrorCode: AVError.Code?) -> PlaybackFailureKind {
+        guard let avErrorCode else { return .unknown }
+        switch avErrorCode {
+        case .fileFormatNotRecognized, .fileFailedToParse,
+             .decodeFailed, .decoderNotFound:
+            return .unsupported
+        default:
+            return .unknown
+        }
+    }
+
+    static func kind(error: Error?) -> PlaybackFailureKind {
+        guard let error else { return .unknown }
+        if let avError = error as? AVError {
+            return kind(avErrorCode: avError.code)
+        }
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain {
+            return .network
+        }
+        if nsError.domain == AVError.errorDomain {
+            return kind(avErrorCode: AVError.Code(
+                rawValue: nsError.code))
+        }
+        return .unknown
+    }
+}
+
+/// seek 容差：精确到帧的 seek 要等关键帧+解码，
+/// 快进/拖动/续播都明显慢一截。点播给容差对齐
+/// 关键帧先出画；直播不容差，免得跳出直播边缘。
+enum PlaybackSeekLogic {
+    static func toleranceSeconds(isLive: Bool,
+                                 isScrub: Bool = false) -> Double {
+        if isLive { return 0 }
+        return isScrub ? 2 : 1
+    }
+}
+
+/// 缓冲状态写入判定：状态没变就不写 @State，
+/// 免得看门狗每 0.25 秒触发整页 SwiftUI 重绘
+/// 和无谓动画，播放时界面自己抢主线程。
+enum PlaybackBufferingWriteLogic {
+    static func shouldWrite(currentBuffering: Bool,
+                            nextBuffering: Bool,
+                            markStarted: Bool,
+                            hasStartedPlayback: Bool) -> Bool {
+        currentBuffering != nextBuffering
+            || (markStarted && !hasStartedPlayback)
+    }
+}
+
 enum KernelRecoveryAction: Equatable {
     case reconnect(delaySeconds: Double, message: String)
     case switchKernel(to: PlaybackKernelChoice, message: String)
@@ -101,9 +158,11 @@ enum KernelRecoveryAction: Equatable {
 }
 
 enum ReconnectPolicy {
-    /// 退避：1 → 2 → 4 → 8 → 15 秒封顶；直播多试几次。
+    /// 退避：0.5 → 2 → 4 → 8 → 15 秒封顶；
+    /// 第一次多是瞬时抖动，快重试少等；直播多试几次。
     static func delay(attempt: Int) -> Double {
-        min(15, pow(2.0, Double(max(0, attempt))))
+        let steps = [0.5, 2.0, 4.0, 8.0, 15.0]
+        return steps[min(max(0, attempt), steps.count - 1)]
     }
 
     static func maxAttempts(isLive: Bool) -> Int { isLive ? 5 : 3 }
@@ -242,7 +301,8 @@ enum KernelFallbackPlanner {
                            attempt: Int,
                            isLive: Bool,
                            otherKernelCanPlay: Bool,
-                           tried: Set<PlaybackKernelChoice> = [])
+                           tried: Set<PlaybackKernelChoice> = [],
+                           hasStartedPlayback: Bool = true)
         -> KernelRecoveryAction {
         let other = nextKernel(current: current,
                                tried: tried.union([current]))
@@ -262,6 +322,16 @@ enum KernelFallbackPlanner {
             }
             return .giveUp(
                 message: "这个格式现有内核都播不了，换一条线路或换个源试试。")
+        }
+        // 还没出过画面就失败：同核反复重连同一条挂死
+        // 线路最浪费时间。自动模式先快重试一次（瞬时
+        // 抖动），再失败立刻换下一核，不等三轮退避；
+        // 直播先走换线逻辑，这里不抢。
+        if !hasStartedPlayback, !isLive, canSwitch, !manual,
+           attempt >= 1 {
+            return .switchKernel(
+                to: other,
+                message: "这条线一直不出画面，已自动换\(other.rawValue)试试。")
         }
         if attempt < ReconnectPolicy.maxAttempts(isLive: isLive) {
             let delay = ReconnectPolicy.delay(attempt: attempt)
@@ -331,6 +401,15 @@ enum StallEscalation {
                             ? "这条直播线不太稳，换个频道线路会更顺。"
                             : "这条线反复卡顿，可以一键换个播放核，或回选集换线路。")
         }
+    }
+
+    /// 卡顿通知去重：同一次卡顿系统核可能连发多条
+    /// 通知，3 秒内只记一次，免得一次卡顿就误判
+    /// 成反复卡顿、直接降到底档。
+    static func shouldRecordStall(lastRecorded: Date?,
+                                  now: Date = Date()) -> Bool {
+        guard let lastRecorded else { return true }
+        return now.timeIntervalSince(lastRecorded) >= 3
     }
 
     /// 90 秒没再卡 → 恢复不限码率。

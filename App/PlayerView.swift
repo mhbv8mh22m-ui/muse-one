@@ -143,6 +143,13 @@ struct PlayerView: View {
     @State private var pinchScale: CGFloat = 1
     @State private var pinchBaseScale: CGFloat?
     @State private var timeObserver: Any?
+    /// 播完通知观察者：重连/换核重建系统核时必须摘掉，
+    /// 否则旧 item 播完还会误触发下一集、观察者越攒越多。
+    @State private var endObserver: NSObjectProtocol?
+    /// 缓冲层数据刷新节流：看门狗 0.25 秒一拍只做判定，
+    /// 网速/已加载/耗时 0.75 秒才写界面，少抢主线程。
+    @State private var lastBufferStatsAt = Date.distantPast
+    @State private var lastTrafficSampleAt = Date.distantPast
     @State private var cues: [SubtitleCue] = []
     @State private var currentCue = ""
     /// 用助手翻译外挂字幕（字幕菜单里开关，记住选择）。
@@ -234,6 +241,9 @@ struct PlayerView: View {
     @State private var stallTimes: [Date] = []
     @State private var stallBanner = ""
     @State private var bitrateCapped = false
+    /// 当前卡顿自救码率上限（0 不限）：分辨率菜单
+    /// 重新应用时不能把深档上限冲回浅档。
+    @State private var stallBitrateCap: Double = 0
     @State private var nextPreloaded = false
     @State private var preloadedAsset: AVURLAsset?
     // 内核升级：失败自动换核/断线重连/卡顿分级/双核轨道
@@ -853,22 +863,37 @@ struct PlayerView: View {
                 // 外核 isPlaying 看真实状态：还没出画面或
                 // 正在缓冲时不算在播，按钮露播放键，
                 // 点下去走恢复/重启，不会误当暂停。
-                isPlaying = useExternalKernel
+                let playingNow = useExternalKernel
                     ? (vlcPlaying && hasStartedPlayback && !isBuffering)
                     : (player?.rate ?? 0) > 0
-                if !useExternalKernel, player?.currentItem?.status == .failed {
-                    handleFailure(.network)
+                if playingNow != isPlaying {
+                    isPlaying = playingNow
+                    syncPresence()
+                }
+                if !useExternalKernel,
+                   let item = player?.currentItem,
+                   item.status == .failed {
+                    handleFailure(PlaybackFailureClassifier
+                        .kind(error: item.error))
                 }
                 if bitrateCapped,
                    StallEscalation.shouldRestoreBitrate(
                        lastStall: lastStallAt) {
                     bitrateCapped = false
+                    stallBitrateCap = 0
                     stallLevel = 0
-                    // 自救降档撤掉，用户选的分辨率档位保留。
+                    // 顺了恢复：撤等待缓冲与大预缓冲，
+                    // 自救降档撤掉，用户分辨率档位保留。
+                    player?.automaticallyWaitsToMinimizeStalling =
+                        false
+                    player?.currentItem?
+                        .preferredForwardBufferDuration =
+                        PlaybackBufferPolicy.policy(
+                            isLive: isLive, stallLevel: 0)
+                        .forwardBufferSeconds
                     applyResolutionToSystemItem(
                         player?.currentItem)
                 }
-                syncPresence()
             }
             .onChange(of: commandCenter.last) { _, envelope in
                 if let envelope { execute(envelope.command) }
@@ -884,6 +909,7 @@ struct PlayerView: View {
                 stallTimes = []
                 stallLevel = 0
                 bitrateCapped = false
+                stallBitrateCap = 0
                 resetWatchdogTimers()
                 setBuffering(true)
                 pinchScale = 1
@@ -905,8 +931,7 @@ struct PlayerView: View {
                 vlcAudioTracks = []
                 vlcSubtitleTracks = []
                 if choice != .system {
-                    player?.pause()
-                    player = nil
+                    teardownSystemPlayer()
                 } else {
                     start()
                 }
@@ -927,12 +952,24 @@ struct PlayerView: View {
             }
             #endif
             .onReceive(NotificationCenter.default.publisher(
-                for: .AVPlayerItemPlaybackStalled)) { _ in
+                for: .AVPlayerItemPlaybackStalled)) { note in
+                // 只认当前 item：预告等别的播放器卡顿
+                // 不能误触发正片自救降档。
+                guard !useExternalKernel,
+                      let item = note.object as? AVPlayerItem,
+                      item === player?.currentItem else { return }
                 handleStall()
             }
             .onReceive(NotificationCenter.default.publisher(
-                for: .AVPlayerItemFailedToPlayToEndTime)) { _ in
-                if !useExternalKernel { handleFailure(.network) }
+                for: .AVPlayerItemFailedToPlayToEndTime)) { note in
+                guard !useExternalKernel,
+                      let item = note.object as? AVPlayerItem,
+                      item === player?.currentItem else { return }
+                let error = note.userInfo?[
+                    AVPlayerItemFailedToPlayToEndTimeErrorKey]
+                    as? Error
+                handleFailure(PlaybackFailureClassifier
+                    .kind(error: error ?? item.error))
             }
             .onChange(of: companionEmotion) { _, emotion in
                 maybeWhisper(emotion)
@@ -1424,6 +1461,11 @@ struct PlayerView: View {
         // 直播多线路：先给自动换源判定（卡够次数就换线）。
         if isLive, let onLiveStall, onLiveStall() { return }
         let now = Date()
+        // 同一次卡顿连发通知只记一次，免得一次卡顿
+        // 就误判反复卡顿、清晰度直接降到底。
+        guard StallEscalation.shouldRecordStall(
+            lastRecorded: stallTimes.last, now: now)
+        else { return }
         stallTimes.append(now)
         stallTimes = stallTimes.filter {
             now.timeIntervalSince($0) <= 120
@@ -1432,14 +1474,24 @@ struct PlayerView: View {
         let plan = StallEscalation.plan(stallTimes: stallTimes,
                                         isLive: isLive, now: now)
         stallLevel = plan.level
-        if plan.bitrateCap > 0 {
-            bitrateCapped = true
+        stallBitrateCap = plan.bitrateCap
+        bitrateCapped = plan.bitrateCap > 0
+        if !useExternalKernel {
+            // 自救必须应用到正在播的这一核，不能只记
+            // 个等级等下次起播：等够缓冲再播 + 加大
+            // 预缓冲 + 降码率，三件当场生效保流畅。
+            // 强核由 MPVPlayerView 收到 stallLevel 后
+            // 在线加大 cache；VLC 缓存是起播选项，
+            // 不为改缓存打断正在播的画面。
+            player?.automaticallyWaitsToMinimizeStalling =
+                plan.level > 0
+            player?.currentItem?.preferredForwardBufferDuration =
+                PlaybackBufferPolicy.policy(
+                    isLive: isLive, stallLevel: plan.level)
+                .forwardBufferSeconds
             // 自救降档与用户分辨率档位取更低的那个，
             // 不把用户选的低档冲回高码率。
-            player?.currentItem?.preferredPeakBitRate =
-                PlaybackResolution.effectivePeakBitRate(
-                    userCap: resolution.peakBitRate,
-                    stallCap: plan.bitrateCap)
+            applyResolutionToSystemItem(player?.currentItem)
         }
         if let message = plan.message {
             showBanner(message)
@@ -1500,7 +1552,8 @@ struct PlayerView: View {
             isLive: isLive,
             otherKernelCanPlay: KernelFallbackPlanner
                 .otherKernelCanPlay(urlString: urlString, current: current),
-            tried: triedKernels)
+            tried: triedKernels,
+            hasStartedPlayback: hasStartedPlayback)
         switch action {
         case .reconnect(let delay, let message):
             resetWatchdogTimers()
@@ -1522,8 +1575,7 @@ struct PlayerView: View {
                 if useExternalKernel {
                     vlcRestartToken += 1
                 } else {
-                    player?.pause()
-                    player = nil
+                    teardownSystemPlayer()
                     start()
                 }
             }
@@ -1601,12 +1653,24 @@ struct PlayerView: View {
         // 仅 Wi-Fi 缓存开着且不在 Wi-Fi：先不预热下一集，
         // 也不标记已预热，连上 Wi-Fi 后还能补上。
         guard CacheSettings.canCacheNow else { return }
+        // 当前集正在卡/已降档时不预热，不跟正片抢带宽；
+        // 下一集若走 VLC/强核，预热系统资产也用不上。
+        guard !isBuffering, stallLevel == 0,
+              SmartKernel.decide(urlString: next,
+                                 preference: kernel)
+                .choice == .system else { return }
         nextPreloaded = true
-        let asset = AVURLAsset(url: url)
+        // 带上插件请求头：没头的资产下一集可能 403，
+        // 预热了也白预热。
+        let asset = headers.isEmpty
+            ? AVURLAsset(url: url)
+            : AVURLAsset(url: url, options: [
+                "AVURLAssetHTTPHeaderFieldsKey": headers
+            ])
         preloadedAsset = asset
         NextEpisodeAssetCache.shared.store(urlString: next, asset: asset)
         asset.loadValuesAsynchronously(
-            forKeys: ["playable", "duration", "tracks"]) {}
+            forKeys: ["playable", "duration"]) {}
     }
 
     /// 把当前陪看状态同步给助手页/底栏（同一个 Muse）。
@@ -1895,6 +1959,14 @@ struct PlayerView: View {
     /// 会让首帧看门狗与进度冻结看门狗两头落空。
     private func setBuffering(_ buffering: Bool,
                               markStarted: Bool = false) {
+        // 状态没变不写 @State、不起动画：看门狗每
+        // 0.25 秒都会报一次，旧版每次都触发整页重绘。
+        guard PlaybackBufferingWriteLogic.shouldWrite(
+            currentBuffering: isBuffering,
+            nextBuffering: buffering,
+            markStarted: markStarted,
+            hasStartedPlayback: hasStartedPlayback)
+        else { return }
         if buffering {
             if !isBuffering {
                 bufferingSince = Date()
@@ -1962,6 +2034,11 @@ struct PlayerView: View {
     /// 0.75 秒算一次网速并平滑，数字不乱跳。
     /// 计数回绕/重置就重建基线，不显示假速度。
     private func sampleTraffic(now: Date) {
+        // 网速本来就按 0.75 秒算，采样也降到同频，
+        // 不每 0.25 秒读一遍网卡计数。
+        guard now.timeIntervalSince(lastTrafficSampleAt) >= 0.7
+        else { return }
+        lastTrafficSampleAt = now
         guard let current = InterfaceTraffic.receivedBytes()
         else { return }
         if let last = lastTrafficBytes, current >= last {
@@ -2005,9 +2082,13 @@ struct PlayerView: View {
         }
         lastWatchdogTick = now
         sampleTraffic(now: now)
+        // 判定每拍做，界面数据 0.75 秒才写一次。
+        let statsDue = now.timeIntervalSince(
+            lastBufferStatsAt) >= 0.75
+        if statsDue { lastBufferStatsAt = now }
         // 外核：网卡网速 + 外核上报的进度/缓存 +
         // 本次播放累计下载，合并成缓冲层数据。
-        if useExternalKernel, isBuffering {
+        if useExternalKernel, isBuffering, statsDue {
             var stats = externalBufferStats
             if stats.speedBytesPerSecond == nil {
                 stats.speedBytesPerSecond = trafficSpeed
@@ -2049,7 +2130,7 @@ struct PlayerView: View {
             lastProgressPosition = nowSeconds
             lastProgressAdvanceAt = now
         }
-        if isBuffering || !hasStartedPlayback {
+        if statsDue, isBuffering || !hasStartedPlayback {
             bufferingElapsed = hasStartedPlayback
                 ? now.timeIntervalSince(bufferingSince)
                 : now.timeIntervalSince(lastProgressAdvanceAt)
@@ -2069,7 +2150,8 @@ struct PlayerView: View {
                 if item.status != .failed {
                     // 画面尺寸就绪且真在走 = 出过画面。
                     let frameSize = item.presentationSize
-                    if frameSize.width >= 16,
+                    if !hasStartedPlayback,
+                       frameSize.width >= 16,
                        frameSize.height >= 16,
                        player.rate > 0 {
                         hasStartedPlayback = true
@@ -2103,7 +2185,8 @@ struct PlayerView: View {
                                     recoveryExhausted))
                     // 系统核已加载量：accessLog 累计字节 +
                     // loadedTimeRanges 前方已缓冲秒数。
-                    if isBuffering {
+                    // accessLog 不便宜，只在数据刷新拍读。
+                    if isBuffering, statsDue {
                         let events = item.accessLog()?.events ?? []
                         let loaded = events.reduce(0.0) {
                             $0 + Double($1.numberOfBytesTransferred)
@@ -2144,7 +2227,7 @@ struct PlayerView: View {
         // 恢复播放后重新给足等待时间。
         guard !userPaused, !isScrubbing else {
             bufferingSince = now
-            bufferingElapsed = 0
+            if bufferingElapsed != 0 { bufferingElapsed = 0 }
             lastProgressAdvanceAt = now
             return
         }
@@ -2153,7 +2236,7 @@ struct PlayerView: View {
             // 不缓冲时也必须自救，绝不永久黑屏。
             let elapsed = now.timeIntervalSince(
                 lastProgressAdvanceAt)
-            bufferingElapsed = elapsed
+            if statsDue { bufferingElapsed = elapsed }
             if PlaybackWatchdog.noFrameTimedOut(
                 secondsSinceAdvance: elapsed,
                 hasStartedPlayback: hasStartedPlayback,
@@ -2162,9 +2245,10 @@ struct PlayerView: View {
                 handleWatchdogTimeout()
             }
         } else if isBuffering {
-            bufferingElapsed = now.timeIntervalSince(bufferingSince)
+            let elapsed = now.timeIntervalSince(bufferingSince)
+            if statsDue { bufferingElapsed = elapsed }
             if PlaybackWatchdog.bufferingTimedOut(
-                elapsed: bufferingElapsed,
+                elapsed: elapsed,
                 hasStartedPlayback: hasStartedPlayback,
                 isLive: isLive) {
                 handleWatchdogTimeout()
@@ -2430,8 +2514,15 @@ struct PlayerView: View {
 
         if resumePosition > 5, !isLive {
             // 换核/重连回来：接着刚才的进度播。
+            // 容差对齐关键帧，不精确 seek 干等。
+            let tolerance = CMTime(
+                seconds: PlaybackSeekLogic.toleranceSeconds(
+                    isLive: isLive, isScrub: true),
+                preferredTimescale: 600)
             avPlayer.seek(to: CMTime(seconds: resumePosition,
-                                     preferredTimescale: 600))
+                                     preferredTimescale: 600),
+                          toleranceBefore: tolerance,
+                          toleranceAfter: tolerance)
         } else if let episode {
             let saved = store.savedPosition(
                 itemTitle: vodItem?.title ?? title,
@@ -2448,9 +2539,18 @@ struct PlayerView: View {
                               toleranceAfter: tolerance)
             }
         }
-        avPlayer.play()
-        avPlayer.rate = Float(rate)
-        NotificationCenter.default.addObserver(
+        if bufferPolicy.waitsToMinimizeStalling {
+            avPlayer.play()
+            avPlayer.rate = Float(rate)
+        } else {
+            // 起播优先：不等攒够缓冲，先出画再说；
+            // 卡过之后才走上面等缓冲保流畅。
+            avPlayer.playImmediately(atRate: Float(rate))
+        }
+        if let endObserver {
+            NotificationCenter.default.removeObserver(endObserver)
+        }
+        endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
         ) { _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { onEnded?() }
@@ -2501,8 +2601,21 @@ struct PlayerView: View {
 
     private func seek(by seconds: Double) {
         guard let player else { return }
-        let target = max(0, player.currentTime().seconds + seconds)
-        player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
+        var target = max(0, player.currentTime().seconds + seconds)
+        if durationSeconds > 0 {
+            target = min(target, durationSeconds)
+        }
+        // 连点快进只认最后一次：取消在途 seek，
+        // 容差对齐关键帧先出画，不排队精确 seek。
+        player.currentItem?.cancelPendingSeeks()
+        let tolerance = CMTime(
+            seconds: PlaybackSeekLogic.toleranceSeconds(
+                isLive: isLive),
+            preferredTimescale: 600)
+        player.seek(to: CMTime(seconds: target,
+                               preferredTimescale: 600),
+                    toleranceBefore: tolerance,
+                    toleranceAfter: tolerance)
         showSeekHint(seconds)
     }
 
@@ -2592,8 +2705,7 @@ struct PlayerView: View {
         item.preferredPeakBitRate =
             PlaybackResolution.effectivePeakBitRate(
                 userCap: resolution.peakBitRate,
-                stallCap: bitrateCapped
-                    ? StallEscalation.bitrateCaps[1] : 0)
+                stallCap: stallBitrateCap)
     }
 
     /// 点选分辨率档位：记住选择并当场生效。
@@ -3688,11 +3800,22 @@ struct PlayerView: View {
         .padding(.vertical, 2)
     }
 
-    private func stop() {
+    /// 拆系统核：时间观察者/播完观察者一起摘掉，
+    /// 重连/换核/退出共用，不留旧观察者误触发。
+    private func teardownSystemPlayer() {
         if let timeObserver {
             player?.removeTimeObserver(timeObserver)
         }
         timeObserver = nil
+        if let endObserver {
+            NotificationCenter.default.removeObserver(endObserver)
+        }
+        endObserver = nil
+        player?.pause()
+        player = nil
+    }
+
+    private func stop() {
         if let vodItem, let episode, let player {
             store.recordProgress(
                 item: vodItem, episode: episode,
@@ -3700,8 +3823,7 @@ struct PlayerView: View {
                 duration: durationSeconds
             )
         }
-        player?.pause()
-        player = nil
+        teardownSystemPlayer()
     }
 }
 
@@ -5429,8 +5551,7 @@ extension PlayerView {
                 if useExternalKernel {
                     vlcRestartToken += 1
                 } else {
-                    player?.pause()
-                    player = nil
+                    teardownSystemPlayer()
                     start()
                 }
             }
@@ -5457,8 +5578,15 @@ extension PlayerView {
             PlayerCommandCenter.shared.send(
                 .seek(target - nowSeconds))
         } else if let player {
+            player.currentItem?.cancelPendingSeeks()
+            let tolerance = CMTime(
+                seconds: PlaybackSeekLogic.toleranceSeconds(
+                    isLive: isLive, isScrub: true),
+                preferredTimescale: 600)
             player.seek(to: CMTime(seconds: target,
-                                   preferredTimescale: 600))
+                                   preferredTimescale: 600),
+                        toleranceBefore: tolerance,
+                        toleranceAfter: tolerance)
         }
         nowSeconds = target
         resetWatchdogTimers()

@@ -74,7 +74,7 @@ struct VLCPlayerView: UIViewRepresentable {
         coordinator.onBufferStats = onBufferStats
         coordinator.onTime = onTime
         coordinator.onTracks = onTracks
-        coordinator.player?.rate = Float(rate)
+        coordinator.applyRate(rate)
         coordinator.applyAspectMode(aspectMode)
         if coordinator.restartToken != restartToken {
             coordinator.restartToken = restartToken
@@ -92,7 +92,7 @@ struct VLCPlayerView: UIViewRepresentable {
             coordinator.player?.pause()
         case .resume:
             coordinator.player?.play()
-            coordinator.player?.rate = Float(rate)
+            coordinator.applyRate(rate, force: true)
         case .restart:
             coordinator.player?.position = 0
         case .seek(let seconds):
@@ -102,7 +102,7 @@ struct VLCPlayerView: UIViewRepresentable {
                 coordinator.player?.jumpBackward(-seconds)
             }
         case .rate(let value):
-            coordinator.player?.rate = Float(value)
+            coordinator.applyRate(value, force: true)
         default:
             break
         }
@@ -155,6 +155,26 @@ struct VLCPlayerView: UIViewRepresentable {
         private var pendingStartSeconds: Double = 0
         private var lastTimeReport = Date.distantPast
         private var lastStallReport = Date.distantPast
+        private var appliedRate: Double?
+        private var lastBufferingReported: Bool?
+        private var lastBufferStatsReport = Date.distantPast
+
+        /// 倍速没变不重复写：updateUIView 每帧都来。
+        func applyRate(_ rate: Double, force: Bool = false) {
+            if !force, let appliedRate,
+               abs(appliedRate - rate) < 0.001 { return }
+            appliedRate = rate
+            player?.rate = Float(rate)
+        }
+
+        /// 缓冲状态没变不重复回调，免得上层反复写状态。
+        private func reportBuffering(_ buffering: Bool) {
+            guard lastBufferingReported != buffering else {
+                return
+            }
+            lastBufferingReported = buffering
+            onBuffering?(buffering)
+        }
 
         func attach(to view: UIView) { drawableView = view }
 
@@ -225,10 +245,12 @@ struct VLCPlayerView: UIViewRepresentable {
                    startPositionSeconds: Double) {
             player?.stop()
             appliedAspect = nil
+            appliedRate = nil
+            lastBufferingReported = nil
             hasPlayed = false
             errorReported = false
             pendingStartSeconds = startPositionSeconds
-            onBuffering?(true)
+            reportBuffering(true)
             let player = VLCMediaPlayer()
             player.delegate = self
             player.drawable = drawableView
@@ -258,7 +280,7 @@ struct VLCPlayerView: UIViewRepresentable {
             }
             self.player = player
             player.play()
-            player.rate = Float(rate)
+            applyRate(rate, force: true)
         }
 
         func teardown() {
@@ -297,7 +319,7 @@ struct VLCPlayerView: UIViewRepresentable {
             switch newState {
             case .playing:
                 hasPlayed = true
-                onBuffering?(false)
+                reportBuffering(false)
                 seekToPendingStartIfNeeded()
                 reportTracks()
             case .error:
@@ -322,11 +344,18 @@ struct VLCPlayerView: UIViewRepresentable {
             // 缓冲层跟真实进度走：没满就是在等，满了撤层。
             // progress 可能是 0...100 标度，先归一再判，
             // 否则 5% 就误报不缓冲、黑屏无提示。
-            onBuffering?(BufferingStats
+            reportBuffering(BufferingStats
                 .isBufferingProgress(Double(progress)))
-            // 进度报给缓冲层显示（0...1 / 0...100 两标度兼容）。
-            if let percent = BufferingStats.normalizedPercent(
+            // 进度报给缓冲层显示（0...1 / 0...100 两标度兼容）；
+            // 回调很密，0.75 秒报一次，满格立刻报。
+            let statsDue = Date().timeIntervalSince(
+                lastBufferStatsReport) >= 0.75
+                || !BufferingStats.isBufferingProgress(
+                    Double(progress))
+            if statsDue,
+               let percent = BufferingStats.normalizedPercent(
                 Double(progress)) {
+                lastBufferStatsReport = Date()
                 var stats = BufferingStats()
                 stats.percent = percent
                 // 清晰度：VLC 当前视频真实尺寸。
