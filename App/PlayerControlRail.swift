@@ -211,9 +211,10 @@ enum TouchAdjustLogic {
     }
 }
 
-/// 弧形剧集（用户 2026-12-24 定版）：右下角「剧集」键呼出，
-/// 卡片从右下角沿右边弧线延伸到右上角，中间一张最大、
-/// 两个角最小，背景透明不遮视频；沿弧线上下滑动换焦点，
+/// 弧形剧集（用户 2026-12-24 定版，12-25 确认加大）：
+/// 右下角「剧集」键呼出，卡片从右下角沿右边弧线延伸到
+/// 右上角，中间一张最大并往左探向画面、两个角最小往右收，
+/// 背景透明不遮视频；沿弧线上下滑动换焦点，
 /// 点哪张播哪张（真选集，不是花架子），无操作 2 秒收回。
 enum EpisodeArcLogic {
     /// 一次露出的张数：焦点上下各 3 张。
@@ -249,30 +250,45 @@ enum EpisodeArcLogic {
     static func scale(distance: Int) -> CGFloat {
         switch abs(distance) {
         case 0: return 1
-        case 1: return 0.84
-        case 2: return 0.70
-        default: return 0.56
+        case 1: return 0.82
+        case 2: return 0.68
+        default: return 0.55
         }
     }
 
+    /// 中间卡宽度：iPad 横屏（高约 820）232pt，
+    /// 比旧版 168pt 大一圈，集数和剧照都看得清；
+    /// 手机横屏随屏高收，不撑出画面。
     static func cardWidth(distance: Int,
                           containerHeight: CGFloat) -> CGFloat {
-        let base = min(168, max(128, containerHeight * 0.40))
+        let base = min(232, max(132, containerHeight * 0.42))
         return base * scale(distance: distance)
+    }
+
+    /// 集名字号跟着卡一起放大，离焦点越远越小。
+    static func titleFontSize(distance: Int) -> CGFloat {
+        switch abs(distance) {
+        case 0: return 19
+        case 1: return 16
+        case 2: return 14
+        default: return 13
+        }
     }
 
     /// 卡片中心点：offset>0 是后面的集，往右上角走；
     /// offset<0 是前面的集，往右下角（呼出键）走。
     /// 中间一张最往左探出，两角贴右边，成一条弧线。
+    /// 整列略往上提，给右下「剧集」键和进度条留位。
     static func center(offset: Int, container: CGSize) -> CGPoint {
         let t = CGFloat(offset) / CGFloat(visibleRadius)
         let width = cardWidth(distance: offset,
                               containerHeight: container.height)
-        let bulge = (1 - t * t) * 36
-        let x = container.width - width / 2 - 16 - bulge
-        let spacing = min(76, max(50,
+        let bulge = (1 - t * t) * 44
+        let x = container.width - width / 2 - 18 - bulge
+        let spacing = min(100, max(50,
             (container.height - 150) / 6))
-        let y = container.height / 2 - CGFloat(offset) * spacing
+        let y = container.height * 0.485
+            - CGFloat(offset) * spacing
         return CGPoint(x: x, y: y)
     }
 

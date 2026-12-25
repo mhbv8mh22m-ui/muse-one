@@ -3851,7 +3851,7 @@ extension PlayerView {
                     startPoint: .center, endPoint: .bottom)
                 // 三角：透明底白三角，当前集蓝色。
                 Image(systemName: "play.fill")
-                    .font(.system(size: offset == 0 ? 17 : 13,
+                    .font(.system(size: offset == 0 ? 22 : 16,
                                   weight: .bold))
                     .foregroundStyle(.white)
                     .offset(x: 1)
@@ -3862,20 +3862,21 @@ extension PlayerView {
                 HStack(spacing: 5) {
                     Text(episodeArcTitle(item))
                         .font(.system(
-                            size: offset == 0 ? 15 : 12,
+                            size: EpisodeArcLogic
+                                .titleFontSize(distance: offset),
                             weight: .bold))
                         .lineLimit(1)
                     if isCurrent {
                         Text("播放中")
-                            .font(.caption2.weight(.black))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
+                            .font(.caption.weight(.black))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
                             .background(Color.blue, in: Capsule())
                     } else if watched {
                         Text("看过")
-                            .font(.caption2.weight(.bold))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
+                            .font(.caption.weight(.bold))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
                             .background(.black.opacity(0.5),
                                         in: Capsule())
                     }
@@ -3883,13 +3884,13 @@ extension PlayerView {
                 }
                 .foregroundStyle(.white)
                 .shadow(color: .black.opacity(0.6), radius: 3)
-                .padding(7)
+                .padding(9)
             }
             .frame(width: width, height: width * 9 / 16)
-            .clipShape(RoundedRectangle(cornerRadius: 12,
+            .clipShape(RoundedRectangle(cornerRadius: 14,
                                         style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 12,
+                RoundedRectangle(cornerRadius: 14,
                                  style: .continuous)
                     .strokeBorder(
                         isCurrent ? Color.blue
@@ -3900,7 +3901,7 @@ extension PlayerView {
             .shadow(color: .black.opacity(0.45),
                     radius: offset == 0 ? 14 : 8, y: 4)
             .contentShape(RoundedRectangle(
-                cornerRadius: 12, style: .continuous))
+                cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.droplet)
         .opacity(EpisodeArcLogic.opacity(distance: offset))

@@ -3871,6 +3871,29 @@ extension MuseTests {
         XCTAssertGreaterThan(bottom.y, middle.y)
         XCTAssertLessThan(middle.x, top.x)
         XCTAssertLessThan(middle.x, bottom.x)
+        // 选集加大（2026-12-25 确认效果图）：iPad 横屏
+        // 中间卡 232pt、集名 19 号，两角仍明显更小；
+        // 整列不压右下「剧集」键和进度条。
+        XCTAssertEqual(EpisodeArcLogic.cardWidth(
+            distance: 0, containerHeight: 820), 232)
+        XCTAssertLessThan(EpisodeArcLogic.cardWidth(
+            distance: 3, containerHeight: 820), 140)
+        XCTAssertEqual(EpisodeArcLogic.titleFontSize(
+            distance: 0), 19)
+        XCTAssertGreaterThan(EpisodeArcLogic.titleFontSize(
+            distance: 0),
+            EpisodeArcLogic.titleFontSize(distance: 3))
+        let pad = CGSize(width: 1180, height: 820)
+        let padBottom = EpisodeArcLogic.center(
+            offset: -3, container: pad)
+        let padBottomHeight = EpisodeArcLogic.cardWidth(
+            distance: 3, containerHeight: pad.height) * 9 / 16
+        XCTAssertLessThan(
+            padBottom.y + padBottomHeight / 2, pad.height - 70)
+        let padTop = EpisodeArcLogic.center(
+            offset: 3, container: pad)
+        XCTAssertGreaterThan(
+            padTop.y - padBottomHeight / 2, 50)
         XCTAssertEqual(EpisodeArcLogic.autoHideSeconds, 2)
         // 「剧集」键移出播放面板常驻右下：点播有影片就给，
         // 历史续播没换集回调/没选集也给（现拉+就地解析），
