@@ -44,8 +44,8 @@ struct SourceManagementView: View {
                     DoHView()
                 }
                 autoUpdateRow
-                manageLink("移除订阅", "trash",
-                           detail: "一次移除多个") {
+                manageLink("批量删除订阅", "trash",
+                           detail: "一次删多个仓，可全选") {
                     RemoveSubscriptionsView()
                 }
                 manageLink("批量开关订阅", "square.grid.2x2",
@@ -956,9 +956,24 @@ struct RemoveSubscriptionsView: View {
     var body: some View {
         List {
             Section {
-                Text("勾选要移除的仓，仓里的源会一起移除，之后可以重新导入。")
+                Text("勾选要删除的仓，仓里的源会一起删除，之后可以重新导入。想换新仓就点全选，一次删光旧的。")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
+                HStack {
+                    Button("全选") {
+                        selected = Set(store.subscriptions.map(\.id))
+                    }
+                    .disabled(store.subscriptions.isEmpty
+                              || selected.count
+                                  == store.subscriptions.count)
+                    Spacer()
+                    Text("已选 \(selected.count) / \(store.subscriptions.count) 个仓")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("取消全选") { selected = [] }
+                        .disabled(selected.isEmpty)
+                }
             }
             ForEach(store.subscriptions) { record in
                 Button {
@@ -988,21 +1003,21 @@ struct RemoveSubscriptionsView: View {
             }
             if !selected.isEmpty {
                 Section {
-                    Button("移除选中的 \(selected.count) 个仓",
+                    Button("删除选中的 \(selected.count) 个仓",
                            role: .destructive) {
                         confirming = true
                     }
                 }
             }
         }
-        .navigationTitle("移除订阅")
+        .navigationTitle("批量删除订阅")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .confirmationDialog("移除选中的仓？",
+        .confirmationDialog("删除选中的仓？",
                             isPresented: $confirming,
                             titleVisibility: .visible) {
-            Button("移除", role: .destructive) {
+            Button("删除", role: .destructive) {
                 store.removeWarehouses(ids: selected)
                 selected = []
             }
