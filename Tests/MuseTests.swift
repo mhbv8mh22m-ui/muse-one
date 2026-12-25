@@ -1407,6 +1407,26 @@ extension MuseTests {
         XCTAssertFalse(PlaybackResumeLogic.shouldRestart(
             hasStartedPlayback: true, recoveryExhausted: false,
             secondsSinceAdvance: 1))
+        // 播到一半冻住先原地自救（降档退 2 秒），
+        // 不拆播放器重连丢已缓冲：真机网速
+        // 1.9MB/s 还卡就是旧重连在重下分片。
+        // 只限系统核点播首轮；外核/直播/已试过
+        // 一轮都走重连换核。
+        XCTAssertTrue(PlaybackWatchdog.shouldRecoverInPlace(
+            hasStartedPlayback: true, isLive: false,
+            recoveryAttempt: 0, isExternalKernel: false))
+        XCTAssertFalse(PlaybackWatchdog.shouldRecoverInPlace(
+            hasStartedPlayback: false, isLive: false,
+            recoveryAttempt: 0, isExternalKernel: false))
+        XCTAssertFalse(PlaybackWatchdog.shouldRecoverInPlace(
+            hasStartedPlayback: true, isLive: true,
+            recoveryAttempt: 0, isExternalKernel: false))
+        XCTAssertFalse(PlaybackWatchdog.shouldRecoverInPlace(
+            hasStartedPlayback: true, isLive: false,
+            recoveryAttempt: 1, isExternalKernel: false))
+        XCTAssertFalse(PlaybackWatchdog.shouldRecoverInPlace(
+            hasStartedPlayback: true, isLive: false,
+            recoveryAttempt: 0, isExternalKernel: true))
         // VLC 缓冲进度两标度：5 是 5% 还在缓冲，
         // 不是旧写法的「大于 1 就不缓冲」。
         XCTAssertTrue(BufferingStats.isBufferingProgress(5))
@@ -4560,245 +4580,77 @@ extension MuseTests {
         XCTAssertEqual(EpisodeSwipeLogic.action(
             translationWidth: 0, translationHeight: -90,
             panelOpen: true, canOpen: true), .none)
-        // 面板高度装得下海报卡且有上下限，不撑满整屏。
-        XCTAssertEqual(EpisodeSwipeLogic.panelHeight(
-            containerHeight: 390), 214)
-        XCTAssertEqual(EpisodeSwipeLogic.panelHeight(
-            containerHeight: 600), 300)
-        XCTAssertEqual(EpisodeSwipeLogic.panelHeight(
-            containerHeight: 900), 320)
     }
 
-    func testEpisodeArcLogic() {
-        // 牌堆（用户 2026-12-25 手绘）：最前面一张在
-        // 右下角完整露出，后面同尺寸叠在正后方。
-        // 第一屏一点点堆叠感、分层不用太多：只露
-        // 两层卡边，更靠后的藏在牌堆里。
-        XCTAssertTrue(EpisodeArcLogic.isSelectionSlot(3))
-        XCTAssertFalse(EpisodeArcLogic.isSelectionSlot(0))
-        XCTAssertEqual(EpisodeArcLogic.depth(slot: 3), 0)
-        XCTAssertEqual(EpisodeArcLogic.depth(slot: -3), 6)
-        XCTAssertEqual(EpisodeArcLogic.deckVisibleDepth, 2)
-        XCTAssertEqual(EpisodeArcLogic.deckDepth(slot: 3), 0)
-        XCTAssertEqual(EpisodeArcLogic.deckDepth(slot: 1), 2)
-        XCTAssertEqual(EpisodeArcLogic.deckDepth(slot: -3), 2)
-        for slot in -3...3 {
-            XCTAssertEqual(EpisodeArcLogic.scale(slot: slot), 1)
-            XCTAssertEqual(
-                EpisodeArcLogic.rotationDegrees(slot: slot), 0)
-            XCTAssertEqual(
-                EpisodeArcLogic.titleFontSize(slot: slot), 19)
-        }
-        // 焦点集在最前面，后面的依次是它前面的集：
-        // 焦点 10（第 11 集）时七张正好是第 5...11 集，
-        // 第 11 集压在最前面。
-        XCTAssertEqual(EpisodeArcLogic.episodeIndex(
-            focus: 10, slot: 3), 10)
-        XCTAssertEqual(EpisodeArcLogic.episodeIndex(
-            focus: 10, slot: 0), 7)
-        XCTAssertEqual(EpisodeArcLogic.episodeIndex(
-            focus: 10, slot: -3), 4)
-        // 上滑看后面的集（换到最前面），下滑回前面的集，
-        // 焦点不越界。
-        XCTAssertEqual(EpisodeArcLogic.focusAfterDrag(
-            startFocus: 5, translationHeight: -108, count: 20), 7)
-        XCTAssertEqual(EpisodeArcLogic.focusAfterDrag(
-            startFocus: 5, translationHeight: 54, count: 20), 4)
-        XCTAssertEqual(EpisodeArcLogic.focusAfterDrag(
-            startFocus: 0, translationHeight: 540, count: 20), 0)
-        XCTAssertEqual(EpisodeArcLogic.focusAfterDrag(
-            startFocus: 19, translationHeight: -540, count: 20), 19)
-        // iPad 横屏每张 232pt 同宽；错开步距 8pt，
-        // 手机横屏 5pt，只露两层总共错开 16/10pt。
-        XCTAssertEqual(EpisodeArcLogic.cardWidth(
-            slot: 3, containerHeight: 820), 232)
-        XCTAssertEqual(EpisodeArcLogic.cardWidth(
-            slot: -3, containerHeight: 820), 232)
-        XCTAssertEqual(EpisodeArcLogic.stackStep(
-            containerHeight: 820), 8)
-        XCTAssertEqual(EpisodeArcLogic.stackStep(
-            containerHeight: 390), 5)
-        // 牌堆几何：只露两层卡边，深度 2 以后同位
-        // 藏在牌堆里，第一屏只看见三层。
-        let pad = CGSize(width: 1180, height: 820)
-        let front = EpisodeArcLogic.center(slot: 3,
-                                           container: pad)
-        let second = EpisodeArcLogic.center(slot: 2,
-                                            container: pad)
-        let back = EpisodeArcLogic.center(slot: -3,
-                                          container: pad)
-        XCTAssertEqual(second.x - front.x, 8, accuracy: 0.001)
-        XCTAssertEqual(front.y - second.y, 8, accuracy: 0.001)
-        XCTAssertEqual(back.x - front.x, 16, accuracy: 0.001)
-        XCTAssertEqual(front.y - back.y, 16, accuracy: 0.001)
-        // 最外层卡边离屏边 18pt；最前面那张下沿
-        // 在进度条和「剧集」键上方；整摞不压顶栏。
-        let cardHeight = EpisodeArcLogic.cardWidth(
-            slot: 3, containerHeight: pad.height) * 9 / 16
-        XCTAssertEqual(
-            pad.width - (back.x + 232 / 2), 18, accuracy: 0.001)
-        XCTAssertLessThan(
-            front.y + cardHeight / 2, pad.height - 70)
-        XCTAssertGreaterThan(back.y - cardHeight / 2, 50)
-        // 手机横屏同样成摞且不出屏。
-        let phone = CGSize(width: 844, height: 390)
-        let phoneFront = EpisodeArcLogic.center(
-            slot: 3, container: phone)
-        let phoneBack = EpisodeArcLogic.center(
-            slot: -3, container: phone)
-        XCTAssertEqual(phoneBack.x - phoneFront.x, 10,
-                       accuracy: 0.001)
-        XCTAssertEqual(phoneFront.y - phoneBack.y, 10,
-                       accuracy: 0.001)
-        XCTAssertLessThan(phoneBack.x
-            + EpisodeArcLogic.cardWidth(
-                slot: -3, containerHeight: phone.height) / 2,
-            phone.width)
-        // 层级：最前面压住后面；卡不透，
-        // 后面的集名不透过前面的卡。
-        XCTAssertGreaterThan(EpisodeArcLogic.zIndex(slot: 3),
-                             EpisodeArcLogic.zIndex(slot: 2))
-        XCTAssertGreaterThan(EpisodeArcLogic.zIndex(slot: 0),
-                             EpisodeArcLogic.zIndex(slot: -3))
-        for slot in -3...3 {
-            XCTAssertEqual(EpisodeArcLogic.opacity(slot: slot), 1)
-        }
-        // 初始焦点 = 当前播放集：链接最准，集名去
+    func testEpisodeStripLogic() {
+        // 透明横滑选集条（A 款定版，取代扇面）：
+        // iPad 卡宽 190、手机横屏 150，16:9；
+        // 两端留白半屏减半卡，首尾集都能居中。
+        XCTAssertEqual(EpisodeStripLogic.cardWidth(
+            containerWidth: 1180), 190)
+        XCTAssertEqual(EpisodeStripLogic.cardWidth(
+            containerWidth: 844), 150)
+        XCTAssertEqual(EpisodeStripLogic.cardHeight(
+            containerWidth: 1180), 190 * 9 / 16)
+        XCTAssertEqual(EpisodeStripLogic.sideMargin(
+            containerWidth: 1180), (1180 - 190) / 2)
+        XCTAssertEqual(EpisodeStripLogic.sideMargin(
+            containerWidth: 844), (844 - 150) / 2)
+        // 底部预留盖住胶囊行 + 进度条 + 底边距，
+        // 选集条压在它们上方不遮挡。
+        XCTAssertEqual(EpisodeStripLogic.bottomReserve(
+            isLarge: true), 134)
+        XCTAssertEqual(EpisodeStripLogic.bottomReserve(
+            isLarge: false), 92)
+        // 中间最大最亮，两边收一档。
+        XCTAssertEqual(EpisodeStripLogic.scale(phaseValue: 0), 1)
+        XCTAssertLessThan(EpisodeStripLogic.scale(phaseValue: 1),
+                          EpisodeStripLogic.scale(phaseValue: 0.5))
+        XCTAssertEqual(EpisodeStripLogic.opacity(phaseValue: 0), 1)
+        XCTAssertLessThan(EpisodeStripLogic.opacity(phaseValue: -1),
+                          EpisodeStripLogic.opacity(phaseValue: 0))
+        // 初始居中 = 当前播放集：链接最准，集名去
         // 前导零次之，集号兜底，认不出落第一集。
         let panelEpisodes = (1...25).map {
             Episode(sourceName: "hhyun",
                     title: "第\($0)集",
                     urlString: "https://example.com/\($0).m3u8")
         }
-        XCTAssertEqual(EpisodeArcLogic.initialFocusIndex(
+        XCTAssertEqual(EpisodeStripLogic.initialFocusIndex(
             episodes: panelEpisodes,
             current: Episode(
                 sourceName: "hhyun", title: "第01集",
                 urlString: "https://example.com/1.m3u8")), 0)
-        XCTAssertEqual(EpisodeArcLogic.initialFocusIndex(
+        XCTAssertEqual(EpisodeStripLogic.initialFocusIndex(
             episodes: panelEpisodes,
             current: Episode(
                 sourceName: "other", title: "第11集 HD中字",
                 urlString: "https://other.example.com/x.m3u8")), 10)
-        XCTAssertEqual(EpisodeArcLogic.initialFocusIndex(
+        XCTAssertEqual(EpisodeStripLogic.initialFocusIndex(
             episodes: panelEpisodes,
             current: Episode(
                 sourceName: "hhyun", title: "HD中字",
                 urlString: "")), 0)
-        XCTAssertEqual(EpisodeArcLogic.initialFocusIndex(
+        XCTAssertEqual(EpisodeStripLogic.initialFocusIndex(
             episodes: panelEpisodes, current: nil), 0)
         XCTAssertEqual(
-            EpisodeArcLogic.normalizedEpisodeTitle("第 01 集"),
+            EpisodeStripLogic.normalizedEpisodeTitle("第 01 集"),
             "第1集")
-        XCTAssertEqual(EpisodeArcLogic.autoHideSeconds, 2)
-        // 扇面打开（用户 2026-12-25）：跟手进度 140pt
-        // 全打开，选择区仍在右下最大，其余往右上沿弧线
-        // 展开、逐张倾斜、第二张开始逐张递减，集名都露出来；
-        // 扇面不压顶栏和进度条。
-        XCTAssertEqual(EpisodeArcLogic.spreadProgress(
-            translationHeight: 0), 0)
-        XCTAssertEqual(EpisodeArcLogic.spreadProgress(
-            translationHeight: -70), 0.5, accuracy: 0.001)
-        XCTAssertEqual(EpisodeArcLogic.spreadProgress(
-            translationHeight: -280), 1)
-        let spreadFront = EpisodeArcLogic.center(
-            slot: 3, container: pad, spreadProgress: 1)
-        let spreadBack = EpisodeArcLogic.center(
-            slot: -3, container: pad, spreadProgress: 1)
-        let spreadMid = EpisodeArcLogic.center(
-            slot: 0, container: pad, spreadProgress: 1)
-        XCTAssertEqual(EpisodeArcLogic.cardWidth(
-            slot: 3, containerHeight: pad.height,
-            spreadProgress: 1), 232)
-        // 第二张开始逐张递减：从选择区往右上，
-        // 每张都比前一张小，不再大小错落。
-        for slot in stride(from: 3, through: -2, by: -1) {
-            XCTAssertGreaterThan(
-                EpisodeArcLogic.cardWidth(
-                    slot: slot, containerHeight: pad.height,
-                    spreadProgress: 1),
-                EpisodeArcLogic.cardWidth(
-                    slot: slot - 1,
-                    containerHeight: pad.height,
-                    spreadProgress: 1))
-            XCTAssertGreaterThan(
-                EpisodeArcLogic.spreadScale(slot: slot),
-                EpisodeArcLogic.spreadScale(slot: slot - 1))
-        }
-        // 扇面弧线：越靠后越往右上延伸，选择区留在
-        // 原位；倾斜每深一层往右多 5 度，牌堆时不倾斜。
-        XCTAssertEqual(spreadFront.x, front.x, accuracy: 0.001)
-        XCTAssertEqual(spreadFront.y, front.y, accuracy: 0.001)
-        XCTAssertGreaterThan(spreadMid.x, spreadFront.x)
-        XCTAssertGreaterThan(spreadBack.x, spreadMid.x)
-        XCTAssertEqual(
-            spreadBack.x - spreadFront.x, 72, accuracy: 0.001)
-        XCTAssertEqual(EpisodeArcLogic.rotationDegrees(
-            slot: 3, spreadProgress: 1), 0)
-        XCTAssertEqual(EpisodeArcLogic.rotationDegrees(
-            slot: 0, spreadProgress: 1), 15)
-        XCTAssertEqual(EpisodeArcLogic.rotationDegrees(
-            slot: -3, spreadProgress: 1), 30)
-        XCTAssertEqual(EpisodeArcLogic.rotationDegrees(
-            slot: -3, spreadProgress: 0.5), 15)
-        XCTAssertEqual(EpisodeArcLogic.rotationDegrees(
-            slot: -3), 0)
-        // 扇面每张都不出屏（按倾斜后的外接框估）。
-        for slot in -3...3 {
-            let c = EpisodeArcLogic.center(
-                slot: slot, container: pad, spreadProgress: 1)
-            let w = EpisodeArcLogic.cardWidth(
-                slot: slot, containerHeight: pad.height,
-                spreadProgress: 1)
-            let h = w * 9 / 16
-            let rad = abs(EpisodeArcLogic.rotationDegrees(
-                slot: slot, spreadProgress: 1)) * .pi / 180
-            let halfW = w / 2 * cos(rad) + h / 2 * sin(rad)
-            let halfH = w / 2 * sin(rad) + h / 2 * cos(rad)
-            XCTAssertLessThan(c.x + halfW, pad.width)
-            XCTAssertGreaterThan(c.y - halfH, 40)
-        }
-        // 从上往下集数递增：越靠后（集数越小）越靠上，
-        // 选择区在最下面；整列不压顶栏和进度条。
-        XCTAssertLessThan(spreadBack.y, spreadMid.y)
-        XCTAssertLessThan(spreadMid.y, spreadFront.y)
-        XCTAssertGreaterThan(spreadBack.y
-            - EpisodeArcLogic.cardWidth(
-                slot: -3, containerHeight: pad.height,
-                spreadProgress: 1) * 9 / 32, 40)
-        XCTAssertLessThan(spreadFront.y + cardHeight / 2,
-                          pad.height - 70)
-        // 扇面中间值在牌堆和打开之间平滑插值。
-        let half = EpisodeArcLogic.center(
-            slot: -3, container: pad, spreadProgress: 0.5)
-        XCTAssertGreaterThan(half.y, spreadBack.y)
-        XCTAssertLessThan(half.y, back.y)
-        XCTAssertEqual(EpisodeArcLogic.titleFontSize(
-            slot: 3, spreadProgress: 1), 19)
-        XCTAssertEqual(EpisodeArcLogic.titleFontSize(
-            slot: -3, spreadProgress: 1), 13)
-        // 手机横屏扇面同样不出屏、不压进度条。
-        let phoneSpreadBack = EpisodeArcLogic.center(
-            slot: -3, container: phone, spreadProgress: 1)
-        XCTAssertGreaterThan(phoneSpreadBack.x, phoneFront.x)
-        XCTAssertGreaterThan(phoneSpreadBack.y, 30)
-        XCTAssertLessThan(phoneSpreadBack.x
-            + EpisodeArcLogic.cardWidth(
-                slot: -3, containerHeight: phone.height,
-                spreadProgress: 1) / 2, phone.width)
-        // 「剧集」键移出播放面板常驻右下：点播有影片就给，
-        // 历史续播没换集回调/没选集也给（现拉+就地解析），
-        // 不再点选集就返回；直播与竖屏信息页不给。
-        XCTAssertTrue(EpisodeArcLogic.shouldShowButton(
+        XCTAssertEqual(EpisodeStripLogic.clampedFocus(-3, count: 20), 0)
+        XCTAssertEqual(EpisodeStripLogic.clampedFocus(99, count: 20), 19)
+        // 底部「选集」键：点播有影片就给，历史续播
+        // 没换集回调/没选集也给（现拉+就地解析）；
+        // 直播与竖屏信息页不给。
+        XCTAssertTrue(EpisodeStripLogic.shouldShowButton(
             isLive: false, hasVodItem: true,
             isPortraitInfo: false))
-        XCTAssertFalse(EpisodeArcLogic.shouldShowButton(
+        XCTAssertFalse(EpisodeStripLogic.shouldShowButton(
             isLive: true, hasVodItem: true,
             isPortraitInfo: false))
-        XCTAssertFalse(EpisodeArcLogic.shouldShowButton(
+        XCTAssertFalse(EpisodeStripLogic.shouldShowButton(
             isLive: false, hasVodItem: false,
             isPortraitInfo: false))
-        XCTAssertFalse(EpisodeArcLogic.shouldShowButton(
+        XCTAssertFalse(EpisodeStripLogic.shouldShowButton(
             isLive: false, hasVodItem: true,
             isPortraitInfo: true))
     }

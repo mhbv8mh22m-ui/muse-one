@@ -450,12 +450,6 @@ enum EpisodeSwipeLogic {
         return panelOpen ? .closeEpisodes : .none
     }
 
-    /// 选集面板高度：装得下标题行 + 一排海报卡，
-    /// 上方视频仍露大半；矮屏有下限、高屏有上限，
-    /// 不撑满整屏。
-    static func panelHeight(containerHeight: CGFloat) -> CGFloat {
-        min(320, max(214, containerHeight * 0.5))
-    }
 }
 
 
@@ -499,69 +493,73 @@ enum TouchAdjustLogic {
     }
 }
 
-/// 牌堆剧集（用户 2026-12-24 定版，12-25 手绘定型）：
-/// 右下角「剧集」键呼出，先只露出焦点集一张大卡，
-/// 其余集同尺寸叠在它正后方。第一屏只要一点点
-/// 堆叠感、分层不用太多（用户 2026-12-25）：后面
-/// 只露两层卡边，其余先藏在牌堆里，滑动展开
-/// 时才全部排出来。
-/// 焦点集在最前面完整露出；手指一滑动，牌堆像
-/// 扇面一样打开（用户 2026-12-25）：选择区仍在
-/// 右下最大，其余集往右上展开、逐张倾斜、第二张
-/// 开始逐张递减，每张集名都露出来；松手定住扇面可点任意集。
-/// 点卡播那一集（真选集，不是花架子），无操作 2 秒收回。
-enum EpisodeArcLogic {
-    /// 一次叠的张数：最前面焦点集 1 张 + 后面 6 张。
-    static let visibleRadius = 3
-    /// 选择区槽位：牌堆最前面一张（右下角大卡）。
-    static let selectionSlot = visibleRadius
+/// 透明横滑选集（用户 2026-12-25 定版 A 款，
+/// 取代扇面牌堆）：进度条上方一排 16:9 剧照卡，
+/// 背景透明只压一层淡淡渐变，视频还看得见；
+/// 打开时当前集居中、绿框 +「正在播放」，左右
+/// 滑动翻集、滑到哪集停在哪集居中，点两边先
+/// 滑到中间，点中间那张播放。剧照靠 TMDB，
+/// 没密钥用海报兜底，不编造。
+enum EpisodeStripLogic {
+    /// 卡间距。
+    static let cardSpacing: CGFloat = 14
+    /// 卡圆角（与 A 款效果图一致）。
+    static let cardCornerRadius: CGFloat = 14
 
-    static func isSelectionSlot(_ slot: Int) -> Bool {
-        slot == selectionSlot
+    /// 卡宽度：iPad 横屏 190pt（效果图量取），
+    /// 手机横屏 150pt，不撑出画面、两边还露
+    /// 得到相邻集，知道能左右滑。
+    static func cardWidth(containerWidth: CGFloat) -> CGFloat {
+        containerWidth >= 1000 ? 190 : 150
     }
 
-    /// 牌堆深度：0 是最前面，越大越靠后。
-    static func depth(slot: Int) -> Int {
-        max(0, selectionSlot - slot)
+    static func cardHeight(containerWidth: CGFloat) -> CGFloat {
+        cardWidth(containerWidth: containerWidth) * 9 / 16
     }
 
-    /// 第一屏露出的层数：最前面一张 + 后面两层卡边。
-    /// 一点点堆叠感就行，分层不用太多（用户
-    /// 2026-12-25）；更靠后的卡先藏在牌堆里，
-    /// 滑动扇面打开时再全部排出来。
-    static let deckVisibleDepth = 2
-
-    /// 牌堆状态下实际错开的深度，封顶两层：
-    /// 深度 3...6 的卡与深度 2 同位，被它完全盖住，
-    /// 第一屏只看见三层。
-    static func deckDepth(slot: Int) -> Int {
-        min(depth(slot: slot), deckVisibleDepth)
+    /// 两端留白 = 半屏减半卡，第一集与最后一集
+    /// 都能滑到正中间，不贴边停。
+    static func sideMargin(containerWidth: CGFloat) -> CGFloat {
+        max(16, (containerWidth
+                 - cardWidth(containerWidth: containerWidth)) / 2)
     }
 
-    /// 槽位 -3...3 对应的集下标：焦点集在最前面（槽位 3），
-    /// 后面的槽位依次是它前面的集，越靠后集数越小。
-    static func episodeIndex(focus: Int, slot: Int) -> Int {
-        focus + slot - selectionSlot
+    /// 选集条离屏底的预留：给底部胶囊行 +
+    /// 进度条 + 底边距留位，条正好压在它们上方，
+    /// 不盖住时间/选集/倍速和进度条。
+    static func bottomReserve(isLarge: Bool) -> CGFloat {
+        // 胶囊高 + 行距 + 进度条高 + 底边距 + 呼吸位
+        isLarge ? 44 + 8 + 24 + 48 + 10
+            : 40 + 8 + 22 + 14 + 8
     }
-    /// 无操作自动收回秒数。
-    static let autoHideSeconds = 2.0
 
-    /// 右下「剧集」键常驻条件：点播 + 有影片信息即可，
-    /// 不要求入口带换集回调/自带选集（历史续播常缺，
-    /// 缺了现拉详情、就地解析，绝不点选集就返回）。
-    /// 直播没选集、竖屏信息页下方已有选集，不显示。
+    /// 离中心越远越小越淡（scrollTransition 相位
+    /// -1...1）：中间最大最亮，两边收一档。
+    static func scale(phaseValue: Double) -> CGFloat {
+        1 - min(abs(phaseValue), 1) * 0.08
+    }
+
+    static func opacity(phaseValue: Double) -> Double {
+        1 - min(abs(phaseValue), 1) * 0.28
+    }
+
+    /// 底部「选集」键常驻条件：点播 + 有影片信息
+    /// 即可，不要求入口带换集回调/自带选集（历史
+    /// 续播常缺，缺了现拉详情、就地解析，绝不点
+    /// 选集就返回）。直播没选集、竖屏信息页下方
+    /// 已有选集，不显示。
     static func shouldShowButton(isLive: Bool,
                                  hasVodItem: Bool,
                                  isPortraitInfo: Bool) -> Bool {
         !isLive && hasVodItem && !isPortraitInfo
     }
 
-    /// 初始焦点 = 当前播放集（用户 2026-12-25）：
-    /// 点「剧集」第一屏选择区就是正在播的那集，
-    /// 不是第一集、也不是上次滑到的位置。认法三层：
-    /// 播放链接相同最准；集名去掉空格和前导零相同
-    /// （「第01集」=「第1集」）；再不行认集号。
-    /// 都认不出才落第一集，不编造。
+    /// 初始居中 = 当前播放集（用户 2026-12-25）：
+    /// 点「选集」第一屏中间就是正在播的那集，
+    /// 不是第一集、也不是上次滑到的位置。认法
+    /// 三层：播放链接相同最准；集名去掉空格和
+    /// 前导零相同（「第01集」=「第1集」）；再
+    /// 不行认集号。都认不出才落第一集，不编造。
     static func initialFocusIndex(episodes: [Episode],
                                   current: Episode?) -> Int {
         guard let current, !episodes.isEmpty else { return 0 }
@@ -627,149 +625,6 @@ enum EpisodeArcLogic {
     static func clampedFocus(_ focus: Int, count: Int) -> Int {
         guard count > 0 else { return 0 }
         return min(max(focus, 0), count - 1)
-    }
-
-    /// 上滑（translationHeight 为负）看后面的集，
-    /// 下滑回前面的集；每滑约 54pt 换一集。
-    static func focusAfterDrag(startFocus: Int,
-                               translationHeight: CGFloat,
-                               count: Int) -> Int {
-        let steps = Int((-translationHeight / 54).rounded())
-        return clampedFocus(startFocus + steps, count: count)
-    }
-
-    /// 牌堆里每张同尺寸（用户手绘）：后面的卡不缩小，
-    /// 只靠往右上错开一条边露出层数。
-    static func scale(slot: Int) -> CGFloat {
-        1
-    }
-
-    /// 扇面打开后每张的大小（用户 2026-12-25）：
-    /// 选择区（深度 0）最大，第二张开始逐张递减，
-    /// 越往右上越小，不再大小错落。iPad 宽依次约
-    /// 232、200、176、155、137、121、107pt。
-    static func spreadScale(slot: Int) -> CGFloat {
-        let scales: [CGFloat] = [1, 0.86, 0.76, 0.67,
-                                 0.59, 0.52, 0.46]
-        return scales[min(depth(slot: slot), scales.count - 1)]
-    }
-
-    /// 手指滑多远扇面全打开：约 140pt 跟手展开，
-    /// 滑一点开一点，不是松手才跳变。
-    static func spreadProgress(
-        translationHeight: CGFloat) -> CGFloat {
-        min(1, abs(translationHeight) / 140)
-    }
-
-    /// 卡宽度：iPad 横屏（高约 820）232pt，集数和剧照
-    /// 都看得清；手机横屏随屏高收，不撑出画面。
-    /// 牌堆时七张同宽；滑动展开后按 spreadScale
-    /// 逐张递减，进度中间值平滑插值。
-    static func cardWidth(slot: Int,
-                          containerHeight: CGFloat,
-                          spreadProgress: CGFloat = 0) -> CGFloat {
-        let base = min(232, max(132, containerHeight * 0.42))
-        let progress = min(max(spreadProgress, 0), 1)
-        let scale = 1 + (spreadScale(slot: slot) - 1) * progress
-        return base * scale
-    }
-
-    /// 集名字号：选择区 19 号；展开后其余集 13 号，
-    /// 跟展开进度走，牌堆时不露字所以不跳。
-    static func titleFontSize(slot: Int,
-                              spreadProgress: CGFloat = 0) -> CGFloat {
-        if isSelectionSlot(slot) { return 19 }
-        let progress = min(max(spreadProgress, 0), 1)
-        return 19 - 6 * progress
-    }
-
-    /// 后一层比前一层往右上错开的距离：iPad 8pt、
-    /// 手机横屏 5pt，只露两层、总共错开 16/10pt，
-    /// 一点点堆叠感，不是一摞厚牌。
-    static func stackStep(containerHeight: CGFloat) -> CGFloat {
-        containerHeight >= 600 ? 8 : 5
-    }
-
-    /// 卡片中心点：最前面一张压在右下角、完整露出，
-    /// 后面只露两层卡边（上边和右边各一条），
-    /// 更靠后的藏在牌堆里。最外层卡边离屏边 18pt，
-    /// 最前面那张的下沿给「剧集」键和进度条留位；
-    /// 滑动时从牌堆插值到扇面位置。
-    static func center(slot: Int, container: CGSize,
-                       spreadProgress: CGFloat = 0) -> CGPoint {
-        let progress = min(max(spreadProgress, 0), 1)
-        let deck = deckCenter(slot: slot, container: container)
-        if progress == 0 { return deck }
-        let spread = spreadCenter(slot: slot,
-                                  container: container)
-        return CGPoint(
-            x: deck.x + (spread.x - deck.x) * progress,
-            y: deck.y + (spread.y - deck.y) * progress)
-    }
-
-    /// 牌堆中心点（未滑动时）。
-    static func deckCenter(slot: Int,
-                           container: CGSize) -> CGPoint {
-        let width = cardWidth(slot: slot,
-                              containerHeight: container.height)
-        let height = width * 9 / 16
-        let step = stackStep(containerHeight: container.height)
-        let depth = CGFloat(deckDepth(slot: slot))
-        let maxDepth = CGFloat(deckVisibleDepth)
-        let rightInset = 18 + maxDepth * step
-        let bottomInset: CGFloat = container.height >= 600
-            ? 118 : 88
-        let x = container.width - rightInset - width / 2
-            + depth * step
-        let y = container.height - bottomInset - height / 2
-            - depth * step
-        return CGPoint(x: x, y: y)
-    }
-
-    /// 扇面打开后的中心点（用户 2026-12-25「扇面
-    /// 打开」，后纠正方向）：选择区留在右下原位
-    /// 最大，其余集沿一条往右上弯的弧线展开——
-    /// 越靠后越往上、越往右，贴着右边缘延伸，
-    /// 配合逐张倾斜（见 rotationDegrees）像扇子
-    /// 打开；第二张开始逐张递减，每张集名都露出来，选择区
-    /// 下沿仍给「剧集」键和进度条留位。
-    static func spreadCenter(slot: Int,
-                             container: CGSize) -> CGPoint {
-        let front = deckCenter(slot: selectionSlot,
-                               container: container)
-        let depth = CGFloat(depth(slot: slot))
-        let topY = max(120, container.height * 0.18)
-        let spacing = (front.y - topY)
-            / CGFloat(visibleRadius * 2)
-        // 弧线右偏：iPad 每深一层往右 12pt、
-        // 手机横屏 7pt，向右上延伸；后面的卡更窄，
-        // 加上倾斜外接框仍不出右屏边。
-        let lean: CGFloat = container.height >= 600 ? 12 : 7
-        let x = front.x + depth * lean
-        let y = front.y - depth * spacing
-        return CGPoint(x: x, y: y)
-    }
-
-    /// 倾斜：牌堆时是直的（整齐一摞）；扇面打开时
-    /// 越靠后越往右倾（顺时针），每深一层多倾
-    /// 5 度、最靠后倾 30 度，跟展开进度走，
-    /// 滑一点倾一点，扇面朝右上打开。
-    static func rotationDegrees(
-        slot: Int, spreadProgress: CGFloat = 0) -> Double {
-        let progress = min(max(spreadProgress, 0), 1)
-        return Double(depth(slot: slot)) * 5
-            * Double(progress)
-    }
-
-    /// 层级：最前面压住后面。卡本身不透，
-    /// 不然后面的集名会透过前面的卡 ghost 出来；
-    /// 后面的深浅靠卡面压暗分层（见选集卡）。
-    static func opacity(slot: Int) -> Double {
-        1
-    }
-
-    static func zIndex(slot: Int) -> Double {
-        Double(10 + slot)
     }
 }
 

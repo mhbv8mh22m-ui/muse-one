@@ -285,6 +285,30 @@ enum PlaybackWatchdog {
     /// isBuffering 时查首帧超时、只在出过画面后查
     /// 进度冻结，两头落空就永久黑屏（2026-12-25
     /// 真机：无缓冲层、无进度条、点播放也没反应）。
+    /// 播到一半冻住先原地自救，不拆播放器重连：
+    /// 真机 2026-12-25 网速 1.9MB/s 还卡——旧逻辑
+    /// 一冻住就 teardown 重建、已缓冲全丢、从原
+    /// 位置重下分片，网速冲得很高画面就是不动，
+    /// 横幅还写「网络断了一下」。原地降码率 +
+    /// 等够缓冲 + 退 2 秒续播先试，还不行下一轮
+    /// 才重连、再不行换核。只限系统核点播首轮；
+    /// 外核重启本来就是重建，直播走换线。
+    static func shouldRecoverInPlace(
+        hasStartedPlayback: Bool, isLive: Bool,
+        recoveryAttempt: Int,
+        isExternalKernel: Bool) -> Bool {
+        hasStartedPlayback && !isLive
+            && recoveryAttempt == 0 && !isExternalKernel
+    }
+
+    /// 原地自救降到的码率上限（bps）：1080P 自适应
+    /// 流降到约 720P 档保流畅，顺了 90 秒恢复；
+    /// 单码率源只有一条流，降档不生效但也不伤害。
+    static let inPlaceBitrateCap: Double = 2_500_000
+    /// 原地自救退回秒数：退到已缓冲段重新起播，
+    /// 绕开卡住的那一小片分片。
+    static let inPlaceSeekBackSeconds: Double = 2
+
     static func noFrameTimedOut(secondsSinceAdvance: Double,
                                 hasStartedPlayback: Bool,
                                 isLive: Bool) -> Bool {
@@ -390,7 +414,7 @@ enum KernelFallbackPlanner {
                 delaySeconds: delay,
                 message: isLive
                     ? "直播断线了，正在自动重连…"
-                    : "网络断了一下，正在自动重连并接着刚才的进度…")
+                    : "播放卡住了，正在重新连接并接着刚才的进度…")
         }
         if canSwitch && !manual {
             return .switchKernel(

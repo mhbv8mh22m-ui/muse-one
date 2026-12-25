@@ -288,18 +288,15 @@ struct PlayerView: View {
     @State private var showControls = true
     @State private var controlsLocked = false
     @State private var controlsHideTask: Task<Void, Never>?
-    /// 上滑/右下「剧集」弧形选集面板（下滑/点外/关闭钮收起）。
+    /// 透明横滑选集条（进度条上方，A 款定版）：
+    /// 点底部「选集」打开/收起，下滑或点画面也收。
     @State private var showEpisodePanel = false
     @State private var episodePanelSource: String?
     @State private var episodePanelReversed = false
-    /// 弧形剧集焦点（右下角选择区放大那张）与 2 秒无操作收回。
+    /// 选集条中间那集（打开时 = 当前播放集，
+    /// 左右滑到哪集停在哪集，点中间播放）。
     @State private var episodeFocusIndex = 0
-    @State private var episodeArcHideTask: Task<Void, Never>?
-    @State private var episodeArcDragStart: Int?
-    /// 滑动展开进度：0 是牌堆，1 是扇面打开；
-    /// 滑过一截松手定住扇面，下次打开回到牌堆。
-    @State private var episodeArcSpread: CGFloat = 0
-    @State private var episodeArcSpreadLatched = false
+    @State private var episodeStripCenterID: Int?
     /// 历史/继续观看进来时影片可能没带选集（playURL 为空）：
     /// 点「剧集」时现拉详情补齐，不再点选集就返回。
     @State private var fetchedVodItem: VodItem?
@@ -307,7 +304,7 @@ struct PlayerView: View {
     /// 入口没给换集回调（历史续播）时选中的集：就地解析播放，
     /// 不退出播放页返回详情。
     @State private var fallbackEpisode: Episode?
-    /// 弧形选集海报墙的每集剧照（TMDB 对号取，取不到用海报）。
+    /// 选集条每集剧照（TMDB 对号取，取不到用海报）。
     @State private var episodeArtwork: [Int: EpisodeArtwork] = [:]
     @AppStorage("tmdbKey") private var tmdbKey = ""
     /// 屏幕亮度（右半屏竖滑调节，与系统亮度同步）。
@@ -404,15 +401,15 @@ struct PlayerView: View {
         fetchedVodItem ?? vodItem
     }
 
-    /// 右下「剧集」键是否常驻：只要是点播且有影片信息就给，
-    /// 不再要求入口带换集回调或自带选集——历史/继续观看
-    /// 进来时这两样常缺，旧条件把键藏掉、面板里点「选集」
-    /// 还直接返回（2026-12-24 真机反馈）。选集已从播放
-    /// 面板移出到这里，点开弧形选集，缺选集现拉详情补齐。
-    /// 竖屏信息页下方已有选集，直播没有选集，都不走弧形。
+    /// 底部「选集」键是否常驻：只要是点播且有影片信息
+    /// 就给，不再要求入口带换集回调或自带选集——历史/
+    /// 继续观看进来时这两样常缺，旧条件把键藏掉、点
+    /// 「选集」还直接返回（2026-12-24 真机反馈）。
+    /// 点开透明横滑选集条，缺选集现拉详情补齐。
+    /// 竖屏信息页下方已有选集，直播没有选集，都不走选集条。
     private var canSwipeEpisodes: Bool {
         #if os(iOS)
-        return EpisodeArcLogic.shouldShowButton(
+        return EpisodeStripLogic.shouldShowButton(
             isLive: isLive, hasVodItem: vodItem != nil,
             isPortraitInfo: effectivePortrait)
         #else
@@ -849,7 +846,7 @@ struct PlayerView: View {
             .sheet(isPresented: $showSubtitleSheet) {
                 subtitleSheet.playbackGlassSheet()
             }
-            // 入口没给换集回调时的兜底：弧形选集点哪集，
+            // 入口没给换集回调时的兜底：选集条点哪集，
             // 全屏跳转播放哪集，绝不弹小界面盖在旧集上
             // （真机反馈：点剧集出现小界面、不是跳转播放）。
             // 正常入口（详情/继续观看/历史）都走
@@ -1999,7 +1996,8 @@ struct PlayerView: View {
 
     /// 看门狗超时：还没出画面且自动选核时直接换下一核，
     /// 不在同一核上反复重连同一条挂死的线路；已出画面
-    /// 中途卡死走统一失败入口（重连接着进度、再换核）。
+    /// 中途冻住先原地自救（降档退 2 秒续播，不拆
+    /// 播放器丢已缓冲），还不行再重连、换核。
     /// 直播先走换线判定（handleFailure 内含）。
     private func handleWatchdogTimeout() {
         guard PlaybackWatchdog.shouldAct(
@@ -2030,6 +2028,44 @@ struct PlayerView: View {
                 recoveryAttempt = ReconnectPolicy.maxAttempts(
                     isLive: false)
             }
+        }
+        if PlaybackWatchdog.shouldRecoverInPlace(
+            hasStartedPlayback: hasStartedPlayback,
+            isLive: isLive,
+            recoveryAttempt: recoveryAttempt,
+            isExternalKernel: useExternalKernel),
+           let player {
+            // 原地自救（网速不低还卡多是分片/选档
+            // 卡住，不是断网）：降码率、等够缓冲、
+            // 加大预缓冲、退 2 秒从已缓冲段续播。
+            // 计数记一轮，下一轮还冻就重连、换核，
+            // 不原地无限试。
+            recoveryAttempt = 1
+            recoveryPosition = nowSeconds
+            stallLevel = max(stallLevel, 1)
+            stallBitrateCap = PlaybackWatchdog
+                .inPlaceBitrateCap
+            bitrateCapped = true
+            lastStallAt = Date()
+            player.automaticallyWaitsToMinimizeStalling = true
+            player.currentItem?
+                .preferredForwardBufferDuration =
+                PlaybackBufferPolicy.policy(
+                    isLive: isLive, stallLevel: stallLevel)
+                .forwardBufferSeconds
+            applyResolutionToSystemItem(player.currentItem)
+            let target = max(0, nowSeconds
+                - PlaybackWatchdog.inPlaceSeekBackSeconds)
+            let tolerance = CMTime(seconds: 2,
+                                   preferredTimescale: 600)
+            player.seek(to: CMTime(seconds: target,
+                                   preferredTimescale: 600),
+                        toleranceBefore: tolerance,
+                        toleranceAfter: tolerance)
+            player.playImmediately(atRate: Float(rate))
+            setBuffering(true)
+            showBanner("有点卡，我先降一档清晰度接着播，不重新连接。")
+            return
         }
         handleFailure(.network)
     }
@@ -3856,7 +3892,7 @@ extension PlayerView {
                             // 触摸调节：左半屏竖滑调声音、
                             // 右半屏竖滑调亮度（上滑变大）。
                             // 锁定/选集开着时不抢手势，
-                            // 选集走右下「剧集」键。
+                            // 选集条自己左右滑。
                             guard !controlsLocked,
                                   !showEpisodePanel
                             else { return }
@@ -3926,8 +3962,9 @@ extension PlayerView {
                                 }
                                 return
                             }
-                            // 选集开着时下滑收起；其余仍是
-                            // 单击显隐/双击快进快退。
+                            // 选集开着时：下滑收起，轻点
+                            // 选集条外的画面也收起；其余
+                            // 仍是单击显隐/双击快进快退。
                             let swipe = EpisodeSwipeLogic.action(
                                 translationWidth:
                                     value.translation.width,
@@ -3941,6 +3978,13 @@ extension PlayerView {
                             case .closeEpisodes:
                                 closeEpisodePanel()
                             case .none:
+                                if showEpisodePanel,
+                                   abs(value.translation.width)
+                                    + abs(value.translation.height)
+                                    < 12 {
+                                    closeEpisodePanel()
+                                    return
+                                }
                                 handlePlayerTap(
                                     x: value.location.x + 28,
                                     width: geo.size.width,
@@ -4000,57 +4044,14 @@ extension PlayerView {
                 }
                 // 横屏中间键：-10/大播放键/+10 在
                 // 整幅画面正中，左边锁定、右边跳过
-                // 片头；选集扇面打开时让位。
+                // 片头。选集条打开时 iPad 高屏照常
+                // 露（A 款效果图），手机横屏矮屏
+                // 让位免得和选集条挤在一起。
                 if showControls, !controlsLocked,
-                   !effectivePortrait, !showEpisodePanel {
+                   !effectivePortrait,
+                   !showEpisodePanel || geo.size.height >= 560 {
                     centerControlsRow
                         .transition(.opacity)
-                }
-                // 右下角「剧集」呼出键：点开弧形选集，
-                // 再点收回；跟控件一起显隐，不挡画面。
-                if canSwipeEpisodes, showEpisodePanel,
-                   showControls, !controlsLocked {
-                    VStack {
-                        Spacer()
-                        HStack {
-                            Spacer()
-                            Button {
-                                if showEpisodePanel {
-                                    closeEpisodePanel()
-                                } else {
-                                    openEpisodePanel()
-                                }
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Image(systemName:
-                                        showEpisodePanel
-                                        ? "xmark"
-                                        : "rectangle.stack.fill")
-                                        .font(.caption.weight(.bold))
-                                    Text("剧集")
-                                        .font(.subheadline
-                                            .weight(.bold))
-                                }
-                                .foregroundStyle(.white)
-                                .shadow(color: .black.opacity(0.5),
-                                        radius: 3)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 9)
-                                .playerDropletCapsule(
-                                    selected: showEpisodePanel)
-                                .contentShape(Capsule())
-                            }
-                            .buttonStyle(.droplet)
-                            .accessibilityLabel(showEpisodePanel
-                                ? "收起剧集" : "打开剧集选集")
-                        }
-                        .padding(.trailing, 14)
-                        // 抬到进度条上方（圆形一排在进度条
-                        // 下方），右下角一眼能看见，不和
-                        // 进度条、圆形键挤在一起。
-                        .padding(.bottom, 118)
-                    }
-                    .transition(.opacity)
                 }
                 // 触摸调节胶囊：小透明、不挡画面，
                 // 图标 + 百分比 + 细进度条。
@@ -4090,8 +4091,12 @@ extension PlayerView {
                     .frame(width: 1, height: 1)
                     .opacity(0.01)
                     .allowsHitTesting(false)
-                if showEpisodePanel {
+                // 透明横滑选集条压在进度条上方；
+                // 转回竖屏信息页不露（下方已有选集）。
+                if showEpisodePanel, !effectivePortrait {
                     episodePanel(container: geo.size)
+                        .transition(.move(edge: .bottom)
+                            .combined(with: .opacity))
                 }
             }
             .animation(.spring(response: 0.38,
@@ -4266,16 +4271,14 @@ extension PlayerView {
     /// + 下一集·选集胶囊 + 分辨率胶囊 + 倍速胶囊
     /// + 回竖屏键；
     /// 进度条贴最底整幅。竖屏信息页只留进度条一行，
-    /// 功能在下方信息区。选集扇面打开时胶囊行让位，
-    /// 右下浮动「剧集」键负责收起。
+    /// 功能在下方信息区。选集条打开时胶囊行照常
+    /// 露，选集条压在胶囊行和进度条上方。
     private var bottomControls: some View {
         VStack(spacing: 8) {
             if effectivePortrait {
                 portraitProgressRow
             } else {
-                if !showEpisodePanel {
-                    fullscreenCapsuleRow
-                }
+                fullscreenCapsuleRow
                 if !isLive && durationSeconds > 0 {
                     progressSlider
                 }
@@ -4507,11 +4510,18 @@ extension PlayerView {
                             .overlay(Color.white.opacity(0.3))
                     }
                     if canSwipeEpisodes {
-                        Button { openEpisodePanel() } label: {
+                        Button {
+                            if showEpisodePanel {
+                                closeEpisodePanel()
+                            } else {
+                                openEpisodePanel()
+                            }
+                        } label: {
                             Text("选集")
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("打开选集")
+                        .accessibilityLabel(showEpisodePanel
+                            ? "收起选集" : "打开选集")
                     }
                 }
             }
@@ -4914,7 +4924,7 @@ extension PlayerView {
         .accessibilityLabel("返回竖屏信息页")
     }
 
-    // MARK: 弧形剧集（右下呼出，点集真播放）
+    // MARK: 透明横滑选集条（进度条上方，点集真播放）
 
     private var orderedPanelEpisodes: [Episode] {
         guard let group = episodePanelGroup else { return [] }
@@ -4928,27 +4938,25 @@ extension PlayerView {
         controlsHideTask?.cancel()
         showControls = true
         focusCurrentEpisode()
-        episodeArcSpread = 0
-        episodeArcSpreadLatched = false
         withAnimation(.spring(response: 0.42,
-                              dampingFraction: 0.82)) {
+                              dampingFraction: 0.86)) {
             showEpisodePanel = true
         }
-        scheduleEpisodeArcHide()
         // 没带选集（历史续播常见）就现拉详情补齐，
-        // 面板先开、拉到自动出卡，不返回、不装死。
+        // 选集条先开、拉到自动出卡，不返回、不装死。
         if orderedPanelEpisodes.isEmpty {
             Task { await fetchEpisodeGroupsIfNeeded() }
         }
     }
 
-    /// 初始焦点 = 当前播放集（用户 2026-12-25）：
-    /// 点「剧集」第一屏选择区就是正在播的那集。
+    /// 初始居中 = 当前播放集（用户 2026-12-25）：
+    /// 点「选集」第一屏中间就是正在播的那集。
     /// 按链接、集名（去前导零）、集号三层认，
     /// 集名写法不同（第01集/第1集）也不会落错。
     private func focusCurrentEpisode() {
-        episodeFocusIndex = EpisodeArcLogic.initialFocusIndex(
+        episodeFocusIndex = EpisodeStripLogic.initialFocusIndex(
             episodes: orderedPanelEpisodes, current: episode)
+        episodeStripCenterID = episodeFocusIndex
     }
 
     private func fetchEpisodeGroupsIfNeeded() async {
@@ -4968,32 +4976,15 @@ extension PlayerView {
             || !(full.content?.isEmpty ?? true) {
             fetchedVodItem = full
             focusCurrentEpisode()
-            scheduleEpisodeArcHide()
         }
     }
 
     private func closeEpisodePanel() {
-        episodeArcHideTask?.cancel()
-        episodeArcDragStart = nil
-        episodeArcSpreadLatched = false
-        episodeArcSpread = 0
         withAnimation(.spring(response: 0.38,
                               dampingFraction: 0.86)) {
             showEpisodePanel = false
         }
         pokeControls()
-    }
-
-    /// 无操作 2 秒自动收回角里；滑动/换线路时重新计时。
-    private func scheduleEpisodeArcHide() {
-        episodeArcHideTask?.cancel()
-        episodeArcHideTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(
-                EpisodeArcLogic.autoHideSeconds))
-            guard !Task.isCancelled, showEpisodePanel,
-                  episodeArcDragStart == nil else { return }
-            closeEpisodePanel()
-        }
     }
 
     private var episodePanelGroup:
@@ -5011,37 +5002,68 @@ extension PlayerView {
         return groups.first
     }
 
-    /// 牌堆选集：点「剧集」先只露出焦点集一张大卡，
-    /// 其余集同尺寸叠在正后方、逐张往右上冒出一条边，
-    /// 像一摞牌压在右下角（用户 2026-12-25 手绘）。
-    /// 手指一滑动牌堆像扇面一样往右上打开，
-    /// 选择区仍在右下最大，第二张开始逐张递减排开，
-    /// 松手定住扇面可点任意集；上滑下一集换到选择区。
-    /// 背景透明只留卡本身，左侧和中间画面不遮挡。
+    /// 透明横滑选集条（A 款定版，取代扇面）：
+    /// 进度条上方一排 16:9 剧照卡，背景透明只压
+    /// 一层淡淡渐变，视频还看得见；当前集居中
+    /// 绿框 +「正在播放」，左右滑翻集、停在哪集
+    /// 哪集居中，点两边先滑到中间，点中间播放。
+    /// 底部胶囊行和进度条照常露、照常能点。
     private func episodePanel(container: CGSize) -> some View {
         let episodes = orderedPanelEpisodes
-        let focus = EpisodeArcLogic.clampedFocus(
-            episodeFocusIndex, count: episodes.count)
-        return ZStack {
-            // 点弧线外收起，不压暗画面。
-            Color.black.opacity(0.001)
-                .contentShape(Rectangle())
-                .onTapGesture { closeEpisodePanel() }
+        let cardWidth = EpisodeStripLogic.cardWidth(
+            containerWidth: container.width)
+        let reserve = EpisodeStripLogic.bottomReserve(
+            isLarge: controlsLayout.isLarge)
+        return VStack(spacing: 6) {
+            Spacer(minLength: 0)
             if let group = episodePanelGroup, !episodes.isEmpty {
-                // 只渲染最前面 1 张 + 后面 6 张，
-                // 集再多也不卡；焦点集在最前面完整露出。
-                ForEach(-EpisodeArcLogic.visibleRadius
-                        ... EpisodeArcLogic.visibleRadius,
-                        id: \.self) { slot in
-                    let index = EpisodeArcLogic.episodeIndex(
-                        focus: focus, slot: slot)
-                    if episodes.indices.contains(index) {
-                        episodeArcCell(
-                            episodes[index], slot: slot,
-                            container: container)
+                episodeStripTools(group: group,
+                                  count: episodes.count)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(
+                        spacing: EpisodeStripLogic.cardSpacing) {
+                        ForEach(Array(episodes.enumerated()),
+                                id: \.offset) { index, item in
+                            episodeStripCell(
+                                item, index: index,
+                                cardWidth: cardWidth)
+                                .id(index)
+                                .scrollTransition(
+                                    .interactive,
+                                    axis: .horizontal
+                                ) { content, phase in
+                                    content
+                                        .scaleEffect(
+                                            EpisodeStripLogic
+                                                .scale(
+                                                    phaseValue:
+                                                        phase.value))
+                                        .opacity(
+                                            EpisodeStripLogic
+                                                .opacity(
+                                                    phaseValue:
+                                                        phase.value))
+                                }
+                        }
+                    }
+                    .scrollTargetLayout()
+                    // 放大/阴影的呼吸空间，不被裁。
+                    .padding(.vertical, 10)
+                }
+                .scrollTargetBehavior(.viewAligned)
+                .scrollPosition(id: $episodeStripCenterID)
+                .contentMargins(
+                    .horizontal,
+                    EpisodeStripLogic.sideMargin(
+                        containerWidth: container.width),
+                    for: .scrollContent)
+                .onChange(of: episodeStripCenterID) { _, newValue in
+                    if let newValue {
+                        episodeFocusIndex = EpisodeStripLogic
+                            .clampedFocus(newValue,
+                                          count: episodes.count)
                     }
                 }
-                episodeArcTools(group: group)
             } else {
                 // 选集还没拉到：明说在获取，不空白装死。
                 Text(episodePanelLoading
@@ -5052,68 +5074,41 @@ extension PlayerView {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
                     .playerDropletCapsule()
+                    .padding(.bottom, 18)
             }
+        }
+        .padding(.bottom, reserve)
+        .frame(maxWidth: .infinity, maxHeight: .infinity,
+               alignment: .bottom)
+        .background(alignment: .bottom) {
+            // 淡淡的透明渐变压住画面下沿，托住卡片
+            // 和字，视频仍看得见；不拦点按。
+            LinearGradient(
+                colors: [.clear, .black.opacity(0.42)],
+                startPoint: .top, endPoint: .bottom)
+                .frame(height: EpisodeStripLogic.cardHeight(
+                    containerWidth: container.width)
+                    + reserve + 64)
+                .allowsHitTesting(false)
         }
         .task(id: episodeItem?.id ?? "") {
             await loadEpisodeArtwork()
         }
-        // 在牌堆上上下滑动找集：上滑看后面的集，
-        // 同时牌堆跟手像扇面一样打开。
-        // 与卡片点按并行，轻点不触发换焦点。
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 18)
-                .onChanged { value in
-                    if episodeArcDragStart == nil {
-                        episodeArcDragStart = focus
-                        episodeArcHideTask?.cancel()
-                    }
-                    if !episodeArcSpreadLatched {
-                        episodeArcSpread = EpisodeArcLogic
-                            .spreadProgress(
-                                translationHeight:
-                                    value.translation.height)
-                        if episodeArcSpread >= 1 {
-                            episodeArcSpreadLatched = true
-                        }
-                    }
-                    let start = episodeArcDragStart ?? focus
-                    let next = EpisodeArcLogic.focusAfterDrag(
-                        startFocus: start,
-                        translationHeight: value.translation.height,
-                        count: episodes.count)
-                    if next != episodeFocusIndex {
-                        withAnimation(.spring(
-                            response: 0.32,
-                            dampingFraction: 0.84)) {
-                            episodeFocusIndex = next
-                        }
-                    }
-                }
-                .onEnded { _ in
-                    episodeArcDragStart = nil
-                    // 滑过一截松手定住扇面的样子，
-                    // 上面每张都能点；只蹭一下就弹回牌堆。
-                    withAnimation(.spring(
-                        response: 0.38,
-                        dampingFraction: 0.86)) {
-                        if episodeArcSpread > 0.35 {
-                            episodeArcSpreadLatched = true
-                            episodeArcSpread = 1
-                        } else if !episodeArcSpreadLatched {
-                            episodeArcSpread = 0
-                        }
-                    }
-                    scheduleEpisodeArcHide()
-                })
     }
 
-    /// 左下角小工具：换线路 / 正倒序（透明胶囊，
-    /// 不占弧线位置）。操作后重新计 2 秒。
-    private func episodeArcTools(
-        group: (source: String, episodes: [Episode])
+    /// 选集条上方一行：左换线路 / 正倒序，中间
+    /// 提示，右边当前第几集/共几集。透明胶囊，
+    /// 不占画面。
+    private func episodeStripTools(
+        group: (source: String, episodes: [Episode]),
+        count: Int
     ) -> some View {
-        VStack {
-            Spacer()
+        ZStack {
+            Text("左右滑选集 · 点中间播放")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.92))
+                .shadow(color: .black.opacity(0.55), radius: 3)
+                .allowsHitTesting(false)
             HStack(spacing: 8) {
                 if let groups = episodeItem?.episodeGroups,
                    groups.count > 1 {
@@ -5121,10 +5116,9 @@ extension PlayerView {
                         ForEach(groups, id: \.source) { candidate in
                             Button {
                                 episodePanelSource = candidate.source
-                                // 换线路也落回当前集，
+                                // 换线路也落回当前集居中，
                                 // 不跳回第一集。
                                 focusCurrentEpisode()
-                                scheduleEpisodeArcHide()
                             } label: {
                                 if candidate.source == group.source {
                                     Label(candidate.source,
@@ -5150,11 +5144,13 @@ extension PlayerView {
                 }
                 Button {
                     episodePanelReversed.toggle()
-                    let count = orderedPanelEpisodes.count
-                    episodeFocusIndex = EpisodeArcLogic
-                        .clampedFocus(count - 1 - episodeFocusIndex,
-                                      count: count)
-                    scheduleEpisodeArcHide()
+                    let total = orderedPanelEpisodes.count
+                    episodeFocusIndex = EpisodeStripLogic
+                        .clampedFocus(total - 1 - episodeFocusIndex,
+                                      count: total)
+                    withAnimation(.easeInOut(duration: 0.35)) {
+                        episodeStripCenterID = episodeFocusIndex
+                    }
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "arrow.up.arrow.down")
@@ -5170,15 +5166,14 @@ extension PlayerView {
                 .buttonStyle(.droplet)
                 .accessibilityLabel(episodePanelReversed
                                     ? "切换正序" : "切换倒序")
-                Text("\(episodeFocusIndex + 1)/\(group.episodes.count)")
+                Spacer()
+                Text("\(episodeFocusIndex + 1)/\(count)")
                     .font(.caption.weight(.semibold))
+                    .monospacedDigit()
                     .foregroundStyle(.white.opacity(0.85))
                     .shadow(color: .black.opacity(0.55), radius: 3)
-                Spacer()
             }
-            .padding(.leading, 16)
-            // 给右下「剧集」键和底部进度条留位。
-            .padding(.bottom, 56)
+            .padding(.horizontal, controlsLayout.edgeInset)
         }
     }
 
@@ -5197,10 +5192,12 @@ extension PlayerView {
             apiKey: tmdbKey, maxEpisode: maxEpisode)
     }
 
-    /// 牌堆里一张卡：海报 + 集名压在图上，
-    /// 没有实色背景；点按立刻播这一集。
-    private func episodeArcCell(_ item: Episode, slot: Int,
-                                container: CGSize) -> some View {
+    /// 选集条一张卡：16:9 剧照（没有就海报）+
+    /// 集名压图上；当前集绿框 +「正在播放」，
+    /// 中间那张白框。点两边先滑到中间，
+    /// 点中间真播这一集。
+    private func episodeStripCell(_ item: Episode, index: Int,
+                                  cardWidth: CGFloat) -> some View {
         let isCurrent = episode.map {
             $0.title == item.title
                 && ($0.sourceName.isEmpty
@@ -5212,157 +5209,103 @@ extension PlayerView {
         } ?? false
         let artwork = PortraitPlayerLogic.episodeNumber(
             fromTitle: item.title).flatMap { episodeArtwork[$0] }
-        let isSelection = EpisodeArcLogic.isSelectionSlot(slot)
-        let spread = episodeArcSpread
-        let width = EpisodeArcLogic.cardWidth(
-            slot: slot, containerHeight: container.height,
-            spreadProgress: spread)
-        let center = EpisodeArcLogic.center(
-            slot: slot, container: container,
-            spreadProgress: spread)
+        let isCenter = episodeStripCenterID == index
+        let height = cardWidth * 9 / 16
         let imageURL = (artwork?.stillURL ?? episodeItem?.pic)
             .flatMap(URL.init(string:))
         return Button {
-            episodeArcHideTask?.cancel()
-            showEpisodePanel = false
-            // 真点播：有换集回调交回入口解析播放；
-            // 没有（历史续播）就地解析这一集，
-            // 绝不点选集就返回详情。
-            if let onSelectEpisode {
-                onSelectEpisode(item)
+            if isCenter {
+                showEpisodePanel = false
+                // 真点播：有换集回调交回入口解析播放；
+                // 没有（历史续播）就地解析这一集，
+                // 绝不点选集就返回详情。
+                if let onSelectEpisode {
+                    onSelectEpisode(item)
+                } else {
+                    if isPlaying { togglePlayPause() }
+                    fallbackEpisode = item
+                }
+                pokeControls()
             } else {
-                if isPlaying { togglePlayPause() }
-                fallbackEpisode = item
+                withAnimation(.easeInOut(duration: 0.35)) {
+                    episodeStripCenterID = index
+                }
             }
-            pokeControls()
         } label: {
-            // 牌堆时只有最前面那张完整露出，集名压左上；
-            // 扇面打开后每张都露出来，集名跟着淡入。
-            ZStack(alignment: .topLeading) {
+            ZStack(alignment: .bottomLeading) {
                 CachedPosterImage(
                     url: imageURL,
                     maxPixel: PosterImageLoader.wallMaxPixel) {
                     image in
                     image.resizable().scaledToFill()
-                        .frame(width: width,
-                               height: width * 9 / 16)
+                        .frame(width: cardWidth, height: height)
                         .clipped()
                 } placeholder: {
                     Color.white.opacity(0.08)
-                        .frame(width: width,
-                               height: width * 9 / 16)
+                        .frame(width: cardWidth, height: height)
                         .overlay(
                             Image(systemName: "play.rectangle")
                                 .foregroundStyle(.white.opacity(0.6)))
                 }
-                if isSelection || spread > 0 {
-                    LinearGradient(
-                        colors: [.black.opacity(0.62), .clear],
-                        startPoint: .top, endPoint: .center)
-                        .opacity(isSelection
-                                 ? 1 : Double(spread))
-                }
-                if isSelection {
-                    // 选择区三角：透明底白三角。
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 22, weight: .bold))
-                        .foregroundStyle(.white)
-                        .offset(x: 1)
-                        .shadow(color: .black.opacity(0.6),
-                                radius: 4)
-                        .frame(maxWidth: .infinity,
-                               maxHeight: .infinity,
-                               alignment: .center)
-                } else {
-                    // 后面的卡牌堆时只露边、压暗分层；
-                    // 扇面打开后压暗退掉，每张都看得清。
-                    Color.black.opacity(
-                        Double(EpisodeArcLogic
-                            .deckDepth(slot: slot))
-                            * 0.07 * Double(1 - spread))
-                }
-                if isSelection || spread > 0 {
-                HStack(spacing: 5) {
-                    Text(episodeArcTitle(item))
-                        .font(.system(
-                            size: EpisodeArcLogic
-                                .titleFontSize(
-                                    slot: slot,
-                                    spreadProgress: spread),
-                            weight: .bold))
-                        .lineLimit(1)
-                    if isCurrent {
-                        Text("播放中")
-                            .font(.caption.weight(.black))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(Color.blue, in: Capsule())
-                    } else if watched {
-                        Text("看过")
-                            .font(.caption.weight(.bold))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(.black.opacity(0.5),
-                                        in: Capsule())
+                LinearGradient(
+                    colors: [.clear, .black.opacity(0.55)],
+                    startPoint: .center, endPoint: .bottom)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Text(episodeStripTitle(item))
+                            .font(.system(
+                                size: controlsLayout.isLarge
+                                    ? 19 : 16,
+                                weight: .bold))
+                            .lineLimit(1)
+                        if watched, !isCurrent {
+                            Text("看过")
+                                .font(.caption.weight(.bold))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(.black.opacity(0.5),
+                                            in: Capsule())
+                        }
                     }
-                    Spacer(minLength: 0)
+                    if isCurrent {
+                        Text("正在播放")
+                            .font(.caption.weight(.black))
+                            .foregroundStyle(.green)
+                    }
                 }
                 .foregroundStyle(.white)
                 .shadow(color: .black.opacity(0.6), radius: 3)
-                .padding(isSelection ? 9 : 7)
-                .opacity(isSelection ? 1 : Double(spread))
-                }
+                .padding(10)
             }
-            .frame(width: width, height: width * 9 / 16)
-            .clipShape(RoundedRectangle(cornerRadius: 14,
-                                        style: .continuous))
+            .frame(width: cardWidth, height: height)
+            .clipShape(RoundedRectangle(
+                cornerRadius: EpisodeStripLogic.cardCornerRadius,
+                style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 14,
-                                 style: .continuous)
+                RoundedRectangle(
+                    cornerRadius: EpisodeStripLogic
+                        .cardCornerRadius,
+                    style: .continuous)
                     .strokeBorder(
-                        isSelection && isCurrent ? Color.blue
+                        isCurrent ? Color.green
                             : Color.white.opacity(
-                                isSelection ? 0.9 : 0.55),
-                        lineWidth: isSelection && isCurrent ? 2.5
-                            : (isSelection ? 1.8 : 1.2)))
-            // 牌堆阴影：最前面那张影子最重，
-            // 后面的卡边靠亮边和影子分层。
-            .shadow(color: .black.opacity(
-                        isSelection ? 0.55 : 0.35),
-                    radius: isSelection ? 16 : 6, y: 5)
+                                isCenter ? 0.9 : 0.35),
+                        lineWidth: isCurrent ? 2.5
+                            : (isCenter ? 1.8 : 1.2)))
+            .shadow(color: .black.opacity(isCenter ? 0.5 : 0.3),
+                    radius: isCenter ? 12 : 6, y: 4)
             .contentShape(RoundedRectangle(
-                cornerRadius: 14, style: .continuous))
+                cornerRadius: EpisodeStripLogic.cardCornerRadius,
+                style: .continuous))
         }
         .buttonStyle(.droplet)
-        .opacity(EpisodeArcLogic.opacity(slot: slot))
-        .rotationEffect(.degrees(
-            EpisodeArcLogic.rotationDegrees(
-                slot: slot, spreadProgress: spread)))
-        .position(center)
-        .zIndex(EpisodeArcLogic.zIndex(slot: slot))
-        // 打开时先只出最前面一张，后面两层卡边从它
-        // 正后方冒出来（分层不用太多）；收起时一起退。
-        .transition(.offset(
-            x: -CGFloat(EpisodeArcLogic.deckDepth(slot: slot))
-                * EpisodeArcLogic.stackStep(
-                    containerHeight: container.height),
-            y: CGFloat(EpisodeArcLogic.deckDepth(slot: slot))
-                * EpisodeArcLogic.stackStep(
-                    containerHeight: container.height))
-            .combined(with: .opacity))
-        .animation(
-            .spring(response: 0.38, dampingFraction: 0.86)
-                .delay(showEpisodePanel
-                    ? Double(EpisodeArcLogic
-                        .deckDepth(slot: slot)) * 0.05
-                    : 0),
-            value: showEpisodePanel)
         .accessibilityLabel(item.title
-                            + (isCurrent ? "，播放中" : "")
-                            + "，点按播放")
+                            + (isCurrent ? "，正在播放" : "")
+                            + (isCenter ? "，点按播放"
+                               : "，点按滑到中间"))
     }
 
-    private func episodeArcTitle(_ item: Episode) -> String {
+    private func episodeStripTitle(_ item: Episode) -> String {
         if let number = PortraitPlayerLogic.episodeNumber(
             fromTitle: item.title) {
             return "第\(number)集"
