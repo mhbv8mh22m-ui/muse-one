@@ -753,7 +753,8 @@ final class Store: ObservableObject {
     }
 
     func recordProgress(item: VodItem, episode: Episode, position: Double,
-                        duration: Double = 0) {
+                        duration: Double = 0,
+                        headers: [String: String] = [:]) {
         guard position > 5 else {
             // 从头重看这一集：清掉旧进度，下次不再跳回中间。
             if pendingProgress?.episodeURL == episode.urlString {
@@ -773,7 +774,12 @@ final class Store: ObservableObject {
             item: item, episodeTitle: episode.title,
             episodeURL: episode.urlString,
             positionSeconds: position, updatedAt: Date(),
-            durationSeconds: knownDuration
+            durationSeconds: knownDuration,
+            // 线路名+请求头一起存：续播才能找回原集
+            // 重新解析，不拿可能过期/缺头的旧直链裸播。
+            sourceName: episode.sourceName.isEmpty
+                ? nil : episode.sourceName,
+            headers: headers.isEmpty ? nil : headers
         )
         pendingProgress = entry
         // 同一集连续记进度时，30 秒才刷新一次已发布的历史，

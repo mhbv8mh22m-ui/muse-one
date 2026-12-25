@@ -646,12 +646,43 @@ struct LiveChannel: Codable, Identifiable, Hashable {
 struct HistoryEntry: Codable, Identifiable {
     var item: VodItem
     var episodeTitle: String
+    /// 解析后的直链。可能带签名会过期、也可能要
+    /// 请求头才播得了，所以不能只存它就当续播地址
+    /// （现在播放点海报进页直接卡死：详情入口现
+    /// 解析是新直链+请求头，历史入口拿旧直链裸播）。
     var episodeURL: String
     var positionSeconds: Double
     var updatedAt: Date
     /// 本集总时长（秒）；旧记录没有，进度百分比就不显示，
     /// 不拿估算值糊弄。播放时由各内核回调补齐。
     var durationSeconds: Double?
+    /// 当时播的那条线路名；旧记录没有，续播时按
+    /// 集名在选集里找回原集重新解析。
+    var sourceName: String?
+    /// 解析时插件给的请求头（Referer/UA 等）；
+    /// 旧记录没有，重新解析时现拿。
+    var headers: [String: String]?
+
+    /// 续播要解析的原集：在选集里按线路名+集名
+    /// 找回（旧记录没线路名就按集名找第一条同名），
+    /// 找不到才退回旧直链本身。续播先拿原集重新
+    /// 解析出新直链+请求头，解析失败再用旧直链兜底。
+    var resumeEpisode: Episode {
+        HistoryResumeLogic.originalEpisode(
+            item: item, episodeTitle: episodeTitle,
+            sourceName: sourceName)
+            ?? Episode(sourceName: sourceName ?? "",
+                       title: episodeTitle,
+                       urlString: episodeURL)
+    }
+
+    /// 选集里还找得到原集（能重新解析）；找不到
+    /// 就只能用旧直链，别拿直链再走插件解析。
+    var hasOriginalEpisode: Bool {
+        HistoryResumeLogic.originalEpisode(
+            item: item, episodeTitle: episodeTitle,
+            sourceName: sourceName) != nil
+    }
 
     var id: String { episodeURL }
 
@@ -663,6 +694,36 @@ struct HistoryEntry: Codable, Identifiable {
 
     var progressPercentText: String? {
         progressFraction.map { "\(Int(($0 * 100).rounded()))%" }
+    }
+}
+
+/// 历史续播原集找回（纯逻辑，可单测）：存了线路名
+/// 就只认那条线路的同名集，不串到别的线路；没存
+/// （旧记录）按集名找第一条同名。找不到返回 nil，
+/// 调用方退回旧直链。
+enum HistoryResumeLogic {
+    static func originalEpisode(item: VodItem,
+                                episodeTitle: String,
+                                sourceName: String?)
+        -> Episode? {
+        let groups = item.episodeGroups
+        if let sourceName, !sourceName.isEmpty {
+            if let group = groups.first(where: {
+                $0.source == sourceName
+            }), let episode = group.episodes.first(where: {
+                $0.title == episodeTitle
+            }) {
+                return episode
+            }
+        }
+        for group in groups {
+            if let episode = group.episodes.first(where: {
+                $0.title == episodeTitle
+            }) {
+                return episode
+            }
+        }
+        return nil
     }
 }
 

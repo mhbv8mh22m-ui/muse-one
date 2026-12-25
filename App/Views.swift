@@ -1512,19 +1512,19 @@ struct NowView: View {
         _ entry: HistoryEntry) -> some View {
         // 继续观看也走 ResolvePlayView 持有选集状态：
         // 点哪集原地换哪集，不再弹一个小界面盖在旧集
-        // 上面（真机反馈）。首集地址已是解析后直链，
-        // 直接播不重解析。入口不写死全屏：手机竖着点
-        // 海报进上面视频、下面介绍选集的信息页，横着
-        // 才全屏（2026-12-25 真机：竖屏点海报还是整屏
-        // 黑边缓冲层）。
+        // 上面（真机反馈）。历史里存的直链可能过期、
+        // 又没存请求头，裸播进页直接卡死（2026-12-26
+        // 真机）；先按原集重新解析拿新直链+请求头，
+        // 解析失败才用旧直链兜底。入口不写死全屏：
+        // 手机竖着点海报进上面视频、下面介绍选集的
+        // 信息页，横着才全屏。
         ResolvePlayView(
             item: entry.item,
-            episode: Episode(
-                sourceName: "",
-                title: entry.episodeTitle,
-                urlString: entry.episodeURL
-            ),
-            initialResolvedURL: entry.episodeURL
+            episode: entry.resumeEpisode,
+            initialResolvedURL: entry.episodeURL,
+            initialHeaders: entry.headers ?? [:],
+            initialEpisodeID: entry.resumeEpisode.id,
+            refreshInitialResolved: entry.hasOriginalEpisode
         )
     }
 
@@ -8751,11 +8751,12 @@ struct PlaybackHistoryView: View {
                 // 竖着进信息页、横着全屏，不写死全屏。
                 ResolvePlayView(
                     item: resumeEntry.item,
-                    episode: Episode(
-                        sourceName: "",
-                        title: resumeEntry.episodeTitle,
-                        urlString: resumeEntry.episodeURL),
-                    initialResolvedURL: resumeEntry.episodeURL)
+                    episode: resumeEntry.resumeEpisode,
+                    initialResolvedURL: resumeEntry.episodeURL,
+                    initialHeaders: resumeEntry.headers ?? [:],
+                    initialEpisodeID: resumeEntry.resumeEpisode.id,
+                    refreshInitialResolved:
+                        resumeEntry.hasOriginalEpisode)
             }
         }
         .task(id: deduped.first?.item.pic) {
@@ -8915,6 +8916,12 @@ struct ResolvePlayView: View {
     /// 预解析直链对应哪一集：原始集地址与直链不同，
     /// 靠集 id 对上才用，换集后照常重新解析。
     var initialEpisodeID: String?
+    /// 历史续播：initialResolvedURL 是存下来的旧
+    /// 直链，可能过期/缺请求头。进页先按原集重新
+    /// 解析拿新直链+请求头，失败才用旧直链兜底。
+    /// 找片源预解析是刚解析的新直链，不设这个，
+    /// 直接播不拖慢起播。
+    var refreshInitialResolved = false
     /// 只给明确的全屏上下文用（TV、横屏选集条换集）：
     /// 手机/iPad 的正在播放、历史、助手续播都不传，
     /// 竖着进信息页、横着自动全屏。
@@ -8933,12 +8940,14 @@ struct ResolvePlayView: View {
          initialResolvedURL: String? = nil,
          initialHeaders: [String: String] = [:],
          initialEpisodeID: String? = nil,
+         refreshInitialResolved: Bool = false,
          startsFullscreen: Bool = false) {
         self.item = item
         _episode = State(initialValue: episode)
         self.initialResolvedURL = initialResolvedURL
         self.initialHeaders = initialHeaders
         self.initialEpisodeID = initialEpisodeID
+        self.refreshInitialResolved = refreshInitialResolved
         self.startsFullscreen = startsFullscreen
         _preferFullscreen = State(
             initialValue: startsFullscreen)
@@ -8995,6 +9004,18 @@ struct ResolvePlayView: View {
             if let initialResolvedURL,
                episode.urlString == initialResolvedURL
                 || episode.id == initialEpisodeID {
+                // 历史旧直链且找得到原集：先重新解析
+                // （新直链+请求头，和详情入口一样），
+                // 解析失败才退回旧直链兜底，不直接
+                // 拿旧直链裸播卡死。原集地址与旧直链
+                // 相同（CMS 原始地址）解析是即时的。
+                if refreshInitialResolved,
+                   episode.id == initialEpisodeID {
+                    if let fresh = try? await resolveCurrent() {
+                        resolved = fresh
+                        return
+                    }
+                }
                 resolved = APIClient.PlayResult(
                     url: initialResolvedURL,
                     headers: initialHeaders,
@@ -9002,23 +9023,30 @@ struct ResolvePlayView: View {
                 return
             }
             do {
-                var result = try await APIClient.resolvePlay(
-                    site: store.site(forKey: item.siteKey),
-                    flag: episode.sourceName,
-                    episodeURL: episode.urlString
-                )
-                if result.needsSniffing {
-                    result.url = try await Sniffer.sniff(
-                        pageURL: result.url, headers: result.headers
-                    )
-                    result.needsSniffing = false
-                }
-                resolved = result
+                resolved = try await resolveCurrent()
             } catch {
                 self.error = error.localizedDescription
             }
         }
     }
+    /// 解析当前集（插件 play() + 需要时嗅探），
+    /// 历史重新解析与正常换集共用同一条路。
+    private func resolveCurrent() async throws
+        -> APIClient.PlayResult {
+        var result = try await APIClient.resolvePlay(
+            site: store.site(forKey: item.siteKey),
+            flag: episode.sourceName,
+            episodeURL: episode.urlString
+        )
+        if result.needsSniffing {
+            result.url = try await Sniffer.sniff(
+                pageURL: result.url, headers: result.headers
+            )
+            result.needsSniffing = false
+        }
+        return result
+    }
+
     /// 起播自动换线：两核都不出画面多半线死了，
     /// 切同集名在其他线路的同一集接着起播。
     /// 试过的线不回头，最多 maxLines 条，试完返回

@@ -711,11 +711,11 @@ struct TVHomePage: View {
                                 NavigationLink {
                                     ResolvePlayView(
                                         item: entry.item,
-                                        episode: Episode(
-                                            sourceName: "",
-                                            title: entry.episodeTitle,
-                                            urlString: entry.episodeURL),
+                                        episode: entry.resumeEpisode,
                                         initialResolvedURL: entry.episodeURL,
+                                        initialHeaders: entry.headers ?? [:],
+                                        initialEpisodeID: entry.resumeEpisode.id,
+                                        refreshInitialResolved: entry.hasOriginalEpisode,
                                         startsFullscreen: true)
                                 } label: {
                                     VStack(alignment: .leading,
@@ -1343,11 +1343,11 @@ struct TVHistoryPage: View {
                             NavigationLink {
                                 ResolvePlayView(
                                     item: entry.item,
-                                    episode: Episode(
-                                        sourceName: "",
-                                        title: entry.episodeTitle,
-                                        urlString: entry.episodeURL),
+                                    episode: entry.resumeEpisode,
                                     initialResolvedURL: entry.episodeURL,
+                                    initialHeaders: entry.headers ?? [:],
+                                    initialEpisodeID: entry.resumeEpisode.id,
+                                    refreshInitialResolved: entry.hasOriginalEpisode,
                                     startsFullscreen: true)
                             } label: {
                                 VStack(alignment: .leading, spacing: 8) {

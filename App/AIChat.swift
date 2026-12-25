@@ -52,6 +52,12 @@ struct AIChatView: View {
         var item: VodItem
         var episodeTitle: String
         var episodeURL: String
+        /// 选集里找回的原集（重新解析用），找不到 nil。
+        var originalEpisode: Episode? {
+            HistoryResumeLogic.originalEpisode(
+                item: item, episodeTitle: episodeTitle,
+                sourceName: nil)
+        }
     }
 
     var body: some View {
@@ -110,12 +116,18 @@ struct AIChatView: View {
             .navigationDestination(item: $resumeTarget) { target in
                 // 助手续播同历史：原地换集，不弹小界面；
                 // 竖着进信息页、横着全屏，不写死全屏。
+                // 同历史续播：先按原集重新解析新直链+
+                // 请求头，旧直链只兜底，不裸播卡死。
                 ResolvePlayView(
                     item: target.item,
-                    episode: Episode(sourceName: "",
-                                     title: target.episodeTitle,
-                                     urlString: target.episodeURL),
-                    initialResolvedURL: target.episodeURL)
+                    episode: target.originalEpisode
+                        ?? Episode(sourceName: "",
+                                   title: target.episodeTitle,
+                                   urlString: target.episodeURL),
+                    initialResolvedURL: target.episodeURL,
+                    initialEpisodeID: target.originalEpisode?.id,
+                    refreshInitialResolved:
+                        target.originalEpisode != nil)
             }
             .onAppear(perform: appear)
             .onChange(of: voice.transcript) { _, transcript in

@@ -2034,6 +2034,54 @@ extension MuseTests {
         XCTAssertNil(entry.progressFraction)
         XCTAssertNil(entry.progressPercentText)
     }
+
+    // 现在播放点海报进页卡死：历史存的是解析后旧
+    // 直链（可能过期、没请求头），续播必须找回原集
+    // 重新解析。存了线路名只认那条线路，不串线；
+    // 旧记录没线路名按集名找；找不到退回旧直链。
+    func testHistoryResumeFindsOriginalEpisode() {
+        var item = VodItem(siteKey: "a", siteName: "源", vodId: "1",
+                           title: "测试片")
+        item.playFrom = "线路A$$$线路B"
+        item.playURL = "第1集$https://a.example/1"
+            + "$$$第1集$https://b.example/1"
+        var entry = HistoryEntry(
+            item: item, episodeTitle: "第1集",
+            episodeURL: "https://cdn.example/old.m3u8?sign=expired",
+            positionSeconds: 600, updatedAt: Date())
+        // 旧记录：按集名找第一条同名原集。
+        XCTAssertEqual(entry.resumeEpisode.urlString,
+                       "https://a.example/1")
+        XCTAssertTrue(entry.hasOriginalEpisode)
+        // 存了线路名：认那条线路的原集，不串到 A。
+        entry.sourceName = "线路B"
+        XCTAssertEqual(entry.resumeEpisode.sourceName, "线路B")
+        XCTAssertEqual(entry.resumeEpisode.urlString,
+                       "https://b.example/1")
+        // 选集里没有这集：退回旧直链兜底，不编造。
+        entry.episodeTitle = "第99集"
+        XCTAssertFalse(entry.hasOriginalEpisode)
+        XCTAssertEqual(entry.resumeEpisode.urlString,
+                       "https://cdn.example/old.m3u8?sign=expired")
+    }
+
+    @MainActor
+    func testRecordProgressStoresSourceAndHeaders() {
+        let store = Store()
+        store.clearHistory()
+        let item = VodItem(siteKey: "a", siteName: "源", vodId: "1",
+                           title: "测试片")
+        let episode = Episode(
+            sourceName: "线路B", title: "第1集",
+            urlString: "https://cdn.example/1.m3u8")
+        store.recordProgress(
+            item: item, episode: episode, position: 120,
+            headers: ["Referer": "https://example.com/"])
+        XCTAssertEqual(store.history.first?.sourceName, "线路B")
+        XCTAssertEqual(store.history.first?.headers?["Referer"],
+                       "https://example.com/")
+        store.clearHistory()
+    }
 }
 
 extension MuseTests {
