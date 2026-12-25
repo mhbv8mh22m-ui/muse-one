@@ -567,6 +567,31 @@ final class Store: ObservableObject {
         }
     }
 
+    /// 批量隐藏：一次写入只重建一轮缓存。旧版逐个
+    /// setHidden，几百个失效源就重建几百轮全表排序，
+    /// 点「隐藏全部失效源」界面能卡好几秒。
+    func hideSites(keys: [String]) {
+        let fresh = keys.filter { !hiddenSiteKeys.contains($0) }
+        guard !fresh.isEmpty else { return }
+        hiddenSiteKeys += fresh
+    }
+
+    /// 一键整理（测速/检测后）：可用源按速度排搜索顺序
+    /// （快源先搜、点播源也靠前，置顶源仍最前）、
+    /// 无片单靠后、失效源批量隐藏。返回隐藏与排序个数。
+    @discardableResult
+    func organizeBySpeed(
+        results: [(site: Site, result: SiteProbe.Result)]
+    ) -> (hidden: Int, ordered: Int) {
+        let plan = SiteProbe.organizedOrder(results: results)
+        hideSites(keys: plan.failed)
+        if !plan.order.isEmpty {
+            searchOrderKeys = plan.order
+            customSearchOrder = true
+        }
+        return (plan.failed.count, plan.order.count)
+    }
+
     func isEnabled(warehouse record: SubscriptionRecord) -> Bool {
         !disabledWarehouseURLs.contains(record.urlString)
     }

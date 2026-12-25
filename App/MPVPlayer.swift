@@ -197,6 +197,11 @@ struct MPVPlayerView: UIViewRepresentable {
             setOption("cache", "yes")
             setOption("cache-secs", String(cacheSeconds))
             setOption("demuxer-readahead-secs", String(cacheSeconds))
+            // 缓存秒数卡顿后可达 270 秒，高码率片不封顶
+            // 内存会被 demuxer 吃爆反而卡死：前向 256MiB、
+            // 回看 64MiB 封顶，秒数与字节数谁先到谁算。
+            setOption("demuxer-max-bytes", "256MiB")
+            setOption("demuxer-max-back-bytes", "64MiB")
             if let codes = Self.alangCodes(audioLanguage) {
                 setOption("alang", codes)
                 setOption("slang", codes)

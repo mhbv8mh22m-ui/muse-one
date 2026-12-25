@@ -314,21 +314,114 @@ enum APIClient {
             .map { VodCategory(id: $0.typeId, name: $0.typeName) }
     }
 
-    /// 探活专用单次请求：CMS 只打一枪 ac=list（分类与片单
-    /// 通常同在这一包里），5 秒超时、不重试；插件只调一次
-    /// home。旧探活走 catalog 全套兜底（片单→分类→重试→
-    /// 再重试），一个死源能耗两三分钟，多仓几百个源时
-    /// 检测永远跑不完，看起来像检测失效。
+    /// 探活专用单次请求：插件只调一次 home。CMS 不走这里，
+    /// 走下面的流式早退（probeCMSOutcome）。
     static func probeResponse(site: Site) async throws -> CMSResponse {
-        if site.isPlugin {
-            let json = try await PluginEngine.call(
-                site: site, function: "home", args: [true])
-            return try decodeCMS(json)
+        let json = try await PluginEngine.call(
+            site: site, function: "home", args: [true])
+        return try decodeCMS(json)
+    }
+
+    /// CMS 探活流式早退：只打一枪 ac=list，但不等整包下完。
+    /// ac=list 的整包常有几百 KB 到几 MB（全部分类+整页片单
+    /// 带简介演员），旧版下完整包再全字段解码才判可用，
+    /// 慢源光下包就吃掉大半截止、几十路一起下还互相抢带宽。
+    /// 现在边下边扫：前缀里一出现非空 list/class（XML 是
+    /// video/ty）立刻判可用并掐断下载；两样都明确为空判
+    /// 无片单；扫不出来才下完走原解码。4 秒无数据超时、
+    /// 不重试、不吃缓存（测的是真速度，不是缓存命中）。
+    static func probeCMSOutcome(site: Site) async throws -> SiteProbe.Outcome {
+        guard site.isJSONCMS || site.kind == .xmlCMS else {
+            throw PlayerError.unsupportedSite(site.name)
         }
-        return try await cmsRequest(
-            site: site,
-            query: [URLQueryItem(name: "ac", value: "list")],
-            timeout: 5, retries: 0)
+        guard let url = cmsURL(
+            site: site, query: [URLQueryItem(name: "ac", value: "list")])
+        else { throw PlayerError.badURL(site.api) }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 4
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.networkServiceType = .responsiveData
+        request.setValue(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
+            forHTTPHeaderField: "User-Agent")
+        request.setValue(
+            "application/json, text/plain, */*",
+            forHTTPHeaderField: "Accept")
+        let (bytes, response) = try await session.bytes(for: request)
+        if let http = response as? HTTPURLResponse,
+           !(200..<300).contains(http.statusCode) {
+            throw PlayerError.http(http.statusCode)
+        }
+        let isXML = site.kind == .xmlCMS
+        var data = Data()
+        data.reserveCapacity(64 * 1024)
+        var scanned = 0
+        for try await byte in bytes {
+            data.append(byte)
+            // 每攒 16KB 扫一次新到部分（含跨界重叠窗），
+            // 扫中即返回、下载随之取消。
+            if data.count - scanned >= 16 * 1024 {
+                scanned = data.count
+                // 只扫尾部 32KB 窗（新到 16KB + 重叠 16KB
+                // 防标记跨界），不整包反复转字符串。
+                if let outcome = probeScan(
+                    Data(data.suffix(32 * 1024)), isXML: isXML) {
+                    return outcome
+                }
+                // 超过 2MB 还扫不出标记：不是正常 CMS 包，
+                // 别再下下去占槽位。
+                if data.count > 2 * 1024 * 1024 {
+                    throw PlayerError.message("服务器返回格式不对")
+                }
+            }
+        }
+        guard !data.isEmpty else { throw PlayerError.emptyResponse }
+        if let outcome = probeScan(data, isXML: isXML) {
+            return outcome
+        }
+        // 前缀扫不出来（标记在包尾等）：整包已下完，
+        // 走原解码分类，结果与旧版一致。
+        if isXML {
+            return SiteProbe.outcome(for: XMLCMSParser.parse(data))
+        }
+        return SiteProbe.outcome(for: try decodeCMSResponse(data))
+    }
+
+    /// 探活前缀扫描的预编译正则（64 路并发边下边扫，
+    /// 不能每扫一次现编译）。
+    private static let probeListRegex = try? NSRegularExpression(
+        pattern: "\"list\"\\s*:\\s*\\[\\s*(\\{|\\])")
+    private static let probeClassRegex = try? NSRegularExpression(
+        pattern: "\"class\"\\s*:\\s*\\[\\s*(\\{|\\])")
+
+    /// 前缀扫描判可用/无片单，判不了返回 nil 继续下。
+    /// 标记全是 ASCII，GB18030 包也扫得中；list/class
+    /// 只要有一个非空就是可用，两个都明确为空才是无片单
+    /// （只看到一个空、另一个还没下到不能提前判）。
+    static func probeScan(_ data: Data, isXML: Bool) -> SiteProbe.Outcome? {
+        let text = String(decoding: data, as: UTF8.self)
+        if isXML {
+            if text.contains("<video") || text.contains("<ty ")
+                || text.contains("<ty>") {
+                return .ok
+            }
+            return text.contains("</rss>") ? .empty : nil
+        }
+        func arrayState(_ regex: NSRegularExpression?) -> Int {
+            // 1=非空 0=空 -1=还没扫到
+            guard let regex,
+                  let match = regex.firstMatch(
+                    in: text,
+                    range: NSRange(text.startIndex..., in: text)),
+                  let range = Range(match.range(at: 1), in: text)
+            else { return -1 }
+            return text[range] == "{" ? 1 : 0
+        }
+        let list = arrayState(probeListRegex)
+        if list == 1 { return .ok }
+        let categories = arrayState(probeClassRegex)
+        if categories == 1 { return .ok }
+        return (list == 0 && categories == 0) ? .empty : nil
     }
 
     static func catalog(
@@ -499,9 +592,10 @@ extension APIClient {
 
 // MARK: - 源探活（测速/检测共用）
 
-/// 统一探活：CMS 与插件分两条并发道（32 / 4）并行跑、
-/// 相同源只测一次、单源单请求短超时加硬截止，
-/// 结果分可用 / 无片单 / 失效（带原因）三类。
+/// 统一探活：CMS / 本地 JS / 网关插件三条并发道
+/// （64 / 6 / 6）并行跑、相同源只测一次、同域名打散
+/// 排队、单源单请求短超时加硬截止，CMS 边下边扫
+/// 前缀早退，结果分可用 / 无片单 / 失效（带原因）三类。
 /// 多仓导入后源可达几百个，探活必须快进快出，
 /// 不能走正常打开源的全套兜底重试。
 enum SiteProbe {
@@ -528,23 +622,33 @@ enum SiteProbe {
         }
     }
 
-    /// 单源探活硬截止：CMS 单请求 5 秒超时、6 秒截止；
-    /// 插件要拉脚本/起引擎，JAR 还要经网关下载转换+起 JVM，
-    /// 冷启动几十秒是常态，10 秒截止会把活源整排误判超时
-    /// （真机实测）。插件给 45 秒，CMS 道不受影响先出结果，
-    /// 插件道随后陆续出；到点判超时让出槽位。
+    /// 单源探活硬截止：CMS 流式早退后活源通常 1 秒内
+    /// 出结果，5 秒截止足够、死源更快让出槽位；本地 JS
+    /// 要拉脚本/起引擎给 30 秒；JAR/Python 经网关下载
+    /// 转换+起 JVM，冷启动几十秒是常态，给 45 秒免得
+    /// 活源整排误判超时（真机实测）。各道互不影响，
+    /// CMS 先出结果，插件随后陆续出；到点判超时让槽位。
     static func deadline(for site: Site) -> TimeInterval {
-        site.isPlugin ? 45 : 6
+        if site.isJarPlugin || site.isPythonPlugin { return 45 }
+        if site.isJSPlugin { return 30 }
+        return 5
     }
 
-    /// CMS 道并发上限。探活是单请求小包，32 路并行
-    /// 在普通宽带下没问题；旧版 8 路时几百个源光排队
-    /// 就要几分钟，看起来像检测卡死。
-    static let cmsConcurrency = 32
-    /// 插件道并发上限：JS/JAR 探活重（拉脚本、起引擎、
-    /// 走网关），网关是免费小机器，8 路齐发会把网关压爆
-    /// 整排超时（真机实测），限 4 路；且不占 CMS 槽位。
-    static let pluginConcurrency = 4
+    /// CMS 道并发上限。探活只下前缀就早退、单请求小包，
+    /// 64 路并行在普通宽带下没问题；同域名打散排队后
+    /// 不会被单域名连接上限堵住槽位。旧版 32 路时几百
+    /// 个源死源排队仍要等好几轮截止。
+    static let cmsConcurrency = 64
+    /// 本地 JS 道并发上限：每个源一个 JSContext 独立队列，
+    /// 会话缓存封顶 6 个，6 路与之对齐不互相淘汰；
+    /// 本地跑不占网关、也不等网关唤醒，进页立刻开测。
+    static let jsConcurrency = 6
+    /// 网关道（JAR/Python）并发上限：网关已升级并行
+    /// 建 worker、同 JAR 共用 JVM（version 2 已部署），
+    /// 从旧版 4 路提到 6 路；再高免费小机器内存吃紧，
+    /// 整排超时反而更慢。JS 本地失败转网关兜底的量
+    /// 只是零头，不另占这条道。
+    static let gatewayConcurrency = 6
 
     /// 探活身份：同类型、同 api、同 ext/jar 的源在多个仓里
     /// 重复出现时只测一次，结果分发给每一份。
@@ -573,7 +677,11 @@ enum SiteProbe {
 
     private static func attempt(site: Site) async -> Outcome {
         do {
-            return outcome(for: try await APIClient.probeResponse(site: site))
+            if site.isPlugin {
+                return outcome(
+                    for: try await APIClient.probeResponse(site: site))
+            }
+            return try await APIClient.probeCMSOutcome(site: site)
         } catch {
             return .failed(reason(for: error, site: site))
         }
@@ -620,10 +728,13 @@ enum SiteProbe {
         }
     }
 
-    /// 批量探活：相同源去重只测一次，CMS 与插件分道
-    /// 并行（互不堵槽位），逐个回调进度（主线程）。
-    /// concurrency 是 CMS 道上限，插件道固定 pluginConcurrency；
-    /// 插件道开跑前先唤醒网关（休眠唤醒不算进各源截止）。
+    /// 批量探活：相同源去重只测一次，CMS / 本地 JS /
+    /// 网关插件三道并行（互不堵槽位），逐个回调进度
+    /// （主线程）。concurrency 是 CMS 道上限，JS/网关道
+    /// 固定 jsConcurrency / gatewayConcurrency；网关道
+    /// 开跑前先唤醒网关（唤醒不算进各源截止，最多等
+    /// 30 秒就先开测），JS 道不等唤醒立刻开跑——旧版
+    /// 全部插件排在唤醒后面，网关冷启动时 JS 源也白等。
     @MainActor
     static func probeAll(
         sites: [Site],
@@ -645,19 +756,56 @@ enum SiteProbe {
                 groups.append([site])
             }
         }
-        let cmsGroups = groups.filter { !$0[0].isPlugin }
-        let pluginGroups = groups.filter { $0[0].isPlugin }
+        let cmsGroups = interleavedByHost(
+            groups.filter { !$0[0].isPlugin })
+        let jsGroups = interleavedByHost(
+            groups.filter { $0[0].isJSPlugin })
+        let gatewayGroups = groups.filter {
+            $0[0].isJarPlugin || $0[0].isPythonPlugin
+        }
         async let cmsDone: Void = probeLane(
             groups: cmsGroups, concurrency: concurrency,
             work: work, onProgress: onProgress)
-        async let pluginDone: Void = probePluginLane(
-            groups: pluginGroups, warmGateway: warmGateway,
+        async let jsDone: Void = probeLane(
+            groups: jsGroups, concurrency: jsConcurrency,
             work: work, onProgress: onProgress)
-        _ = await (cmsDone, pluginDone)
+        async let gatewayDone: Void = probeGatewayLane(
+            groups: gatewayGroups, warmGateway: warmGateway,
+            work: work, onProgress: onProgress)
+        _ = await (cmsDone, jsDone, gatewayDone)
+    }
+
+    /// 同域名打散排队：多仓里同一域名常挂几十个源，
+    /// 按原顺序排会让并发槽位全堵在同一域名上（单域名
+    /// 连接上限 6，其余槽位空等）。按域名轮转取源，
+    /// 槽位始终铺在不同域名上，整批完成时间最短。
+    static func interleavedByHost(_ groups: [[Site]]) -> [[Site]] {
+        var buckets: [[ [Site] ]] = []
+        var bucketIndex: [String: Int] = [:]
+        for group in groups {
+            let host = URL(string: group[0].api)?.host
+                ?? group[0].api
+            if let existing = bucketIndex[host] {
+                buckets[existing].append(group)
+            } else {
+                bucketIndex[host] = buckets.count
+                buckets.append([group])
+            }
+        }
+        var result: [[Site]] = []
+        result.reserveCapacity(groups.count)
+        var round = 0
+        while result.count < groups.count {
+            for bucket in buckets where round < bucket.count {
+                result.append(bucket[round])
+            }
+            round += 1
+        }
+        return result
     }
 
     @MainActor
-    private static func probePluginLane(
+    private static func probeGatewayLane(
         groups: [[Site]],
         warmGateway: Bool,
         work: @escaping (Site) async -> Result,
@@ -665,10 +813,21 @@ enum SiteProbe {
     ) async {
         guard !groups.isEmpty else { return }
         if warmGateway {
-            await JarPluginEngine.warmGateway()
+            // 唤醒与 30 秒计时竞速：网关醒了立刻开测；
+            // 30 秒还没醒也先开测（首批调用继续唤醒它），
+            // 不让整道无限等在唤醒上。
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { await JarPluginEngine.warmGateway() }
+                group.addTask {
+                    try? await Task.sleep(
+                        nanoseconds: 30_000_000_000)
+                }
+                _ = await group.next()
+                group.cancelAll()
+            }
         }
         await probeLane(
-            groups: groups, concurrency: pluginConcurrency,
+            groups: groups, concurrency: gatewayConcurrency,
             work: work, onProgress: onProgress)
     }
 
@@ -698,6 +857,22 @@ enum SiteProbe {
                 enqueue()
             }
         }
+    }
+
+    /// 一键整理排序：可用源按速度升序、无片单源靠后、
+    /// 失效源单独列出待隐藏。纯函数，测速/检测两处共用。
+    static func organizedOrder(
+        results: [(site: Site, result: Result)]
+    ) -> (order: [String], failed: [String]) {
+        var seen = Set<String>()
+        let unique = results.filter { seen.insert($0.site.key).inserted }
+        let ok = unique
+            .filter { $0.result.outcome == .ok }
+            .sorted { $0.result.ms < $1.result.ms }
+        let empty = unique.filter { $0.result.outcome == .empty }
+        let failed = unique.filter { $0.result.isFailed }
+        return ((ok + empty).map { $0.site.key },
+                failed.map { $0.site.key })
     }
 
     /// 把底层错误翻成一句人话，检测页直接显示。

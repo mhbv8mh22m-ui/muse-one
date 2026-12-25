@@ -590,13 +590,14 @@ enum StallAdvisor {
 }
 
 enum NextEpisodePreloader {
-    /// 剩 2 分钟内或进度过 85% 时预热下一集（只预热直链，
-    /// 需解析/嗅探的地址不提前乱请求）。
+    /// 剩 3 分钟内或进度过 80% 时预热下一集（只预热直链
+    /// 元数据、开销小，提前一点衔接更稳；需解析/嗅探的
+    /// 地址不提前乱请求）。
     static func shouldPreload(position: Double, duration: Double,
                               nextURLString: String?) -> Bool {
         guard let nextURLString,
               SmartKernel.isDirectMediaURL(nextURLString),
               duration > 0, position > 0 else { return false }
-        return duration - position <= 120 || position / duration >= 0.85
+        return duration - position <= 180 || position / duration >= 0.8
     }
 }

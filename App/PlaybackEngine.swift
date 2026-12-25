@@ -301,9 +301,12 @@ extension PlaybackBufferPolicy {
         let seconds = stallLevel > 0
             ? min(base * 1.5, isLive ? 45 : 270)
             : base
+        // 起播优先：没卡过就不等攒够缓冲、先出画
+        // （旧版这里恒 true，与基础策略的起播优先相悖，
+        // 每集起播都被多等一截）；卡过之后才等缓冲保流畅。
         return .init(forwardBufferSeconds: seconds,
                      vlcCacheMillis: vlcMillis(forSeconds: seconds),
-                     waitsToMinimizeStalling: true)
+                     waitsToMinimizeStalling: stallLevel > 0)
     }
 }
 

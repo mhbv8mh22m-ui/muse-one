@@ -6621,11 +6621,17 @@ struct SettingsView: View {
                 Text("可用 \(okCount) 个 · 无片单 \(emptyCount) 个 · 失效 \(failed.count) 个")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
+                Button("一键整理（快源靠前 · 隐藏失效）") {
+                    let done = store.organizeBySpeed(
+                        results: speedResults)
+                    subscriptionSucceeded = true
+                    subscriptionStatus = "已整理：\(done.ordered) 个源按速度排好，隐藏 \(done.hidden) 个失效源（管理里可恢复）。"
+                }
+                .buttonStyle(.droplet)
                 if !failed.isEmpty {
                     Button("隐藏全部失效源") {
-                        for entry in failed {
-                            store.setHidden(true, site: entry.site)
-                        }
+                        store.hideSites(
+                            keys: failed.map { $0.site.key })
                         subscriptionSucceeded = true
                         subscriptionStatus = "已隐藏 \(failed.count) 个失效源，可在点播源「管理」里恢复。"
                     }
@@ -6785,7 +6791,7 @@ struct SettingsView: View {
             }
         }
         speedWarehouseNames = names
-        // CMS 32 路 / 插件 4 路分道探活、相同源只测一次；
+        // CMS 64 路 / JS 6 路 / 网关 6 路三道探活、相同源只测一次；
         // 结果攒批进界面（24 个或 120ms 刷一次），
         // 几百个源逐个 append 会把整页重排几百轮。
         var pending: [(site: Site, result: SiteProbe.Result)] = []

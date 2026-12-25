@@ -2770,17 +2770,111 @@ extension MuseTests {
         XCTAssertEqual(SiteProbe.outcome(for: withClass), .ok)
         XCTAssertEqual(
             SiteProbe.outcome(for: APIClient.CMSResponse()), .empty)
-        // 硬截止：CMS 快进快出；插件要等网关冷启动/转 JAR，
-        // 给足 45 秒免得活源整排误判超时（真机实测）。
+        // 硬截止：CMS 流式早退后 5 秒足够；本地 JS 30 秒；
+        // 网关插件要等冷启动/转 JAR，给足 45 秒免得活源
+        // 整排误判超时（真机实测）。
         let cms = Site(key: "c", name: "CMS", type: 1,
                        api: "https://example.com/api")
+        let js = Site(key: "j", name: "JS", type: 3,
+                      api: "https://example.com/spider.js")
         let plugin = Site(key: "p", name: "插件", type: 3,
                           api: "csp_Demo")
-        XCTAssertEqual(SiteProbe.deadline(for: cms), 6)
+        XCTAssertEqual(SiteProbe.deadline(for: cms), 5)
+        XCTAssertEqual(SiteProbe.deadline(for: js), 30)
         XCTAssertEqual(SiteProbe.deadline(for: plugin), 45)
-        // 分道并发：CMS 道宽、插件道窄，互不堵槽位。
-        XCTAssertEqual(SiteProbe.cmsConcurrency, 32)
-        XCTAssertEqual(SiteProbe.pluginConcurrency, 4)
+        // 三道并发：CMS 道宽、JS/网关道窄，互不堵槽位。
+        XCTAssertEqual(SiteProbe.cmsConcurrency, 64)
+        XCTAssertEqual(SiteProbe.jsConcurrency, 6)
+        XCTAssertEqual(SiteProbe.gatewayConcurrency, 6)
+    }
+
+    func testSiteProbePrefixScan() {
+        // CMS 前缀早退扫描：非空 list/class 立刻可用，
+        // 两样都空才无片单，只看到一个空不能提前判。
+        XCTAssertEqual(
+            APIClient.probeScan(
+                Data(#"{"code":1,"list":[{"vod_id":1}"#.utf8),
+                isXML: false), .ok)
+        XCTAssertEqual(
+            APIClient.probeScan(
+                Data(#"{"list":[],"class":[{"type_id":1}"#.utf8),
+                isXML: false), .ok)
+        XCTAssertEqual(
+            APIClient.probeScan(
+                Data(#"{"list":[],"class":[]}"#.utf8),
+                isXML: false), .empty)
+        XCTAssertNil(APIClient.probeScan(
+            Data(#"{"list":[],"cla"#.utf8), isXML: false))
+        XCTAssertNil(APIClient.probeScan(
+            Data(#"{"code":1,"msg":"ok""#.utf8), isXML: false))
+        // 带空格的 JSON 同样扫得中。
+        XCTAssertEqual(
+            APIClient.probeScan(
+                Data(#"{ "list" : [ { "vod_id" : 1 }"#.utf8),
+                isXML: false), .ok)
+        // XML：有 video/ty 可用，整包结束还没有才无片单。
+        XCTAssertEqual(
+            APIClient.probeScan(
+                Data("<rss><list><video><id>1".utf8),
+                isXML: true), .ok)
+        XCTAssertEqual(
+            APIClient.probeScan(
+                Data("<rss><class><ty id=\"1\">电影</ty>".utf8),
+                isXML: true), .ok)
+        XCTAssertEqual(
+            APIClient.probeScan(
+                Data("<rss><list></list></rss>".utf8),
+                isXML: true), .empty)
+        XCTAssertNil(APIClient.probeScan(
+            Data("<rss><list>".utf8), isXML: true))
+    }
+
+    func testSiteProbeInterleavesByHost() {
+        // 同域名打散：槽位铺在不同域名上，不堵单域名上限。
+        func group(_ key: String, _ host: String) -> [Site] {
+            [Site(key: key, name: key, type: 1,
+                  api: "https://\(host)/api")]
+        }
+        let groups = [
+            group("a1", "a.test"), group("a2", "a.test"),
+            group("a3", "a.test"), group("b1", "b.test"),
+            group("c1", "c.test"), group("b2", "b.test"),
+        ]
+        let order = SiteProbe.interleavedByHost(groups)
+            .map { $0[0].key }
+        XCTAssertEqual(order, ["a1", "b1", "c1", "a2", "b2", "a3"])
+    }
+
+    func testPlaybackStartupDoesNotWaitForBuffer() {
+        // 起播优先：没卡过不等缓冲先出画，卡过才等。
+        XCTAssertFalse(PlaybackBufferPolicy.policy(
+            isLive: false, stallLevel: 0).waitsToMinimizeStalling)
+        XCTAssertTrue(PlaybackBufferPolicy.policy(
+            isLive: false, stallLevel: 1).waitsToMinimizeStalling)
+        // 下一集剩 3 分钟内就预热。
+        XCTAssertTrue(NextEpisodePreloader.shouldPreload(
+            position: 1620, duration: 1800,
+            nextURLString: "https://x.test/ep2.m3u8"))
+    }
+
+    func testSiteProbeOrganizedOrder() {
+        // 一键整理：可用按速度升序、无片单靠后、失效待隐藏，
+        // 同 key 重复只算一次。
+        func entry(_ key: String, _ outcome: SiteProbe.Outcome,
+                   _ ms: Int) -> (site: Site, result: SiteProbe.Result) {
+            (Site(key: key, name: key, type: 1,
+                  api: "https://\(key).test/api"),
+             SiteProbe.Result(outcome: outcome, ms: ms))
+        }
+        let plan = SiteProbe.organizedOrder(results: [
+            entry("slow", .ok, 900),
+            entry("dead", .failed("超时"), 5000),
+            entry("fast", .ok, 120),
+            entry("empty", .empty, 300),
+            entry("fast", .ok, 120),
+        ])
+        XCTAssertEqual(plan.order, ["fast", "slow", "empty"])
+        XCTAssertEqual(plan.failed, ["dead"])
     }
 
     @MainActor

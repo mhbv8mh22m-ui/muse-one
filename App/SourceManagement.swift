@@ -400,6 +400,20 @@ struct HideSitesView: View {
     }
 }
 
+/// DoH 预解析结果盒：探活与预解析重叠跑，结果回来
+/// 后写入，探活 work 里线程安全读取。
+final class DeadHostsBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var hosts = Set<String>()
+    func set(_ value: Set<String>) {
+        lock.lock(); hosts = value; lock.unlock()
+    }
+    func contains(_ host: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return hosts.contains(host)
+    }
+}
+
 // MARK: - 检测源
 
 struct DetectSitesView: View {
@@ -467,11 +481,19 @@ struct DetectSitesView: View {
                     Text("可用 \(results.values.filter { $0.outcome == .ok }.count) 个 · 无片单 \(emptyCount) 个 · 失效 \(failed.count) 个")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
+                    if scopedSites == nil {
+                        Button("一键整理（快源靠前 · 隐藏失效）") {
+                            store.organizeBySpeed(results: sites
+                                .compactMap { site in
+                                    results[site.key].map {
+                                        (site: site, result: $0)
+                                    }
+                                })
+                        }
+                    }
                     if !failed.isEmpty {
                         Button("隐藏全部失效源") {
-                            for site in failed {
-                                store.setHidden(true, site: site)
-                            }
+                            store.hideSites(keys: failed.map(\.key))
                         }
                     }
                 }
@@ -591,17 +613,21 @@ struct DetectSitesView: View {
         pending = []
         flushScheduled = false
         let all = sites
-        // 开了 DoH 先并行预解析全部唯一域名（整体最多
-        // 等 3 秒），只有权威 NXDOMAIN 才直接判失效，
-        // 不再每个源串行查一次 DoH 拖慢整批。
-        var deadHosts = Set<String>()
+        // 开了 DoH 并行预解析全部唯一域名，但与探活重叠跑、
+        // 不堵开头：旧版先等 DoH（最多 3 秒）才开测，
+        // 整批白等一截。DoH 结果回来后，还没轮到的死域名
+        // 源直接判失效省一枪；已开测的照常测完。
+        // 只有权威 NXDOMAIN 才直接判失效。
+        let deadHosts = DeadHostsBox()
         if store.dohEnabled {
-            deadHosts = await DoHResolver.nxdomainHosts(
-                among: all, server: store.dohServer)
-            guard gen == generation else { return }
+            let server = store.dohServer
+            Task {
+                deadHosts.set(await DoHResolver.nxdomainHosts(
+                    among: all, server: server))
+            }
         }
-        // 统一快速探活：CMS 32 路 / 插件 4 路分道并行、
-        // 相同源只测一次、单源单请求短超时。
+        // 统一快速探活：CMS 64 路 / JS 6 路 / 网关 6 路
+        // 三道并行、相同源只测一次、CMS 前缀早退。
         await SiteProbe.probeAll(sites: all, work: { site in
             if let host = URL(string: site.api)?.host,
                deadHosts.contains(host) {
@@ -848,7 +874,7 @@ enum DoHResolver {
     /// 整批源全被误判失效。
     static func isNXDOMAIN(host: String, server: String) async -> Bool {
         guard let json = try? await query(
-            host: host, server: server, timeout: 2.5) else {
+            host: host, server: server, timeout: 2) else {
             return false
         }
         return (json["Status"] as? Int) == 3
@@ -870,22 +896,30 @@ enum DoHResolver {
         }
         guard !hosts.isEmpty else { return [] }
         var dead = Set<String>()
+        // 并发封顶 48：几百个域名齐发会把 DoH 服务器和
+        // 本地网络一起打满，反而拖慢同时在跑的探活。
         await withTaskGroup(of: (String, Bool)?.self) { group in
             group.addTask {
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
                 return nil
             }
-            for host in hosts {
+            var index = 0
+            func enqueue() {
+                guard index < hosts.count else { return }
+                let host = hosts[index]
+                index += 1
                 group.addTask {
                     (host, await isNXDOMAIN(host: host, server: server))
                 }
             }
+            for _ in 0..<min(48, hosts.count) { enqueue() }
             for await item in group {
                 guard let item else {
                     group.cancelAll()
                     break
                 }
                 if item.1 { dead.insert(item.0) }
+                enqueue()
             }
         }
         return dead
