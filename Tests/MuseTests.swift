@@ -1320,6 +1320,30 @@ extension MuseTests {
                 current: .vlc, preference: "vlc",
                 urlString: "https://cdn.example.com/play/12345",
                 tried: []), .system)
+        // 起播地址清洗：空格/中文/引号不再静默卡死。
+        XCTAssertEqual(PlaybackURLNormalizer.normalized(
+            "  https://x.test/a b.m3u8 "),
+            "https://x.test/a%20b.m3u8")
+        XCTAssertNotNil(PlaybackURLNormalizer.url(
+            from: "\"https://x.test/中文.m3u8\""))
+        XCTAssertEqual(PlaybackURLNormalizer.normalized(
+            "https://x.test/a.m3u8?k=1%202"),
+            "https://x.test/a.m3u8?k=1%202")
+        // 默认 UA 只补缺，插件 UA 保留；VLC 头拼写。
+        XCTAssertEqual(PlaybackHeaders
+            .withDefaultUserAgent([:])["User-Agent"],
+            PlaybackHeaders.defaultUserAgent)
+        XCTAssertEqual(PlaybackHeaders.withDefaultUserAgent(
+            ["user-agent": "X"])["user-agent"], "X")
+        XCTAssertEqual(PlaybackHeaders.vlcOptionName(
+            forHeader: "Referer"), "http-referrer")
+        // 自动换线：第一核先换核，第二核还不出画换线。
+        XCTAssertFalse(StartupLineFallback.shouldSwitchLine(
+            hasStartedPlayback: false, triedKernelCount: 0))
+        XCTAssertTrue(StartupLineFallback.shouldSwitchLine(
+            hasStartedPlayback: false, triedKernelCount: 1))
+        XCTAssertFalse(StartupLineFallback.shouldSwitchLine(
+            hasStartedPlayback: true, triedKernelCount: 2))
         // 第一次迁移标记已写死、之后 iCloud 盖回旧
         // VLC：第二次拉回仍要生效，之后手动保留。
         defaults.removePersistentDomain(forName: suite)

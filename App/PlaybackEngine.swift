@@ -141,6 +141,78 @@ enum PlaybackKernelDefault {
     }
 }
 
+// MARK: 起播地址清洗 / 默认请求头 / 自动换线
+
+/// 起播地址清洗：源返回的直链常带空格、中文、引号，
+/// URL(string:) 直接失败时旧写法 start() 静默返回，
+/// 界面无限缓冲看着卡死。清洗后三核共用同一地址。
+enum PlaybackURLNormalizer {
+    static func normalized(_ raw: String) -> String {
+        var text = raw.trimmingCharacters(
+            in: .whitespacesAndNewlines)
+        while text.count >= 2,
+              (text.hasPrefix("\"") && text.hasSuffix("\""))
+                || (text.hasPrefix("'") && text.hasSuffix("'")) {
+            text = String(text.dropFirst().dropLast())
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if URL(string: text) != nil,
+           !text.contains(" ") {
+            return text
+        }
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~:/?#[]@!$&'()*+,;=%")
+        return text.addingPercentEncoding(
+            withAllowedCharacters: allowed) ?? text
+    }
+
+    static func url(from raw: String) -> URL? {
+        URL(string: normalized(raw))
+    }
+}
+
+/// 默认请求头：CMS 直链不带头时 AVPlayer 用
+/// AppleCoreMedia 身份、VLC 用 VLC 身份，部分 CDN
+/// 防盗链直接 403/限速，别的播放器都带浏览器 UA。
+/// 插件给了 UA 就尊重插件的，只补缺的那一个。
+enum PlaybackHeaders {
+    static let defaultUserAgent =
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
+        + "AppleWebKit/605.1.15"
+    static func withDefaultUserAgent(
+        _ headers: [String: String]) -> [String: String] {
+        if headers.keys.contains(where: {
+            $0.lowercased() == "user-agent"
+        }) { return headers }
+        var result = headers
+        result["User-Agent"] = defaultUserAgent
+        return result
+    }
+
+    /// VLC 的 Referer 选项拼写是 http-referrer，
+    /// 写 http-referer 会被忽略，防盗链源等于没带头。
+    static func vlcOptionName(forHeader key: String) -> String {
+        switch key.lowercased() {
+        case "referer", "referrer": return "http-referrer"
+        case "user-agent": return "http-user-agent"
+        default: return "http-\(key.lowercased())"
+        }
+    }
+}
+
+/// 起播自动换线：死线换核没用，同一条线三核轮完
+/// 近 20 秒才收尾（2026-12-26 真机一直卡死）。
+/// 第一核不出画面先换核（排除格式问题），第二核
+/// 还不出画面就换同集另一条线路，不再轮第三核。
+enum StartupLineFallback {
+    static let maxLines = 4
+    static func shouldSwitchLine(
+        hasStartedPlayback: Bool,
+        triedKernelCount: Int) -> Bool {
+        !hasStartedPlayback && triedKernelCount >= 1
+    }
+}
+
 // MARK: 失败自动换核 / 断线重连
 
 enum PlaybackFailureKind: Equatable {

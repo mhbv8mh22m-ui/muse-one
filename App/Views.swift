@@ -8922,6 +8922,10 @@ struct ResolvePlayView: View {
 
     @State private var resolved: APIClient.PlayResult?
     @State private var error: String?
+    /// 起播自动换线试过的线路（线路名+集地址）：
+    /// 死线不回头试，最多换 StartupLineFallback.maxLines 条。
+    @State private var triedStartupLines: Set<String> = []
+    @State private var startupNotice: String?
     /// 用户切到全屏后换集/连播保持全屏，不掉回竖屏页。
     @State private var preferFullscreen: Bool
 
@@ -8962,11 +8966,19 @@ struct ResolvePlayView: View {
                     // 自动全屏画面。程序不强制横屏。
                     startsInPortrait: !preferFullscreen,
                     onSelectEpisode: { selected in
+                        // 用户亲手选集/选线：自动换线记录
+                        // 清零，从他选的这条重新算。
+                        triedStartupLines = []
+                        startupNotice = nil
                         episode = selected
                     },
                     onFullscreenChange: { fullscreen in
                         preferFullscreen = fullscreen
-                    }
+                    },
+                    onStartupFailure: {
+                        switchStartupLine()
+                    },
+                    startupNotice: startupNotice
                 )
                 .id(episode.urlString)
               }
@@ -9007,6 +9019,36 @@ struct ResolvePlayView: View {
             }
         }
     }
+    /// 起播自动换线：两核都不出画面多半线死了，
+    /// 切同集名在其他线路的同一集接着起播。
+    /// 试过的线不回头，最多 maxLines 条，试完返回
+    /// false 交回播放页收尾提示。换线保留全屏模式。
+    private func switchStartupLine() -> Bool {
+        let currentKey = episode.sourceName + "|"
+            + episode.urlString
+        triedStartupLines.insert(currentKey)
+        guard triedStartupLines.count
+                < StartupLineFallback.maxLines else {
+            return false
+        }
+        for group in item.episodeGroups {
+            guard let candidate = group.episodes.first(
+                where: { $0.title == episode.title })
+            else { continue }
+            let key = candidate.sourceName + "|"
+                + candidate.urlString
+            guard !triedStartupLines.contains(key),
+                  candidate.urlString != episode.urlString
+            else { continue }
+            triedStartupLines.insert(key)
+            startupNotice = "「\(episode.sourceName)」不出画面"
+                + " · 已自动换「\(candidate.sourceName)」线"
+            episode = candidate
+            return true
+        }
+        return false
+    }
+
     /// 当前集在选集里的位置：先按线路+地址精确找，找不到
     /// （历史续播进来时线路名为空、地址是解析后直链）再按
     /// 集名兜底，避免上下集失效、连播跳集或停住。
@@ -9033,6 +9075,8 @@ struct ResolvePlayView: View {
     private func playPrevious() {
         guard let (group, index) = currentPosition, index > 0
         else { return }
+        startupNotice = nil
+        triedStartupLines = []
         episode = group.episodes[index - 1]
     }
 
@@ -9046,6 +9090,8 @@ struct ResolvePlayView: View {
     /// Auto-play the next episode in the same source group.
     private func playNext() {
         guard let next = nextEpisode else { return }
+        startupNotice = nil
+        triedStartupLines = []
         episode = next
     }
 

@@ -69,6 +69,19 @@ struct PlayerView: View {
     /// 全屏/竖屏模式变化回调：换集重建播放页时保持当前模式，
     /// 全屏连播不掉回竖屏页。
     var onFullscreenChange: ((Bool) -> Void)?
+    /// 起播自动换线（ResolvePlayView 注入）：两核都不出
+    /// 画面时切同集另一条线路，返回 true 表示已换线；
+    /// 死线换核没用，换线才起得来。直播不用（有换源）。
+    var onStartupFailure: (() -> Bool)?
+    /// 自动换线后新页顶部的短提示（哪条线不出画面、
+    /// 已换哪条），进页露一次自动消失。
+    var startupNotice: String?
+
+    /// 实际请求头：插件头 + 默认浏览器 UA（见
+    /// PlaybackHeaders），三核共用同一套。
+    private var effectiveHeaders: [String: String] {
+        PlaybackHeaders.withDefaultUserAgent(headers)
+    }
 
     @EnvironmentObject private var store: Store
     @Environment(\.dismiss) private var dismiss
@@ -1071,6 +1084,9 @@ struct PlayerView: View {
                 resetWatchdogTimers()
                 setBuffering(true)
                 start()
+                if let startupNotice, !startupNotice.isEmpty {
+                    showBanner(startupNotice)
+                }
                 syncPresence()
                 maybeWhisper(companionEmotion, force: true)
             }
@@ -1118,7 +1134,7 @@ struct PlayerView: View {
         Group {
             if useStrongKernel {
                 MPVPlayerView(
-                    urlString: urlString, headers: headers,
+                    urlString: urlString, headers: effectiveHeaders,
                     rate: rate,
                     preferredAudioLanguage:
                         AVPlaybackPreferences.preferredAudioLanguage,
@@ -1157,7 +1173,7 @@ struct PlayerView: View {
                     trackCommand: vlcTrackCommand)
             } else {
                 VLCPlayerView(
-                urlString: urlString, headers: headers,
+                urlString: urlString, headers: effectiveHeaders,
                 rate: rate,
                 preferredAudioLanguage:
                     AVPlaybackPreferences.preferredAudioLanguage,
@@ -1674,6 +1690,13 @@ struct PlayerView: View {
             showBanner(message)
             kernelOverride = to.preferenceValue
         case .giveUp(let message):
+            // 收尾前先自动换线：同集还有别的线路就
+            // 直接切过去起播，不让用户自己回去挑。
+            if !hasStartedPlayback, !isLive,
+               let onStartupFailure, onStartupFailure() {
+                failureHandled = false
+                return
+            }
             // 放弃自救进入终态：撤掉缓冲层、提示常驻，
             // 并解除已处理标记让用户点播放能重新自救。
             // 重连计数不归零：归零会让下一次失败又从
@@ -1749,11 +1772,9 @@ struct PlayerView: View {
         nextPreloaded = true
         // 带上插件请求头：没头的资产下一集可能 403，
         // 预热了也白预热。
-        let asset = headers.isEmpty
-            ? AVURLAsset(url: url)
-            : AVURLAsset(url: url, options: [
-                "AVURLAssetHTTPHeaderFieldsKey": headers
-            ])
+        let asset = AVURLAsset(url: url, options: [
+            "AVURLAssetHTTPHeaderFieldsKey": effectiveHeaders
+        ])
         preloadedAsset = asset
         NextEpisodeAssetCache.shared.store(urlString: next, asset: asset)
         asset.loadValuesAsynchronously(
@@ -2096,6 +2117,14 @@ struct PlayerView: View {
             userPaused: userPaused) else { return }
         resetWatchdogTimers()
         if !hasStartedPlayback, !isLive {
+            // 两核都不出画面多半是线死了：先换同集
+            // 另一条线路，不再轮第三核干等。
+            if StartupLineFallback.shouldSwitchLine(
+                hasStartedPlayback: hasStartedPlayback,
+                triedKernelCount: triedKernels.count),
+               let onStartupFailure, onStartupFailure() {
+                return
+            }
             let current = kernelDecision.choice
             if let next = KernelFallbackPlanner
                 .noFrameRescueKernel(
@@ -2607,15 +2636,25 @@ struct PlayerView: View {
     }
 
     private func start() {
-        guard !useExternalKernel, player == nil, let url = URL(string: urlString) else { return }
+        guard !useExternalKernel, player == nil else { return }
+        guard let url = PlaybackURLNormalizer.url(
+            from: urlString) else {
+            // 地址清洗后仍无效：先自动换线，没有线可换
+            // 就明说，不静默无限缓冲装卡死。
+            if !isLive, let onStartupFailure,
+               onStartupFailure() { return }
+            recoveryExhausted = true
+            setBuffering(false, markStarted: false)
+            showBanner("这条线地址不对 · 回选集换一条线路",
+                       persistent: true)
+            return
+        }
         AudioRoute.activatePlayback()
         // 下一集预热过的资产直接复用，衔接不用从零加载。
         let asset = NextEpisodeAssetCache.shared.take(urlString: urlString)
-            ?? (headers.isEmpty
-                ? AVURLAsset(url: url)
-                : AVURLAsset(url: url, options: [
-                    "AVURLAssetHTTPHeaderFieldsKey": headers
-                ]))
+            ?? AVURLAsset(url: url, options: [
+                "AVURLAssetHTTPHeaderFieldsKey": effectiveHeaders
+            ])
         let item = AVPlayerItem(asset: asset)
         // 缓冲优化：点播多预缓冲抗抖动，直播少缓冲保低延迟；
         // 卡顿后加大预缓冲（stallLevel）。

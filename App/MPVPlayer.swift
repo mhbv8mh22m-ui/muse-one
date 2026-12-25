@@ -208,9 +208,14 @@ struct MPVPlayerView: UIViewRepresentable {
             // 缓冲：直播小缓存保延迟，点播大缓存抗抖动；
             // 卡顿后 stallLevel 抬高缓存（与 VLC 核同一策略）。
             // 与系统/VLC 核同一策略：用户设定秒数，卡顿自动加大。
-            let cacheSeconds = Int(PlaybackBufferPolicy
-                .policy(isLive: isLive, stallLevel: stallLevel)
-                .forwardBufferSeconds)
+            // 起播缓存封顶：用户设定 30 秒全套上，
+            // mpv 首帧前先攒缓存不出画；没卡过先给
+            // 6 秒出画，卡过才加大抗抖动（同系统核）。
+            let cacheSeconds = Int(min(
+                PlaybackBufferPolicy.policy(
+                    isLive: isLive, stallLevel: stallLevel)
+                    .forwardBufferSeconds,
+                isLive || stallLevel > 0 ? 270 : 6))
             setOption("cache", "yes")
             setOption("cache-secs", String(cacheSeconds))
             setOption("demuxer-readahead-secs", String(cacheSeconds))
@@ -259,7 +264,7 @@ struct MPVPlayerView: UIViewRepresentable {
             }, Unmanaged.passUnretained(self).toOpaque())
             installBackgroundObservers()
             setRate(rate)
-            command("loadfile", args: [urlString, "replace"])
+            command("loadfile", args: [PlaybackURLNormalizer.normalized(urlString), "replace"])
         }
 
         /// SR 超分（libplacebo 高质量放大）：标准档

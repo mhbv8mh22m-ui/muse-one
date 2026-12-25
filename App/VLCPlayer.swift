@@ -254,10 +254,12 @@ struct VLCPlayerView: UIViewRepresentable {
             let player = VLCMediaPlayer()
             player.delegate = self
             player.drawable = drawableView
-            if let url = URL(string: urlString),
+            if let url = PlaybackURLNormalizer.url(
+                from: urlString),
                let media = VLCMedia(url: url) {
                 for (key, value) in headers {
-                    media.addOption(":http-\(key.lowercased())=\(value)")
+                    media.addOption(
+                        ":\(PlaybackHeaders.vlcOptionName(forHeader: key))=\(value)")
                 }
                 // 缓冲：直播小缓存保延迟，点播大缓存抗抖动；
                 // 卡顿后 stallLevel 抬高缓存（见 PlaybackEngine）。
@@ -279,6 +281,14 @@ struct VLCPlayerView: UIViewRepresentable {
                 player.media = media
             }
             self.player = player
+            if player.media == nil {
+                // 地址清洗后仍无效：立刻上报走换核/换线，
+                // 不空转等看门狗。
+                DispatchQueue.main.async { [weak self] in
+                    self?.onError?()
+                }
+                return
+            }
             player.play()
             applyRate(rate, force: true)
         }
