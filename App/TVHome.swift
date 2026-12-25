@@ -1462,8 +1462,12 @@ struct TVDetailView: View {
                         CachedPosterImage(
                             url: item.pic.flatMap(URL.init(string:)),
                             maxPixel: PosterImageLoader.wallMaxPixel) { image in
-                            image.resizable()
-                                .aspectRatio(2 / 3, contentMode: .fill)
+                            // 原比例填满 2:3 框裁边，不拉伸。
+                            Color.clear.overlay {
+                                image.resizable().scaledToFill()
+                            }
+                            .aspectRatio(2 / 3, contentMode: .fit)
+                            .clipped()
                         } placeholder: {
                             Theme.amberGradient
                                 .aspectRatio(2 / 3, contentMode: .fill)

@@ -602,7 +602,13 @@ struct MediaBrowseView: View {
     private func card(_ item: MediaItem) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             CachedPosterImage(url: item.posterURL.flatMap(URL.init(string:))) { image in
-                image.resizable().aspectRatio(2 / 3, contentMode: .fill)
+                // 容器定 2:3，图片原比例填满裁边，
+                // 不把非 2:3 海报硬拉变形。
+                Color.clear.overlay {
+                    image.resizable().scaledToFill()
+                }
+                .aspectRatio(2 / 3, contentMode: .fit)
+                .clipped()
             } placeholder: {
                 ZStack {
                     Color.secondary.opacity(0.15)

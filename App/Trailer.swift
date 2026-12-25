@@ -768,50 +768,65 @@ struct TrailerHeroView: View {
     @State private var muted = true
 
     var body: some View {
-        ZStack {
-            CachedPosterImage(
-                url: item.pic.flatMap(URL.init(string:)),
-                maxPixel: PosterImageLoader.heroMaxPixel) { image in
-                image.resizable().aspectRatio(16 / 9, contentMode: .fill)
-            } placeholder: {
-                Theme.amberGradient.aspectRatio(16 / 9, contentMode: .fill)
-            }
-            HeroTrailerOverlay(
-                title: item.title,
-                year: item.year,
-                isActive: true,
-                muted: muted,
-                posterDelayMilliseconds: 1000
-            ) { _, playing in
-                trailerPlaying = playing
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .aspectRatio(16 / 9, contentMode: .fit)
-        .clipped()
-        .overlay(LinearGradient(
-            colors: [.clear, .black.opacity(0.55)],
-            startPoint: .center, endPoint: .bottom))
-        // 头图上不再压片名：导航栏和海报旁已有标题，
-        // 再压一遍大字又大又乱（真机反馈），画面干净。
-        .overlay(alignment: .bottomTrailing) {
-            if trailerPlaying {
-                Button {
-                    muted.toggle()
-                } label: {
-                    Image(systemName: muted
-                          ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 38, height: 38)
-                        .background(.black.opacity(0.45), in: Circle())
+        // 容器定 16:9；竖海报绝不硬拉成 16:9
+        // （真机反馈拉伸太严重）：原比例靠右整张
+        // 露出，左边同图模糊垫底，预告整幅铺满。
+        Color.clear
+            .aspectRatio(16 / 9, contentMode: .fit)
+            .overlay {
+                GeometryReader { geo in
+                    ZStack {
+                        CachedPosterImage(
+                            url: item.pic.flatMap(
+                                URL.init(string:)),
+                            maxPixel:
+                                PosterImageLoader.heroMaxPixel
+                        ) { image in
+                            CineHeroImage(
+                                image: image,
+                                width: geo.size.width,
+                                height: geo.size.height,
+                                mode: .posterRight)
+                        } placeholder: {
+                            Theme.amberGradient
+                        }
+                        HeroTrailerOverlay(
+                            title: item.title,
+                            year: item.year,
+                            isActive: true,
+                            muted: muted,
+                            posterDelayMilliseconds: 1000
+                        ) { _, playing in
+                            trailerPlaying = playing
+                        }
+                    }
                 }
-                .buttonStyle(.droplet)
-                .padding(12)
-                .accessibilityLabel(muted ? "预告开声" : "预告静音")
             }
-        }
-        .posterReveal(seed: item.title)
+            .clipped()
+            .overlay(LinearGradient(
+                colors: [.clear, .black.opacity(0.55)],
+                startPoint: .center, endPoint: .bottom))
+            .overlay(alignment: .bottomTrailing) {
+                if trailerPlaying {
+                    Button {
+                        muted.toggle()
+                    } label: {
+                        Image(systemName: muted
+                              ? "speaker.slash.fill"
+                              : "speaker.wave.2.fill")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 38, height: 38)
+                            .background(.black.opacity(0.45),
+                                        in: Circle())
+                    }
+                    .buttonStyle(.droplet)
+                    .padding(12)
+                    .accessibilityLabel(
+                        muted ? "预告开声" : "预告静音")
+                }
+            }
+            .posterReveal(seed: item.title)
     }
 }
 
