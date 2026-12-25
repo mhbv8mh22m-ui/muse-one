@@ -5578,7 +5578,6 @@ struct SettingsView: View {
                         }
                     }
                 }
-                }
             }
         }
         .sheet(item: $settingsWarehouseToTest) { record in
