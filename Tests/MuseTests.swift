@@ -2045,6 +2045,25 @@ extension MuseTests {
         }
     }
 
+    func testDiscoverCategoryPageLayout() {
+        // 点分类进海报墙页：列数随窗口自适应，
+        // iPad 横屏 7 列、竖屏 5 列、手机竖屏 3 列。
+        XCTAssertEqual(DiscoverCategoryLayout.columns(
+            width: 1180, isPad: true), 7)
+        XCTAssertEqual(DiscoverCategoryLayout.columns(
+            width: 820, isPad: true), 5)
+        XCTAssertEqual(DiscoverCategoryLayout.columns(
+            width: 393, isPad: false), 3)
+        XCTAssertEqual(DiscoverCategoryLayout.columns(
+            width: 0, isPad: true), 5)
+        // 路由带数据源：同 id 不同源不串页。
+        XCTAssertNotEqual(
+            DiscoverCategoryRoute(
+                id: "tv-kr", label: "韩剧", source: "douban"),
+            DiscoverCategoryRoute(
+                id: "tv-kr", label: "韩剧", source: "tmdb"))
+    }
+
     func testPosterWallCustomization() {
         var settings = PosterWallSettings()
         settings.itemsPerRow = 12

@@ -78,6 +78,9 @@ enum ReferenceBrowsePolicy {
 struct ReferenceShelfHeader: View {
     let title: String
     var subtitle: String? = nil
+    /// 标题可点进分类页时右侧露小箭头，
+    /// 让人知道点标题能看该类全部海报。
+    var chevron = false
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -92,7 +95,13 @@ struct ReferenceShelfHeader: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
+            if chevron {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.45))
+            }
         }
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
     }

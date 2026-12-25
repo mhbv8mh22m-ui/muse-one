@@ -7,7 +7,8 @@ import SwiftUI
 // 大图钉住视差慢移、微微放大变暗，下方深炭紫货架面
 // 像纸一样盖上来，货架依次是今日热播横卡排、每个
 // 分类一排海报（热门剧集/韩剧/美剧…全部往下排，
-// 不只露一排推荐）、分类浏览卡排、高分榜双面板；
+// 不只露一排推荐）、分类浏览卡排（点卡进该分类
+// 海报墙页）、高分榜双面板；
 // 竖屏大图
 // 整幅、下方竖海报网格自适应列数。只借结构与节奏，
 // 原创实现（共用层见 ReferenceBrowse.swift）；
@@ -103,6 +104,15 @@ struct DiscoverRow: Identifiable {
     var id: String
     var label: String
     var items: [DiscoverItem]
+}
+
+/// 分类海报墙页路由：点分类浏览卡（或分类排标题）
+/// 推入，只带 id/名/数据源，片单从 rows 现取、
+/// 后续分页现拉，不把整份片单塞进导航路径。
+struct DiscoverCategoryRoute: Hashable {
+    var id: String
+    var label: String
+    var source: String
 }
 
 /// 自定义分类：豆瓣按标签（电影/剧集），TMDB 按题材或关键词。
@@ -220,7 +230,10 @@ struct DiscoverView: View {
     /// 返回键清路径弹回发现根页。普通
     /// NavigationLink(destination:) 不进路径，清路径
     /// 弹不回去——真机黑屏页返回键点了没反应就是这个。
-    @State private var navPath: [SourceSearchContext] = []
+    /// 路径里混排找片源与分类页两种值，用
+    /// NavigationPath；返回弹一层、找源页返回
+    /// 从分类页进来时也只弹回分类页。
+    @State private var navPath = NavigationPath()
     @State private var source = "douban"
     @State private var items: [DiscoverItem] = []
     @State private var rows: [DiscoverRow] = []
@@ -360,6 +373,12 @@ struct DiscoverView: View {
         } else {
             tmdbCategory = id
         }
+    }
+
+    private func categoryRoute(id: String, label: String)
+        -> DiscoverCategoryRoute {
+        DiscoverCategoryRoute(id: id, label: label,
+                              source: source)
     }
 
     private func posterURL(_ item: DiscoverItem) -> URL? {
@@ -755,10 +774,18 @@ struct DiscoverView: View {
         let today = Array(sortedItems.prefix(10))
         if !today.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
-                ReferenceShelfHeader(
-                    title: "今日热播",
-                    subtitle: categoryLabel(currentCategoryID))
-                    .padding(.horizontal, contentPadding)
+                NavigationLink(value: categoryRoute(
+                    id: currentCategoryID,
+                    label: categoryLabel(currentCategoryID))) {
+                    ReferenceShelfHeader(
+                        title: "今日热播",
+                        subtitle: categoryLabel(currentCategoryID),
+                        chevron: true)
+                }
+                .buttonStyle(.droplet)
+                .accessibilityLabel(
+                    "查看\(categoryLabel(currentCategoryID))全部海报")
+                .padding(.horizontal, contentPadding)
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(
                         spacing: ReferenceBrowsePolicy.cardSpacing) {
@@ -808,10 +835,16 @@ struct DiscoverView: View {
                                      landscape: Bool)
         -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            ReferenceShelfHeader(
-                title: row.label,
-                subtitle: "\(row.items.count) 部")
-                .padding(.horizontal, contentPadding)
+            NavigationLink(value: categoryRoute(
+                id: row.id, label: row.label)) {
+                ReferenceShelfHeader(
+                    title: row.label,
+                    subtitle: "\(row.items.count) 部",
+                    chevron: true)
+            }
+            .buttonStyle(.droplet)
+            .accessibilityLabel("查看\(row.label)全部海报")
+            .padding(.horizontal, contentPadding)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(
                     spacing: ReferenceBrowsePolicy.cardSpacing) {
@@ -847,9 +880,11 @@ struct DiscoverView: View {
         }
     }
 
-    /// 分类浏览：一排海报拼贴卡，点哪类真切到哪类
-    /// （hero 与各货架随 load() 换成该类片单），
-    /// 当前类描边并标注。
+    /// 分类浏览：一排海报拼贴卡，点哪类就进哪类
+    /// 的海报墙页看该类全部海报（以前只在后台切
+    /// 当前分类，人滑在页面底部什么都看不见变，
+    /// 真机反馈点分类应出现所分类的内容海报）。
+    /// 当前类（大图所用）描边并标注。
     @ViewBuilder
     private var categoryShelf: some View {
         if !rows.isEmpty {
@@ -875,9 +910,8 @@ struct DiscoverView: View {
 
     private func categoryCard(_ row: DiscoverRow) -> some View {
         let isCurrent = row.id == currentCategoryID
-        return Button {
-            selectCategory(row.id)
-        } label: {
+        return NavigationLink(value: categoryRoute(
+            id: row.id, label: row.label)) {
             ReferenceCategoryCard(
                 title: row.label,
                 subtitle: isCurrent
@@ -901,8 +935,8 @@ struct DiscoverView: View {
         }
         .buttonStyle(.droplet)
         .accessibilityLabel(isCurrent
-            ? "\(row.label)，当前分类"
-            : "切换到\(row.label)分类")
+            ? "\(row.label)，当前分类，点开看全部海报"
+            : "点开看\(row.label)全部海报")
     }
 
     /// 高分榜双面板：评分最高 / 最新上映，各前五，
@@ -1048,10 +1082,18 @@ struct DiscoverView: View {
                 repeating: GridItem(.flexible(), spacing: spacing),
                 count: columnCount)
             VStack(alignment: .leading, spacing: 12) {
-                ReferenceShelfHeader(
-                    title: "今日热播",
-                    subtitle: categoryLabel(currentCategoryID))
-                    .padding(.horizontal, contentPadding)
+                NavigationLink(value: categoryRoute(
+                    id: currentCategoryID,
+                    label: categoryLabel(currentCategoryID))) {
+                    ReferenceShelfHeader(
+                        title: "今日热播",
+                        subtitle: categoryLabel(currentCategoryID),
+                        chevron: true)
+                }
+                .buttonStyle(.droplet)
+                .accessibilityLabel(
+                    "查看\(categoryLabel(currentCategoryID))全部海报")
+                .padding(.horizontal, contentPadding)
                 LazyVGrid(columns: gridColumns, spacing: 16) {
                     ForEach(Array(sortedItems.enumerated()),
                             id: \.element.id) { index, item in
@@ -1138,6 +1180,26 @@ struct DiscoverView: View {
         }
     }
 
+    /// 分类海报墙页：首屏用 rows 里已拉到的该类
+    /// 海报（点开立刻有图），下滑按页续载该类
+    /// 下一页；取数闭包绑当前数据源与自定义分类。
+    private func categoryPage(_ route: DiscoverCategoryRoute)
+        -> some View {
+        let initial = rows.first { $0.id == route.id }?.items ?? []
+        return DiscoverCategoryView(
+            route: route,
+            initialItems: initial,
+            pageSize: wall.itemsPerRow,
+            onBack: {
+                if !navPath.isEmpty { navPath.removeLast() }
+            },
+            fetchPage: { page in
+                try await self.fetchCategory(
+                    route.id, limit: self.wall.itemsPerRow,
+                    page: page)
+            })
+    }
+
     private var loadTaskID: String {
         [source, tmdbCategory, doubanCategory, customJSON]
             .joined(separator: "|")
@@ -1180,10 +1242,23 @@ struct DiscoverView: View {
                         .blurredMenuBackground()
                 }
                 .navigationDestination(
+                    for: DiscoverCategoryRoute.self) { route in
+                    categoryPage(route)
+                }
+                .navigationDestination(
                     for: SourceSearchContext.self) { context in
-                    SearchView(initialKeyword: context.title,
-                               onBack: { navPath.removeAll() },
-                               context: context)
+                    SearchView(
+                        initialKeyword: context.title,
+                        // 从分类页点海报进来，返回只弹回
+                        // 分类页；从发现根页进来弹回根页。
+                        onBack: {
+                            if navPath.count > 1 {
+                                navPath.removeLast()
+                            } else {
+                                navPath = NavigationPath()
+                            }
+                        },
+                        context: context)
                         .environmentObject(store)
                 }
                 .task(id: loadTaskID) { await load() }
@@ -1544,6 +1619,301 @@ struct DiscoverView: View {
             )
             }
         return (mapped, page < (decoded.totalPages ?? page))
+    }
+}
+
+/// 分类海报墙页：点分类浏览卡进来，整页都是
+/// 该分类的海报（竖海报网格，列数随窗口自适应），
+/// 下滑自动续载该类下一页，点海报进找片源。
+/// 首屏用发现页已拉到的片单，点开立刻有图，
+/// 不先转圈；没拉到（刷新中）才现拉第一页。
+struct DiscoverCategoryView: View {
+    let route: DiscoverCategoryRoute
+    let pageSize: Int
+    var onBack: (() -> Void)? = nil
+    /// 按页取该分类片单（第 1 页起），由发现页
+    /// 绑当前数据源/自定义分类传入。
+    let fetchPage: (Int) async throws -> [DiscoverItem]
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var items: [DiscoverItem]
+    @State private var page = 1
+    @State private var loadingMore = false
+    @State private var hasMore: Bool
+    @State private var loadFailed = false
+    @State private var emptyPageStreak = 0
+    @State private var viewportSize: CGSize = .zero
+
+    init(route: DiscoverCategoryRoute,
+         initialItems: [DiscoverItem],
+         pageSize: Int,
+         onBack: (() -> Void)? = nil,
+         fetchPage: @escaping (Int) async throws
+            -> [DiscoverItem]) {
+        self.route = route
+        self.pageSize = max(1, pageSize)
+        self.onBack = onBack
+        self.fetchPage = fetchPage
+        _items = State(initialValue:
+            DiscoverFeed.deduped(initialItems))
+        // 首屏拉满一页才可能还有下一页；没拉满
+        // 说明该类就这么多，不空转续载。
+        _hasMore = State(initialValue:
+            initialItems.count >= max(1, pageSize))
+    }
+
+    private var isPad: Bool { PadLayout.isPad }
+
+    private var contentPadding: CGFloat {
+        isPad ? ReferenceBrowsePolicy.contentPaddingPad
+              : ReferenceBrowsePolicy.contentPaddingPhone
+    }
+
+    private var columnCount: Int {
+        // 横屏比竖屏宽，按目标卡宽算列数、上限放宽
+        // 到 8，iPad 横屏约 7 列、竖屏约 5 列、
+        // 手机竖屏约 3 列，海报不被拉得过大。
+        DiscoverCategoryLayout.columns(
+            width: viewportSize.width, isPad: isPad)
+    }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 18) {
+                header
+                if items.isEmpty {
+                    if loadFailed {
+                        VStack(spacing: 12) {
+                            Text("这个分类的海报没加载出来")
+                                .foregroundStyle(
+                                    .white.opacity(0.75))
+                            Button("重新加载") {
+                                Task { await reload() }
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 80)
+                    } else {
+                        PosterWallSkeleton(label: "海报加载中…")
+                    }
+                } else {
+                    posterGrid
+                    footer
+                }
+            }
+            .padding(.horizontal, contentPadding)
+            .padding(.top, 14)
+            .padding(.bottom, 40)
+        }
+        .background {
+            ReferenceBrowsePolicy.shelfGradient
+                .ignoresSafeArea()
+        }
+        .background {
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { viewportSize = proxy.size }
+                    .onChange(of: proxy.size) { _, size in
+                        viewportSize = size
+                    }
+            }
+        }
+        .environment(\.colorScheme, .dark)
+        .navigationTitle(route.label)
+        #if os(iOS)
+        // 不要系统标题栏：返回圆钮 + 大标题浮在
+        // 深色底上，和发现页同一套。
+        .toolbar(.hidden, for: .navigationBar)
+        #endif
+        .assistantEdgeSwipe()
+        .task {
+            // 首屏没带片单进来（发现页还在刷新）
+            // 就现拉第一页，不留空页。
+            if items.isEmpty { await reload() }
+        }
+    }
+
+    private var header: some View {
+        HStack(alignment: .center, spacing: 14) {
+            Button {
+                if let onBack { onBack() } else { dismiss() }
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 42, height: 42)
+                    .background(.white.opacity(0.10),
+                                in: Circle())
+                    .overlay {
+                        Circle().strokeBorder(
+                            .white.opacity(0.14), lineWidth: 1)
+                    }
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.droplet)
+            .accessibilityLabel("返回发现")
+            VStack(alignment: .leading, spacing: 2) {
+                Text(route.label)
+                    .font(.system(size: isPad ? 30 : 24,
+                                  weight: .black))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.60))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var subtitle: String {
+        let sourceName = route.source == "douban"
+            ? "豆瓣热门" : "TMDB 趋势"
+        return items.isEmpty
+            ? sourceName
+            : "\(sourceName) · 已加载 \(items.count) 部"
+    }
+
+    private var posterGrid: some View {
+        let spacing = ReferenceBrowsePolicy.cardSpacing
+        let usable = viewportSize.width
+            - contentPadding * 2
+            - spacing * CGFloat(columnCount - 1)
+        let cardWidth = viewportSize.width > 0
+            ? max(80, usable / CGFloat(columnCount))
+            : ReferenceBrowsePolicy
+                .portraitCardSize(isPad: isPad).width
+        let cardSize = CGSize(
+            width: cardWidth,
+            height: cardWidth
+                / DiscoverHeroLayout.portraitCardAspect)
+        let columns = Array(
+            repeating: GridItem(.flexible(), spacing: spacing),
+            count: columnCount)
+        return LazyVGrid(columns: columns, spacing: 16) {
+            ForEach(Array(items.enumerated()),
+                    id: \.element.id) { index, item in
+                NavigationLink(value: item.sourceContext) {
+                    ReferencePortraitCard(
+                        title: item.title,
+                        rating: item.rating,
+                        year: item.year,
+                        posterURL: item.poster.flatMap {
+                            URL(string: $0)
+                        },
+                        size: cardSize)
+                }
+                .buttonStyle(.droplet)
+                .accessibilityLabel(
+                    "\(route.label)，\(item.title)，点开搜索片源")
+                .onAppear {
+                    // 滑到最后几张自动续载下一页，
+                    // 海报实时往下长，不用点更多。
+                    if index >= items.count - 8 {
+                        Task { await loadMore() }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var footer: some View {
+        if loadingMore {
+            HStack(spacing: 8) {
+                ProgressView()
+                Text("正在加载更多海报…")
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.65))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 4)
+        } else if loadFailed {
+            Button("加载失败，点这里重试") {
+                Task { await loadMore() }
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Theme.amber)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 4)
+        } else if !hasMore {
+            Text("这个分类的海报都在这里了")
+                .font(.subheadline)
+                .foregroundStyle(.white.opacity(0.45))
+                .frame(maxWidth: .infinity)
+                .padding(.top, 4)
+        }
+    }
+
+    private func reload() async {
+        loadFailed = false
+        do {
+            let fetched = try await fetchPage(1)
+            items = DiscoverFeed.deduped(fetched)
+            page = 1
+            emptyPageStreak = 0
+            hasMore = fetched.count >= pageSize
+            loadFailed = items.isEmpty
+        } catch {
+            loadFailed = true
+        }
+    }
+
+    /// 续载下一页：去重追加；整页重复推进页码
+    /// 再试，连续三页没新海报才停（与发现页
+    /// 续载同一套，防分页换 id 重复）。
+    private func loadMore() async {
+        guard !loadingMore, hasMore, !items.isEmpty else {
+            return
+        }
+        loadingMore = true
+        loadFailed = false
+        defer { loadingMore = false }
+        do {
+            let fetched = try await fetchPage(page + 1)
+            let knownIDs = Set(items.map(\.id))
+            let knownKeys = Set(items.map {
+                TitleMatch.normalized($0.title)
+                    + "|" + ($0.year ?? "")
+            })
+            let fresh = DiscoverFeed.deduped(fetched).filter {
+                !knownIDs.contains($0.id)
+                    && !knownKeys.contains(
+                        TitleMatch.normalized($0.title)
+                            + "|" + ($0.year ?? ""))
+            }
+            page += 1
+            if fresh.isEmpty {
+                emptyPageStreak += 1
+                if fetched.count < pageSize
+                    || emptyPageStreak >= 3 {
+                    hasMore = false
+                }
+            } else {
+                emptyPageStreak = 0
+                items += fresh
+                hasMore = fetched.count >= pageSize
+            }
+        } catch {
+            loadFailed = true
+        }
+    }
+}
+
+/// 分类页网格列数：按目标卡宽算，夹在 2...8。
+enum DiscoverCategoryLayout {
+    static func columns(width: CGFloat, isPad: Bool) -> Int {
+        guard width > 0 else { return isPad ? 5 : 3 }
+        let padding = isPad
+            ? ReferenceBrowsePolicy.contentPaddingPad
+            : ReferenceBrowsePolicy.contentPaddingPhone
+        let target: CGFloat = isPad ? 132 : 108
+        let spacing = ReferenceBrowsePolicy.cardSpacing
+        let usable = max(0, width - padding * 2)
+        let columns = Int((usable + spacing) / (target + spacing))
+        return min(8, max(2, columns))
     }
 }
 
