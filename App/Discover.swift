@@ -294,6 +294,16 @@ struct PosterWallSettings: Codable, Equatable {
     }
 }
 
+/// 纵向滚动位置（内容顶边在滚动坐标系里的 minY）：
+/// 驱动大海报视差覆盖，见 DiscoverParallaxPolicy。
+private struct DiscoverScrollOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat,
+                       nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
 struct DiscoverView: View {
     @EnvironmentObject private var store: Store
     @AppStorage("tmdbKey") private var tmdbKey = ""
@@ -339,7 +349,20 @@ struct DiscoverView: View {
     /// 预告静音自动播，点右下喇叭开声，换片自动回静音。
     @State private var heroTrailerTitle: String?
     @State private var heroTrailerMuted = true
+    /// 纵向滚动距离（上拉为正、下拉过滚为负）：
+    /// 大海报视差覆盖用，跟手指走。
+    @State private var heroScrollOffset: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// 视差只在手机/iPad 上（手指拉动）；TV/Mac
+    /// 遥控器/滚轮保持原样，减动效开着也不动。
+    private var parallaxScroll: CGFloat {
+        #if os(iOS)
+        return reduceMotion ? 0 : heroScrollOffset
+        #else
+        return 0
+        #endif
+    }
 
     /// 头图贴顶（含状态栏下），「发现」透明大字与控件
     /// 浮在上面。大海报整幅填满（见 DiscoverHeroLayout）。
@@ -479,26 +502,38 @@ struct DiscoverView: View {
     private func heroPage(index: Int, item: DiscoverItem) -> some View {
                                   NavigationLink(value: item.sourceContext) {
                                     ZStack(alignment: .bottom) {
-                                        heroImageLayer(item: item)
-                                        // 当前大海报自己播预告：
-                                        // 海报打底，约 1 秒后静音
-                                        // 淡入，查不到保持海报，
-                                        // 不再飘粒子效果。
-                                        HeroTrailerOverlay(
-                                            title: item.title,
-                                            year: item.year,
-                                            isActive: index == heroIndex,
-                                            muted: heroTrailerMuted
-                                        ) { title, playing in
-                                            if playing {
-                                                heroTrailerTitle = title
-                                            } else if heroTrailerTitle == title {
-                                                heroTrailerTitle = nil
+                                        // 纵向视差：上拉画面微微
+                                        // 放大、下拉缩下，软曲线
+                                        // 跟手不生硬；片名信息
+                                        // 不跟着缩放，只淡出。
+                                        ZStack {
+                                            heroImageLayer(item: item)
+                                            // 当前大海报自己播预告：
+                                            // 海报打底，约 1 秒后静音
+                                            // 淡入，查不到保持海报，
+                                            // 不再飘粒子效果。
+                                            HeroTrailerOverlay(
+                                                title: item.title,
+                                                year: item.year,
+                                                isActive: index == heroIndex,
+                                                muted: heroTrailerMuted
+                                            ) { title, playing in
+                                                if playing {
+                                                    heroTrailerTitle = title
+                                                } else if heroTrailerTitle == title {
+                                                    heroTrailerTitle = nil
+                                                }
                                             }
+                                            .frame(maxWidth: .infinity)
+                                            .frame(height: heroHeight)
+                                            .clipped()
                                         }
-                                        .frame(maxWidth: .infinity)
-                                        .frame(height: heroHeight)
-                                        .clipped()
+                                        .scaleEffect(
+                                            DiscoverParallaxPolicy
+                                                .imageScale(
+                                                    scroll: parallaxScroll,
+                                                    heroHeight: heroHeight),
+                                            anchor: .center)
                                         LinearGradient(
                                             colors: [.clear, .black.opacity(0.82)],
                                             startPoint: .center, endPoint: .bottom)
@@ -510,10 +545,28 @@ struct DiscoverView: View {
                                         // 头图下沿融进页面氛围色，
                                         // 和下面货架没有硬边
                                         DeepSeaHeroMelt()
+                                        // 上拉视差变暗：海报排盖
+                                        // 上来时大图退成背景层，
+                                        // 逐渐暗下去不抢前景。
+                                        Color.black.opacity(
+                                            DiscoverParallaxPolicy
+                                                .dimOpacity(
+                                                    scroll: parallaxScroll,
+                                                    heroHeight: heroHeight))
+                                            .frame(height: heroHeight)
+                                            .allowsHitTesting(false)
                                         // 翻页过渡：片名信息反向
                                         // 滑入 + 淡入，比画面先
                                         // 一步落位（参考视频）。
+                                        // 纵向拉动时信息先淡出
+                                        // 上漂，不等被盖住。
                                         heroInfo(index: index, item: item)
+                                            .opacity(DiscoverParallaxPolicy
+                                                .infoOpacity(
+                                                    scroll: parallaxScroll))
+                                            .offset(y: DiscoverParallaxPolicy
+                                                .infoOffset(
+                                                    scroll: parallaxScroll))
                                             .scrollTransition(
                                                 .interactive,
                                                 axis: .horizontal
@@ -720,6 +773,11 @@ struct DiscoverView: View {
                                         muted: $heroTrailerMuted)
                                         .padding(.trailing, 16)
                                         .padding(.bottom, 34)
+                                        // 上拉时跟片名一起淡出，
+                                        // 不浮在盖上来的海报排上。
+                                        .opacity(DiscoverParallaxPolicy
+                                            .infoOpacity(
+                                                scroll: parallaxScroll))
                                 }
                             }
                             .onChange(of: heroIndex) { _, newValue in
@@ -877,13 +935,58 @@ struct DiscoverView: View {
     private var loadedContent: some View {
         ScrollView {
             LazyVStack(spacing: 0) {
+                // 视差覆盖：大海报钉在顶部慢移（补偿
+                // 位移抵消约三分之二滚动），下面的
+                // 海报排在上层像一张纸盖上来；下拉
+                // 过滚大图缩下、松手跟手指回来。
                 heroCarousel
+                    .offset(y: DiscoverParallaxPolicy
+                        .heroOffset(scroll: parallaxScroll))
+                    .zIndex(0)
                 posterLayout
+                    .zIndex(1)
+                    // 盖上来时要有实底，不然大图从
+                    // 海报间隙里透出来穿帮；氛围底
+                    // 和整页同色，静止时看不出接缝，
+                    // 横排自带的延伸背景在它上面。
+                    .background {
+                        // 不透明实底（氛围色渐沉到黑/白），
+                        // 不用带大模糊的氛围层，滚动不卡。
+                        LinearGradient(
+                            colors: Theme.isLight
+                                ? [ambience.scaled(1.9).color,
+                                   Color.white]
+                                : [ambience.scaled(0.55).color,
+                                   Color.black],
+                            startPoint: .top, endPoint: .bottom)
+                        // 静止时透明（保持原来的氛围底），
+                        // 一上拉就快速实起来盖住大图。
+                        .opacity(parallaxScroll > 0
+                                 ? min(1, Double(parallaxScroll) / 60)
+                                 : 0)
+                    }
                 if loadingMore {
                     PosterWallSkeleton(label: "海报加载中…",
                                        compact: true)
                         .padding(.bottom, 10)
+                        .zIndex(1)
                 }
+            }
+            .background {
+                GeometryReader { geo in
+                    Color.clear.preference(
+                        key: DiscoverScrollOffsetKey.self,
+                        value: geo.frame(
+                            in: .named("discoverScroll")).minY)
+                }
+            }
+        }
+        .coordinateSpace(name: "discoverScroll")
+        .onPreferenceChange(DiscoverScrollOffsetKey.self) { minY in
+            // 量化到 1pt 再写状态，滚动时不无谓重绘。
+            let offset = -minY
+            if abs(offset - heroScrollOffset) >= 1 {
+                heroScrollOffset = offset
             }
         }
         #if os(iOS)
