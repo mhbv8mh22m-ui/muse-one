@@ -2699,6 +2699,14 @@ extension MuseTests {
         XCTAssertEqual(BottomTabBarLayout.primaryTabs(six).count, 4)
         XCTAssertEqual(BottomTabBarLayout.overflowTabs(six),
                        [.live, .search])
+        // 打开默认发现页；发现被关掉/隐藏时落第一个可用页。
+        XCTAssertEqual(AppTab.defaultSelection, .discover)
+        XCTAssertEqual(AppTab.initialSelection(
+            tabs: [.now, .sources, .discover, .settings]),
+            .discover)
+        XCTAssertEqual(AppTab.initialSelection(
+            tabs: [.now, .settings]), .now)
+        XCTAssertEqual(AppTab.initialSelection(tabs: []), .now)
     }
 
     func testKeyboardBottomBarPolicy() {

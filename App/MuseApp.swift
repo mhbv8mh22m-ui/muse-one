@@ -25,10 +25,12 @@ struct MuseApp: App {
     private var iconStyle = AppearanceCustom.defaultIconStyle
     @AppStorage("uiStyle") private var uiStyle = "glass"
     @AppStorage("visibleTabs") private var visibleTabs = AppTab.defaultTabs
-    @State private var selection: AppTab = .now
-    /// 只实例化打开过的页签：冷启动不再把搜索/发现/网盘/
+    /// 打开默认发现页（真机要求）；发现页签被关掉/
+    /// 儿童模式隐藏时 onAppear 里落到第一个可用页。
+    @State private var selection: AppTab = AppTab.defaultSelection
+    /// 只实例化打开过的页签：冷启动不再把搜索/网盘/
     /// 助手等全部页面（及其网络任务）一口气建出来。
-    @State private var visitedTabs: Set<AppTab> = [.now]
+    @State private var visitedTabs: Set<AppTab> = [.discover]
     @State private var showSplash = true
     /// 主界面是否已浮现落位：开场期间主界面在下面略小、
     /// 略低、带模糊，开场退出时一起动画落位（见
@@ -380,6 +382,13 @@ struct MuseApp: App {
           // 全窗口一套明暗；跟随系统时不覆盖、走系统。
           .museColorScheme(appearance: appearance)
           .museReadableTextSize()
+          .onAppear {
+              // 默认发现；发现页签不在可用列表里
+              // （被关掉/儿童模式）就落到第一个可用页。
+              let initial = AppTab.initialSelection(tabs: tabs)
+              if selection != initial { selection = initial }
+              visitedTabs.insert(selection)
+          }
           .onChange(of: selection) { _, tab in
               visitedTabs.insert(tab)
               tabBarHidden = false

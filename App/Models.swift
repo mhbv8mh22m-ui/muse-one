@@ -35,6 +35,14 @@ enum AppTab: String, CaseIterable, Identifiable {
     }
     /// Default bottom bar（助手已移到现在播放/搜索右上角，不进底栏）
     static let defaultTabs = "now,sources,discover,settings"
+    /// 打开软件默认落在发现页（真机要求），
+    /// 开场播完直接看大海报找片。
+    static let defaultSelection: AppTab = .discover
+    /// 发现页签被关掉/儿童模式隐藏时，落到第一个
+    /// 可用页签，不让启动停在不存在的页上白屏。
+    static func initialSelection(tabs: [AppTab]) -> AppTab {
+        tabs.contains(.discover) ? .discover : (tabs.first ?? .now)
+    }
 }
 
 /// 底栏布局规则（纯逻辑，单测覆盖）：不超过 5 个图标时
