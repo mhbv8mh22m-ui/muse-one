@@ -29,9 +29,17 @@ struct DiscoverItem: Identifiable {
 enum DiscoverHeroLayout {
     /// 头图整幅铺满（不再居中封顶小海报）。
     static let fillsHero = true
+    /// 大图不自动轮播：手指左右滑翻页，停在哪张看哪张。
+    static let autoAdvances = false
+    /// 竖海报不硬铺满横幅（会裁脸/看着失真）：整张
+    /// 原比例靠右露出，左边留给片名信息，底垫同图模糊。
+    static let posterKeepsAspect = true
     /// 头图铺满屏宽，iPad Retina 需要约 2360px，
     /// 按 2400px 解码。
-    static let imageMaxPixel = PosterImageLoader.heroMaxPixel
+    static let imageMaxPixel = 1800
+    /// 小卡解码上限：显示宽约 150-260pt，900px 已超
+    /// Retina 需要；旧版 1600px 每张都大，滚动解码卡。
+    static let cardMaxPixel = 900
 
     /// 全景大图高度：整幅占屏大半，下面的热门榜单
     /// 只露标题和海报上沿，勾着往下滑（全景效果图）。
@@ -65,6 +73,22 @@ enum DiscoverHeroLayout {
         let scaledHeight = width * (hasBackdrop ? 9.0 / 16.0 : 1.5)
         let excess = max(0, scaledHeight - height)
         return -excess * (hasBackdrop ? 0.5 : 0.12)
+    }
+}
+
+/// 海报墙列数：选几列就是几列，iPad 不再偷偷多两列
+/// （真机反馈：自定义写四列、墙上实际六列，排列不对）。
+/// 卡片大小调节只影响横排卡尺寸，不再改列数。
+enum DiscoverGridLayout {
+    static func columns(layout: String) -> Int {
+        switch layout {
+        case "grid2": return 2
+        case "grid4": return 4
+        default: return 3
+        }
+    }
+    static func masonryColumns(isPad: Bool) -> Int {
+        isPad ? 4 : 2
     }
 }
 
@@ -290,7 +314,6 @@ struct DiscoverView: View {
     /// 预告静音自动播，点右下喇叭开声，换片自动回静音。
     @State private var heroTrailerTitle: String?
     @State private var heroTrailerMuted = true
-    @State private var lastHeroChange = Date()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// 头图贴顶（含状态栏下），「发现」透明大字与控件
@@ -344,11 +367,8 @@ struct DiscoverView: View {
             minimum: 230 * wall.cardScale),
             spacing: wall.cardSpacing)]
         #else
-        // 卡片越大列数越少、越小列数越多；iPad 每档多两列。
-        let base = layout == "grid2" ? 2 : (layout == "grid4" ? 4 : 3)
-        let count = PadLayout.discoverColumns(
-            base: base, cardScale: wall.cardScale,
-            isPad: PadLayout.isPad)
+        // 选几列就是几列（手机/iPad 一致），排列对得上设置。
+        let count = DiscoverGridLayout.columns(layout: layout)
         return Array(repeating: GridItem(
             .flexible(), spacing: wall.cardSpacing), count: count)
         #endif
@@ -384,24 +404,43 @@ struct DiscoverView: View {
                 url: URL(string: item.backdrop ?? item.poster ?? ""),
                 maxPixel: DiscoverHeroLayout.imageMaxPixel
             ) { image in
-                // 透明底框定尺寸，图片铺满后按焦点偏移，
-                // 外层 clipped 统一裁掉溢出，不留空边。
-                Color.clear
-                    .frame(width: geo.size.width,
-                           height: heroHeight)
-                    .overlay {
+                if item.backdrop != nil {
+                    // 横版剧照比例对得上：整幅铺满居中裁切。
+                    Color.clear
+                        .frame(width: geo.size.width,
+                               height: heroHeight)
+                        .overlay {
+                            image.resizable().scaledToFill()
+                                .frame(width: geo.size.width,
+                                       height: heroHeight,
+                                       alignment: .top)
+                                .offset(y: DiscoverHeroLayout
+                                    .focalOffset(
+                                        width: geo.size.width,
+                                        height: heroHeight,
+                                        hasBackdrop: true))
+                        }
+                        .clipped()
+                } else {
+                    // 只有竖海报：不再硬铺满横幅裁脸失真。
+                    // 同图模糊垫底，整张海报原比例（2:3）
+                    // 靠右露出，左边留给片名/评分/按钮。
+                    ZStack(alignment: .trailing) {
                         image.resizable().scaledToFill()
                             .frame(width: geo.size.width,
-                                   height: heroHeight,
-                                   alignment: .top)
-                            .offset(y: DiscoverHeroLayout
-                                .focalOffset(
-                                    width: geo.size.width,
-                                    height: heroHeight,
-                                    hasBackdrop:
-                                        item.backdrop != nil))
+                                   height: heroHeight)
+                            .blur(radius: 26)
+                            .overlay(Color.black.opacity(0.38))
+                            .drawingGroup()
+                        image.resizable().scaledToFit()
+                            .frame(height: heroHeight)
+                            .shadow(color: .black.opacity(0.45),
+                                    radius: 18, x: -8)
                     }
+                    .frame(width: geo.size.width,
+                           height: heroHeight)
                     .clipped()
+                }
             } placeholder: { Theme.amberGradient }
             .frame(width: geo.size.width, height: heroHeight)
             .clipped()
@@ -570,14 +609,9 @@ struct DiscoverView: View {
                                 }
                             }
                             .onChange(of: heroIndex) { _, _ in
-                                lastHeroChange = Date()
-                                // 换片预告回静音，不突然出声。
+                                // 手滑翻页换片，预告回静音，
+                                // 不突然出声；不自动轮播。
                                 heroTrailerMuted = true
-                            }
-                            .onChange(of: items.isEmpty) { _, isEmpty in
-                                // 刚加载出来从第一张看起，
-                                // 不因加载耗时立刻被翻走。
-                                if !isEmpty { lastHeroChange = Date() }
                             }
                         }
     }
@@ -614,13 +648,13 @@ struct DiscoverView: View {
             listRowLabel(item: item)
         }
         .buttonStyle(.droplet)
-        .posterReveal(seed: item.title)
         .onAppear { autoLoadIfNearEnd(index) }
     }
 
     private func listRowLabel(item: DiscoverItem) -> some View {
         HStack(spacing: 12) {
-            CachedPosterImage(url: URL(string: item.poster ?? "")) { image in
+            CachedPosterImage(url: URL(string: item.poster ?? ""),
+                              maxPixel: 600) { image in
                 // 原比例完整显示，不裁切（同海报墙）。
                 OriginalPosterImage(image: image)
             } placeholder: { Theme.amberGradient }
@@ -669,8 +703,7 @@ struct DiscoverView: View {
         #elseif os(macOS)
         return 4
         #else
-        return PadLayout.discoverColumns(
-            base: 2, cardScale: wall.cardScale,
+        return DiscoverGridLayout.masonryColumns(
             isPad: PadLayout.isPad)
         #endif
     }
@@ -771,27 +804,13 @@ struct DiscoverView: View {
                 customJSON, layoutKind].joined(separator: "|")
     }
 
-    private func heroAutoAdvance() async {
+    private func migrateLayoutOnce() {
         if !rowsMigrated {
             rowsMigrated = true
             layout = "rows"
         }
-        // 头图自动轮播，不用手动滑；没预告 5 秒一换，
-        // 预告播起来多停一会儿看完一段；手动滑过重新
-        // 计时。减少动态效果时不自动换。
-        while !Task.isCancelled {
-            try? await Task.sleep(for: .seconds(1))
-            guard !reduceMotion, sortedItems.count > 1,
-                  Date().timeIntervalSince(lastHeroChange)
-                    >= HeroTrailerPolicy.dwellSeconds(
-                        trailerPlaying: heroTrailerTitle != nil) else {
-                continue
-            }
-            withAnimation(.easeInOut(duration: 0.55)) {
-                heroIndex = (heroIndex + 1)
-                    % min(wall.heroCount, sortedItems.count)
-            }
-        }
+        // 大图不自动轮播（真机要求）：手指左右滑翻页，
+        // 停在哪张预告播哪张，不自己跳走。
     }
 
     private func loadPalette() async {
@@ -826,7 +845,7 @@ struct DiscoverView: View {
                                context: context)
                         .environmentObject(store)
                 }
-                .task { await heroAutoAdvance() }
+                .task { migrateLayoutOnce() }
                 .task(id: loadTaskID) { await load() }
                 .task(id: heroItem?.poster) { await loadPalette() }
         }
@@ -835,111 +854,102 @@ struct DiscoverView: View {
     /// 整页氛围色随当前海报走，光团缓慢漂移，
     /// 货架和玻璃控件折射的是活的光。
     private var discoverAmbience: some View {
-        ZStack {
-            AmbienceSpillBackground(ambience: ambience)
-            DynamicAmbientBlobs(
-                colors: [ambience.scaled(1.4).color,
-                         Color(red: 0.15, green: 0.75, blue: 0.70),
-                         Color.blue],
-                opacityScale: 0.8)
-        }
+        // 只留静态氛围底：动态光团是 20fps 大模糊重绘，
+        // 向下滑海报时停顿卡顿的主因之一，撤掉。
+        AmbienceSpillBackground(ambience: ambience)
     }
 
-    /// 浮在海报墙上的头部：「发现」透明大字 + 玻璃控件。
-    /// 不占布局高度，头图从屏幕最顶端开始铺；
-    /// 滚动时它浮在海报上（玻璃底保证可读）。
+    /// 浮在海报墙上的头部：上边挂件合并成一排——
+    /// 左边「发现」大字，右上只留助手和「…」更多。
+    /// 自定义/数据源/分类/布局/排序/刷新全收进「…」，
+    /// 不再三颗胶囊浮在海报上压字。
     private var headerOverlay: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top) {
-                Text("发现")
-                    .font(.system(size: 56, weight: .black,
-                                  design: .rounded))
-                    .tracking(8)
-                    .foregroundStyle(.white.opacity(0.38))
-                    .shadow(color: .black.opacity(0.35),
-                            radius: 6, y: 2)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                headerControls
-            }
-            // 自定义、数据源各单独一颗带字胶囊常驻可见，
-            // 不再埋进三点菜单和一长串视频分类挤在一起
-            // 找不见；海报布局单独放在上边控制栏，
-            // 三点只管分类。
-            HStack(spacing: 8) {
-                customizePill
-                sourcePill
-                Spacer()
-            }
+        HStack(alignment: .top) {
+            Text("发现")
+                .font(.system(size: 56, weight: .black,
+                              design: .rounded))
+                .tracking(8)
+                .foregroundStyle(.white.opacity(0.38))
+                .shadow(color: .black.opacity(0.35),
+                        radius: 6, y: 2)
+                .accessibilityAddTraits(.isHeader)
+            Spacer()
+            headerControls
         }
         .padding(.horizontal, 14)
         .padding(.top, 2)
-        // 玻璃控件在深色海报上按深色渲染，字才看得清
         .environment(\.colorScheme, .dark)
     }
 
-    private var customizePill: some View {
-        Button {
-            showCustomize = true
-        } label: {
-            Label("自定义", systemImage: "slider.horizontal.3")
-                .font(.subheadline.bold())
-                .foregroundStyle(.white)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .liquidGlassCapsule(onDark: true)
-                .contentShape(Capsule())
+    private var headerControls: some View {
+        HStack(spacing: 4) {
+            if assistantEnabled {
+                NavigationLink {
+                    AIChatView().environmentObject(store)
+                } label: {
+                    Image(systemName: "sparkles")
+                        .font(.headline)
+                        .foregroundStyle(Theme.amber)
+                        .frame(width: 42, height: 38)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.droplet)
+                .accessibilityLabel("问 Muse")
+            }
+            moreMenu
         }
-        .buttonStyle(.droplet)
-        .accessibilityLabel("自定义海报墙")
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3)
+        .liquidGlassCapsule(onDark: true)
+        .padding(.top, 14)
     }
 
-    private var sourcePill: some View {
+    /// 右上「…」：原来散在上边的挂件全合并到这里。
+    private var moreMenu: some View {
         Menu {
             Button {
-                source = "douban"
+                showCustomize = true
             } label: {
-                if source == "douban" {
-                    Label("豆瓣热门", systemImage: "checkmark")
-                } else {
-                    Text("豆瓣热门")
+                Label("自定义", systemImage: "slider.horizontal.3")
+            }
+            Section("数据源") {
+                Button {
+                    source = "douban"
+                } label: {
+                    if source == "douban" {
+                        Label("豆瓣热门", systemImage: "checkmark")
+                    } else {
+                        Text("豆瓣热门")
+                    }
+                }
+                Button {
+                    source = "tmdb"
+                } label: {
+                    if source == "tmdb" {
+                        Label("TMDB 趋势", systemImage: "checkmark")
+                    } else {
+                        Text("TMDB 趋势")
+                    }
                 }
             }
-            Button {
-                source = "tmdb"
-            } label: {
-                if source == "tmdb" {
-                    Label("TMDB 趋势", systemImage: "checkmark")
-                } else {
-                    Text("TMDB 趋势")
+            Section(source == "douban" ? "豆瓣分类" : "TMDB 分类") {
+                ForEach(wall.categories(source: source),
+                        id: \.id) { category in
+                    Button {
+                        selectCategory(category.id)
+                    } label: {
+                        if currentCategoryID == category.id {
+                            Label(category.label,
+                                  systemImage: "checkmark")
+                        } else {
+                            Text(category.label)
+                        }
+                    }
                 }
             }
-        } label: {
-            HStack(spacing: 5) {
-                Text(source == "douban"
-                     ? "豆瓣 · \(categoryLabel(doubanCategory))"
-                     : "TMDB · \(categoryLabel(tmdbCategory))")
-                    .lineLimit(1)
-                Image(systemName: "chevron.down")
-                    .font(.caption.bold())
-            }
-            .font(.subheadline.bold())
-            .foregroundStyle(.white)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .liquidGlassCapsule(onDark: true)
-            .contentShape(Capsule())
-        }
-        .accessibilityLabel("切换数据源")
-    }
-
-    /// 海报布局单独放在上边控制栏：点开只选布局，
-    /// 不和电影分类混在一个菜单里。
-    private var layoutMenuButton: some View {
-        Menu {
             Section("海报布局") {
                 ForEach([("rows", "分类横排"),
-                         ("grid2", "大海报"),
+                         ("grid2", "大海报 · 两列"),
                          ("grid3", "三列"),
                          ("grid4", "四列"),
                          ("masonry", "不规律大小"),
@@ -956,111 +966,24 @@ struct DiscoverView: View {
                     }
                 }
             }
+            Section("排序") {
+                Button("热度排序") { sort = "hot" }
+                Button("评分排序") { sort = "rating" }
+                Button("年份排序") { sort = "year" }
+            }
+            Button {
+                Task { await load() }
+            } label: {
+                Label("刷新", systemImage: "arrow.clockwise")
+            }
         } label: {
-            Image(systemName: "square.grid.2x2")
+            Image(systemName: "ellipsis")
                 .font(.headline)
                 .foregroundStyle(.white)
                 .frame(width: 42, height: 38)
                 .contentShape(Rectangle())
         }
-        .accessibilityLabel("海报布局，当前\(layoutLabel)")
-    }
-
-    private var layoutLabel: String {
-        switch layout {
-        case "grid2": return "大海报"
-        case "grid3": return "三列"
-        case "grid4": return "四列"
-        case "masonry": return "不规律大小"
-        case "list": return "列表"
-        default: return "横排"
-        }
-    }
-
-    private var headerControls: some View {
-                HStack(spacing: 4) {
-                    if assistantEnabled {
-                    NavigationLink {
-                        AIChatView().environmentObject(store)
-                    } label: {
-                        Image(systemName: "sparkles")
-                            .font(.headline)
-                            .foregroundStyle(Theme.amber)
-                            .frame(width: 42, height: 38)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.droplet)
-                    .accessibilityLabel("问 Muse")
-                    }
-                    Menu {
-                        Button("热度排序") { sort = "hot" }
-                        Button("评分排序") { sort = "rating" }
-                        Button("年份排序") { sort = "year" }
-                    } label: {
-                        Image(systemName: "arrow.up.arrow.down")
-                            .font(.headline)
-                            .foregroundStyle(.white)
-                            .frame(width: 42, height: 38)
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("排序")
-                    Button {
-                        Task { await load() }
-                    } label: {
-                        if loading {
-                            ProgressView()
-                                .tint(.white)
-                                .frame(width: 42, height: 38)
-                        } else {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.headline)
-                                .foregroundStyle(.white)
-                                .frame(width: 42, height: 38)
-                                .contentShape(Rectangle())
-                        }
-                    }
-                    .buttonStyle(.droplet)
-                    .disabled(loading)
-                    .accessibilityLabel("刷新")
-                    layoutMenuButton
-                    optionsMenu
-                }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
-                .liquidGlassCapsule(onDark: true)
-                .padding(.top, 14)
-    }
-
-    private var optionsMenu: some View {
-                    // 三点菜单只管视频分类：自定义、数据源
-                    // 已单独做成胶囊，海报布局在上边控制栏，
-                    // 分类也只列当前数据源的，不再豆瓣/TMDB
-                    // 两长串叠在一起把别的选项挤没。
-                    Menu {
-                        Section(source == "douban"
-                                ? "豆瓣分类" : "TMDB 分类") {
-                            ForEach(wall.categories(source: source),
-                                    id: \.id) { category in
-                                Button {
-                                    selectCategory(category.id)
-                                } label: {
-                                    if currentCategoryID == category.id {
-                                        Label(category.label,
-                                              systemImage: "checkmark")
-                                    } else {
-                                        Text(category.label)
-                                    }
-                                }
-                            }
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.headline)
-                            .foregroundStyle(.white)
-                            .frame(width: 42, height: 38)
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("视频分类")
+        .accessibilityLabel("更多")
     }
 
     /// 分类横排：每类一行、标题在左、卡片横滑，
@@ -1105,10 +1028,9 @@ struct DiscoverView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 4)
             }
-            .cinePeekFade()
         }
         .padding(.vertical, 14)
-        .deepSeaShelf()
+        .deepSeaShelf(shadow: false)
         .padding(.horizontal,
                  DeepSeaBrowse.pagePadding(isPad: PadLayout.isPad))
     }
@@ -1247,9 +1169,7 @@ struct DiscoverView: View {
             if fresh.isEmpty {
                 hasMore = false
             } else {
-                withAnimation(.easeInOut(duration: 0.4)) {
-                    items += fresh
-                }
+                items += fresh
                 page += 1
                 hasMore = more
             }
@@ -1492,61 +1412,52 @@ struct DiscoverCard: View {
     @Environment(\.isFocused) private var focused
 
     var body: some View {
-        ZStack(alignment: .bottomLeading) {
-            CachedPosterImage(url: URL(string: item.poster ?? "")) { image in
-                ZStack {
-                    LinearGradient(
-                        colors: [Theme.amberDeep.opacity(0.55),
-                                 Color.black.opacity(0.85)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing)
-                    image.resizable().scaledToFit()
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack(alignment: .topTrailing) {
+                CachedPosterImage(
+                    url: URL(string: item.poster ?? ""),
+                    maxPixel: DiscoverHeroLayout.cardMaxPixel
+                ) { image in
+                    ZStack {
+                        LinearGradient(
+                            colors: [Theme.amberDeep.opacity(0.55),
+                                     Color.black.opacity(0.85)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing)
+                        image.resizable().scaledToFit()
+                    }
+                    .aspectRatio(aspectRatio, contentMode: .fit)
+                    .clipped()
+                } placeholder: {
+                    Theme.amberGradient
+                        .aspectRatio(aspectRatio, contentMode: .fill)
                 }
-                .aspectRatio(aspectRatio, contentMode: .fit)
-                .clipped()
-            } placeholder: {
-                Theme.amberGradient
-                    .aspectRatio(aspectRatio, contentMode: .fill)
+                if let rating = item.rating {
+                    // 简单实底小胶囊，不用玻璃材质：
+                    // 每张卡都模糊是滚动卡顿源之一。
+                    Label(rating, systemImage: "star.fill")
+                        .font(.caption2.bold())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(.black.opacity(0.55),
+                                    in: Capsule())
+                        .padding(6)
+                }
             }
-            LinearGradient(colors: [.clear, .black.opacity(0.78)],
-                           startPoint: .center, endPoint: .bottom)
-                .allowsHitTesting(false)
-            // 大标题叠在海报上，只留主字
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(Theme.amber,
+                              lineWidth: focused ? 3.5 : 0))
+            // 片名排在海报下面一行，不再压图叠字，
+            // 整墙对齐成行；放大镜图标去掉。
             Text(item.title)
-                .font(.headline.weight(.bold))
-                .foregroundStyle(.white)
-                .lineLimit(2)
-                .minimumScaleFactor(0.8)
-                .shadow(color: .black.opacity(0.45), radius: 4, y: 1)
-                .padding(10)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10)
-            .strokeBorder(Theme.amber,
-                          lineWidth: focused ? 3.5 : 0))
-        .overlay(alignment: .topTrailing) {
-            if let rating = item.rating {
-                Label(rating, systemImage: "star.fill")
-                    .font(.caption.bold())
-                    .padding(.horizontal, 7).padding(.vertical, 4)
-                    .liquidGlassCapsule(tint: Theme.amber, onDark: true)
-                    .foregroundStyle(Theme.amber)
-                    .padding(6)
-            }
-        }
-        .overlay(alignment: .topLeading) {
-            Image(systemName: "magnifyingglass")
-                .font(.caption.bold())
-                .foregroundStyle(.white)
-                .padding(6)
-                .background(.black.opacity(0.45), in: Circle())
-                .padding(6)
-        }
-        .posterReveal(seed: item.title)
         #if os(tvOS)
         .scaleEffect(focused ? 1.07 : 1)
-        .shadow(color: focused ? Theme.amber.opacity(0.7) : .clear,
-                radius: focused ? 22 : 0, y: 8)
         .animation(.spring(response: 0.28, dampingFraction: 0.8),
                    value: focused)
         #endif
@@ -1561,70 +1472,62 @@ struct DiscoverRowCard: View {
     var scale: Double = 1.0
     @Environment(\.isFocused) private var focused
 
+    /// 横排也用竖海报卡（2:3）：旧版横卡里塞竖海报，
+    /// 海报只占中间一小条、两边空，排列看着不对。
     private var cardSize: CGSize {
-        let base: CGSize
+        let width: CGFloat
         #if os(tvOS)
-        base = CGSize(width: 420, height: 236)
+        width = 220
         #elseif os(macOS)
-        base = CGSize(width: 300, height: 169)
+        width = 180
         #else
-        base = CGSize(width: 248, height: 140)
+        width = PadLayout.isPad ? 168 : 138
         #endif
-        return CGSize(width: base.width * scale,
-                      height: base.height * scale)
+        let w = width * scale
+        return CGSize(width: w, height: w * 1.5)
     }
 
     var body: some View {
-        ZStack(alignment: .bottomLeading) {
-            CachedPosterImage(
-                url: URL(string: item.backdrop ?? item.poster ?? "")
-            ) { image in
-                if item.backdrop != nil {
-                    // 横版剧照铺满横卡，比例对得上。
-                    image.resizable().scaledToFill()
-                } else {
-                    // 只有竖版海报：原比例完整显示，
-                    // 两侧深色垫底，不裁切放大。
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack(alignment: .topTrailing) {
+                CachedPosterImage(
+                    url: URL(string: item.poster ?? item.backdrop ?? ""),
+                    maxPixel: DiscoverHeroLayout.cardMaxPixel
+                ) { image in
                     ZStack {
                         LinearGradient(
                             colors: [Theme.amberDeep.opacity(0.55),
                                      Color.black.opacity(0.85)],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing)
-                        OriginalPosterImage(image: image)
-                            .frame(height: cardSize.height)
+                        image.resizable().scaledToFit()
                     }
-                }
-            } placeholder: { Theme.amberGradient }
-            .frame(width: cardSize.width, height: cardSize.height)
-            .clipped()
-            LinearGradient(colors: [.clear, .black.opacity(0.78)],
-                           startPoint: .center, endPoint: .bottom)
-                .allowsHitTesting(false)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.title)
-                    .font(.headline.weight(.bold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .shadow(color: .black.opacity(0.5),
-                            radius: 4, y: 1)
+                } placeholder: { Theme.amberGradient }
+                .frame(width: cardSize.width,
+                       height: cardSize.height)
+                .clipped()
                 if let rating = item.rating {
                     Label(rating, systemImage: "star.fill")
-                        .font(.caption.bold())
-                        .foregroundStyle(.white.opacity(0.92))
+                        .font(.caption2.bold())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(.black.opacity(0.55),
+                                    in: Capsule())
+                        .padding(6)
                 }
             }
-            .padding(12)
+            .frame(width: cardSize.width, height: cardSize.height)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(.white, lineWidth: focused ? 3 : 0))
+            Text(item.title)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .frame(width: cardSize.width, alignment: .leading)
         }
-        .frame(width: cardSize.width, height: cardSize.height)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12)
-            .strokeBorder(.white, lineWidth: focused ? 3 : 0))
-        .posterReveal(seed: item.title)
         #if os(tvOS)
         .scaleEffect(focused ? 1.06 : 1)
-        .shadow(color: focused ? .black.opacity(0.55) : .clear,
-                radius: focused ? 24 : 0, y: 10)
         .animation(.spring(response: 0.28, dampingFraction: 0.8),
                    value: focused)
         #endif

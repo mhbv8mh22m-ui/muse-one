@@ -34,6 +34,7 @@ enum DeepSeaBrowse {
 /// 调用方自己决定呼吸；承载文字处浓度足够保可读，
 /// 又不像实底卡片那样把页面切碎。
 struct DeepSeaShelfModifier: ViewModifier {
+    var shadow: Bool = true
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(
             cornerRadius: DeepSeaBrowse.shelfRadius,
@@ -55,15 +56,16 @@ struct DeepSeaShelfModifier: ViewModifier {
                     lineWidth: 1)
                     .allowsHitTesting(false)
             }
-            .shadow(color: .black.opacity(Theme.isLight ? 0.06 : 0.30),
-                    radius: 16, y: 6)
+            .shadow(color: .black.opacity(
+                        shadow ? (Theme.isLight ? 0.06 : 0.30) : 0),
+                    radius: shadow ? 16 : 0, y: shadow ? 6 : 0)
     }
 }
 
 extension View {
     /// 把一行/一块内容放上深海货架。
-    func deepSeaShelf() -> some View {
-        modifier(DeepSeaShelfModifier())
+    func deepSeaShelf(shadow: Bool = true) -> some View {
+        modifier(DeepSeaShelfModifier(shadow: shadow))
     }
 }
 

@@ -3215,11 +3215,27 @@ extension MuseTests {
     }
 
     func testDiscoverHeroPosterFillsHero() {
-        // 发现头图大海报整幅填满，不居中封顶小海报；
-        // 取图走最高清原图，头图按 2400px 解码防糊。
+        // 发现头图：横版剧照整幅填满；竖海报原比例
+        // 靠右整张露出，不硬铺满横幅裁脸失真。
+        // 大图不自动轮播，手指滑翻页。
         XCTAssertTrue(DiscoverHeroLayout.fillsHero)
+        XCTAssertTrue(DiscoverHeroLayout.posterKeepsAspect)
+        XCTAssertFalse(DiscoverHeroLayout.autoAdvances)
         XCTAssertGreaterThanOrEqual(
-            DiscoverHeroLayout.imageMaxPixel, 2400)
+            DiscoverHeroLayout.imageMaxPixel, 1600)
+        XCTAssertLessThanOrEqual(
+            DiscoverHeroLayout.cardMaxPixel, 900)
+        // 排列对得上设置：选几列就是几列。
+        XCTAssertEqual(DiscoverGridLayout.columns(
+            layout: "grid2"), 2)
+        XCTAssertEqual(DiscoverGridLayout.columns(
+            layout: "grid3"), 3)
+        XCTAssertEqual(DiscoverGridLayout.columns(
+            layout: "grid4"), 4)
+        XCTAssertEqual(DiscoverGridLayout.masonryColumns(
+            isPad: true), 4)
+        XCTAssertEqual(DiscoverGridLayout.masonryColumns(
+            isPad: false), 2)
         // 竖海报偏上裁切保脸：偏移为负但不超超出量；
         // 手机窄屏超出少，偏移也小，不会露空边。
         let pad = DiscoverHeroLayout.focalOffset(

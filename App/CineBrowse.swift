@@ -119,7 +119,6 @@ struct CineTop10Row: View {
                 .padding(.horizontal, PadLayout.isPad ? 34 : 20)
                 .padding(.vertical, 4)
             }
-            .cinePeekFade()
         }
         .padding(.vertical, 10)
     }
@@ -127,19 +126,13 @@ struct CineTop10Row: View {
     private func rankedCard(index: Int,
                             item: DiscoverItem) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            poster(item)
-            HStack(alignment: .firstTextBaseline, spacing: 7) {
-                Text("\(index + 1)")
-                    .font(.system(size: 34, weight: .black,
-                                  design: .rounded))
+            poster(index: index, item: item)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.title)
+                    .font(.subheadline.weight(.bold))
                     .foregroundStyle(.primary)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(item.title)
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    rankedSubtitle(item)
-                }
+                    .lineLimit(1)
+                rankedSubtitle(item)
             }
             .frame(width: posterHeight * 2 / 3, alignment: .leading)
         }
@@ -158,16 +151,37 @@ struct CineTop10Row: View {
         }
     }
 
-    private func poster(_ item: DiscoverItem) -> some View {
-        CachedPosterImage(url: URL(string: item.poster ?? "")) { image in
-            image.resizable().scaledToFill()
-        } placeholder: { Theme.amberGradient }
+    private func poster(index: Int,
+                        item: DiscoverItem) -> some View {
+        ZStack(alignment: .bottomLeading) {
+            CachedPosterImage(
+                url: URL(string: item.poster ?? ""),
+                maxPixel: 800) { image in
+                // 原比例完整显示，不裁切不拉伸。
+                ZStack {
+                    LinearGradient(
+                        colors: [Theme.amberDeep.opacity(0.55),
+                                 Color.black.opacity(0.85)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing)
+                    image.resizable().scaledToFit()
+                }
+            } placeholder: { Theme.amberGradient }
+            // 排名大数字压海报左下（定版排列），
+            // 不再排在海报下面和片名挤一行。
+            Text("\(index + 1)")
+                .font(.system(size: 44, weight: .black,
+                              design: .rounded))
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.75),
+                        radius: 6, y: 2)
+                .padding(.leading, 8)
+                .padding(.bottom, 2)
+        }
         .frame(width: posterHeight * 2 / 3, height: posterHeight)
         .clipped()
         .clipShape(RoundedRectangle(cornerRadius: 14,
                                     style: .continuous))
-        .shadow(color: .black.opacity(0.28), radius: 10, y: 5)
-        .posterReveal(seed: item.title)
     }
 }
 
