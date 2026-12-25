@@ -3614,6 +3614,31 @@ extension MuseTests {
             outputPortRawValues: []))
     }
 
+    func testPortraitInfoAndAutoLandscape() {
+        // 选集大卡：有每集名显示集名，没有用源集名。
+        XCTAssertEqual(PortraitPlayerLogic.episodeCardTitle(
+            artworkName: "沈家灭门", episodeTitle: "第1集"),
+            "沈家灭门")
+        XCTAssertEqual(PortraitPlayerLogic.episodeCardTitle(
+            artworkName: nil, episodeTitle: "第1集"), "第1集")
+        XCTAssertEqual(PortraitPlayerLogic.episodeCardTitle(
+            artworkName: "  ", episodeTitle: "第2集"), "第2集")
+        // 自动横屏：转横切全屏、转竖回信息页，
+        // 已是目标布局不动。
+        XCTAssertEqual(PortraitPlayerLogic
+            .autoLayoutFullscreen(windowLandscape: true,
+                                  isFullscreen: false), true)
+        XCTAssertEqual(PortraitPlayerLogic
+            .autoLayoutFullscreen(windowLandscape: false,
+                                  isFullscreen: true), false)
+        XCTAssertNil(PortraitPlayerLogic
+            .autoLayoutFullscreen(windowLandscape: true,
+                                  isFullscreen: true))
+        XCTAssertNil(PortraitPlayerLogic
+            .autoLayoutFullscreen(windowLandscape: false,
+                                  isFullscreen: false))
+    }
+
     func testPlayerOrientationFollowsDevice() {
         // 平时跟随设备不自动掰方向；只有亲手点横屏
         // 才请求横屏，退出回竖屏页请求竖屏，其余放开。

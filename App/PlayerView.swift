@@ -392,26 +392,32 @@ struct PlayerView: View {
         .ignoresSafeArea()
     }
 
-    /// 设备转动后同步布局：竖屏信息页入口下，横向切沉浸
-    /// 全屏、竖向回信息页；用户亲手点了全屏（portraitMode
-    /// 已关）就不插手，只让画面随方向转。直播等无信息页
-    /// 入口也不插手。只同步界面，不请求任何方向。
+    /// 自动横屏/竖屏（2026-12-25 用户要求）：手机转横
+    /// 自动沉浸全屏、转回竖自动回信息页，不用点键；
+    /// 亲手点过横屏键也一样，转回来就回信息页。
+    /// 直播等无信息页入口不插手。只同步界面，
+    /// 方向本身跟随设备（进页已放开方向限制）。
     private func syncLayoutWithWindow(size: CGSize) {
         #if os(iOS)
-        guard portraitMode, portraitEligible else { return }
+        guard portraitEligible else { return }
         let landscape = PortraitPlayerLogic.isWindowLandscape(
             width: Double(size.width),
             height: Double(size.height))
-        if landscape, !isFullscreen {
-            isFullscreen = true
+        guard let fullscreen = PortraitPlayerLogic
+            .autoLayoutFullscreen(windowLandscape: landscape,
+                                  isFullscreen: isFullscreen)
+        else { return }
+        isFullscreen = fullscreen
+        if fullscreen {
+            portraitMode = false
             showAssistantBar = false
             assistantBarTask?.cancel()
             assistantInputFocused = false
-            pokeControls()
-        } else if !landscape, isFullscreen {
-            isFullscreen = false
-            pokeControls()
+        } else {
+            portraitMode = true
+            requestedLandscape = false
         }
+        pokeControls()
         #endif
     }
 
@@ -499,7 +505,7 @@ struct PlayerView: View {
             ScrollView {
                 if let vodItem {
                     PortraitPlayerInfo(
-                        item: vodItem,
+                        item: episodeItem ?? vodItem,
                         currentEpisode: episode,
                         isFavorite: store.isFavorite(vodItem),
                         assistantName: assistantName,
@@ -515,6 +521,11 @@ struct PlayerView: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
+            .task {
+                // 历史/继续观看进来常没带介绍和选集，
+                // 现拉详情补齐，下面信息区自动出全。
+                await fetchEpisodeGroupsIfNeeded()
+            }
         }
         // 顶部位置跟随 16:9 视频高度自适应：量到的 safeTop
         // 常为 0（全屏忽略安全区），只靠它会压状态栏/灵动岛。
@@ -3848,15 +3859,20 @@ extension PlayerView {
     }
 
     private func fetchEpisodeGroupsIfNeeded() async {
-        guard let vodItem, episodeItem?.episodeGroups.isEmpty ?? true,
-              !episodePanelLoading,
+        // 缺选集或缺介绍都现拉详情补齐（竖屏信息页
+        // 下面要剧集介绍+分集，历史进来常两样都缺）。
+        let needsDetail = (episodeItem?.episodeGroups.isEmpty
+                           ?? true)
+            || (episodeItem?.content?.isEmpty ?? true)
+        guard let vodItem, needsDetail, !episodePanelLoading,
               let site = store.site(forKey: vodItem.siteKey)
         else { return }
         episodePanelLoading = true
         defer { episodePanelLoading = false }
         if let full = try? await APIClient.detail(
             site: site, vodId: vodItem.vodId),
-           !full.episodeGroups.isEmpty {
+           !full.episodeGroups.isEmpty
+            || !(full.content?.isEmpty ?? true) {
             fetchedVodItem = full
             focusCurrentEpisode()
             scheduleEpisodeArcHide()

@@ -188,6 +188,27 @@ enum PortraitPlayerLogic {
         return nil
     }
 
+    /// 选集大卡标题：有每集名显示集名（参考图卡下
+    /// 是集名不是集号），没有就显示源里的集名，
+    /// 不编造剧情标题。
+    static func episodeCardTitle(artworkName: String?,
+                                 episodeTitle: String) -> String {
+        let name = (artworkName ?? "")
+            .trimmingCharacters(in: .whitespaces)
+        return name.isEmpty ? episodeTitle : name
+    }
+
+    /// 自动横屏/竖屏：手机转横自动全屏、转回竖自动回
+    /// 信息页（2026-12-25 用户要求），不用点键；
+    /// 已经是目标布局就不动，避免反复重建画面。
+    /// 返回 true=切全屏，false=回竖屏信息，nil=不动。
+    static func autoLayoutFullscreen(windowLandscape: Bool,
+                                     isFullscreen: Bool) -> Bool? {
+        if windowLandscape, !isFullscreen { return true }
+        if !windowLandscape, isFullscreen { return false }
+        return nil
+    }
+
     /// 换源时在新线路里找同一集：先按集名，再按位置兜底。
     static func matchingEpisode(in episodes: [Episode],
                                 currentTitle: String,
@@ -575,8 +596,13 @@ struct EpisodePosterCard: View {
 
 // MARK: - 视频下方信息区
 
-/// 竖屏页视频下方：片名、评分、缓存/收藏/换源/助手、简介、
-/// 选集海报墙。助手只在这行出现一个，视频画面里不放。
+/// 竖屏页视频下方（2026-12-25 用户参考图定版）：
+/// 深海底上依次片名、年份/类型、豆瓣与 TMDB 评分、
+/// 缓存/收藏/换源/助手圆键、匹配豆瓣条目、内容介绍、
+/// 选集横排大卡（剧照+时长+集名，当前集绿色描边）。
+/// 只借结构感觉，布局与实现原创，不抄参考应用素材；
+/// 没有的数据（IMDb 等）不编造，只显示查到的评分。
+/// 助手只在这行出现一个，视频画面里不放。
 /// 选集点按经 onSelectEpisode 交回 ResolvePlayView 解析播放，
 /// 当前集高亮；换源可切线路，也可去搜其他片源的同名片。
 struct PortraitPlayerInfo: View {
@@ -599,9 +625,24 @@ struct PortraitPlayerInfo: View {
     @State private var reversed = false
     @State private var selectedSource: String?
     @State private var showSourceSheet = false
+    @State private var showAllEpisodes = false
     /// 换源弹窗导航路径：搜索页返回直接清路径回换源页。
     @State private var sourceNavPath: [SourceSearchContext] = []
     @State private var episodeArtwork: [Int: EpisodeArtwork] = [:]
+
+    /// 深海底与当前集绿：竖屏信息区固定深色，
+    /// 和参考图一样上面视频、下面整片深海色，
+    /// 不随浅色模式变白（视频下方看剧照更清楚）。
+    private var deepTop: Color {
+        Color(red: 0.05, green: 0.20, blue: 0.23)
+    }
+    private var deepBottom: Color {
+        Color(red: 0.03, green: 0.13, blue: 0.15)
+    }
+    private var mint: Color {
+        Color(red: 0.36, green: 0.95, blue: 0.70)
+    }
+    private var dimText: Color { Color.white.opacity(0.62) }
 
     private var groups: [(source: String, episodes: [Episode])] {
         item.episodeGroups
@@ -628,24 +669,33 @@ struct PortraitPlayerInfo: View {
         }
     }
 
+    private func isCurrent(_ episode: Episode) -> Bool {
+        currentEpisode.map {
+            $0.title == episode.title
+                && ($0.sourceName.isEmpty
+                    || $0.sourceName == episode.sourceName)
+        } ?? false
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 18) {
             titleBlock
             ratingRow
             actionRow
+            matchRow
             introBlock
             episodeBlock
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 16)
-        .padding(.bottom, 28)
+        .padding(.horizontal, 18)
+        .padding(.top, 18)
+        .padding(.bottom, 32)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            LinearGradient(colors: [deepTop, deepBottom],
+                           startPoint: .top, endPoint: .bottom))
+        .foregroundStyle(.white)
         .task(id: item.id) {
-            ratingsLoaded = false
-            ratings = await PortraitRatingLookup.fetch(
-                title: item.title, year: item.year,
-                tmdbKey: tmdbKey)
-            ratingsLoaded = true
+            await loadRatings()
         }
         .task(id: item.id) {
             // 每集剧照：按选集最大集号去 TMDB 对号取，
@@ -662,32 +712,37 @@ struct PortraitPlayerInfo: View {
         .sheet(isPresented: $showSourceSheet) {
             sourceSheet
         }
+        .sheet(isPresented: $showAllEpisodes) {
+            allEpisodesSheet
+        }
+    }
+
+    private func loadRatings() async {
+        ratingsLoaded = false
+        ratings = await PortraitRatingLookup.fetch(
+            title: item.title, year: item.year,
+            tmdbKey: tmdbKey)
+        ratingsLoaded = true
     }
 
     // MARK: 片名与元信息
 
     private var titleBlock: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(item.title)
-                .font(.title.weight(.black))
+        VStack(alignment: .leading, spacing: 7) {
+            Text(item.displayTitle)
+                .font(.system(size: 28, weight: .black))
+                .foregroundStyle(.white)
                 .lineLimit(2)
             if !item.metaLine.isEmpty {
                 Text(item.metaLine)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            if let episode = currentEpisode {
-                Text("正在播放 · \(episode.title)"
-                     + (episode.sourceName.isEmpty
-                        ? "" : " · \(episode.sourceName)"))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Theme.amber)
+                    .foregroundStyle(dimText)
                     .lineLimit(1)
             }
         }
     }
 
-    // MARK: 豆瓣 / TMDB 评分
+    // MARK: 豆瓣 / TMDB 评分（紧凑一排，只显示查到的）
 
     @ViewBuilder
     private var ratingRow: some View {
@@ -697,14 +752,14 @@ struct PortraitPlayerInfo: View {
                            && item.score != "0.0") ? item.score : nil
         if douban != nil || tmdb != nil || sourceScore != nil
             || !ratingsLoaded {
-            HStack(spacing: 8) {
+            HStack(spacing: 16) {
                 if let douban {
-                    ratingChip(label: "豆瓣", value: douban,
+                    ratingChip(label: "豆", value: douban,
                                color: Color(red: 0.13, green: 0.62,
                                             blue: 0.32))
                 } else if !ratingsLoaded {
-                    ratingChip(label: "豆瓣", value: "…",
-                               color: .secondary)
+                    ratingChip(label: "豆", value: "…",
+                               color: .gray)
                 }
                 if let tmdb {
                     ratingChip(label: "TMDB", value: tmdb,
@@ -714,12 +769,12 @@ struct PortraitPlayerInfo: View {
                           !tmdbKey.trimmingCharacters(
                             in: .whitespaces).isEmpty {
                     ratingChip(label: "TMDB", value: "…",
-                               color: .secondary)
+                               color: .gray)
                 }
                 if douban == nil, tmdb == nil, ratingsLoaded,
                    let sourceScore {
-                    ratingChip(label: "源评分", value: sourceScore,
-                               color: .secondary)
+                    ratingChip(label: "源", value: sourceScore,
+                               color: .gray)
                 }
                 Spacer(minLength: 0)
             }
@@ -728,18 +783,16 @@ struct PortraitPlayerInfo: View {
 
     private func ratingChip(label: String, value: String,
                             color: Color) -> some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 6) {
             Text(label)
-                .font(.caption.weight(.black))
+                .font(.caption2.weight(.black))
                 .foregroundStyle(.white)
-                .padding(.horizontal, 6).padding(.vertical, 3)
+                .padding(.horizontal, 5).padding(.vertical, 2)
                 .background(color, in: RoundedRectangle(
-                    cornerRadius: 5, style: .continuous))
+                    cornerRadius: 4, style: .continuous))
             Text(value)
                 .font(.headline.weight(.bold).monospacedDigit())
-            Image(systemName: "star.fill")
-                .font(.caption)
-                .foregroundStyle(.yellow)
+                .foregroundStyle(.white)
         }
         .accessibilityLabel("\(label)评分 \(value)")
     }
@@ -747,9 +800,9 @@ struct PortraitPlayerInfo: View {
     // MARK: 缓存 / 收藏 / 换源 / 助手
 
     private var actionRow: some View {
-        HStack(spacing: 28) {
+        HStack(spacing: 30) {
             actionButton(title: "缓存",
-                         icon: "arrow.down.circle") {
+                         icon: "arrow.down") {
                 onDownload()
             }
             actionButton(title: isFavorite ? "已收藏" : "收藏",
@@ -778,12 +831,12 @@ struct PortraitPlayerInfo: View {
                     .clipShape(Circle())
                     .overlay(Circle().strokeBorder(
                         assistantBarOpen
-                            ? Theme.amber
-                            : Color.primary.opacity(0.10),
+                            ? mint
+                            : Color.white.opacity(0.14),
                         lineWidth: assistantBarOpen ? 2 : 1))
                 Text(assistantName)
                     .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(dimText)
                     .lineLimit(1)
             }
             .contentShape(Rectangle())
@@ -801,18 +854,47 @@ struct PortraitPlayerInfo: View {
         Button(action: action) {
             VStack(spacing: 7) {
                 Image(systemName: icon)
-                    .font(.system(size: 24, weight: .semibold))
-                    .foregroundStyle(active ? Theme.amber : .primary)
+                    .font(.system(size: 23, weight: .semibold))
+                    .foregroundStyle(active ? mint : .white)
                     .frame(width: 58, height: 58)
-                    .liquidGlassCircle(strong: true)
+                    .background(Color.black.opacity(0.42),
+                                in: Circle())
+                    .overlay(Circle().strokeBorder(
+                        Color.white.opacity(0.10), lineWidth: 1))
                 Text(title)
                     .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(dimText)
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.droplet)
         .accessibilityLabel(title)
+    }
+
+    // MARK: 匹配豆瓣条目
+
+    /// 点了重新按片名+年份匹配豆瓣条目并刷新评分；
+    /// 已匹配上时右边打勾，不假装匹配。
+    private var matchRow: some View {
+        Button {
+            Task { await loadRatings() }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "link")
+                    .font(.headline.weight(.bold))
+                Text("匹配豆瓣条目")
+                    .font(.title3.weight(.semibold))
+                if ratings?.douban != nil {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.subheadline)
+                }
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(mint)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.droplet)
+        .accessibilityLabel("匹配豆瓣条目，刷新评分")
     }
 
     // MARK: 内容介绍
@@ -824,113 +906,152 @@ struct PortraitPlayerInfo: View {
             if let director = item.director, !director.isEmpty {
                 Text("导演：\(director)")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(dimText)
             }
             if let actor = item.actor, !actor.isEmpty {
                 Text("主演：\(actor)")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(dimText)
                     .lineLimit(2)
             }
             if !content.isEmpty {
                 Text(content)
                     .font(.body)
-                    .foregroundStyle(.secondary)
-                    .lineSpacing(4)
-                    .lineLimit(introExpanded ? nil : 4)
+                    .foregroundStyle(Color.white.opacity(0.78))
+                    .lineSpacing(5)
+                    .lineLimit(introExpanded ? nil : 3)
                 Button(introExpanded ? "收起" : "更多") {
                     withAnimation(.easeInOut(duration: 0.25)) {
                         introExpanded.toggle()
                     }
                 }
                 .font(.body.weight(.semibold))
+                .foregroundStyle(.white)
                 .buttonStyle(.droplet)
             }
         }
     }
 
-    // MARK: 选集
+    // MARK: 选集（横排大卡）
 
     @ViewBuilder
     private var episodeBlock: some View {
         if let group = activeGroup {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 10) {
-                    Text("选集")
-                        .font(.title3.weight(.black))
-                    Text("\(group.episodes.count)")
-                        .font(.headline)
-                        .foregroundStyle(.secondary)
-                    Button {
-                        reversed.toggle()
-                    } label: {
-                        Image(systemName: "arrow.up.arrow.down")
-                            .font(.subheadline.weight(.bold))
-                            .frame(width: 34, height: 34)
-                            .liquidGlassCircle(strong: true)
-                    }
-                    .buttonStyle(.droplet)
-                    .accessibilityLabel(reversed ? "正序" : "倒序")
-                    Spacer(minLength: 0)
-                    if groups.count > 1 {
-                        Menu {
-                            ForEach(groups, id: \.source) { candidate in
-                                Button {
-                                    selectedSource = candidate.source
-                                } label: {
-                                    if candidate.source == group.source {
-                                        Label(candidate.source,
-                                              systemImage: "checkmark")
-                                    } else {
-                                        Text(candidate.source)
-                                    }
-                                }
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text(group.source)
-                                    .lineLimit(1)
-                                Image(systemName: "chevron.down")
-                                    .font(.caption.bold())
-                            }
-                            .font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 9)
-                            .liquidGlassCapsule(strong: true)
-                        }
-                        .accessibilityLabel("选择线路")
-                    } else {
-                        Text(group.source)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-                // 选集海报墙：每集一张 16:9 海报卡，两列排开。
-                LazyVGrid(
-                    columns: [GridItem(.flexible(), spacing: 12),
-                              GridItem(.flexible(), spacing: 12)],
-                    spacing: 16) {
-                    ForEach(reversed
-                            ? Array(group.episodes.reversed())
-                            : group.episodes) { episode in
-                        episodeCell(episode)
-                    }
-                }
+            VStack(alignment: .leading, spacing: 14) {
+                episodeHeader(group: group)
+                episodeRow(group: group)
             }
         } else {
             Text("这个来源没有返回选集。")
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(dimText)
         }
     }
 
+    private func episodeHeader(
+        group: (source: String, episodes: [Episode]))
+        -> some View {
+        HStack(spacing: 10) {
+            Text("选集")
+                .font(.title3.weight(.black))
+                .foregroundStyle(.white)
+            Text("\(group.episodes.count)")
+                .font(.headline)
+                .foregroundStyle(dimText)
+            Button {
+                reversed.toggle()
+            } label: {
+                Image(systemName: "arrow.up.arrow.down")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 34, height: 34)
+                    .background(Color.black.opacity(0.42),
+                                in: Circle())
+                    .overlay(Circle().strokeBorder(
+                        Color.white.opacity(0.10), lineWidth: 1))
+            }
+            .buttonStyle(.droplet)
+            .accessibilityLabel(reversed ? "正序" : "倒序")
+            Spacer(minLength: 0)
+            Text(group.source)
+                .font(.subheadline)
+                .foregroundStyle(dimText)
+                .lineLimit(1)
+            if groups.count > 1 {
+                Menu {
+                    ForEach(groups, id: \.source) { candidate in
+                        Button {
+                            selectedSource = candidate.source
+                        } label: {
+                            if candidate.source == group.source {
+                                Label(candidate.source,
+                                      systemImage: "checkmark")
+                            } else {
+                                Text(candidate.source)
+                            }
+                        }
+                    }
+                } label: {
+                    capsuleLabel("选线", chevron: "chevron.down")
+                }
+                .accessibilityLabel("选择线路")
+            }
+            Button {
+                showAllEpisodes = true
+            } label: {
+                capsuleLabel("全部", chevron: "chevron.right")
+            }
+            .buttonStyle(.droplet)
+            .accessibilityLabel("全部选集")
+        }
+    }
+
+    private func capsuleLabel(_ title: String,
+                              chevron: String) -> some View {
+        HStack(spacing: 4) {
+            Text(title)
+            Image(systemName: chevron)
+                .font(.caption.bold())
+        }
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(.white)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(Color.black.opacity(0.42), in: Capsule())
+        .overlay(Capsule().strokeBorder(
+            Color.white.opacity(0.10), lineWidth: 1))
+    }
+
+    /// 选集横排：大卡左右滑，当前集自动滚到可见处；
+    /// 每张剧照+时长+集名，和参考图一样一排露两张多。
+    private func episodeRow(
+        group: (source: String, episodes: [Episode]))
+        -> some View {
+        let episodes = reversed
+            ? Array(group.episodes.reversed()) : group.episodes
+        return ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 14) {
+                    ForEach(episodes) { episode in
+                        episodeCell(episode)
+                            .id(episode.id)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            .onAppear {
+                if let current = episodes.first(
+                    where: { isCurrent($0) }) {
+                    proxy.scrollTo(current.id, anchor: .leading)
+                }
+            }
+        }
+        // 横排贴到屏幕右沿，右边露半张提示能滑。
+        .padding(.trailing, -18)
+    }
+
     private func episodeCell(_ episode: Episode) -> some View {
-        let isCurrent = currentEpisode.map {
-            $0.title == episode.title
-                && ($0.sourceName.isEmpty
-                    || $0.sourceName == episode.sourceName)
-        } ?? false
+        let current = isCurrent(episode)
         let watched = store.savedPosition(
             itemTitle: item.title, episode: episode) > 5
         let artwork = PortraitPlayerLogic.episodeNumber(
@@ -938,15 +1059,69 @@ struct PortraitPlayerInfo: View {
         return Button {
             onSelectEpisode?(episode)
         } label: {
-            EpisodePosterCard(
+            PortraitEpisodeCard(
                 episode: episode, artwork: artwork,
                 fallbackPoster: item.pic,
-                isCurrent: isCurrent, watched: watched)
+                isCurrent: current, watched: watched)
         }
         .buttonStyle(.droplet)
         .disabled(onSelectEpisode == nil)
         .accessibilityLabel(episode.title
-                            + (isCurrent ? "，播放中" : ""))
+                            + (current ? "，播放中" : ""))
+    }
+
+    /// 「全部」：整屏选集墙，点哪集播哪集并收起。
+    private var allEpisodesSheet: some View {
+        NavigationStack {
+            ScrollView {
+                if let group = activeGroup {
+                    LazyVGrid(
+                        columns: [GridItem(.flexible(), spacing: 12),
+                                  GridItem(.flexible(), spacing: 12)],
+                        spacing: 16) {
+                        ForEach(reversed
+                                ? Array(group.episodes.reversed())
+                                : group.episodes) { episode in
+                            Button {
+                                showAllEpisodes = false
+                                onSelectEpisode?(episode)
+                            } label: {
+                                EpisodePosterCard(
+                                    episode: episode,
+                                    artwork: PortraitPlayerLogic
+                                        .episodeNumber(
+                                            fromTitle: episode.title)
+                                        .flatMap {
+                                            episodeArtwork[$0]
+                                        },
+                                    fallbackPoster: item.pic,
+                                    isCurrent: isCurrent(episode),
+                                    watched: store.savedPosition(
+                                        itemTitle: item.title,
+                                        episode: episode) > 5,
+                                    onDark: true)
+                            }
+                            .buttonStyle(.droplet)
+                            .disabled(onSelectEpisode == nil)
+                        }
+                    }
+                    .padding(16)
+                }
+            }
+            .background(deepBottom.ignoresSafeArea())
+            .navigationTitle("选集")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { showAllEpisodes = false }
+                }
+            }
+        }
+        #if os(iOS)
+        .presentationDetents([.large])
+        #endif
     }
 
     // MARK: 换源
@@ -1024,5 +1199,105 @@ struct PortraitPlayerInfo: View {
                 currentIndex: currentIndex)
         else { return }
         onSelectEpisode?(target)
+    }
+}
+
+/// 竖屏选集横排大卡：16:9 剧照（没有就影片海报）、
+/// 右下时长、下面集名（有每集名显示集名，当前集绿色）
+/// 和第几集小字。当前集绿色描边，一眼找到播到哪。
+struct PortraitEpisodeCard: View {
+    let episode: Episode
+    let artwork: EpisodeArtwork?
+    let fallbackPoster: String?
+    let isCurrent: Bool
+    let watched: Bool
+
+    private var mint: Color {
+        Color(red: 0.36, green: 0.95, blue: 0.70)
+    }
+
+    private var imageURL: URL? {
+        (artwork?.stillURL ?? fallbackPoster)
+            .flatMap(URL.init(string:))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            ZStack(alignment: .bottomTrailing) {
+                Color.white.opacity(0.08)
+                CachedPosterImage(
+                    url: imageURL,
+                    maxPixel: PosterImageLoader.wallMaxPixel) {
+                    image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Image(systemName: "play.rectangle.fill")
+                        .font(.title2)
+                        .foregroundStyle(.white.opacity(0.55))
+                        .frame(maxWidth: .infinity,
+                               maxHeight: .infinity)
+                }
+                if let runtime = artwork?.runtimeMinutes,
+                   runtime > 0 {
+                    Text("\(runtime) 分钟")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(.black.opacity(0.55),
+                                    in: Capsule())
+                        .padding(7)
+                }
+                if isCurrent {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.black.opacity(0.8))
+                        .offset(x: 1)
+                        .frame(width: 34, height: 34)
+                        .background(mint, in: Circle())
+                        .frame(maxWidth: .infinity,
+                               maxHeight: .infinity,
+                               alignment: .center)
+                }
+            }
+            .aspectRatio(16 / 9, contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: 10,
+                                        style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10,
+                                 style: .continuous)
+                    .strokeBorder(
+                        isCurrent ? mint
+                            : Color.white.opacity(0.10),
+                        lineWidth: isCurrent ? 2.5 : 1))
+            Text(PortraitPlayerLogic.episodeCardTitle(
+                artworkName: artwork?.name,
+                episodeTitle: episode.title))
+                .font(.subheadline.weight(
+                    isCurrent ? .bold : .semibold))
+                .foregroundStyle(isCurrent ? mint : .white)
+                .lineLimit(1)
+            Text(subtitleLine)
+                .font(.caption)
+                .foregroundStyle(Color.white.opacity(0.55))
+                .lineLimit(1)
+        }
+        .frame(width: 168)
+        .contentShape(Rectangle())
+    }
+
+    private var subtitleLine: String {
+        var parts: [String] = []
+        if let number = PortraitPlayerLogic.episodeNumber(
+            fromTitle: episode.title) {
+            parts.append("第\(number)集")
+        }
+        if isCurrent {
+            parts.append("播放中")
+        } else if watched {
+            parts.append("看过")
+        }
+        return parts.isEmpty ? episode.title
+            : parts.joined(separator: " · ")
     }
 }
