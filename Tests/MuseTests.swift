@@ -4106,4 +4106,16 @@ extension MuseTests {
         XCTAssertLessThan(hero, 820)
         XCTAssertGreaterThan(hero, 500)
     }
+
+    func testCineHeroPosterWidth() {
+        // 竖海报占右七成左右，左边不再大半屏模糊空区。
+        let w = CineHeroLayout.posterWidth(width: 1180,
+                                           height: 688)
+        XCTAssertGreaterThan(w, 1180 * 0.58)
+        XCTAssertLessThanOrEqual(w, 1180 * 0.72)
+        // 手机横屏同样不只占三成。
+        let phone = CineHeroLayout.posterWidth(width: 852,
+                                               height: 300)
+        XCTAssertGreaterThan(phone, 852 * 0.5)
+    }
 }

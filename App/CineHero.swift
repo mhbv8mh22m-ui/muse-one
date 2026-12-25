@@ -6,9 +6,19 @@ import SwiftUI
 // 硬铺满、详情硬铺满，效果各不一样、改一处漏两处。
 // 现在只留这一份：
 // - fill：有横版剧照或竖屏，整幅铺满、偏上裁切保脸；
-// - posterRight：横屏只有竖海报，整张靠右原比例，
-//   左缘渐隐进同图模糊底，左边留给片名信息，
-//   不硬铺满裁字裁脸，也没有左右拼图的硬缝。
+// - posterRight：横屏只有竖海报，海报放大占右七成
+//   偏上裁切保脸，左缘渐隐进同图底，左边只留
+//   片名区。旧版整张原比例只占三成，左边大半屏
+//   是模糊空区（2026-12-25 真机圈出），已废弃。
+
+enum CineHeroLayout {
+    /// 竖海报在大图里占的宽度比例：右七成，
+    /// 左边三成留片名，不再大半屏模糊。
+    static func posterWidth(width: CGFloat,
+                            height: CGFloat) -> CGFloat {
+        min(width * 0.72, max(width * 0.58, height * 1.02))
+    }
+}
 
 enum CineHeroImageMode {
     case fill
@@ -39,30 +49,36 @@ struct CineHeroImage: View {
             ZStack(alignment: .trailing) {
                 image.resizable().scaledToFill()
                     .frame(width: width, height: height)
-                    .blur(radius: 36)
-                    .saturation(1.12)
-                    .overlay(Color.black.opacity(0.42))
+                    .blur(radius: 18)
+                    .saturation(1.18)
+                    .overlay(Color.black.opacity(0.28))
                     .drawingGroup()
-                // 左侧压暗收住：片名区安静，向右渐渐
-                // 放开接到海报本身，不再是硬缝。
+                // 左侧只压片名区：向右很快放开接到
+                // 海报本身，不再大半屏压暗模糊。
                 LinearGradient(
                     stops: [
-                        .init(color: .black.opacity(0.55),
+                        .init(color: .black.opacity(0.52),
                               location: 0),
-                        .init(color: .black.opacity(0.18),
-                              location: 0.55),
-                        .init(color: .clear, location: 0.85),
+                        .init(color: .black.opacity(0.16),
+                              location: 0.34),
+                        .init(color: .clear, location: 0.58),
                     ],
                     startPoint: .leading,
                     endPoint: .trailing)
-                image.resizable().scaledToFit()
-                    .frame(height: height)
-                    // 海报左缘渐隐进模糊底，融成一整幅。
+                // 海报放大占右七成、偏上裁切保脸，
+                // 左缘渐隐进同图底，融成一整幅。
+                image.resizable().scaledToFill()
+                    .frame(
+                        width: CineHeroLayout.posterWidth(
+                            width: width, height: height),
+                        height: height,
+                        alignment: .top)
+                    .clipped()
                     .mask {
                         LinearGradient(
                             stops: [
                                 .init(color: .clear, location: 0),
-                                .init(color: .black, location: 0.22),
+                                .init(color: .black, location: 0.16),
                                 .init(color: .black, location: 1),
                             ],
                             startPoint: .leading,
