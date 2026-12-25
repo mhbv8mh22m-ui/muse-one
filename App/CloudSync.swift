@@ -181,6 +181,9 @@ final class CloudSyncManager: ObservableObject {
                 UserDefaults.standard.set(remote, forKey: key)
             }
         }
+        // 默认 AV 迁移在拉取后跑：云端旧「自动」不能把
+        // 首次迁移盖回去；迁完靠 defaults 变更通知推回云端。
+        PlaybackKernelDefault.applyMigration()
     }
 
     private func handleExternalChange(_ note: Notification) {

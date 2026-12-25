@@ -479,8 +479,19 @@ enum SmartKernel {
                          isLive: isLive)
         }
         if preference == "av" {
+            // 默认 AVPlayer 先播；AV 明确播不了的格式/协议
+            // 不白试一轮，直接 VLC，免得起播先卡几秒再换。
+            if vlcExtensions.contains(ext)
+                || lower.hasPrefix("rtmp")
+                || lower.hasPrefix("rtsp")
+                || lower.hasPrefix("udp")
+                || lower.hasPrefix("rtp") {
+                return .init(choice: .vlc, formatLabel: format,
+                             reason: "默认 AVPlayer，但\(format) 它播不了，直接用 VLC 核，不让你干等。",
+                             isLive: isLive)
+            }
             return .init(choice: .system, formatLabel: format,
-                         reason: "你在设置里手动选了系统核，省电、支持画中画和 AirPlay；播不了的格式切回自动即可。",
+                         reason: "默认 AVPlayer 先播：省电、画中画、AirPlay；播不了会自动换核接着播。",
                          isLive: isLive)
         }
         #if !os(macOS)

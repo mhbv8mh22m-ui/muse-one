@@ -86,6 +86,38 @@ enum FormatCoverageTable {
     }
 }
 
+// MARK: 默认内核（AVPlayer 先播）
+
+/// 默认内核改 AVPlayer（2026-12-25 真机要求）：新装直接
+/// 默认 AV；旧设备存的是「自动」时一次性迁到 AV，之后
+/// 他在设置里改回自动/手动选核都保留，不再被迁移覆盖。
+/// 手动选过 VLC/强核的不动。AV 是「先播」不是锁死：
+/// 播不了仍自动换 VLC/强核（见 KernelFallbackPlanner）。
+enum PlaybackKernelDefault {
+    static let key = "playbackKernel"
+    static let migrationKey = "playbackKernelDefaultAVMigrated"
+    static let defaultValue = "av"
+
+    @discardableResult
+    static func applyMigration(
+        defaults: UserDefaults = .standard) -> Bool {
+        guard !defaults.bool(forKey: migrationKey) else {
+            return false
+        }
+        let stored = defaults.string(forKey: key)
+        if stored == nil || stored == "auto" {
+            defaults.set(defaultValue, forKey: key)
+        }
+        defaults.set(true, forKey: migrationKey)
+        return true
+    }
+
+    /// AV 与自动都允许自动换核；只有手动 VLC/强核不擅自换。
+    static func allowsAutoSwitch(preference: String) -> Bool {
+        preference == "auto" || preference == defaultValue
+    }
+}
+
 // MARK: 失败自动换核 / 断线重连
 
 enum PlaybackFailureKind: Equatable {
@@ -173,9 +205,11 @@ enum ReconnectPolicy {
 /// 界面会无限停在「正在缓冲…」。阈值留足慢网起播时间，
 /// 超时后交给统一失败入口重连/换核，不让用户干等。
 enum PlaybackWatchdog {
-    /// 还没出过画面：点播 12 秒、直播 10 秒不出首帧判超时。
+    /// 还没出过画面：8 秒不出首帧判超时换核。旧版点播
+    /// 12 秒一核、三核轮完近 40 秒黑屏，真机看着就是
+    /// 卡死（2026-12-25：VLC 网速 9KB/s、缓冲 0%）。
     static func initialTimeout(isLive: Bool) -> Double {
-        isLive ? 10 : 12
+        8
     }
 
     /// 出过画面后持续缓冲 15 秒判超时。
@@ -272,6 +306,15 @@ enum PlaybackResumeLogic {
         if recoveryExhausted { return true }
         return secondsSinceAdvance >= 4
     }
+
+    /// 缓冲/没出画面时点中心键算重试，不算暂停：旧逻辑
+    /// 图标露暂停键，他一点就变成用户暂停，看门狗被
+    /// userPaused 关掉、永远不自救，真卡死。
+    static func tapIsRetry(hasStartedPlayback: Bool,
+                           isBuffering: Bool,
+                           recoveryExhausted: Bool) -> Bool {
+        !hasStartedPlayback || isBuffering || recoveryExhausted
+    }
 }
 
 enum KernelFallbackPlanner {
@@ -308,7 +351,9 @@ enum KernelFallbackPlanner {
                                tried: tried.union([current]))
             ?? current
         let canSwitch = otherKernelCanPlay && other != current
-        let manual = preference == "av" || preference == "vlc"
+        // AV 是默认先播、不是锁死，播不了照样自动换核；
+        // 只有手动 VLC/强核才不擅自换。
+        let manual = preference == "vlc"
             || preference == "strong"
         if failure == .unsupported {
             if canSwitch && !manual {
@@ -323,15 +368,21 @@ enum KernelFallbackPlanner {
             return .giveUp(
                 message: "这个格式现有内核都播不了，换一条线路或换个源试试。")
         }
-        // 还没出过画面就失败：同核反复重连同一条挂死
-        // 线路最浪费时间。自动模式先快重试一次（瞬时
-        // 抖动），再失败立刻换下一核，不等三轮退避；
-        // 直播先走换线逻辑，这里不抢。
-        if !hasStartedPlayback, !isLive, canSwitch, !manual,
-           attempt >= 1 {
-            return .switchKernel(
-                to: other,
-                message: "这条线一直不出画面，已自动换\(other.rawValue)试试。")
+        // 还没出过画面就失败：同核重连同一条挂死线路
+        // 最浪费时间（真机：重连横幅挂着、缓冲 0% 不动）。
+        // 默认 AV/自动模式第一次失败就立刻换下一核；
+        // 手动核只同核重试一次，再失败就收尾提示，
+        // 不三轮退避干等。直播先走换线逻辑，这里不抢。
+        if !hasStartedPlayback, !isLive {
+            if canSwitch, !manual {
+                return .switchKernel(
+                    to: other,
+                    message: "这条线一直不出画面，已自动换\(other.rawValue)试试。")
+            }
+            if manual, attempt >= 1 {
+                return .giveUp(
+                    message: "你手动选的\(current.rawValue)一直不出画面，换一条线路或换个核试试。")
+            }
         }
         if attempt < ReconnectPolicy.maxAttempts(isLive: isLive) {
             let delay = ReconnectPolicy.delay(attempt: attempt)

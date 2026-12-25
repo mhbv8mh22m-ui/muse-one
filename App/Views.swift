@@ -5515,7 +5515,7 @@ struct SettingsView: View {
     @State private var assistantNameStatus: String?
     @State private var confirmingRemoveKey = false
     @FocusState private var aiFieldFocused: Bool
-    @AppStorage("playbackKernel") private var kernel = "auto"
+    @AppStorage("playbackKernel") private var kernel = "av"
     @AppStorage("mpvSuperResolution") private var superResolution = "standard"
     @AppStorage(AppearanceCustom.appearanceKey)
     private var appearance = AppearanceCustom.defaultAppearance
@@ -5975,7 +5975,7 @@ struct SettingsView: View {
 
     private var kernelValueText: String {
         switch kernel {
-        case "av": return "AVPlayer"
+        case "av": return "AV（默认）"
         case "strong": return "mpv"
         case "vlc": return "VLC"
         default: return "自动"
@@ -7465,8 +7465,8 @@ struct SettingsView: View {
                 Text("内核选择")
                 Spacer()
                 Picker("", selection: $kernel) {
+                    Text("AVPlayer（默认）").tag("av")
                     Text("自动").tag("auto")
-                    Text("AVPlayer").tag("av")
                     Text("mpv").tag("strong")
                     Text("VLC").tag("vlc")
                 }

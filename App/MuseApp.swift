@@ -88,6 +88,8 @@ struct MuseApp: App {
         // 默认改深色：旧设备首次启动新版切一次（见
         // AppearanceCustom.applyDarkDefaultMigration）。
         AppearanceCustom.applyDarkDefaultMigration()
+        // 默认内核改 AVPlayer：旧存档「自动」一次性迁过去。
+        PlaybackKernelDefault.applyMigration()
         // 防上次异常退出残留「播放中」标记把底栏藏没了。
         UserDefaults.standard.set(false, forKey: "musePlayerActive")
         // 防上次异常退出残留外壳抑制计数把导航藏没了。

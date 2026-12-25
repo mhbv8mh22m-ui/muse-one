@@ -117,7 +117,7 @@ struct PlayerView: View {
     @AppStorage("skipIntroSeconds") private var skipIntro: Double = 0
     @AppStorage("skipOutroSeconds") private var skipOutro: Double = 0
     @State private var outroTriggered = false
-    @AppStorage("playbackKernel") private var kernel = "auto"
+    @AppStorage("playbackKernel") private var kernel = "av"
     @AppStorage("mpvSuperResolution") private var superResolution = "standard"
     /// 画面四分类（放大/拉伸/自适应/原画），记住选择。
     @AppStorage(VideoAspectMode.storageKey)
@@ -226,7 +226,9 @@ struct PlayerView: View {
     @State private var showAudioTrackSheet = false
     @State private var companionSway = false
     @State private var durationSeconds: Double = 0
-    @State private var isPlaying = true
+    // 初始没在播：缓冲时中心键露播放键，点下去是重试，
+    // 不露暂停键误导点成用户暂停（看门狗会被关掉）。
+    @State private var isPlaying = false
     @State private var showCompanionChat = false
     /// Transient "快进 10 秒" hint (tvOS remote / iOS double-tap).
     @State private var seekHint = ""
@@ -2005,7 +2007,9 @@ struct PlayerView: View {
             recoveryExhausted: recoveryExhausted,
             userPaused: userPaused) else { return }
         resetWatchdogTimers()
-        if !hasStartedPlayback, !isLive, kernel == "auto" {
+        if !hasStartedPlayback, !isLive,
+           PlaybackKernelDefault.allowsAutoSwitch(
+               preference: kernel) {
             let current = kernelDecision.choice
             if let next = KernelFallbackPlanner.nextKernel(
                 current: current,
@@ -5522,7 +5526,11 @@ extension PlayerView {
     }
 
     func togglePlayPause() {
-        if isPlaying {
+        // 缓冲/没出画面时点中心键是重试，不是暂停。
+        if isPlaying, !PlaybackResumeLogic.tapIsRetry(
+            hasStartedPlayback: hasStartedPlayback,
+            isBuffering: isBuffering,
+            recoveryExhausted: recoveryExhausted) {
             PlayerCommandCenter.shared.send(.pause)
             isPlaying = false
             vlcPlaying = false
@@ -5772,8 +5780,8 @@ extension PlayerView {
 
     private var kernelOptions:
         [(value: String, name: String, summary: String)] {
-        [("auto", "自动", "智能选核，失败自动换"),
-         ("av", "AVPlayer", "HLS/MP4，画中画"),
+        [("av", "AVPlayer", "默认先播，播不了自动换"),
+         ("auto", "自动", "智能选核，失败自动换"),
          ("strong", "mpv", "ASS 字幕 / 杜比视界"),
          ("vlc", "VLC", "MKV 等格式兜底")]
     }

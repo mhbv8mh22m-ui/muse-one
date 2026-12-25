@@ -1114,12 +1114,29 @@ extension MuseTests {
             .switchKernel(
                 to: .vlc,
                 message: "系统核播不了这个格式，已自动换VLC 核接着播。"))
-        // 手动选核不擅自换，只提示。
+        // 默认 AV 不是锁死：播不了照样自动换 VLC。
+        if case .switchKernel(let to, _) =
+            KernelFallbackPlanner.nextAction(
+                current: .system, preference: "av",
+                failure: .unsupported, attempt: 0, isLive: false,
+                otherKernelCanPlay: true) {
+            XCTAssertEqual(to, .vlc)
+        } else { XCTFail("默认 AV 播不了应自动换核") }
+        // 手动 VLC 不擅自换，只提示。
         if case .giveUp = KernelFallbackPlanner.nextAction(
-            current: .system, preference: "av",
+            current: .vlc, preference: "vlc",
             failure: .unsupported, attempt: 0, isLive: false,
             otherKernelCanPlay: true) {
         } else { XCTFail("手动选核不应自动换核") }
+        // 没出画面第一次失败就换核，不同核重连干等。
+        if case .switchKernel(let to, _) =
+            KernelFallbackPlanner.nextAction(
+                current: .vlc, preference: "av",
+                failure: .network, attempt: 0, isLive: false,
+                otherKernelCanPlay: true, tried: [.system],
+                hasStartedPlayback: false) {
+            XCTAssertEqual(to, .strong)
+        } else { XCTFail("没出画面应立刻换核") }
         // 网络失败：先退避重连，用尽后自动换核。
         if case .reconnect(let delay, _) =
             KernelFallbackPlanner.nextAction(
@@ -1170,6 +1187,48 @@ extension MuseTests {
             failure: .unsupported, attempt: 0, isLive: false,
             otherKernelCanPlay: true) {
         } else { XCTFail("手动强核不应自动换核") }
+    }
+
+    func testDefaultAVKernel() {
+        // 默认 AV：旧存档自动一次性迁到 AV，之后改回
+        // 自动保留；手动 VLC 不被迁移覆盖。
+        let suite = "muse.test.defaultAV"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        defaults.set("auto", forKey: PlaybackKernelDefault.key)
+        XCTAssertTrue(PlaybackKernelDefault.applyMigration(
+            defaults: defaults))
+        XCTAssertEqual(defaults.string(
+            forKey: PlaybackKernelDefault.key), "av")
+        defaults.set("auto", forKey: PlaybackKernelDefault.key)
+        XCTAssertFalse(PlaybackKernelDefault.applyMigration(
+            defaults: defaults))
+        XCTAssertEqual(defaults.string(
+            forKey: PlaybackKernelDefault.key), "auto")
+        defaults.removePersistentDomain(forName: suite)
+        defaults.set("vlc", forKey: PlaybackKernelDefault.key)
+        PlaybackKernelDefault.applyMigration(defaults: defaults)
+        XCTAssertEqual(defaults.string(
+            forKey: PlaybackKernelDefault.key), "vlc")
+        defaults.removePersistentDomain(forName: suite)
+        XCTAssertTrue(PlaybackKernelDefault.allowsAutoSwitch(
+            preference: "av"))
+        XCTAssertFalse(PlaybackKernelDefault.allowsAutoSwitch(
+            preference: "vlc"))
+        // AV 先播；MKV 等 AV 播不了的直接 VLC 不白等。
+        XCTAssertEqual(SmartKernel.decide(
+            urlString: "https://x.test/a.m3u8",
+            preference: "av").choice, .system)
+        XCTAssertEqual(SmartKernel.decide(
+            urlString: "https://x.test/a.mkv",
+            preference: "av").choice, .vlc)
+        // 缓冲/没出画面点中心键算重试，不算暂停。
+        XCTAssertTrue(PlaybackResumeLogic.tapIsRetry(
+            hasStartedPlayback: false, isBuffering: true,
+            recoveryExhausted: false))
+        XCTAssertFalse(PlaybackResumeLogic.tapIsRetry(
+            hasStartedPlayback: true, isBuffering: false,
+            recoveryExhausted: false))
     }
 
     func testBufferingStatsLines() {
@@ -1259,13 +1318,13 @@ extension MuseTests {
     }
 
     func testPlaybackWatchdog() {
-        // 首帧超时：点播 12 秒、直播 10 秒；出过画面 15 秒。
+        // 首帧超时：8 秒不出画面就换核；出过画面 15 秒。
         XCTAssertFalse(PlaybackWatchdog.bufferingTimedOut(
-            elapsed: 11.9, hasStartedPlayback: false, isLive: false))
+            elapsed: 7.9, hasStartedPlayback: false, isLive: false))
         XCTAssertTrue(PlaybackWatchdog.bufferingTimedOut(
-            elapsed: 12, hasStartedPlayback: false, isLive: false))
+            elapsed: 8, hasStartedPlayback: false, isLive: false))
         XCTAssertTrue(PlaybackWatchdog.bufferingTimedOut(
-            elapsed: 10, hasStartedPlayback: false, isLive: true))
+            elapsed: 8, hasStartedPlayback: false, isLive: true))
         XCTAssertFalse(PlaybackWatchdog.bufferingTimedOut(
             elapsed: 14.9, hasStartedPlayback: true, isLive: false))
         XCTAssertTrue(PlaybackWatchdog.bufferingTimedOut(
@@ -1319,13 +1378,13 @@ extension MuseTests {
         // 首帧硬超时不看 isBuffering：内核误报不缓冲
         // 也必须自救；出过画面后不走这条。
         XCTAssertFalse(PlaybackWatchdog.noFrameTimedOut(
-            secondsSinceAdvance: 11.9,
+            secondsSinceAdvance: 7.9,
             hasStartedPlayback: false, isLive: false))
         XCTAssertTrue(PlaybackWatchdog.noFrameTimedOut(
-            secondsSinceAdvance: 12,
+            secondsSinceAdvance: 8,
             hasStartedPlayback: false, isLive: false))
         XCTAssertTrue(PlaybackWatchdog.noFrameTimedOut(
-            secondsSinceAdvance: 10,
+            secondsSinceAdvance: 8,
             hasStartedPlayback: false, isLive: true))
         XCTAssertFalse(PlaybackWatchdog.noFrameTimedOut(
             secondsSinceAdvance: 60,
