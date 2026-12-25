@@ -2359,6 +2359,28 @@ extension MuseTests {
         XCTAssertEqual(pinyin.displayName, "肥猫")
         XCTAssertEqual(SubscriptionRecord.fallbackName(
             for: "https://example.com/gao_js.json"), "高天流云")
+        // 截图里没转中文的仓：多仓条目给英文缩写、刷新后
+        // 只剩原始文件名，旧数据打开新版直接显示中文名。
+        let latin: [(String, String, String)] = [
+            ("m", "https://raw.liucn.cc/box/m.json", "老刘备"),
+            ("js", "https://raw.githubusercontent.com/gaotianliuyun/gao/master/js.json", "高天流云"),
+            ("111", "http://tv.nxog.top/m/111.php?ou=x", "欧歌"),
+            ("xh", "https://www.huichunniao.cn/xh/t.json", "小荷"),
+            ("xyq", "https://raw.githubusercontent.com/xyq254245/xyqonlinerule/main/XYQTVBox.json", "香雅情"),
+            ("XYQ", "https://raw.githubusercontent.com/gaotianliuyun/gao/master/XYQ.json", "高天流云香雅情"),
+            ("ttkx", "https://x/output/ttkx.json", "天天开心"),
+            ("tmoom_xh", "https://x/output/tmoom_xh.json", "小荷"),
+            ("jigedos", "https://x/output/jigedos.json", "非凡"),
+            ("jundie_yosakoi", "https://x/output/jundie_yosakoi.json", "俊佬"),
+            ("mdxgh", "https://x/output/mdxgh.json", "码点"),
+            ("noimank", "https://x/output/noimank.json", "健康家用"),
+        ]
+        for (name, url, chinese) in latin {
+            let record = SubscriptionRecord(
+                name: name, urlString: url,
+                sites: [], lives: [], spider: nil)
+            XCTAssertEqual(record.displayName, chinese, name)
+        }
         // 通用文件名退回域名；不认识的仓保留文件名。
         XCTAssertEqual(SubscriptionRecord.fallbackName(
             for: "https://example.com/index.json"), "example.com")

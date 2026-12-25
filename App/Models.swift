@@ -308,13 +308,20 @@ struct SubscriptionRecord: Codable, Identifiable {
     /// （…/output/feimao.json → 肥猫），不用重新添加多仓；
     /// 认不出的仓保留文件名，至少每个仓不一样。
     var displayName: String {
+        // 已知仓先认中文名：多仓条目本身给的也是英文缩写
+        // （ttkx、jigedos、noimank…），或刷新后只剩文件名
+        // （m、js、111…），都不能原样露在中文界面上。
+        if let chinese = Self.knownChineseName(
+            name: name, urlString: urlString) {
+            return chinese
+        }
         if hasRealName {
             return name.trimmingCharacters(in: .whitespaces)
         }
         return Self.fallbackName(for: urlString)
     }
 
-    /// 常见仓的拼音文件名 → 中文名（多仓条目里给的名字）。
+    /// 常见仓的拼音/缩写文件名 → 中文名（仓的通行中文名）。
     /// 系统是中文界面，仓名就该显示中文，不露拼音文件名。
     static let knownChineseNames: [String: String] = [
         "feimao": "肥猫",
@@ -331,7 +338,68 @@ struct SubscriptionRecord: Codable, Identifiable {
         "fish": "小鱼",
         "tvbox443": "极简单仓",
         "hccx": "何诚茶锈",
+        // 多仓条目直接给英文缩写的仓。
+        "ttkx": "天天开心",
+        "tmoom_xh": "小荷",
+        "jigedos": "非凡",
+        "jundie": "俊佬",
+        "jundie_yosakoi": "俊佬",
+        "mdxgh": "码点",
+        "mdxqh": "码点",
+        "noimank": "健康家用",
+        // 刷新单个仓后只剩原始文件名的仓。
+        "m": "老刘备",
+        "js": "高天流云",
+        "111": "欧歌",
+        "xh": "小荷",
+        "xyq": "香雅情",
+        "top98": "俊佬",
+        "wex": "王二小",
     ]
+
+    /// 按仓名或地址认已知仓的中文名。文件名会撞（高天流云
+    /// 的 XYQ.json 与香雅情 xyq 只差大小写），先按地址里
+    /// 的作者/域名认，再退回文件名和仓名缩写。
+    static func knownChineseName(name: String,
+                                 urlString: String) -> String? {
+        let url = urlString.lowercased()
+            .removingPercentEncoding ?? urlString.lowercased()
+        let byURL: [(String, String)] = [
+            ("gaotianliuyun/gao/master/xyq", "高天流云香雅情"),
+            ("gaotianliuyun", "高天流云"),
+            ("xyq254245", "香雅情"),
+            ("liucn.cc/box/m", "老刘备"),
+            ("liu673cn/box/m", "老刘备"),
+            ("nxog.top/m/111", "欧歌"),
+            ("huichunniao.cn/xh", "小荷"),
+            ("tmoom/xh", "小荷"),
+            ("tmoom/ttkx", "天天开心"),
+            ("ttkx.", "天天开心"),
+            ("jigedos", "非凡"),
+            ("jundie", "俊佬"),
+            ("mdxgh", "码点"),
+            ("noimank", "健康家用"),
+            ("yoursmile66/tvbox", "南风"),
+            ("yw88075", "心魔"),
+            ("szyyds.cn/tv/x", "小马"),
+            ("xhztv.top/xhz", "小盒子单仓"),
+            ("xhztv.top/4k", "4K小盒子"),
+            ("cttv.vip", "刺桐娱乐"),
+            ("hechengchaxiu", "何诚茶锈"),
+        ]
+        for (pattern, chinese) in byURL where url.contains(pattern) {
+            return chinese
+        }
+        if let chinese = knownChineseNames[
+            fileStem(for: urlString).lowercased()] {
+            return chinese
+        }
+        // 仓名本身就是缩写（ttkx、tmoom xh）时按缩写认。
+        let key = name.trimmingCharacters(in: .whitespaces)
+            .lowercased()
+            .replacingOccurrences(of: " ", with: "_")
+        return knownChineseNames[key]
+    }
 
     /// 地址最后一段文件名（去扩展名）。
     static func fileStem(for urlString: String) -> String {
@@ -346,7 +414,8 @@ struct SubscriptionRecord: Codable, Identifiable {
     /// 没区分度，退回域名。
     static func fallbackName(for urlString: String) -> String {
         let stem = fileStem(for: urlString)
-        if let chinese = knownChineseNames[stem.lowercased()] {
+        if let chinese = knownChineseName(name: "",
+                                          urlString: urlString) {
             return chinese
         }
         let generic: Set<String> = ["", "index", "config", "api"]
