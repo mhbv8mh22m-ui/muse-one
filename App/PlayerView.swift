@@ -215,6 +215,15 @@ struct PlayerView: View {
     @State private var recoveryAttempt = 0
     @State private var triedKernels: Set<PlaybackKernelChoice> = []
     @State private var failureHandled = false
+    /// 自救终态：重连/换核都试完仍播不了。终态下缓冲层
+    /// 不再被重新点亮、失败提示常驻，点播放才重新自救；
+    /// 不设这个状态，放弃后看门狗被 failureHandled 堵死，
+    /// 缓冲层却被内核回调点亮，无限停在「继续连接」
+    /// （2026-12-25 真机：庆余年第 4 集卡死）。
+    @State private var recoveryExhausted = false
+    /// 重连代次：换集/换地址后旧的重连回调作废，
+    /// 不串到新一集上误重启。
+    @State private var recoveryGeneration = 0
     @State private var resumePosition: Double = 0
     @State private var vlcRestartToken = 0
     @State private var vlcAudioTracks: [PlaybackTrackInfo] = []
@@ -797,6 +806,14 @@ struct PlayerView: View {
             .onChange(of: urlString) { _, _ in
                 hasStartedPlayback = false
                 userPaused = false
+                // 换集/换线/直播换台：上一条的自救状态
+                // （已处理标记/终态/试过的核）全部清零，
+                // 否则新地址卡住时看门狗被旧状态堵死。
+                resetRecoveryState()
+                kernelOverride = nil
+                stallTimes = []
+                stallLevel = 0
+                bitrateCapped = false
                 resetWatchdogTimers()
                 setBuffering(true)
                 pinchScale = 1
@@ -808,6 +825,10 @@ struct PlayerView: View {
                 // 看门狗计时从零开始，不能沿用旧核的等待时长。
                 resumePosition = nowSeconds
                 failureHandled = false
+                // 手动/自动换核都解除自救终态与常驻提示；
+                // triedKernels/重连计数保留，换核链不断。
+                recoveryExhausted = false
+                withAnimation { stallBanner = "" }
                 hasStartedPlayback = false
                 resetWatchdogTimers()
                 setBuffering(true)
@@ -933,7 +954,15 @@ struct PlayerView: View {
                     onEnded: onEnded,
                     onError: { handleFailure(.unknown) },
                     onStall: { handleStall() },
-                    onBuffering: { setBuffering($0) },
+                    onBuffering: { buffering in
+                        // 自救终态不许外核回调重新点亮缓冲层。
+                        if !buffering || PlaybackWatchdog
+                            .bufferingOverlayAllowed(
+                                recoveryExhausted:
+                                    recoveryExhausted) {
+                            setBuffering(buffering)
+                        }
+                    },
                     onBufferStats: { externalBufferStats = $0 },
                     onTime: { position, duration in
                         handleVLCTime(position: position,
@@ -959,7 +988,15 @@ struct PlayerView: View {
                 onEnded: onEnded,
                 onError: { handleFailure(.unknown) },
                 onStall: { handleStall() },
-                onBuffering: { setBuffering($0) },
+                onBuffering: { buffering in
+                        // 自救终态不许外核回调重新点亮缓冲层。
+                        if !buffering || PlaybackWatchdog
+                            .bufferingOverlayAllowed(
+                                recoveryExhausted:
+                                    recoveryExhausted) {
+                            setBuffering(buffering)
+                        }
+                    },
                 onBufferStats: { externalBufferStats = $0 },
                 onTime: { position, duration in
                     handleVLCTime(position: position, duration: duration)
@@ -1203,7 +1240,11 @@ struct PlayerView: View {
     /// 卡顿分级自救：降码率阶梯保流畅，反复卡给一键换核，
     /// 90 秒顺了自动恢复清晰度（见 StallEscalation）。
     private func handleStall() {
-        setBuffering(true)
+        // 自救终态：不再点亮缓冲层装作还在连接。
+        if PlaybackWatchdog.bufferingOverlayAllowed(
+            recoveryExhausted: recoveryExhausted) {
+            setBuffering(true)
+        }
         // 直播多线路：先给自动换源判定（卡够次数就换线）。
         if isLive, let onLiveStall, onLiveStall() { return }
         let now = Date()
@@ -1224,21 +1265,46 @@ struct PlayerView: View {
         }
     }
 
-    private func showBanner(_ message: String) {
+    private func showBanner(_ message: String,
+                            persistent: Bool = false) {
         withAnimation { stallBanner = message }
+        // 常驻提示（自救放弃）不自动消失，直到用户重试/
+        // 换集/真播起来；普通提示 8 秒后收起，且只清
+        // 自己那条，不把后来常驻的那条提前清掉。
+        guard !persistent else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
-            withAnimation { stallBanner = "" }
+            if stallBanner == message {
+                withAnimation { stallBanner = "" }
+            }
         }
+    }
+
+    /// 清掉全部自救状态（换地址/用户点播放重试时）：
+    /// 旧重连回调靠代次作废，不串集。
+    private func resetRecoveryState() {
+        failureHandled = false
+        recoveryExhausted = false
+        recoveryAttempt = 0
+        triedKernels = []
+        recoveryGeneration += 1
     }
 
     /// 播放失败统一入口：自动模式先退避重连、再自动换核；
     /// 手动选核不擅自换，只提示（见 KernelFallbackPlanner）。
     private func handleFailure(_ kind: PlaybackFailureKind) {
-        guard !failureHandled else { return }
+        guard PlaybackWatchdog.shouldAct(
+            failureHandled: failureHandled,
+            recoveryExhausted: recoveryExhausted,
+            userPaused: false) else { return }
         failureHandled = true
         // 直播多线路：失败立刻自动换线，不等退避重连；
         // 没线路可换时回调返回 false，继续下面的重连/换核。
-        if isLive, let onLiveFailure, onLiveFailure() { return }
+        // 换线成功也要解除已处理标记：新线再失败还要能自救，
+        // 不能把标记留着堵死后续看门狗。
+        if isLive, let onLiveFailure, onLiveFailure() {
+            failureHandled = false
+            return
+        }
         let current = kernelDecision.choice
         // kernelOverride 是自动换核留下的当前核，不等于用户
         // 手动选核；自动模式必须继续按 auto 判定，否则换过
@@ -1259,7 +1325,12 @@ struct PlayerView: View {
             recoveryAttempt += 1
             resumePosition = nowSeconds
             showBanner(message)
+            let generation = recoveryGeneration
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                // 期间换了集/地址：旧重连作废，不串集重启。
+                guard generation == recoveryGeneration else {
+                    return
+                }
                 failureHandled = false
                 if useExternalKernel {
                     vlcRestartToken += 1
@@ -1277,10 +1348,15 @@ struct PlayerView: View {
             showBanner(message)
             kernelOverride = to.preferenceValue
         case .giveUp(let message):
-            // 放弃自救就撤掉缓冲层，别把失败提示盖住。
+            // 放弃自救进入终态：撤掉缓冲层、提示常驻，
+            // 并解除已处理标记让用户点播放能重新自救。
+            // 重连计数不归零：归零会让下一次失败又从
+            // 重连第一轮开始，无限循环假装在连接。
             setBuffering(false, markStarted: false)
-            recoveryAttempt = 0
-            showBanner(message)
+            recoveryExhausted = true
+            failureHandled = false
+            showBanner(message + "点播放键可再试一次。",
+                       persistent: true)
         }
     }
 
@@ -1644,7 +1720,10 @@ struct PlayerView: View {
     /// 中途卡死走统一失败入口（重连接着进度、再换核）。
     /// 直播先走换线判定（handleFailure 内含）。
     private func handleWatchdogTimeout() {
-        guard !failureHandled, !userPaused else { return }
+        guard PlaybackWatchdog.shouldAct(
+            failureHandled: failureHandled,
+            recoveryExhausted: recoveryExhausted,
+            userPaused: userPaused) else { return }
         resetWatchdogTimers()
         if !hasStartedPlayback, !isLive, kernel == "auto" {
             let current = kernelDecision.choice
@@ -1739,6 +1818,13 @@ struct PlayerView: View {
             if hasStartedPlayback, nowSeconds > 5 {
                 recoveryAttempt = 0
             }
+            // 进度真在走 = 播起来了：终态与常驻提示解除。
+            if recoveryExhausted {
+                recoveryExhausted = false
+                recoveryAttempt = 0
+                triedKernels = []
+                withAnimation { stallBanner = "" }
+            }
         }
         if isBuffering {
             bufferingElapsed = now.timeIntervalSince(bufferingSince)
@@ -1755,8 +1841,13 @@ struct PlayerView: View {
                             waiting: waiting,
                             likelyToKeepUp:
                                 item.isPlaybackLikelyToKeepUp)
-                    // 画面真在走（rate > 0）就不算缓冲，避免闪一下。
-                    setBuffering(buffering && player.rate == 0)
+                    // 画面真在走（rate > 0）就不算缓冲，避免闪一下；
+                    // 自救终态也不许重新点亮缓冲层假装连接中。
+                    setBuffering(buffering && player.rate == 0
+                        && PlaybackWatchdog
+                            .bufferingOverlayAllowed(
+                                recoveryExhausted:
+                                    recoveryExhausted))
                     // 系统核已加载量：accessLog 累计字节 +
                     // loadedTimeRanges 前方已缓冲秒数。
                     if isBuffering {
@@ -4102,6 +4193,22 @@ extension PlayerView {
             controlsHideTask?.cancel()
             showControls = true
         } else {
+            // 自救终态下点播放 = 重新自救：清状态、真重启
+            // 当前核（系统核重建 item，外核 restartToken），
+            // 不是只把暂停标志翻回来干等。
+            if recoveryExhausted {
+                resetRecoveryState()
+                withAnimation { stallBanner = "" }
+                resetWatchdogTimers()
+                setBuffering(true)
+                if useExternalKernel {
+                    vlcRestartToken += 1
+                } else {
+                    player?.pause()
+                    player = nil
+                    start()
+                }
+            }
             PlayerCommandCenter.shared.send(.resume)
             isPlaying = true
             vlcPlaying = true

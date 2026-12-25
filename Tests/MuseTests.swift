@@ -1223,6 +1223,47 @@ extension MuseTests {
             position: 0, duration: 0, isLive: true))
     }
 
+    func testRecoveryExhaustedTerminalState() {
+        // 自救放弃后进终态：看门狗不再触发、缓冲层
+        // 不许被重新点亮，避免无限「继续连接」假卡死；
+        // 用户点播放清掉终态后恢复自救。
+        XCTAssertTrue(PlaybackWatchdog.shouldAct(
+            failureHandled: false, recoveryExhausted: false,
+            userPaused: false))
+        XCTAssertFalse(PlaybackWatchdog.shouldAct(
+            failureHandled: false, recoveryExhausted: true,
+            userPaused: false))
+        XCTAssertFalse(PlaybackWatchdog.shouldAct(
+            failureHandled: true, recoveryExhausted: false,
+            userPaused: false))
+        XCTAssertFalse(PlaybackWatchdog.shouldAct(
+            failureHandled: false, recoveryExhausted: false,
+            userPaused: true))
+        XCTAssertTrue(PlaybackWatchdog
+            .bufferingOverlayAllowed(recoveryExhausted: false))
+        XCTAssertFalse(PlaybackWatchdog
+            .bufferingOverlayAllowed(recoveryExhausted: true))
+        // 终态不归零重连计数的原因：计数保留时 planner
+        // 直接放弃；归零则又从重连第一轮开始无限循环。
+        let exhausted = KernelFallbackPlanner.nextAction(
+            current: .strong, preference: "auto",
+            failure: .network,
+            attempt: ReconnectPolicy.maxAttempts(isLive: false),
+            isLive: false, otherKernelCanPlay: true,
+            tried: [.system, .vlc])
+        if case .giveUp = exhausted {} else {
+            XCTFail("计数保留应直接放弃，实际 \(exhausted)")
+        }
+        let restarted = KernelFallbackPlanner.nextAction(
+            current: .strong, preference: "auto",
+            failure: .network, attempt: 0,
+            isLive: false, otherKernelCanPlay: true,
+            tried: [.system, .vlc])
+        if case .reconnect = restarted {} else {
+            XCTFail("计数归零会重新重连，实际 \(restarted)")
+        }
+    }
+
     func testStallEscalationAndBuffer() {
         let now = Date()
         XCTAssertEqual(StallEscalation.plan(

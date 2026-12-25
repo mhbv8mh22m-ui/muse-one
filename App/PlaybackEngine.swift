@@ -146,6 +146,22 @@ enum PlaybackWatchdog {
         if isLive || duration <= 0 { return true }
         return position < duration - 3
     }
+
+    /// 自救放弃（重连/换核都试完）后进入终态：
+    /// 看门狗不再反复触发，缓冲层也不许被内核回调
+    /// 重新点亮——否则界面会无限停在「网络有点慢，
+    /// 正在继续连接…」，看着像卡死，其实早已放弃。
+    /// 终态只由用户动作解除（点播放重试/换集/换核）。
+    static func shouldAct(failureHandled: Bool,
+                          recoveryExhausted: Bool,
+                          userPaused: Bool) -> Bool {
+        !failureHandled && !recoveryExhausted && !userPaused
+    }
+
+    static func bufferingOverlayAllowed(
+        recoveryExhausted: Bool) -> Bool {
+        !recoveryExhausted
+    }
 }
 
 enum KernelFallbackPlanner {

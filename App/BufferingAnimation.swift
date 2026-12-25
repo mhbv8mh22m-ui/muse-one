@@ -374,7 +374,10 @@ struct PlaybackBufferingOverlay: View {
                             .padding(.horizontal, 32)
                     }
                 }
-                .padding(.bottom, 44)
+                // 底部控制条占约 110pt：文案抬到控制条上方，
+                // 网速/已加载/片名不被圆形键盖住
+                // （2026-12-25 真机截图里只露半行）。
+                .padding(.bottom, 118)
             }
         }
         .allowsHitTesting(false)
