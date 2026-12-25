@@ -12,6 +12,40 @@ import AppKit
 /// 已经在开场下面建好，从略小、略低、带一点模糊的状态
 /// 浮现落位，像镜头从光里推近到片库。约 0.95 秒，
 /// 不拖沓也不硬切。减动效时只做短淡出，不缩放不模糊。
+/// 开场一次门闩：同一次打开软件只播一次，保留新鲜感。
+/// 退到后台再回来、根视图被系统重建，都不再重播；
+/// 只有把软件彻底关掉后重新打开（新进程）才再播。
+/// 状态只存在内存里，不落盘——落盘会变成以后永远不播。
+struct SplashOnceGate {
+    private(set) var hasClaimed = false
+
+    /// 第一次调用返回 true 并占住，之后永远 false。
+    mutating func claim() -> Bool {
+        guard !hasClaimed else { return false }
+        hasClaimed = true
+        return true
+    }
+}
+
+/// 进程级开场门闩。开场本身和开场后的启动任务
+/// （唤醒监听、自动更新、页签预热）各占一次：
+/// 根视图在开场中途被重建时，开场不再重播，
+/// 但启动任务仍要补跑一次，不能跟着一起丢。
+enum SplashLaunchGate {
+    private static var splashGate = SplashOnceGate()
+    private static var startupGate = SplashOnceGate()
+
+    /// 本进程是否已经播过开场。
+    static var hasShownSplash: Bool { splashGate.hasClaimed }
+
+    /// 开场真正露面时占住；返回是否这是第一次。
+    @discardableResult
+    static func claimSplash() -> Bool { splashGate.claim() }
+
+    /// 开场后的启动任务只跑一次。
+    static func claimStartup() -> Bool { startupGate.claim() }
+}
+
 enum SplashTransitionPolicy {
     /// 开场视频约 11.2 秒（2026-12-25 他确认从原版
     /// 6 秒处开始，前段剪掉）；兜底计时必须比它长，

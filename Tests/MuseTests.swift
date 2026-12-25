@@ -4121,6 +4121,18 @@ extension MuseTests {
                              ProPalette.completedDeepRGB.red + 0.3)
     }
 
+    func testSplashShowsOncePerLaunch() {
+        // 开场同一次打开只播一次，保留新鲜感：第一次
+        // 占住，退后台再回来/根视图重建都不再重播；
+        // 彻底关掉重开是新进程，门闩重新计数。
+        var gate = SplashOnceGate()
+        XCTAssertFalse(gate.hasClaimed)
+        XCTAssertTrue(gate.claim())
+        XCTAssertTrue(gate.hasClaimed)
+        XCTAssertFalse(gate.claim())
+        XCTAssertFalse(gate.claim())
+    }
+
     func testSplashToMainTransition() {
         // 开场 → 主界面过渡：兜底计时必须比开场视频长，
         // 不能在光飞完前截断硬切。

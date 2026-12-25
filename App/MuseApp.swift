@@ -31,11 +31,15 @@ struct MuseApp: App {
     /// 只实例化打开过的页签：冷启动不再把搜索/网盘/
     /// 助手等全部页面（及其网络任务）一口气建出来。
     @State private var visitedTabs: Set<AppTab> = [.discover]
-    @State private var showSplash = true
+    /// 开场同一次打开只播一次（见 SplashLaunchGate）：
+    /// 退后台再回来、根视图被系统重建时，本进程已经
+    /// 播过就直接进主界面，不重播；彻底关掉重开才再播。
+    @State private var showSplash = !SplashLaunchGate.hasShownSplash
     /// 主界面是否已浮现落位：开场期间主界面在下面略小、
     /// 略低、带模糊，开场退出时一起动画落位（见
-    /// SplashTransitionPolicy），不硬切。
-    @State private var mainRevealed = false
+    /// SplashTransitionPolicy），不硬切。开场已播过时
+    /// 主界面直接落位，不再带模糊偏移。
+    @State private var mainRevealed = SplashLaunchGate.hasShownSplash
     @Environment(\.accessibilityReduceMotion)
     private var reduceMotion
     /// 喊名字唤醒时弹出的助手页（助手已不在底栏）。
@@ -140,6 +144,15 @@ struct MuseApp: App {
             showSplash = false
             mainRevealed = true
         }
+        startAfterSplashIfNeeded()
+    }
+
+    /// 开场结束后的启动任务，只跑一次。正常路径由
+    /// dismissSplash 调用；根视图在开场中途被重建、
+    /// 开场不再重播时，由根视图 onAppear 补调用，
+    /// 唤醒监听/自动更新/预热不会跟着开场一起丢。
+    private func startAfterSplashIfNeeded() {
+        guard SplashLaunchGate.claimStartup() else { return }
         if wake.enabled { wake.start() }
         store.autoUpdateIfNeeded()
         #if !os(tvOS)
@@ -387,6 +400,9 @@ struct MuseApp: App {
                                         reduceMotion: reduceMotion)),
                                 y: 0))))
                     .zIndex(10)
+                    // 露面即占住本进程的开场名额：中途退后台
+                    // 再回来也不重播，只显示这一次。
+                    .onAppear { SplashLaunchGate.claimSplash() }
                     .onTapGesture { dismissSplash() }
             }
           }
@@ -403,6 +419,9 @@ struct MuseApp: App {
               let initial = AppTab.initialSelection(tabs: tabs)
               if selection != initial { selection = initial }
               visitedTabs.insert(selection)
+              // 开场已在本进程播过（退后台回来/根视图重建）：
+              // 不重播，直接补跑开场后的启动任务（只跑一次）。
+              if !showSplash { startAfterSplashIfNeeded() }
           }
           .onChange(of: selection) { _, tab in
               visitedTabs.insert(tab)
