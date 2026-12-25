@@ -1134,6 +1134,46 @@ extension MuseTests {
         } else { XCTFail("手动强核不应自动换核") }
     }
 
+    func testPlaybackWatchdog() {
+        // 首帧超时：点播 12 秒、直播 10 秒；出过画面 15 秒。
+        XCTAssertFalse(PlaybackWatchdog.bufferingTimedOut(
+            elapsed: 11.9, hasStartedPlayback: false, isLive: false))
+        XCTAssertTrue(PlaybackWatchdog.bufferingTimedOut(
+            elapsed: 12, hasStartedPlayback: false, isLive: false))
+        XCTAssertTrue(PlaybackWatchdog.bufferingTimedOut(
+            elapsed: 10, hasStartedPlayback: false, isLive: true))
+        XCTAssertFalse(PlaybackWatchdog.bufferingTimedOut(
+            elapsed: 14.9, hasStartedPlayback: true, isLive: false))
+        XCTAssertTrue(PlaybackWatchdog.bufferingTimedOut(
+            elapsed: 15, hasStartedPlayback: true, isLive: false))
+        // 进度冻结：播到一半冻住 15 秒算卡死；
+        // 暂停/拖进度/接近片尾/还没出画面都不算。
+        XCTAssertTrue(PlaybackWatchdog.progressFrozen(
+            secondsSinceAdvance: 15, hasStartedPlayback: true,
+            userPaused: false, isScrubbing: false,
+            position: 120, duration: 3600, isLive: false))
+        XCTAssertFalse(PlaybackWatchdog.progressFrozen(
+            secondsSinceAdvance: 60, hasStartedPlayback: true,
+            userPaused: true, isScrubbing: false,
+            position: 120, duration: 3600, isLive: false))
+        XCTAssertFalse(PlaybackWatchdog.progressFrozen(
+            secondsSinceAdvance: 60, hasStartedPlayback: true,
+            userPaused: false, isScrubbing: true,
+            position: 120, duration: 3600, isLive: false))
+        XCTAssertFalse(PlaybackWatchdog.progressFrozen(
+            secondsSinceAdvance: 60, hasStartedPlayback: true,
+            userPaused: false, isScrubbing: false,
+            position: 3599, duration: 3600, isLive: false))
+        XCTAssertFalse(PlaybackWatchdog.progressFrozen(
+            secondsSinceAdvance: 60, hasStartedPlayback: false,
+            userPaused: false, isScrubbing: false,
+            position: 0, duration: 0, isLive: false))
+        XCTAssertTrue(PlaybackWatchdog.progressFrozen(
+            secondsSinceAdvance: 15, hasStartedPlayback: true,
+            userPaused: false, isScrubbing: false,
+            position: 0, duration: 0, isLive: true))
+    }
+
     func testStallEscalationAndBuffer() {
         let now = Date()
         XCTAssertEqual(StallEscalation.plan(

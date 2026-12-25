@@ -176,6 +176,11 @@ struct PlayerView: View {
     @State private var bufferingSince = Date()
     @State private var bufferingElapsed: Double = 0
     @State private var bufferingSpeedText: String?
+    /// 播放看门狗：记录进度最后一次真往前走的时刻，
+    /// 首帧不来/进度冻住超时自动重连或换核（见 PlaybackWatchdog）。
+    @State private var lastProgressPosition: Double = -1
+    @State private var lastProgressAdvanceAt = Date()
+    @State private var lastWatchdogTick = Date()
     @State private var showAudioTrackSheet = false
     @State private var companionSway = false
     @State private var durationSeconds: Double = 0
@@ -782,15 +787,19 @@ struct PlayerView: View {
             .onChange(of: urlString) { _, _ in
                 hasStartedPlayback = false
                 userPaused = false
+                resetWatchdogTimers()
                 setBuffering(true)
                 pinchScale = 1
                 pinchBaseScale = nil
             }
             .onChange(of: kernelDecision.choice) { _, choice in
                 // 换核（手动/自动/卡顿自救）：停旧核、起新核，
-                // 从刚才的进度接着播，不从头来。
+                // 从刚才的进度接着播，不从头来。新核重新等首帧，
+                // 看门狗计时从零开始，不能沿用旧核的等待时长。
                 resumePosition = nowSeconds
                 failureHandled = false
+                hasStartedPlayback = false
+                resetWatchdogTimers()
                 setBuffering(true)
                 vlcAudioTracks = []
                 vlcSubtitleTracks = []
@@ -1219,9 +1228,12 @@ struct PlayerView: View {
         // 没线路可换时回调返回 false，继续下面的重连/换核。
         if isLive, let onLiveFailure, onLiveFailure() { return }
         let current = kernelDecision.choice
+        // kernelOverride 是自动换核留下的当前核，不等于用户
+        // 手动选核；自动模式必须继续按 auto 判定，否则换过
+        // 一次核后后续失败会被误判成手动、换核链就断了。
         let action = KernelFallbackPlanner.nextAction(
             current: current,
-            preference: kernelOverride ?? kernel,
+            preference: kernel == "auto" ? "auto" : kernel,
             failure: kind,
             attempt: recoveryAttempt,
             isLive: isLive,
@@ -1230,6 +1242,7 @@ struct PlayerView: View {
             tried: triedKernels)
         switch action {
         case .reconnect(let delay, let message):
+            resetWatchdogTimers()
             setBuffering(true)
             recoveryAttempt += 1
             resumePosition = nowSeconds
@@ -1245,6 +1258,7 @@ struct PlayerView: View {
                 }
             }
         case .switchKernel(let to, let message):
+            resetWatchdogTimers()
             setBuffering(true)
             recoveryAttempt = 0
             triedKernels.insert(current)
@@ -1602,39 +1616,131 @@ struct PlayerView: View {
         }
     }
 
-    /// 每 0.25 秒核对一次缓冲状态：系统核看 AVPlayerItem，
-    /// 外核状态由 onBuffering 回调维护，这里只更新等待时长。
-    private func refreshBufferingState() {
-        if isBuffering {
-            bufferingElapsed = Date().timeIntervalSince(
-                bufferingSince)
+    /// 看门狗计时清零：换集/换核/重连后重新给足等待时间，
+    /// 不能拿上一条线路的等待时长立刻判新线路超时。
+    private func resetWatchdogTimers() {
+        let now = Date()
+        bufferingSince = now
+        bufferingElapsed = 0
+        lastProgressPosition = nowSeconds
+        lastProgressAdvanceAt = now
+        lastWatchdogTick = now
+    }
+
+    /// 看门狗超时：还没出画面且自动选核时直接换下一核，
+    /// 不在同一核上反复重连同一条挂死的线路；已出画面
+    /// 中途卡死走统一失败入口（重连接着进度、再换核）。
+    /// 直播先走换线判定（handleFailure 内含）。
+    private func handleWatchdogTimeout() {
+        guard !failureHandled, !userPaused else { return }
+        resetWatchdogTimers()
+        if !hasStartedPlayback, !isLive, kernel == "auto" {
+            let current = kernelDecision.choice
+            if let next = KernelFallbackPlanner.nextKernel(
+                current: current,
+                tried: triedKernels.union([current])),
+               KernelFallbackPlanner.otherKernelCanPlay(
+                   urlString: urlString, current: current) {
+                failureHandled = true
+                triedKernels.insert(current)
+                recoveryAttempt = 0
+                setBuffering(true)
+                showBanner("这条线一直不出画面，已自动换\(next.rawValue)试试。")
+                kernelOverride = next.preferenceValue
+                return
+            }
+            // 三核都试过还不出画面：别再轮流重连，
+            // 直接收尾提示换线路（planner 会 giveUp）。
+            if triedKernels.count >= 2 {
+                recoveryAttempt = ReconnectPolicy.maxAttempts(
+                    isLive: false)
+            }
         }
-        guard !useExternalKernel else { return }
-        guard let player, let item = player.currentItem else {
-            if !hasStartedPlayback { setBuffering(true) }
+        handleFailure(.network)
+    }
+
+    /// 每 0.25 秒核对一次缓冲状态：系统核看 AVPlayerItem，
+    /// 外核状态由 onBuffering 回调维护；三核共用看门狗，
+    /// 首帧不来/进度冻住超时自动自救，不无限缓冲。
+    private func refreshBufferingState() {
+        let now = Date()
+        // 定时器长时间没跑（切后台/页面被盖住）不算卡死，
+        // 回来重新计时，避免一回前台就误判超时换核。
+        if now.timeIntervalSince(lastWatchdogTick) > 2 {
+            resetWatchdogTimers()
+        }
+        lastWatchdogTick = now
+        // 进度真往前走（或用户 seek 跳转）= 活着，刷新
+        // 冻结计时；顺畅推进也清掉之前的重连计数。
+        if abs(nowSeconds - lastProgressPosition) > 0.2 {
+            lastProgressPosition = nowSeconds
+            lastProgressAdvanceAt = now
+            if hasStartedPlayback, nowSeconds > 5 {
+                recoveryAttempt = 0
+            }
+        }
+        if isBuffering {
+            bufferingElapsed = now.timeIntervalSince(bufferingSince)
+        }
+        if !useExternalKernel {
+            if let player, let item = player.currentItem {
+                if item.status != .failed {
+                    let waiting = player.timeControlStatus
+                        == .waitingToPlayAtSpecifiedRate
+                    let buffering = PlaybackBufferingLogic
+                        .avPlayerIsBuffering(
+                            itemReady: item.status == .readyToPlay,
+                            bufferEmpty: item.isPlaybackBufferEmpty,
+                            waiting: waiting,
+                            likelyToKeepUp:
+                                item.isPlaybackLikelyToKeepUp)
+                    // 画面真在走（rate > 0）就不算缓冲，避免闪一下。
+                    setBuffering(buffering && player.rate == 0)
+                    // 缓冲层显示系统核实测网速（observedBitrate）；
+                    // 外核拿不到这个数，不显示、不编造。
+                    if isBuffering,
+                       let bitrate = item.accessLog()?.events.last?
+                           .observedBitrate,
+                       bitrate.isFinite, bitrate > 0 {
+                        bufferingSpeedText = NetworkSpeed.format(
+                            bitsPerSecond: bitrate)
+                    } else if !isBuffering {
+                        bufferingSpeedText = nil
+                    }
+                }
+            } else if !hasStartedPlayback {
+                setBuffering(true)
+            }
+        }
+        // 用户暂停/拖进度时不判超时，计时跟着顺延，
+        // 恢复播放后重新给足等待时间。
+        guard !userPaused, !isScrubbing else {
+            bufferingSince = now
+            bufferingElapsed = 0
+            lastProgressAdvanceAt = now
             return
         }
-        if item.status == .failed { return }
-        let waiting = player.timeControlStatus
-            == .waitingToPlayAtSpecifiedRate
-        let buffering = PlaybackBufferingLogic
-            .avPlayerIsBuffering(
-                itemReady: item.status == .readyToPlay,
-                bufferEmpty: item.isPlaybackBufferEmpty,
-                waiting: waiting,
-                likelyToKeepUp: item.isPlaybackLikelyToKeepUp)
-        // 画面真在走（rate > 0）就不算缓冲，避免闪一下。
-        setBuffering(buffering && player.rate == 0)
-        // 缓冲层显示系统核实测网速（observedBitrate）；
-        // 外核拿不到这个数，不显示、不编造。
-        if isBuffering,
-           let bitrate = item.accessLog()?.events.last?
-               .observedBitrate,
-           bitrate.isFinite, bitrate > 0 {
-            bufferingSpeedText = NetworkSpeed.format(
-                bitsPerSecond: bitrate)
-        } else if !isBuffering {
-            bufferingSpeedText = nil
+        if isBuffering {
+            bufferingElapsed = now.timeIntervalSince(bufferingSince)
+            if PlaybackWatchdog.bufferingTimedOut(
+                elapsed: bufferingElapsed,
+                hasStartedPlayback: hasStartedPlayback,
+                isLive: isLive) {
+                handleWatchdogTimeout()
+            }
+        } else if PlaybackWatchdog.progressFrozen(
+            secondsSinceAdvance:
+                now.timeIntervalSince(lastProgressAdvanceAt),
+            hasStartedPlayback: hasStartedPlayback,
+            userPaused: userPaused,
+            isScrubbing: isScrubbing,
+            position: nowSeconds,
+            duration: durationSeconds,
+            isLive: isLive) {
+            // 没报缓冲但进度冻住（外核回调丢失/画面定格）：
+            // 点亮缓冲层并走同一套自救。
+            setBuffering(true)
+            handleWatchdogTimeout()
         }
     }
 

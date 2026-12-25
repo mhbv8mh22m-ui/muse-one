@@ -109,6 +109,45 @@ enum ReconnectPolicy {
     static func maxAttempts(isLive: Bool) -> Int { isLive ? 5 : 3 }
 }
 
+/// 播放看门狗：有些线路不会报错、也不会发卡顿通知，
+/// 只是首帧一直不来或播到一半进度冻住。没有这层，
+/// 界面会无限停在「正在缓冲…」。阈值留足慢网起播时间，
+/// 超时后交给统一失败入口重连/换核，不让用户干等。
+enum PlaybackWatchdog {
+    /// 还没出过画面：点播 12 秒、直播 10 秒不出首帧判超时。
+    static func initialTimeout(isLive: Bool) -> Double {
+        isLive ? 10 : 12
+    }
+
+    /// 出过画面后持续缓冲或进度冻结 15 秒判超时。
+    static let stallTimeout: Double = 15
+
+    static func bufferingTimedOut(elapsed: Double,
+                                  hasStartedPlayback: Bool,
+                                  isLive: Bool) -> Bool {
+        let limit = hasStartedPlayback
+            ? stallTimeout
+            : initialTimeout(isLive: isLive)
+        return elapsed >= limit
+    }
+
+    /// 进度冻结判定：用户暂停/拖进度/接近片尾都不算卡死。
+    static func progressFrozen(secondsSinceAdvance: Double,
+                               hasStartedPlayback: Bool,
+                               userPaused: Bool,
+                               isScrubbing: Bool,
+                               position: Double,
+                               duration: Double,
+                               isLive: Bool) -> Bool {
+        guard hasStartedPlayback, !userPaused, !isScrubbing,
+              secondsSinceAdvance >= stallTimeout else {
+            return false
+        }
+        if isLive || duration <= 0 { return true }
+        return position < duration - 3
+    }
+}
+
 enum KernelFallbackPlanner {
     /// 失败后的下一步（纯逻辑，可单测）：
     /// - 格式不支持：能换核就立刻换（另一核也播不了则放弃并说明）
