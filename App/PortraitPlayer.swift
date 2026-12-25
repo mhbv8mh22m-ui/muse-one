@@ -198,12 +198,28 @@ enum PortraitPlayerLogic {
         return name.isEmpty ? episodeTitle : name
     }
 
+    /// 横屏全屏能不能回竖屏信息页：点播且有影片信息
+    /// 就能回（历史/继续观看直接全屏进来也一样，
+    /// 2026-12-25 用户要求「返回还要回到这个画面」）；
+    /// 直播、网盘/本地文件没有信息页，不给回竖屏键。
+    static func canReturnToPortraitInfo(isLive: Bool,
+                                        hasVodItem: Bool) -> Bool {
+        !isLive && hasVodItem
+    }
+
     /// 自动横屏/竖屏：手机转横自动全屏、转回竖自动回
     /// 信息页（2026-12-25 用户要求），不用点键；
     /// 已经是目标布局就不动，避免反复重建画面。
+    /// 亲手点「回竖屏」后、窗口还没转过来时
+    /// （returnToPortraitPending），窗口仍是横向也不许
+    /// 自动切回全屏跟用户打架，等转到竖向落信息页。
     /// 返回 true=切全屏，false=回竖屏信息，nil=不动。
-    static func autoLayoutFullscreen(windowLandscape: Bool,
-                                     isFullscreen: Bool) -> Bool? {
+    static func autoLayoutFullscreen(
+        windowLandscape: Bool, isFullscreen: Bool,
+        returnToPortraitPending: Bool = false) -> Bool? {
+        if returnToPortraitPending {
+            return windowLandscape ? nil : false
+        }
         if windowLandscape, !isFullscreen { return true }
         if !windowLandscape, isFullscreen { return false }
         return nil

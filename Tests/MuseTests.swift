@@ -3637,6 +3637,31 @@ extension MuseTests {
         XCTAssertNil(PortraitPlayerLogic
             .autoLayoutFullscreen(windowLandscape: false,
                                   isFullscreen: false))
+        // 回竖屏键：点播有影片信息就能回信息页，
+        // 历史直接全屏进来也一样；直播/无信息不回。
+        XCTAssertTrue(PortraitPlayerLogic
+            .canReturnToPortraitInfo(isLive: false,
+                                     hasVodItem: true))
+        XCTAssertFalse(PortraitPlayerLogic
+            .canReturnToPortraitInfo(isLive: true,
+                                     hasVodItem: true))
+        XCTAssertFalse(PortraitPlayerLogic
+            .canReturnToPortraitInfo(isLive: false,
+                                     hasVodItem: false))
+        // 点了回竖屏、窗口还没转过来：仍横向也不许
+        // 自动切回全屏；转到竖向落信息页。
+        XCTAssertNil(PortraitPlayerLogic
+            .autoLayoutFullscreen(
+                windowLandscape: true, isFullscreen: false,
+                returnToPortraitPending: true))
+        XCTAssertEqual(PortraitPlayerLogic
+            .autoLayoutFullscreen(
+                windowLandscape: false, isFullscreen: false,
+                returnToPortraitPending: true), false)
+        XCTAssertEqual(PortraitPlayerLogic
+            .autoLayoutFullscreen(
+                windowLandscape: false, isFullscreen: true,
+                returnToPortraitPending: true), false)
     }
 
     func testPlayerOrientationFollowsDevice() {

@@ -91,6 +91,15 @@ struct PlayerView: View {
     /// 是否已按用户点横屏请求过横屏：离开播放页时
     /// 据此把方向还回去，不把主界面留在横屏。
     @State private var requestedLandscape = false
+    /// 用户亲手点过「回竖屏」：历史/继续观看直接全屏
+    /// 进来（startsInPortrait=false）也认竖屏信息页，
+    /// 返回落回上面视频、下面介绍选集那个画面
+    /// （2026-12-25 用户要求）。
+    @State private var portraitInfoRequested = false
+    /// 已点「回竖屏」、窗口还没转过来：这期间自动
+    /// 横屏逻辑不许把全屏切回来跟用户打架，
+    /// 转到竖向落信息页后清掉。
+    @State private var returnToPortraitPending = false
     /// 最近一次自救发生时的进度：顺播过它 20 秒
     /// 才清重连计数（见 PlaybackWatchdog）。
     @State private var recoveryPosition: Double = 0
@@ -326,7 +335,8 @@ struct PlayerView: View {
         #if os(iOS)
         return portraitMode && PortraitPlayerLogic
             .shouldUsePortrait(
-                startsInPortrait: startsInPortrait,
+                startsInPortrait: startsInPortrait
+                    || portraitInfoRequested,
                 isLive: isLive, hasVodItem: vodItem != nil,
                 windowWidth: Double(windowSize.width),
                 windowHeight: Double(windowSize.height))
@@ -336,11 +346,26 @@ struct PlayerView: View {
     }
 
     /// 入口是否允许竖屏信息页（不看当前方向）。
+    /// 点过「回竖屏」后同样允许，历史全屏进来也能回。
     private var portraitEligible: Bool {
         #if os(iOS)
         return PortraitPlayerLogic.shouldUsePortrait(
-            startsInPortrait: startsInPortrait,
+            startsInPortrait: startsInPortrait
+                || portraitInfoRequested,
             isLive: isLive, hasVodItem: vodItem != nil)
+        #else
+        return false
+        #endif
+    }
+
+    /// 横屏全屏右下进度条端的「回竖屏」键是否露：
+    /// 点播有影片信息、当前不在竖屏信息页就露，
+    /// 点了转竖并落回信息页（直播没有信息页不露）。
+    private var canReturnToPortrait: Bool {
+        #if os(iOS)
+        return isFullscreen && !effectivePortrait
+            && PortraitPlayerLogic.canReturnToPortraitInfo(
+                isLive: isLive, hasVodItem: vodItem != nil)
         #else
         return false
         #endif
@@ -404,8 +429,11 @@ struct PlayerView: View {
             width: Double(size.width),
             height: Double(size.height))
         guard let fullscreen = PortraitPlayerLogic
-            .autoLayoutFullscreen(windowLandscape: landscape,
-                                  isFullscreen: isFullscreen)
+            .autoLayoutFullscreen(
+                windowLandscape: landscape,
+                isFullscreen: isFullscreen,
+                returnToPortraitPending:
+                    returnToPortraitPending)
         else { return }
         isFullscreen = fullscreen
         if fullscreen {
@@ -416,6 +444,9 @@ struct PlayerView: View {
         } else {
             portraitMode = true
             requestedLandscape = false
+            // 点「回竖屏」后窗口转到竖向：落信息页，
+            // 等待结束，之后转横仍自动全屏。
+            returnToPortraitPending = false
         }
         pokeControls()
         #endif
@@ -1200,6 +1231,7 @@ struct PlayerView: View {
             // 页并真请求横屏，不再停在竖屏全屏留上下
             // 大黑边（2026-12-25 真机反馈）。
             portraitMode = false
+            returnToPortraitPending = false
             showAssistantBar = false
             assistantBarTask?.cancel()
             assistantInputFocused = false
@@ -1210,12 +1242,25 @@ struct PlayerView: View {
                         entering: true,
                         returnToPortrait: false))
         } else {
-            // 退出横屏：能回竖屏信息页就请求竖屏回来；
-            // 直播/iPad 等不回信息页的放开跟随设备。
-            let backToPortrait = startsInPortrait
-                && !isLive && vodItem != nil
+            // 点「回竖屏」/退出全屏：点播有影片信息就
+            // 请求竖屏并落回信息页（上面视频、下面
+            // 介绍选集），历史直接全屏进来也一样，
+            // 不只认 startsInPortrait 入口
+            // （2026-12-25 用户要求）；直播等没有
+            // 信息页的手机回竖屏、iPad 放开跟随设备。
+            let backToPortrait = PortraitPlayerLogic
+                .canReturnToPortraitInfo(
+                    isLive: isLive,
+                    hasVodItem: vodItem != nil)
             if backToPortrait {
                 portraitMode = true
+                portraitInfoRequested = true
+                // 窗口还没转过来前不许自动横屏切回去；
+                // 已经是竖向（竖屏全屏点回）直接落页。
+                returnToPortraitPending = PortraitPlayerLogic
+                    .isWindowLandscape(
+                        width: Double(windowSize.width),
+                        height: Double(windowSize.height))
             }
             requestedLandscape = false
             PlayerOrientation.perform(
@@ -3544,15 +3589,24 @@ extension PlayerView {
                         - (scrubValue ?? nowSeconds), 0)))
                     if effectivePortrait {
                         portraitFullscreenButton
+                    } else if canReturnToPortrait {
+                        landscapeReturnButton
                     }
                 }
                 .font(.subheadline.monospacedDigit().weight(.semibold))
                 .foregroundStyle(.white)
                 .shadow(color: .black.opacity(0.55), radius: 3)
-            } else if effectivePortrait {
+            } else if effectivePortrait
+                        || canReturnToPortrait {
+                // 时长还没出来也露方向键：竖屏页露横屏键，
+                // 横屏全屏露回竖屏键，不用等出时长。
                 HStack {
                     Spacer()
-                    portraitFullscreenButton
+                    if effectivePortrait {
+                        portraitFullscreenButton
+                    } else {
+                        landscapeReturnButton
+                    }
                 }
                 .foregroundStyle(.white)
             }
@@ -3806,7 +3860,7 @@ extension PlayerView {
     }
 
     /// 竖屏页进度条右端横屏键：点它真转横屏铺满
-    /// （2026-12-25 用户要求）；退出走「…」菜单。
+    /// （2026-12-25 用户要求）。
     private var portraitFullscreenButton: some View {
         Button { setFullscreen(true) } label: {
             Image(systemName:
@@ -3819,6 +3873,31 @@ extension PlayerView {
         }
         .buttonStyle(.droplet)
         .accessibilityLabel("横屏播放")
+    }
+
+    /// 横屏全屏进度条右端「回竖屏」键（2026-12-25
+    /// 用户要求：横屏后要有返回竖屏键）：和竖屏页
+    /// 横屏键同一位置镜像，带字胶囊一眼认得出，
+    /// 不再埋进「…」菜单。点了请求竖屏，落回上面
+    /// 视频、下面介绍选集的信息页，播放不中断。
+    private var landscapeReturnButton: some View {
+        Button { setFullscreen(false) } label: {
+            HStack(spacing: 5) {
+                Image(systemName:
+                    "arrow.down.right.and.arrow.up.left")
+                    .font(.caption.weight(.bold))
+                Text("回竖屏")
+                    .font(.subheadline.weight(.bold))
+            }
+            .foregroundStyle(.white)
+            .shadow(color: .black.opacity(0.5), radius: 3)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .playerDropletCapsule(selected: false)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.droplet)
+        .accessibilityLabel("返回竖屏信息页")
     }
 
     // MARK: 弧形剧集（右下呼出，点集真播放）
