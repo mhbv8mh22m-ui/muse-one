@@ -115,6 +115,14 @@ struct DiscoverCategoryRoute: Hashable {
     var source: String
 }
 
+/// 热门演员（TMDB person/popular，用户自己的密钥；
+/// 没密钥或豆瓣源时不显示，不编造演员）。
+struct DiscoverActor: Identifiable {
+    var id: Int
+    var name: String
+    var profile: String?
+}
+
 /// 自定义分类：豆瓣按标签（电影/剧集），TMDB 按题材或关键词。
 struct PosterWallCustomCategory: Codable, Identifiable, Equatable {
     var id: String
@@ -237,6 +245,7 @@ struct DiscoverView: View {
     @State private var source = "douban"
     @State private var items: [DiscoverItem] = []
     @State private var rows: [DiscoverRow] = []
+    @State private var actors: [DiscoverActor] = []
     @State private var loading = false
     /// 加载代次：快速切数据源/分类时旧请求回来不许覆盖新结果。
     @State private var loadGeneration = 0
@@ -727,12 +736,16 @@ struct DiscoverView: View {
                spacing: ReferenceBrowsePolicy.shelfSpacing) {
             if isPortraitLayout {
                 portraitPosterGrid
+                editorPicksShelf
                 categoryPosterShelves
+                actorShelf
                 categoryShelf
                 rankShelf
             } else {
                 todayShelf
+                editorPicksShelf
                 categoryPosterShelves
+                actorShelf
                 categoryShelf
                 rankShelf
             }
@@ -880,6 +893,116 @@ struct DiscoverView: View {
         }
     }
 
+    /// 编辑精选：全部分类片单里挑高分且有横版
+    /// 剧照的，大横卡一排；真实评分排序，不编造。
+    private var editorPicks: [DiscoverItem] {
+        Array(rankPool
+            .filter { (Double($0.rating ?? "") ?? 0) >= 7.5 }
+            .sorted {
+                let a = ($0.backdrop != nil ? 1 : 0,
+                         Double($0.rating ?? "") ?? 0)
+                let b = ($1.backdrop != nil ? 1 : 0,
+                         Double($1.rating ?? "") ?? 0)
+                return a > b
+            }
+            .prefix(10))
+    }
+
+    @ViewBuilder
+    private var editorPicksShelf: some View {
+        let picks = editorPicks
+        if picks.count >= 4 {
+            VStack(alignment: .leading, spacing: 12) {
+                ReferenceShelfHeader(
+                    title: "编辑精选", subtitle: "高分好片")
+                    .padding(.horizontal, contentPadding)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(
+                        spacing: ReferenceBrowsePolicy.cardSpacing) {
+                        ForEach(picks) { item in
+                            NavigationLink(
+                                value: item.sourceContext) {
+                                ReferenceLandscapeCard(
+                                    title: item.title,
+                                    rating: item.rating,
+                                    year: item.year,
+                                    posterURL: posterURL(item),
+                                    backdropURL: backdropURL(item),
+                                    size: isPad
+                                        ? CGSize(width: 340,
+                                                 height: 191)
+                                        : CGSize(width: 272,
+                                                 height: 153))
+                            }
+                            .buttonStyle(.droplet)
+                            .accessibilityLabel(
+                                "编辑精选，\(item.title)，点开搜索片源")
+                        }
+                    }
+                    .padding(.horizontal, contentPadding)
+                    .padding(.vertical, 4)
+                }
+            }
+        }
+    }
+
+    /// 热门演员：圆形头像一排，点演员进他的
+    /// 作品海报墙页。只在 TMDB 源且填了密钥时
+    /// 有数据；没有就不占位置。
+    @ViewBuilder
+    private var actorShelf: some View {
+        if !actors.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                ReferenceShelfHeader(
+                    title: "热门演员", subtitle: "TMDB")
+                    .padding(.horizontal, contentPadding)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 16) {
+                        ForEach(actors) { actor in
+                            NavigationLink(value: categoryRoute(
+                                id: "cast:\(actor.id)",
+                                label: actor.name)) {
+                                VStack(spacing: 7) {
+                                    CachedPosterImage(
+                                        url: actor.profile.flatMap {
+                                            URL(string: $0)
+                                        },
+                                        maxPixel: 400) { image in
+                                        image.resizable()
+                                            .scaledToFill()
+                                    } placeholder: {
+                                        MusePosterPlaceholder()
+                                    }
+                                    .frame(
+                                        width: isPad ? 84 : 68,
+                                        height: isPad ? 84 : 68)
+                                    .clipShape(Circle())
+                                    .overlay {
+                                        Circle().strokeBorder(
+                                            .white.opacity(0.14),
+                                            lineWidth: 1)
+                                    }
+                                    Text(actor.name)
+                                        .font(.system(
+                                            size: 13,
+                                            weight: .semibold))
+                                        .foregroundStyle(.white)
+                                        .lineLimit(1)
+                                        .frame(width: isPad ? 96 : 80)
+                                }
+                            }
+                            .buttonStyle(.droplet)
+                            .accessibilityLabel(
+                                "演员\(actor.name)，点开看作品")
+                        }
+                    }
+                    .padding(.horizontal, contentPadding)
+                    .padding(.vertical, 4)
+                }
+            }
+        }
+    }
+
     /// 分类浏览：一排海报拼贴卡，点哪类就进哪类
     /// 的海报墙页看该类全部海报（以前只在后台切
     /// 当前分类，人滑在页面底部什么都看不见变，
@@ -889,11 +1012,24 @@ struct DiscoverView: View {
     private var categoryShelf: some View {
         if !rows.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
-                ReferenceShelfHeader(
-                    title: "分类浏览",
-                    subtitle: source == "douban"
-                        ? "豆瓣热门" : "TMDB 趋势")
-                    .padding(.horizontal, contentPadding)
+                HStack(alignment: .firstTextBaseline) {
+                    ReferenceShelfHeader(
+                        title: "分类浏览",
+                        subtitle: source == "douban"
+                            ? "豆瓣热门" : "TMDB 趋势")
+                    Button {
+                        showCustomize = true
+                    } label: {
+                        Label("编辑",
+                              systemImage: "slider.horizontal.3")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Theme.amber)
+                    }
+                    .buttonStyle(.droplet)
+                    .accessibilityLabel(
+                        "编辑分类，显隐、排序、改名、新增")
+                }
+                .padding(.horizontal, contentPadding)
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(
                         spacing: ReferenceBrowsePolicy.cardSpacing) {
@@ -1467,6 +1603,16 @@ struct DiscoverView: View {
                 pageStart: (page - 1) * limit,
                 pageLimit: limit)
         }
+        if id.hasPrefix("cast:") {
+            // 演员作品：电影与剧集各拉一页合并去重。
+            let person = String(id.dropFirst(5))
+            async let movies = tmdbFetch(
+                category: "cast-movie:" + person, page: page)
+            async let shows = tmdbFetch(
+                category: "cast-tv:" + person, page: page)
+            let merged = try await movies.items + shows.items
+            return DiscoverFeed.deduped(merged)
+        }
         return try await tmdbFetch(category: id, page: page).items
     }
 
@@ -1490,7 +1636,55 @@ struct DiscoverView: View {
         defer {
             if generation == loadGeneration { loading = false }
         }
-        await loadRows(generation: generation)
+        async let rowsTask: Void = loadRows(
+            generation: generation)
+        await loadActors(generation: generation)
+        await rowsTask
+    }
+
+    /// 热门演员：TMDB 源 + 已填密钥才拉；
+    /// 失败就空着，演员排不显示，不挡发现页。
+    private func loadActors(generation: Int) async {
+        guard source == "tmdb", !tmdbKey.isEmpty else {
+            actors = []
+            return
+        }
+        let url = "https://api.themoviedb.org/3/person/popular"
+            + "?api_key=\(tmdbKey)&language=zh-CN&page=1"
+        struct Response: Decodable {
+            struct Result: Decodable {
+                var id: Int
+                var name: String?
+                var profilePath: String?
+                var department: String?
+                enum CodingKeys: String, CodingKey {
+                    case id, name
+                    case profilePath = "profile_path"
+                    case department = "known_for_department"
+                }
+            }
+            var results: [Result]
+        }
+        guard let data = try? await APIClient.fetchData(url),
+              let decoded = try? JSONDecoder().decode(
+                Response.self, from: data),
+              generation == loadGeneration,
+              !Task.isCancelled else { return }
+        actors = decoded.results
+            .filter {
+                $0.profilePath != nil
+                    && ($0.department == nil
+                        || $0.department == "Acting")
+            }
+            .prefix(20)
+            .map {
+                DiscoverActor(
+                    id: $0.id,
+                    name: $0.name ?? "未命名",
+                    profile: $0.profilePath.map {
+                        "https://image.tmdb.org/t/p/w185\($0)"
+                    })
+            }
     }
 
     /// 自动续载下一批：去重追加，新海报浮现呈现；
@@ -1636,6 +1830,10 @@ struct DiscoverCategoryView: View {
     let fetchPage: (Int) async throws -> [DiscoverItem]
 
     @Environment(\.dismiss) private var dismiss
+    /// 版式编辑：竖海报 / 横海报 / 大海报，
+    /// 记住选择，下次进分类页还是这个版式。
+    @AppStorage("discoverCategoryLayout")
+    private var layoutRaw = DiscoverCategoryLayout.portrait.rawValue
     @State private var items: [DiscoverItem]
     @State private var page = 1
     @State private var loadingMore = false
@@ -1669,12 +1867,14 @@ struct DiscoverCategoryView: View {
               : ReferenceBrowsePolicy.contentPaddingPhone
     }
 
+    private var layout: DiscoverCategoryLayout {
+        DiscoverCategoryLayout(rawValue: layoutRaw) ?? .portrait
+    }
+
     private var columnCount: Int {
-        // 横屏比竖屏宽，按目标卡宽算列数、上限放宽
-        // 到 8，iPad 横屏约 7 列、竖屏约 5 列、
-        // 手机竖屏约 3 列，海报不被拉得过大。
         DiscoverCategoryLayout.columns(
-            width: viewportSize.width, isPad: isPad)
+            width: viewportSize.width, isPad: isPad,
+            layout: layout)
     }
 
     var body: some View {
@@ -1765,12 +1965,59 @@ struct DiscoverCategoryView: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
+            layoutMenu
         }
     }
 
+    /// 版式编辑菜单：竖海报 / 横海报 / 大海报。
+    private var layoutMenu: some View {
+        Menu {
+            ForEach(DiscoverCategoryLayout.allCases,
+                    id: \.rawValue) { option in
+                Button {
+                    layoutRaw = option.rawValue
+                } label: {
+                    if layout == option {
+                        Label(option.label,
+                              systemImage: "checkmark")
+                    } else {
+                        Label(option.label,
+                              systemImage: option.symbol)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: layout.symbol)
+                Text(layout.label)
+                Image(systemName: "chevron.down")
+                    .font(.caption.weight(.bold))
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 13)
+            .padding(.vertical, 9)
+            .background(.white.opacity(0.10),
+                        in: Capsule())
+            .overlay {
+                Capsule().strokeBorder(
+                    .white.opacity(0.14), lineWidth: 1)
+            }
+            .contentShape(Capsule())
+        }
+        .accessibilityLabel("编辑版式，当前\(layout.label)")
+    }
+
     private var subtitle: String {
-        let sourceName = route.source == "douban"
-            ? "豆瓣热门" : "TMDB 趋势"
+        let sourceName: String
+        if route.id.hasPrefix("cast:") {
+            sourceName = "演员作品"
+        } else if route.id.hasPrefix("network:") {
+            sourceName = "平台剧集"
+        } else {
+            sourceName = route.source == "douban"
+                ? "豆瓣热门" : "TMDB 趋势"
+        }
         return items.isEmpty
             ? sourceName
             : "\(sourceName) · 已加载 \(items.count) 部"
@@ -1787,8 +2034,7 @@ struct DiscoverCategoryView: View {
                 .portraitCardSize(isPad: isPad).width
         let cardSize = CGSize(
             width: cardWidth,
-            height: cardWidth
-                / DiscoverHeroLayout.portraitCardAspect)
+            height: cardWidth / layout.cardAspect)
         let columns = Array(
             repeating: GridItem(.flexible(), spacing: spacing),
             count: columnCount)
@@ -1796,14 +2042,28 @@ struct DiscoverCategoryView: View {
             ForEach(Array(items.enumerated()),
                     id: \.element.id) { index, item in
                 NavigationLink(value: item.sourceContext) {
-                    ReferencePortraitCard(
-                        title: item.title,
-                        rating: item.rating,
-                        year: item.year,
-                        posterURL: item.poster.flatMap {
-                            URL(string: $0)
-                        },
-                        size: cardSize)
+                    if layout == .landscape {
+                        ReferenceLandscapeCard(
+                            title: item.title,
+                            rating: item.rating,
+                            year: item.year,
+                            posterURL: item.poster.flatMap {
+                                URL(string: $0)
+                            },
+                            backdropURL: item.backdrop.flatMap {
+                                URL(string: $0)
+                            },
+                            size: cardSize)
+                    } else {
+                        ReferencePortraitCard(
+                            title: item.title,
+                            rating: item.rating,
+                            year: item.year,
+                            posterURL: item.poster.flatMap {
+                                URL(string: $0)
+                            },
+                            size: cardSize)
+                    }
                 }
                 .buttonStyle(.droplet)
                 .accessibilityLabel(
@@ -1902,18 +2162,66 @@ struct DiscoverCategoryView: View {
     }
 }
 
-/// 分类页网格列数：按目标卡宽算，夹在 2...8。
-enum DiscoverCategoryLayout {
-    static func columns(width: CGFloat, isPad: Bool) -> Int {
-        guard width > 0 else { return isPad ? 5 : 3 }
+/// 分类页版式：竖海报 / 横海报 / 大海报，
+/// 列数按版式与窗口自适应。
+enum DiscoverCategoryLayout: String, CaseIterable {
+    case portrait
+    case landscape
+    case large
+
+    var label: String {
+        switch self {
+        case .portrait: return "竖海报"
+        case .landscape: return "横海报"
+        case .large: return "大海报"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .portrait: return "rectangle.portrait"
+        case .landscape: return "rectangle"
+        case .large: return "rectangle.portrait.fill"
+        }
+    }
+
+    var cardAspect: CGFloat {
+        self == .landscape
+            ? DiscoverHeroLayout.lowerCardAspect
+            : DiscoverHeroLayout.portraitCardAspect
+    }
+
+    static func columns(width: CGFloat, isPad: Bool,
+                        layout: DiscoverCategoryLayout = .portrait)
+        -> Int {
+        guard width > 0 else {
+            switch layout {
+            case .portrait: return isPad ? 5 : 3
+            case .landscape: return isPad ? 2 : 1
+            case .large: return isPad ? 3 : 2
+            }
+        }
         let padding = isPad
             ? ReferenceBrowsePolicy.contentPaddingPad
             : ReferenceBrowsePolicy.contentPaddingPhone
-        let target: CGFloat = isPad ? 132 : 108
+        let target: CGFloat
+        let cap: Int
+        switch layout {
+        case .portrait:
+            target = isPad ? 132 : 108
+            cap = 8
+        case .landscape:
+            target = isPad ? 330 : 280
+            cap = 4
+        case .large:
+            target = isPad ? 205 : 160
+            cap = 6
+        }
         let spacing = ReferenceBrowsePolicy.cardSpacing
         let usable = max(0, width - padding * 2)
         let columns = Int((usable + spacing) / (target + spacing))
-        return min(8, max(2, columns))
+        return min(cap, max(layout == .landscape ? 1 : 2,
+                            columns))
     }
 }
 
@@ -1976,6 +2284,14 @@ enum DiscoverFeed {
         .init(id: "10751", label: "家庭"),
         .init(id: "10752", label: "战争"),
         .init(id: "99", label: "纪录片"),
+        // 平台分类：按播出平台拉剧集（TMDB network
+        // 编号），只用文字名、不使用平台标志。
+        .init(id: "network:213", label: "Netflix"),
+        .init(id: "network:2739", label: "Disney+"),
+        .init(id: "network:2552", label: "Apple TV+"),
+        .init(id: "network:49", label: "HBO"),
+        .init(id: "network:1024", label: "Prime Video"),
+        .init(id: "network:866", label: "tvN"),
     ]
 
     /// 货架展示的 TMDB 类：全部题材各一排海报，
@@ -2048,6 +2364,24 @@ enum DiscoverFeed {
                 .addingPercentEncoding(
                     withAllowedCharacters: .urlQueryAllowed) ?? ""
             return "\(base)/search/multi?\(common)&query=\(query)"
+                + "&include_adult=false"
+        }
+        if category.hasPrefix("network:") {
+            let network = String(category.dropFirst(8))
+            return "\(base)/discover/tv?\(common)"
+                + "&with_networks=\(network)"
+                + "&sort_by=popularity.desc"
+                + "&include_adult=false&vote_count.gte=20"
+        }
+        if category.hasPrefix("cast-movie:")
+            || category.hasPrefix("cast-tv:") {
+            let isMovie = category.hasPrefix("cast-movie:")
+            let person = String(category.dropFirst(
+                isMovie ? 11 : 8))
+            return "\(base)/discover/"
+                + (isMovie ? "movie" : "tv")
+                + "?\(common)&with_cast=\(person)"
+                + "&sort_by=popularity.desc"
                 + "&include_adult=false"
         }
         switch category {

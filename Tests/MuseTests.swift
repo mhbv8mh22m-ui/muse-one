@@ -2018,6 +2018,24 @@ extension MuseTests {
         XCTAssertTrue(action.contains("/discover/movie?"))
         XCTAssertTrue(action.contains("with_genres=28"))
         XCTAssertTrue(action.contains("page=3"))
+        // 平台分类走 discover/tv 按 network，演员作品
+        // 走 with_cast（电影/剧集各一份）。
+        let netflix = DiscoverFeed.tmdbURL(
+            category: "network:213", key: "k", page: 2)
+        XCTAssertTrue(netflix.contains("/discover/tv?"))
+        XCTAssertTrue(netflix.contains("with_networks=213"))
+        XCTAssertTrue(netflix.contains("page=2"))
+        XCTAssertTrue(DiscoverFeed.tmdbURL(
+            category: "cast-movie:287", key: "k", page: 1)
+            .contains("with_cast=287"))
+        XCTAssertTrue(DiscoverFeed.tmdbURL(
+            category: "cast-tv:287", key: "k", page: 1)
+            .contains("/discover/tv?"))
+        for label in ["Netflix", "Disney+", "Apple TV+",
+                      "HBO", "Prime Video", "tvN"] {
+            XCTAssertTrue(DiscoverFeed.tmdbCategories
+                .contains { $0.label == label }, label)
+        }
         XCTAssertEqual(DiscoverFeed.tmdbCategoryLabel("28"), "动作")
         XCTAssertEqual(DiscoverFeed.tmdbCategoryLabel("tv"), "剧集")
         XCTAssertEqual(Set(DiscoverFeed.tmdbCategories.map(\.id)).count,
@@ -2056,6 +2074,18 @@ extension MuseTests {
             width: 393, isPad: false), 3)
         XCTAssertEqual(DiscoverCategoryLayout.columns(
             width: 0, isPad: true), 5)
+        // 竖/横/大三种版式列数各自自适应。
+        XCTAssertEqual(DiscoverCategoryLayout.columns(
+            width: 1180, isPad: true, layout: .landscape), 3)
+        XCTAssertEqual(DiscoverCategoryLayout.columns(
+            width: 393, isPad: false, layout: .landscape), 1)
+        XCTAssertEqual(DiscoverCategoryLayout.columns(
+            width: 1180, isPad: true, layout: .large), 5)
+        XCTAssertEqual(DiscoverCategoryLayout.columns(
+            width: 393, isPad: false, layout: .large), 2)
+        XCTAssertEqual(
+            DiscoverCategoryLayout.allCases.map(\.label),
+            ["竖海报", "横海报", "大海报"])
         // 路由带数据源：同 id 不同源不串页。
         XCTAssertNotEqual(
             DiscoverCategoryRoute(
