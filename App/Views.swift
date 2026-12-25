@@ -846,6 +846,16 @@ struct EmptyHint: View {
 // 下方历史大海报墙；问 Muse / 今晚看这个只留紧凑入口。
 // 还没有历史时，顶部用今晚推荐大海报兜底，不留空白大字区。
 
+/// 现在播放纵向滚动位置：驱动大海报视差 +
+/// 底部海报浮层，和发现页同一套。
+private struct NowScrollOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat,
+                       nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
 struct NowView: View {
     @EnvironmentObject private var store: Store
     @AppStorage("aiMemory") private var aiMemory = ""
@@ -863,7 +873,30 @@ struct NowView: View {
     @State private var heroTrailerTitle: String?
     @State private var heroTrailerMuted = true
     @State private var lastFeaturedChange = Date()
+    /// 纵向滚动距离（上拉正、下拉负）：大海报
+    /// 视差 + 底部海报浮层用，跟手指走。
+    @State private var heroScrollOffset: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var parallaxScroll: CGFloat {
+        #if os(iOS)
+        return reduceMotion ? 0 : heroScrollOffset
+        #else
+        return 0
+        #endif
+    }
+
+    /// 底部内容浮层压住大海报下沿的高度（同
+    /// 发现页，真机要求现在播放也这样）；只在
+    /// 手机/iPad，TV/Mac 保持原样。
+    private var floatingOverlap: CGFloat {
+        #if os(iOS)
+        return DiscoverFloatingPolicy.nowOverlap(
+            isPad: PadLayout.isPad)
+        #else
+        return 0
+        #endif
+    }
 
     /// 顶部大海报轮播：最近 8 部历史（同片只留最新一条），
     /// 自动轮播 + 可手动滑，点哪张续播哪部。
@@ -956,9 +989,7 @@ struct NowView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVStack(alignment: .leading,
-                           spacing: DeepSeaBrowse.sectionSpacing(
-                            isPad: PadLayout.isPad)) {
+                LazyVStack(alignment: .leading, spacing: 0) {
                     topHero
                         // 顶部大海报自己播预告（静音），不再飘粒子；
                         // 喇叭键浮在轮播圆点上方，点一下开声。
@@ -967,13 +998,34 @@ struct NowView: View {
                                 HeroTrailerMuteButton(
                                     muted: $heroTrailerMuted)
                                     .padding(.trailing, 16)
-                                    .padding(.bottom, 92)
+                                    .padding(.bottom,
+                                             92 + floatingOverlap)
+                                    .opacity(DiscoverParallaxPolicy
+                                        .infoOpacity(
+                                            scroll: parallaxScroll))
                             }
                         }
                         .overlay(alignment: .topTrailing) { heroToolbar }
+                        // 视差覆盖（同发现页）：上拉大海报
+                        // 钉住只慢移约三分之一，下面的浮层
+                        // 盖上来；补偿封顶，滚过头大图
+                        // 正常离开不跟到页底。
+                        .offset(y: min(
+                            DiscoverParallaxPolicy
+                                .heroOffset(scroll: parallaxScroll),
+                            heroHeight * 0.7))
+                        .zIndex(0)
+                    // 底部海报浮层（同发现页）：整段下部
+                    // 内容抬起来压在大海报下沿上，上下
+                    // 拖动时再多浮/多沉一点，卡片投影
+                    // 随拖动变大，感觉浮在上面。
+                    VStack(alignment: .leading,
+                           spacing: DeepSeaBrowse.sectionSpacing(
+                            isPad: PadLayout.isPad)) {
                     if !continueEntries.isEmpty {
                         HStack {
-                            sectionTitle("继续观看", subtitle: "接着上次看")
+                            sectionTitle("继续观看", subtitle: "接着上次看",
+                                         onHero: true)
                             Spacer()
                             NavigationLink {
                                 PlaybackHistoryView()
@@ -999,7 +1051,8 @@ struct NowView: View {
                     // 没置顶源时整段不占位。
                     if !store.pinnedSites.isEmpty {
                         sectionTitle("置顶源",
-                                     subtitle: "\(store.pinnedSites.count) 个")
+                                     subtitle: "\(store.pinnedSites.count) 个",
+                                     onHero: continueEntries.isEmpty)
                         ForEach(store.pinnedSites) { site in
                             PinnedSitePosterWall(
                                 site: site,
@@ -1012,7 +1065,9 @@ struct NowView: View {
                     // 今晚推荐：有历史时也直接给一排玻璃卡，
                     // 不用点进助手才知道今晚看什么。
                     if tonightPicks.count > 1 {
-                        sectionTitle("今晚推荐", subtitle: "Muse 按你的口味挑")
+                        sectionTitle("今晚推荐", subtitle: "Muse 按你的口味挑",
+                                     onHero: continueEntries.isEmpty
+                                         && store.pinnedSites.isEmpty)
                         TonightRecommendationRow(picks: tonightPicks) { item in
                             tonightDestination(item)
                         }
@@ -1070,8 +1125,48 @@ struct NowView: View {
                         .buttonStyle(.droplet)
                         .padding(.horizontal, 6)
                     }
+                    }
+                    .padding(.top, DeepSeaBrowse.sectionSpacing(
+                        isPad: PadLayout.isPad))
+                    .offset(y: -floatingOverlap
+                            + DiscoverFloatingPolicy
+                                .rowOffset(scroll: parallaxScroll))
+                    .zIndex(1)
+                    // 浮层顶部压暗渐变：静止时垫在第一排
+                    // 后面和大图下沿融在一起、标题看得清；
+                    // 上拉拖动时淡下去，小海报直接浮在
+                    // 变暗的大图上，不像一块面板盖上来。
+                    .background {
+                        VStack(spacing: 0) {
+                            LinearGradient(
+                                colors: [.black.opacity(0.55),
+                                         .clear],
+                                startPoint: .top,
+                                endPoint: .bottom)
+                            .frame(height: 240)
+                            Spacer(minLength: 0)
+                        }
+                        .opacity(DiscoverFloatingPolicy
+                            .sheetOpacity(scroll: parallaxScroll))
+                        .allowsHitTesting(false)
+                    }
                 }
-                .padding(.bottom, 8)
+                .padding(.bottom, 8 + floatingOverlap)
+                .background {
+                    GeometryReader { geo in
+                        Color.clear.preference(
+                            key: NowScrollOffsetKey.self,
+                            value: geo.frame(
+                                in: .named("nowScroll")).minY)
+                    }
+                }
+            }
+            .coordinateSpace(name: "nowScroll")
+            .onPreferenceChange(NowScrollOffsetKey.self) { minY in
+                let offset = -minY
+                if abs(offset - heroScrollOffset) >= 1 {
+                    heroScrollOffset = offset
+                }
             }
             #if os(iOS)
             // 顶部大海报贴顶铺满，连状态栏下一起填，不留大字区
@@ -1208,7 +1303,9 @@ struct NowView: View {
                         }
                     }
                     .padding(.trailing, 16)
-                    .padding(.bottom, 46)
+                    .padding(.bottom, 46 + floatingOverlap)
+                    .opacity(DiscoverParallaxPolicy
+                        .infoOpacity(scroll: parallaxScroll))
                     .allowsHitTesting(false)
                     .animation(.easeInOut(duration: 0.3),
                                value: historyHeroIndex)
@@ -1243,7 +1340,7 @@ struct NowView: View {
                         .lineLimit(2)
                 }
                 .padding(.horizontal, 16)
-                .padding(.bottom, 52)
+                .padding(.bottom, 52 + floatingOverlap)
             }
             .frame(maxWidth: .infinity)
             .frame(height: heroHeight)
@@ -1271,6 +1368,10 @@ struct NowView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: heroHeight)
                 .clipped()
+                .scaleEffect(DiscoverParallaxPolicy
+                    .imageScale(scroll: parallaxScroll,
+                                heroHeight: heroHeight),
+                             anchor: .center)
             } else {
                 LinearGradient(
                     colors: [ambience.scaled(1.7).color,
@@ -1295,6 +1396,12 @@ struct NowView: View {
             .frame(maxWidth: .infinity)
             .frame(height: heroHeight)
             .clipped()
+            // 纵向视差（同发现页）：上拉画面微微放大、
+            // 下拉缩下，浮层盖上来时大图退成背景。
+            .scaleEffect(DiscoverParallaxPolicy
+                .imageScale(scroll: parallaxScroll,
+                            heroHeight: heroHeight),
+                         anchor: .center)
             LinearGradient(colors: [.clear, .black.opacity(0.82)],
                            startPoint: .center, endPoint: .bottom)
             // 顶部压暗：状态栏浮在海报上也看得清
@@ -1302,6 +1409,11 @@ struct NowView: View {
                            startPoint: .top, endPoint: .center)
             // 头图下沿融进页面氛围色，和下面货架没有硬边
             DeepSeaHeroMelt()
+            Color.black.opacity(DiscoverParallaxPolicy
+                .dimOpacity(scroll: parallaxScroll,
+                            heroHeight: heroHeight))
+                .frame(height: heroHeight)
+                .allowsHitTesting(false)
 
             VStack(alignment: .leading, spacing: 10) {
                 Text(badge)
@@ -1368,8 +1480,14 @@ struct NowView: View {
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.bottom, 52)
+            // 底部浮层压住大图下沿，片名信息上移
+            // 让出那一截；上拉时先淡出上漂。
+            .padding(.bottom, 52 + floatingOverlap)
             .padding(.top, 16)
+            .opacity(DiscoverParallaxPolicy
+                .infoOpacity(scroll: parallaxScroll))
+            .offset(y: DiscoverParallaxPolicy
+                .infoOffset(scroll: parallaxScroll))
         }
         .frame(maxWidth: .infinity)
         .frame(height: heroHeight)
@@ -1435,7 +1553,8 @@ struct NowView: View {
         #if os(tvOS)
         continueWideRow
         #else
-        ContinueCoverFlow(entries: continueEntries) { entry in
+        ContinueCoverFlow(entries: continueEntries,
+                          floatScroll: parallaxScroll) { entry in
             resumeEntry = entry
         }
         #endif
@@ -1616,10 +1735,17 @@ struct NowView: View {
     }
 
     private func sectionTitle(_ text: String,
-                              subtitle: String? = nil) -> some View {
+                              subtitle: String? = nil,
+                              onHero: Bool = false) -> some View {
         // 深海影院行标题：光柱记号 + 粗标题 + 箭头，
-        // 和发现页横排同一语言
+        // 和发现页横排同一语言。浮层第一排标题压在
+        // 大海报下沿上，白字 + 阴影才看得清。
         CineRowHeader(title: text, subtitle: subtitle)
+            .foregroundStyle(onHero && floatingOverlap > 0
+                             ? Color.white : Color.primary)
+            .shadow(color: onHero && floatingOverlap > 0
+                    ? .black.opacity(0.55) : .clear,
+                    radius: 5, y: 1)
             .padding(.horizontal, 14)
             .padding(.top, 6)
     }

@@ -112,6 +112,78 @@ enum DiscoverParallaxPolicy {
     }
 }
 
+/// 底部海报浮层（真机要求）：小海报那一排不再
+/// 贴在一块实底面板上，而是透明地浮在大海报
+/// 下沿上面——静止时就压住大图底部一截，上下
+/// 拖动时整排跟手指走、大图在底下慢移变暗，
+/// 卡片阴影随拖动变大变深、微微放大抬起，
+/// 感觉是浮在上面的；延伸背景那块底拖动时
+/// 淡下去，不再像一张纸盖住大图。
+/// scroll 同视差：上拉为正、下拉过滚为负。
+enum DiscoverFloatingPolicy {
+    /// 小海报浮层压住大海报下沿的高度：
+    /// 行标题 + 卡片上半截都在大图上面，
+    /// 大图片名信息相应上移让出这一截。
+    static func overlap(isPad: Bool) -> CGFloat {
+        isPad ? 64 : 48
+    }
+
+    /// 现在播放同款浮层：下面第一排是继续观看
+    /// 3D 海报，行标题 + 大卡比发现横卡高，
+    /// 浮层要压得更深，卡片上半截才真正在
+    /// 大海报上面浮着。
+    static func nowOverlap(isPad: Bool) -> CGFloat {
+        isPad ? 120 : 96
+    }
+
+    /// 拖动抬升量 0...1：软曲线跟手，拉得越远
+    /// 增量越小，松手回弹不生硬。
+    static func lift(scroll: CGFloat) -> Double {
+        tanh(Double(abs(scroll)) / 150)
+    }
+
+    /// 整排额外位移：上拉时再往上浮一点（和
+    /// 大图慢移拉开层距），下拉时往下沉一点
+    /// 离开大图信息，都是小幅度不抢滚动本身。
+    static func rowOffset(scroll: CGFloat) -> CGFloat {
+        let amount = CGFloat(lift(scroll: scroll))
+        return scroll >= 0 ? -9 * amount : 6 * amount
+    }
+
+    /// 拖动时卡片微微放大，像被手指拎起来。
+    static func cardScale(scroll: CGFloat) -> CGFloat {
+        1 + 0.02 * CGFloat(lift(scroll: scroll))
+    }
+
+    /// 浮层阴影：静止已有明显投影离开大图，
+    /// 拖动时半径/浓度/下落一起变大，浮得更高。
+    static func shadowRadius(scroll: CGFloat) -> CGFloat {
+        10 + 16 * CGFloat(lift(scroll: scroll))
+    }
+
+    static func shadowOpacity(scroll: CGFloat) -> Double {
+        0.38 + 0.27 * lift(scroll: scroll)
+    }
+
+    static func shadowY(scroll: CGFloat) -> CGFloat {
+        5 + 10 * CGFloat(lift(scroll: scroll))
+    }
+
+    /// 卡片玻璃收边亮度：拖动时边缘更亮，
+    /// 和底下大图分得更开。
+    static func rimOpacity(scroll: CGFloat) -> Double {
+        0.16 + 0.22 * lift(scroll: scroll)
+    }
+
+    /// 延伸背景底的浓度：静止时完整垫在横排
+    /// 后面和大图连成一幅；一上拉就淡下去，
+    /// 小海报直接浮在变暗的大图上；下拉保持。
+    static func sheetOpacity(scroll: CGFloat) -> Double {
+        guard scroll > 0 else { return 1 }
+        return 1 - 0.85 * tanh(Double(scroll) / 180)
+    }
+}
+
 /// 备受欢迎：宽幅大卡横排，剧照优先、竖海报
 /// 原比例垫模糊底不裁脸，片名压左下。
 struct DiscoverWideRow: View {
@@ -372,6 +444,10 @@ struct DiscoverScoreBoard: View {
 /// 海报走；点中间那张直接续播。
 struct ContinueCoverFlow: View {
     let entries: [HistoryEntry]
+    /// 纵向拖动距离：这一排浮在现在播放大海报
+    /// 上，拖动时投影变大、卡片微放大抬起，
+    /// 见 DiscoverFloatingPolicy。
+    var floatScroll: CGFloat = 0
     let onResume: (HistoryEntry) -> Void
     @State private var centerID: String?
     @Environment(\.accessibilityReduceMotion)
@@ -387,7 +463,7 @@ struct ContinueCoverFlow: View {
     }
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 2) {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 18) {
                     ForEach(entries) { entry in
@@ -418,7 +494,8 @@ struct ContinueCoverFlow: View {
                     }
                 }
                 .scrollTargetLayout()
-                .padding(.vertical, 16)
+                // 浮层投影空间，拖动变大不被裁。
+                .padding(.vertical, 24)
             }
             .scrollTargetBehavior(.viewAligned)
             .scrollPosition(id: $centerID)
@@ -440,22 +517,9 @@ struct ContinueCoverFlow: View {
                            value: centerEntry.id)
             }
         }
-        .background {
-            // 背景色随中间海报走，翻页整块换光。
-            LinearGradient(
-                colors: [
-                    PosterRGB.fallback(
-                        forTitle: centerEntry?.item.title ?? "")
-                        .ambience.color.opacity(0.55),
-                    Color.black.opacity(0.25),
-                ],
-                startPoint: .top, endPoint: .bottom)
-            .animation(.easeInOut(duration: 0.55),
-                       value: centerEntry?.id)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 22,
-                                    style: .continuous))
-        .padding(.horizontal, 10)
+        // 不再垫实底面板：卡片直接浮在现在播放
+        // 大海报和整页氛围色上，靠投影离开底图；
+        // 背景氛围仍随大海报走（整页 ambience）。
     }
 
     private func coverCard(_ entry: HistoryEntry) -> some View {
@@ -490,8 +554,23 @@ struct ContinueCoverFlow: View {
             .frame(width: cardWidth, height: cardHeight)
             .clipShape(RoundedRectangle(cornerRadius: 16,
                                         style: .continuous))
-            .shadow(color: .black.opacity(0.45),
-                    radius: 14, y: 8)
+            // 浮层收边 + 投影，上下拖动时变大变深。
+            .overlay {
+                RoundedRectangle(cornerRadius: 16,
+                                 style: .continuous)
+                    .strokeBorder(
+                        .white.opacity(DiscoverFloatingPolicy
+                            .rimOpacity(scroll: floatScroll)),
+                        lineWidth: 1)
+            }
+            .scaleEffect(DiscoverFloatingPolicy
+                .cardScale(scroll: floatScroll))
+            .shadow(color: .black.opacity(DiscoverFloatingPolicy
+                        .shadowOpacity(scroll: floatScroll)),
+                    radius: DiscoverFloatingPolicy
+                        .shadowRadius(scroll: floatScroll),
+                    y: DiscoverFloatingPolicy
+                        .shadowY(scroll: floatScroll))
         }
         .buttonStyle(.droplet)
         .accessibilityLabel(

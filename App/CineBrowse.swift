@@ -93,6 +93,10 @@ struct CineTop10Row: View {
     /// 当前大图（背景延伸在发现页做，这里只收
     /// 备将来对齐；不参与排版）。
     var heroItem: DiscoverItem? = nil
+    /// 纵向拖动距离（上拉正、下拉负）：这一排是
+    /// 浮在大海报上的浮层，拖动时卡片阴影变大、
+    /// 微微放大抬起，见 DiscoverFloatingPolicy。
+    var floatScroll: CGFloat = 0
 
     private var cardHeight: CGFloat {
         #if os(tvOS)
@@ -131,11 +135,13 @@ struct CineTop10Row: View {
                     }
                 }
                 .padding(.horizontal, PadLayout.isPad ? 34 : 20)
-                .padding(.vertical, 4)
+                // 上下留足浮层阴影的空间，拖动时
+                // 投影变大也不被横滑区裁掉。
+                .padding(.vertical, 16)
             }
         }
-        .padding(.top, 14)
-        .padding(.bottom, 6)
+        .padding(.top, 2)
+        .padding(.bottom, 0)
         // 海报排和行标题字体都不给浮动侧栏让位：
         // 从左边缘正常排，侧栏玻璃压在上面透出
         // 海报和字，横滑能把被压住的滑出来看全。
@@ -178,7 +184,25 @@ struct CineTop10Row: View {
         .clipped()
         .clipShape(RoundedRectangle(cornerRadius: 14,
                                     style: .continuous))
-        .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
+        // 浮层收边 + 投影：静止就离开大图一层，
+        // 上下拖动时阴影变大变深、卡片微微放大，
+        // 感觉是浮在大海报上面的。
+        .overlay {
+            RoundedRectangle(cornerRadius: 14,
+                             style: .continuous)
+                .strokeBorder(
+                    .white.opacity(DiscoverFloatingPolicy
+                        .rimOpacity(scroll: floatScroll)),
+                    lineWidth: 1)
+        }
+        .scaleEffect(DiscoverFloatingPolicy
+            .cardScale(scroll: floatScroll))
+        .shadow(color: .black.opacity(DiscoverFloatingPolicy
+                    .shadowOpacity(scroll: floatScroll)),
+                radius: DiscoverFloatingPolicy
+                    .shadowRadius(scroll: floatScroll),
+                y: DiscoverFloatingPolicy
+                    .shadowY(scroll: floatScroll))
     }
 
     @ViewBuilder

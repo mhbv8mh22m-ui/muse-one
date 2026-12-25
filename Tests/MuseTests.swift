@@ -3354,6 +3354,60 @@ extension MuseTests {
             .imageScale(scroll: 5000, heroHeight: hero), 1.09)
     }
 
+    func testDiscoverFloatingLayer() {
+        // 底部海报浮层：整排压住大图下沿，静止
+        // 已有投影；上下拖动阴影变大、卡片微放大、
+        // 整排上拉多浮/下拉多沉，延伸底上拉淡下。
+        XCTAssertTrue(
+            DiscoverHeroLayout.lowerRowFloatsOverHero)
+        XCTAssertGreaterThan(
+            DiscoverFloatingPolicy.overlap(isPad: true),
+            DiscoverFloatingPolicy.overlap(isPad: false))
+        XCTAssertGreaterThan(
+            DiscoverFloatingPolicy.overlap(isPad: false), 0)
+        // 现在播放同款浮层，压得更深（继续观看大卡）。
+        XCTAssertGreaterThan(
+            DiscoverFloatingPolicy.nowOverlap(isPad: true),
+            DiscoverFloatingPolicy.overlap(isPad: true))
+        XCTAssertGreaterThan(
+            DiscoverFloatingPolicy.nowOverlap(isPad: false),
+            DiscoverFloatingPolicy.overlap(isPad: false))
+        XCTAssertEqual(DiscoverFloatingPolicy
+            .lift(scroll: 0), 0, accuracy: 0.001)
+        XCTAssertEqual(DiscoverFloatingPolicy
+            .rowOffset(scroll: 0), 0, accuracy: 0.01)
+        XCTAssertEqual(DiscoverFloatingPolicy
+            .cardScale(scroll: 0), 1, accuracy: 0.001)
+        XCTAssertGreaterThan(DiscoverFloatingPolicy
+            .shadowRadius(scroll: 0), 0)
+        // 上拉：浮得更高、阴影更大更深、底板淡下。
+        XCTAssertLessThan(DiscoverFloatingPolicy
+            .rowOffset(scroll: 240), 0)
+        XCTAssertGreaterThan(DiscoverFloatingPolicy
+            .shadowRadius(scroll: 240),
+            DiscoverFloatingPolicy.shadowRadius(scroll: 0))
+        XCTAssertGreaterThan(DiscoverFloatingPolicy
+            .shadowOpacity(scroll: 240),
+            DiscoverFloatingPolicy.shadowOpacity(scroll: 0))
+        XCTAssertGreaterThan(DiscoverFloatingPolicy
+            .cardScale(scroll: 240), 1)
+        XCTAssertLessThan(DiscoverFloatingPolicy
+            .sheetOpacity(scroll: 240), 0.3)
+        // 下拉过滚：整排下沉离开大图，底板不淡。
+        XCTAssertGreaterThan(DiscoverFloatingPolicy
+            .rowOffset(scroll: -160), 0)
+        XCTAssertEqual(DiscoverFloatingPolicy
+            .sheetOpacity(scroll: -160), 1, accuracy: 0.001)
+        // 软曲线：拉得越远增量越小，不生硬到点停。
+        let early = DiscoverFloatingPolicy.lift(scroll: 200)
+            - DiscoverFloatingPolicy.lift(scroll: 100)
+        let late = DiscoverFloatingPolicy.lift(scroll: 900)
+            - DiscoverFloatingPolicy.lift(scroll: 800)
+        XCTAssertGreaterThan(early, late)
+        XCTAssertLessThan(DiscoverFloatingPolicy
+            .lift(scroll: 5000), 1.01)
+    }
+
     func testDiscoverPanoramaHero() {
         // 全景大图：下面只留一排横向卡，横卡矮、
         // 大图加高占屏，背景随大海报延伸；

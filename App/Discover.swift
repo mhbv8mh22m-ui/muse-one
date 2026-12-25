@@ -69,6 +69,10 @@ enum DiscoverHeroLayout {
     static let lowerRowIsLandscape = true
     static let lowerCardAspect: CGFloat = 16.0 / 9.0
     static let backgroundExtendsFromHero = true
+    /// 底部小海报做浮层（真机要求）：整排压在
+    /// 大海报下沿上，上下拖动时浮在上面，
+    /// 不贴实底面板，见 DiscoverFloatingPolicy。
+    static let lowerRowFloatsOverHero = true
     /// 下面一排海报正常显示、不给侧栏让位（真机
     /// 要求）：横排从左边缘按正常边距排，浮动玻璃
     /// 侧栏压在上面，海报从玻璃底下透出来，横滑
@@ -364,6 +368,19 @@ struct DiscoverView: View {
         #endif
     }
 
+    /// 底部小海报浮层压住大海报下沿的高度
+    /// （真机要求）：只在手机/iPad 的一排横卡
+    /// 布局上浮，网格/列表墙和 TV/Mac 不动。
+    private var floatingOverlap: CGFloat {
+        #if os(iOS)
+        guard layout == "rows" else { return 0 }
+        return DiscoverFloatingPolicy.overlap(
+            isPad: PadLayout.isPad)
+        #else
+        return 0
+        #endif
+    }
+
     /// 头图贴顶（含状态栏下），「发现」透明大字与控件
     /// 浮在上面。大海报整幅填满（见 DiscoverHeroLayout）。
     private var heroHeight: CGFloat {
@@ -635,7 +652,9 @@ struct DiscoverView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, PadLayout.isPad ? 34 : 20)
-        .padding(.bottom, 30)
+        // 底部小海报是浮在大图下沿的浮层，片名
+        // 信息上移让出浮层压住的那一截，不叠字。
+        .padding(.bottom, 30 + floatingOverlap)
         // 字体不给侧栏让位：片名/评分/按钮从左边缘
         // 正常排，浮动玻璃侧栏压在上面透出字来。
         #if !os(tvOS)
@@ -944,26 +963,39 @@ struct DiscoverView: View {
                         .heroOffset(scroll: parallaxScroll))
                     .zIndex(0)
                 posterLayout
+                    // 底部小海报做浮层：整排抬起来压在
+                    // 大海报下沿上，上下拖动时再多浮
+                    // 一点（上拉）/沉一点（下拉），大图
+                    // 在底下慢移变暗，层距拉得开。
+                    .offset(y: -floatingOverlap
+                            + (layout == "rows"
+                               ? DiscoverFloatingPolicy
+                                   .rowOffset(
+                                       scroll: parallaxScroll)
+                               : 0))
                     .zIndex(1)
-                    // 盖上来时要有实底，不然大图从
-                    // 海报间隙里透出来穿帮；氛围底
-                    // 和整页同色，静止时看不出接缝，
-                    // 横排自带的延伸背景在它上面。
+                    // 网格/列表墙盖上来时要有实底，不然
+                    // 大图从海报间隙里透出来穿帮。一排
+                    // 横卡是浮层：不要实底面板，小海报
+                    // 直接浮在大图上（延伸背景在横排
+                    // 自己身上，拖动时会淡下去）。
                     .background {
-                        // 不透明实底（氛围色渐沉到黑/白），
-                        // 不用带大模糊的氛围层，滚动不卡。
-                        LinearGradient(
-                            colors: Theme.isLight
-                                ? [ambience.scaled(1.9).color,
-                                   Color.white]
-                                : [ambience.scaled(0.55).color,
-                                   Color.black],
-                            startPoint: .top, endPoint: .bottom)
-                        // 静止时透明（保持原来的氛围底），
-                        // 一上拉就快速实起来盖住大图。
-                        .opacity(parallaxScroll > 0
-                                 ? min(1, Double(parallaxScroll) / 60)
-                                 : 0)
+                        if layout != "rows" {
+                            // 不透明实底（氛围色渐沉到黑/白），
+                            // 不用带大模糊的氛围层，滚动不卡。
+                            LinearGradient(
+                                colors: Theme.isLight
+                                    ? [ambience.scaled(1.9).color,
+                                       Color.white]
+                                    : [ambience.scaled(0.55).color,
+                                       Color.black],
+                                startPoint: .top, endPoint: .bottom)
+                            // 静止时透明（保持原来的氛围底），
+                            // 一上拉就快速实起来盖住大图。
+                            .opacity(parallaxScroll > 0
+                                     ? min(1, Double(parallaxScroll) / 60)
+                                     : 0)
+                        }
                     }
                 if loadingMore {
                     PosterWallSkeleton(label: "海报加载中…",
@@ -1231,18 +1263,25 @@ struct DiscoverView: View {
                 CineTop10Row(items: CineBrowse.topTen(sortedItems),
                              title: categoryLabel(currentCategoryID),
                              scale: wall.cardScale,
-                             heroItem: heroItem)
+                             heroItem: heroItem,
+                             floatScroll: parallaxScroll)
             } else if let first = rows.first {
                 // 片单太少凑不齐榜单时，退回当前类一排。
                 categoryRow(first)
             }
         }
-        .padding(.bottom, 28)
+        // 浮层整排上抬压住大图下沿，底部多留
+        // 同样高度，延伸背景仍铺到原来位置不露边。
+        .padding(.bottom, 28 + floatingOverlap)
         // 背景随大海报延伸下来：同一张图模糊压暗垫在
         // 横排后面，翻页换图跟着换，和大图连成一幅；
         // 延伸背景同样不给侧栏让位，铺到左边缘。
+        // 上下拖动时这块底淡下去，小海报直接浮在
+        // 变暗的大图上，不像一张纸盖上来。
         .background {
             heroExtensionBackground
+                .opacity(DiscoverFloatingPolicy
+                    .sheetOpacity(scroll: parallaxScroll))
                 #if !os(tvOS)
                 .ignoresSafeArea(.container, edges: .leading)
                 #endif
@@ -1292,8 +1331,10 @@ struct DiscoverView: View {
                 LazyHStack(spacing: wall.cardSpacing) {
                     ForEach(row.items) { item in
                         NavigationLink(value: item.sourceContext) {
-                            DiscoverRowCard(item: item,
-                                            scale: wall.cardScale)
+                            DiscoverRowCard(
+                                item: item,
+                                scale: wall.cardScale,
+                                floatScroll: parallaxScroll)
                         }
                         .buttonStyle(.droplet)
                         .accessibilityLabel(
@@ -1301,7 +1342,8 @@ struct DiscoverView: View {
                     }
                 }
                 .padding(.horizontal, 14)
-                .padding(.vertical, 4)
+                // 浮层阴影空间，拖动变大不被裁。
+                .padding(.vertical, 16)
             }
         }
         .padding(.vertical, 14)
@@ -1747,6 +1789,9 @@ struct DiscoverCard: View {
 struct DiscoverRowCard: View {
     let item: DiscoverItem
     var scale: Double = 1.0
+    /// 纵向拖动距离：浮层阴影/放大随拖动变，
+    /// 见 DiscoverFloatingPolicy（兜底一排同榜单排）。
+    var floatScroll: CGFloat = 0
     @Environment(\.isFocused) private var focused
 
     /// 下面一排横向卡（16:9，真机要求）：高度矮，
@@ -1816,7 +1861,20 @@ struct DiscoverRowCard: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(.white, lineWidth: focused ? 3 : 0))
+                .strokeBorder(
+                    .white.opacity(focused ? 1
+                        : DiscoverFloatingPolicy
+                            .rimOpacity(scroll: floatScroll)),
+                    lineWidth: focused ? 3 : 1))
+            // 浮在大海报上的投影，拖动时变大变深。
+            .scaleEffect(DiscoverFloatingPolicy
+                .cardScale(scroll: floatScroll))
+            .shadow(color: .black.opacity(DiscoverFloatingPolicy
+                        .shadowOpacity(scroll: floatScroll)),
+                    radius: DiscoverFloatingPolicy
+                        .shadowRadius(scroll: floatScroll),
+                    y: DiscoverFloatingPolicy
+                        .shadowY(scroll: floatScroll))
         #if os(tvOS)
         .scaleEffect(focused ? 1.06 : 1)
         .animation(.spring(response: 0.28, dampingFraction: 0.8),
