@@ -1907,6 +1907,53 @@ extension MuseTests {
         store.pinnedSiteKeys = []
     }
 
+    func testWarehouseMorePolicy() {
+        // 满一屏 + 更多：先只列一屏，下面加「更多」，
+        // 点一次再展开一屏，不全部列出。
+        // iPad 横屏全部订阅源：4 列 × 3 行 = 12。
+        XCTAssertEqual(
+            WarehouseMorePolicy.pageSize(
+                viewportWidth: 1148, viewportHeight: 740,
+                minCardWidth: 248, reservedHeight: 32), 12)
+        // 手机全部订阅源：2 列 × 5 行 = 10。
+        XCTAssertEqual(
+            WarehouseMorePolicy.pageSize(
+                viewportWidth: 358, viewportHeight: 750,
+                minCardWidth: 160, reservedHeight: 32), 10)
+        // 设置页上方添加框占高，一屏只剩 4 列 × 2 行 = 8。
+        XCTAssertEqual(
+            WarehouseMorePolicy.pageSize(
+                viewportWidth: 1120, viewportHeight: 740,
+                minCardWidth: 248, reservedHeight: 320), 8)
+        // 40 个仓：一屏 12，还剩 28；点三次更多列完，
+        // 列完下面不再有「更多」。
+        XCTAssertEqual(
+            WarehouseMorePolicy.visibleCount(
+                total: 40, pagesShown: 1, pageSize: 12), 12)
+        XCTAssertTrue(
+            WarehouseMorePolicy.hasMore(
+                total: 40, pagesShown: 1, pageSize: 12))
+        XCTAssertEqual(
+            WarehouseMorePolicy.remainingCount(
+                total: 40, pagesShown: 1, pageSize: 12), 28)
+        XCTAssertEqual(
+            WarehouseMorePolicy.visibleCount(
+                total: 40, pagesShown: 3, pageSize: 12), 36)
+        XCTAssertEqual(
+            WarehouseMorePolicy.visibleCount(
+                total: 40, pagesShown: 4, pageSize: 12), 40)
+        XCTAssertFalse(
+            WarehouseMorePolicy.hasMore(
+                total: 40, pagesShown: 4, pageSize: 12))
+        // 仓少于一屏：全列出来，不加「更多」。
+        XCTAssertEqual(
+            WarehouseMorePolicy.visibleCount(
+                total: 8, pagesShown: 1, pageSize: 12), 8)
+        XCTAssertFalse(
+            WarehouseMorePolicy.hasMore(
+                total: 8, pagesShown: 1, pageSize: 12))
+    }
+
     func testSourceManagement() {
         let store = Store()
         let a = Site(key: "mg-a", name: "甲", type: 1, api: "https://a.example.com/")

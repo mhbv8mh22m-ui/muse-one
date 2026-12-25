@@ -385,6 +385,58 @@ enum WarehouseSourceMenuAction: String, CaseIterable {
     }
 }
 
+/// 仓列表「满一屏 + 更多」：仓有几十个时不要全部列出，
+/// 先显示满一屏，下面加「更多」，点一次再展开一屏，
+/// 直到列完。页大小按可用宽高和卡片尺寸算（列数 ×
+/// 一屏行数），旋转/分屏尺寸变了跟着变；单测锁住
+/// 不许一上来全列、也不许点更多没反应。
+enum WarehouseMorePolicy {
+    /// 一屏能放几张仓卡。reservedHeight 是列表上方
+    /// 已占掉的高度（设置页的添加框等），扣掉后剩下的
+    /// 才算列表自己的一屏；至少留一行，不会算出 0。
+    static func pageSize(viewportWidth: Double,
+                         viewportHeight: Double,
+                         minCardWidth: Double,
+                         spacing: Double = 10,
+                         aspect: Double = 1.45,
+                         reservedHeight: Double = 0) -> Int {
+        let width = max(viewportWidth, minCardWidth)
+        let columns = max(
+            1, Int((width + spacing) / (minCardWidth + spacing)))
+        let cardWidth = (width - spacing * Double(columns - 1))
+            / Double(columns)
+        let cardHeight = cardWidth / max(aspect, 0.1)
+        let usableHeight = max(viewportHeight - reservedHeight,
+                               cardHeight)
+        let rows = max(
+            1, Int((usableHeight + spacing)
+                   / (cardHeight + spacing)))
+        return columns * rows
+    }
+
+    /// 已展开 pagesShown 屏时实际显示几个（不超过总数）。
+    static func visibleCount(total: Int, pagesShown: Int,
+                             pageSize: Int) -> Int {
+        guard total > 0, pageSize > 0 else { return 0 }
+        return min(total, max(1, pagesShown) * pageSize)
+    }
+
+    /// 下面还要不要加「更多」。
+    static func hasMore(total: Int, pagesShown: Int,
+                        pageSize: Int) -> Bool {
+        visibleCount(total: total, pagesShown: pagesShown,
+                     pageSize: pageSize) < total
+    }
+
+    /// 还没列出的仓有几个（「更多」按钮上写清）。
+    static func remainingCount(total: Int, pagesShown: Int,
+                               pageSize: Int) -> Int {
+        max(0, total - visibleCount(total: total,
+                                    pagesShown: pagesShown,
+                                    pageSize: pageSize))
+    }
+}
+
 /// 用户自建的源分组（源管理 → 新建分组）：只存源 key，
 /// 源本身仍在各自的仓里，刷新订阅不丢分组。
 struct SiteGroup: Codable, Identifiable {

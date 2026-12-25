@@ -1863,6 +1863,41 @@ struct AllSubscriptionsCard: View {
     }
 }
 
+/// 仓列表底部的「更多」：满一屏后下面加这一颗，
+/// 点一次再展开一屏，不全部列出。还剩几个写清，
+/// 点按当场展开（带动画），不跳页。全部展开后
+/// remaining 传 nil，同一颗变「收起」回到一屏。
+struct WarehouseMoreButton: View {
+    let remaining: Int?
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Text(remaining == nil ? "收起" : "更多")
+                    .font(.headline.weight(.semibold))
+                if let remaining {
+                    Text("还剩 \(remaining) 个仓")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                Image(systemName: remaining == nil
+                      ? "chevron.up" : "chevron.down")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+            .contentShape(RoundedRectangle(cornerRadius: 16))
+        }
+        .buttonStyle(.droplet)
+        .glassCard(cornerRadius: 16)
+        .accessibilityLabel(remaining.map {
+            "更多，还剩 \($0) 个仓"
+        } ?? "收起")
+    }
+}
+
 /// 全部订阅源：点卡进来才看到所有仓。仓两排图片卡
 /// （手机两列、iPad 四列左右），背景是打包的真实照片
 /// （建筑/风景/美食/人物等，按仓名稳定选一张，同一个仓
@@ -1878,6 +1913,34 @@ struct AllSubscriptionsView: View {
     /// 卡上压「刷新中…」当场给反馈，不等结果才说话。
     @State private var refreshingWarehouseURLs: Set<String> = []
     @State private var warehouseStatus: [String: String] = [:]
+    /// 满一屏 + 更多：先只列满一屏的仓，下面加「更多」，
+    /// 点一次再展开一屏，不全部列出。窗口尺寸量出来
+    /// 算一屏几张，旋转/分屏跟着变。
+    @State private var viewportSize = CGSize(
+        width: PadLayout.isPad ? 1180 : 390,
+        height: PadLayout.isPad ? 820 : 844)
+    @State private var warehousePagesShown = 1
+
+    private var warehousePageSize: Int {
+        #if os(tvOS)
+        let minCardWidth = 300.0
+        #else
+        let minCardWidth = PadLayout.isPad ? 248.0 : 160.0
+        #endif
+        return WarehouseMorePolicy.pageSize(
+            viewportWidth: Double(viewportSize.width) - 32,
+            viewportHeight: Double(viewportSize.height),
+            minCardWidth: minCardWidth,
+            reservedHeight: 32)
+    }
+
+    private var visibleWarehouses: [SubscriptionRecord] {
+        Array(store.subscriptionsPinnedFirst.prefix(
+            WarehouseMorePolicy.visibleCount(
+                total: store.subscriptionsPinnedFirst.count,
+                pagesShown: warehousePagesShown,
+                pageSize: warehousePageSize)))
+    }
 
     /// 仓卡网格列：手机严格两列，iPad/TV 按宽度多列，
     /// 和仓内源背景图卡同一套列宽。
@@ -1896,8 +1959,30 @@ struct AllSubscriptionsView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 10) {
                 LazyVGrid(columns: warehouseColumns, spacing: 10) {
-                    ForEach(store.subscriptionsPinnedFirst) { record in
+                    ForEach(visibleWarehouses) { record in
                         warehouseCard(record)
+                    }
+                }
+                if WarehouseMorePolicy.hasMore(
+                    total: store.subscriptionsPinnedFirst.count,
+                    pagesShown: warehousePagesShown,
+                    pageSize: warehousePageSize) {
+                    WarehouseMoreButton(
+                        remaining: WarehouseMorePolicy
+                            .remainingCount(
+                                total: store
+                                    .subscriptionsPinnedFirst.count,
+                                pagesShown: warehousePagesShown,
+                                pageSize: warehousePageSize)) {
+                        withAnimation(.easeInOut(duration: 0.3)) {
+                            warehousePagesShown += 1
+                        }
+                    }
+                } else if warehousePagesShown > 1 {
+                    WarehouseMoreButton(remaining: nil) {
+                        withAnimation(.easeInOut(duration: 0.3)) {
+                            warehousePagesShown = 1
+                        }
                     }
                 }
                 if !store.siteGroups.isEmpty {
@@ -1920,6 +2005,16 @@ struct AllSubscriptionsView: View {
             .padding()
         }
         .cinemaBackground()
+        // 量窗口尺寸算一屏几张仓卡（满一屏 + 更多）。
+        .background {
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { viewportSize = proxy.size }
+                    .onChange(of: proxy.size) { _, size in
+                        viewportSize = size
+                    }
+            }
+        }
         .navigationTitle("全部订阅源")
         .toolbar {
             Button {
@@ -4664,6 +4759,12 @@ struct SettingsView: View {
     @State private var settingsWarehouseToDelete: SubscriptionRecord?
     @State private var settingsRefreshingWarehouses: Set<String> = []
     @State private var settingsWarehouseStatus: [String: String] = [:]
+    // 设置里订阅源和全部订阅源同款图片卡，满一屏后
+    // 下面加「更多」逐屏展开，不全部列出。
+    @State private var settingsViewportSize = CGSize(
+        width: PadLayout.isPad ? 1180 : 390,
+        height: PadLayout.isPad ? 820 : 844)
+    @State private var settingsWarehousePagesShown = 1
     @State private var settingsSiteToTest: Site?
     @State private var settingsSiteToDelete: Site?
     @State private var settingsRefreshingSites: Set<String> = []
@@ -5193,6 +5294,18 @@ struct SettingsView: View {
                 .padding(.vertical, 14)
         }
         .cinemaBackground()
+        // 量窗口尺寸：订阅源卡算一屏几张（满一屏 + 更多）。
+        .background {
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear {
+                        settingsViewportSize = proxy.size
+                    }
+                    .onChange(of: proxy.size) { _, size in
+                        settingsViewportSize = size
+                    }
+            }
+        }
         .navigationTitle(title)
     }
 
@@ -5425,67 +5538,46 @@ struct SettingsView: View {
                     pullSubscriptionLives()
                 }
                 Divider().opacity(0.3)
-                Text("已导入的订阅").font(.subheadline.bold())
-                ForEach(store.subscriptions) { subscription in
-                    HStack {
-                        Image(systemName: "antenna.radiowaves.left.and.right")
-                            .foregroundStyle(Theme.amber)
-                        VStack(alignment: .leading) {
-                            // 和点播源/全部订阅源一样显示中文仓名，
-                            // 不露拼音文件名（feimao → 肥猫）。
-                            HStack(spacing: 5) {
-                                Text(subscription.displayName)
-                                    .lineLimit(1).truncationMode(.tail)
-                                if store.isPinned(
-                                    warehouse: subscription) {
-                                    Image(systemName: "pin.fill")
-                                        .font(.caption)
-                                        .foregroundStyle(Theme.amber)
-                                }
-                            }
-                            Text(settingsWarehouseSubtitle(subscription))
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        Spacer()
-                        if settingsRefreshingWarehouses
-                            .contains(subscription.urlString) {
-                            ProgressView().controlSize(.small)
-                        }
-                        Button(role: .destructive) {
-                            settingsWarehouseToDelete = subscription
-                        } label: {
-                            Image(systemName: "trash")
-                        }
-                        .buttonStyle(.droplet)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("已导入的订阅").font(.subheadline.bold())
+                    Text("共 \(store.subscriptions.count) 个仓")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                // 和全部订阅源同款图片卡：中文仓名白字压左下，
+                // 置顶排最前。满一屏后下面加「更多」逐屏
+                // 展开，不全部列出（几十个仓一列到底太长）。
+                LazyVGrid(columns: settingsWarehouseColumns,
+                          spacing: 10) {
+                    ForEach(visibleSettingsWarehouses) { record in
+                        settingsWarehouseCard(record)
                     }
-                    .contentShape(Rectangle())
-                    .contextMenu {
-                        ForEach(WarehouseSourceMenuAction.allCases,
-                                id: \.self) { action in
-                            Button(role: action == .delete
-                                   ? .destructive : nil) {
-                                handleSettingsWarehouseMenu(
-                                    action, record: subscription)
-                            } label: {
-                                Label(action.title(
-                                    pinned: store.isPinned(
-                                        warehouse: subscription),
-                                    refreshing:
-                                        settingsRefreshingWarehouses
-                                        .contains(
-                                            subscription.urlString)),
-                                      systemImage: action.systemImage(
-                                        pinned: store.isPinned(
-                                            warehouse: subscription)))
-                            }
-                            .disabled(action == .refresh
-                                      && settingsRefreshingWarehouses
-                                        .contains(
-                                            subscription.urlString))
+                }
+                if WarehouseMorePolicy.hasMore(
+                    total: store.subscriptionsPinnedFirst.count,
+                    pagesShown: settingsWarehousePagesShown,
+                    pageSize: settingsWarehousePageSize) {
+                    WarehouseMoreButton(
+                        remaining: WarehouseMorePolicy
+                            .remainingCount(
+                                total: store
+                                    .subscriptionsPinnedFirst.count,
+                                pagesShown:
+                                    settingsWarehousePagesShown,
+                                pageSize:
+                                    settingsWarehousePageSize)) {
+                        withAnimation(.easeInOut(duration: 0.3)) {
+                            settingsWarehousePagesShown += 1
                         }
                     }
+                } else if settingsWarehousePagesShown > 1 {
+                    WarehouseMoreButton(remaining: nil) {
+                        withAnimation(.easeInOut(duration: 0.3)) {
+                            settingsWarehousePagesShown = 1
+                        }
+                    }
+                }
                 }
             }
         }
@@ -5524,12 +5616,159 @@ struct SettingsView: View {
         }
     }
 
-    private func settingsWarehouseSubtitle(
+    /// 设置里仓卡网格列：和全部订阅源同一套
+    /// （手机两列、iPad/TV 按宽度多列）。
+    private var settingsWarehouseColumns: [GridItem] {
+        #if os(tvOS)
+        [GridItem(.adaptive(minimum: 300), spacing: 18)]
+        #else
+        PadLayout.isPad
+            ? [GridItem(.adaptive(minimum: 248), spacing: 16)]
+            : [GridItem(.flexible(), spacing: 10),
+               GridItem(.flexible(), spacing: 10)]
+        #endif
+    }
+
+    /// 设置页一屏几张仓卡：上方添加框等占掉约 320，
+    /// 剩下的高度才算列表的一屏。
+    private var settingsWarehousePageSize: Int {
+        #if os(tvOS)
+        let minCardWidth = 300.0
+        #else
+        let minCardWidth = PadLayout.isPad ? 248.0 : 160.0
+        #endif
+        return WarehouseMorePolicy.pageSize(
+            viewportWidth: Double(settingsViewportSize.width) - 60,
+            viewportHeight: Double(settingsViewportSize.height),
+            minCardWidth: minCardWidth,
+            reservedHeight: 320)
+    }
+
+    private var visibleSettingsWarehouses: [SubscriptionRecord] {
+        Array(store.subscriptionsPinnedFirst.prefix(
+            WarehouseMorePolicy.visibleCount(
+                total: store.subscriptionsPinnedFirst.count,
+                pagesShown: settingsWarehousePagesShown,
+                pageSize: settingsWarehousePageSize)))
+    }
+
+    /// 设置里一个仓的图片卡：和全部订阅源同款
+    /// （照片背景 + 仓名/源数白字压左下 + 右上图钉），
+    /// 点卡进仓看源，长按置顶/源测试/刷新/删除。
+    private func settingsWarehouseCard(
+        _ record: SubscriptionRecord
+    ) -> some View {
+        let pinned = store.isPinned(warehouse: record)
+        return NavigationLink {
+            WarehouseSourcesView(record: record)
+        } label: {
+            ZStack(alignment: .bottomLeading) {
+                Image(SourceCardArtwork.assetName(
+                    siteName: record.displayName,
+                    key: record.urlString))
+                    .resizable()
+                    .scaledToFill()
+                LinearGradient(
+                    colors: [.clear, .black.opacity(0.68)],
+                    startPoint: .center, endPoint: .bottom)
+                VStack(alignment: .leading, spacing: 2) {
+                    // 中文仓名，不露拼音文件名（feimao → 肥猫）。
+                    Text(record.displayName)
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .shadow(color: .black.opacity(0.55),
+                                radius: 3, y: 1)
+                    Text(settingsWarehouseCardSummary(record))
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.88))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .shadow(color: .black.opacity(0.55),
+                                radius: 3, y: 1)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .aspectRatio(1.45, contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .overlay {
+                RoundedRectangle(cornerRadius: 14)
+                    .strokeBorder(.white.opacity(0.14),
+                                  lineWidth: 1)
+            }
+            .opacity(store.isEnabled(warehouse: record) ? 1 : 0.55)
+            .contentShape(RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(.droplet)
+        .overlay(alignment: .topTrailing) {
+            Button {
+                store.togglePin(warehouse: record)
+            } label: {
+                Image(systemName: pinned ? "pin.fill" : "pin")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 30, height: 30)
+                    .background(.black.opacity(0.32), in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .padding(8)
+            .accessibilityLabel(pinned ? "取消置顶" : "置顶")
+        }
+        .overlay(alignment: .topLeading) {
+            if let status =
+                settingsWarehouseStatus[record.urlString] {
+                HStack(spacing: 5) {
+                    if settingsRefreshingWarehouses
+                        .contains(record.urlString) {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(.white)
+                    }
+                    Text(status)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(.black.opacity(0.45), in: Capsule())
+                .padding(8)
+            }
+        }
+        .contextMenu {
+            ForEach(WarehouseSourceMenuAction.allCases,
+                    id: \.self) { action in
+                Button(role: action == .delete
+                       ? .destructive : nil) {
+                    handleSettingsWarehouseMenu(
+                        action, record: record)
+                } label: {
+                    Label(action.title(
+                        pinned: pinned,
+                        refreshing: settingsRefreshingWarehouses
+                            .contains(record.urlString)),
+                          systemImage: action
+                            .systemImage(pinned: pinned))
+                }
+                .disabled(action == .refresh
+                          && settingsRefreshingWarehouses
+                            .contains(record.urlString))
+            }
+        }
+    }
+
+    private func settingsWarehouseCardSummary(
         _ record: SubscriptionRecord
     ) -> String {
-        var parts = ["\(record.sites.count) 个来源"]
-        if let status = settingsWarehouseStatus[record.urlString] {
-            parts.append(status)
+        var parts = ["\(record.sites.count) 个源"]
+        if !record.lives.isEmpty {
+            parts.append("含直播")
+        }
+        if !store.isEnabled(warehouse: record) {
+            parts.append("已关闭")
         }
         return parts.joined(separator: " · ")
     }
