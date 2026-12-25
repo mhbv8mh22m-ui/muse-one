@@ -450,9 +450,14 @@ struct MPVPlayerView: UIViewRepresentable {
                 guard let valuePtr = property.data else { return }
                 let buffering = valuePtr.assumingMemoryBound(
                     to: Int64.self).pointee > 0
-                // 缓冲层跟 paused-for-cache 走，进出都报。
+                // 缓冲层跟 paused-for-cache 走；但文件
+                // 还没加载时初值就是 false，那不等于
+                // 出了画面，不许据此撤缓冲层。
                 DispatchQueue.main.async { [weak self] in
-                    self?.onBuffering?(buffering)
+                    guard let self else { return }
+                    if buffering || self.hasPlayed {
+                        self.onBuffering?(buffering)
+                    }
                 }
                 if buffering { reportBufferStats() }
                 guard buffering else { return }

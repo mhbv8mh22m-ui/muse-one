@@ -305,7 +305,10 @@ struct VLCPlayerView: UIViewRepresentable {
 
         func mediaPlayerBufferingChanged(_ progress: Float) {
             // 缓冲层跟真实进度走：没满就是在等，满了撤层。
-            onBuffering?(progress < 1)
+            // progress 可能是 0...100 标度，先归一再判，
+            // 否则 5% 就误报不缓冲、黑屏无提示。
+            onBuffering?(BufferingStats
+                .isBufferingProgress(Double(progress)))
             // 进度报给缓冲层显示（0...1 / 0...100 两标度兼容）。
             if let percent = BufferingStats.normalizedPercent(
                 Double(progress)) {
@@ -322,7 +325,8 @@ struct VLCPlayerView: UIViewRepresentable {
                 onBufferStats?(stats)
             }
             // 播起来之后又缓冲 = 卡顿（限频上报，防刷屏）。
-            guard hasPlayed, progress < 1,
+            guard hasPlayed,
+                  BufferingStats.isBufferingProgress(Double(progress)),
                   Date().timeIntervalSince(lastStallReport) > 5
             else { return }
             lastStallReport = Date()

@@ -224,6 +224,9 @@ struct PlayerView: View {
     /// 重连代次：换集/换地址后旧的重连回调作废，
     /// 不串到新一集上误重启。
     @State private var recoveryGeneration = 0
+    /// AirPlay 外放已提示过：画面投到外部设备时本机
+    /// 只剩占位图标，不明说就像卡死黑屏。
+    @State private var externalPlaybackNotified = false
     @State private var resumePosition: Double = 0
     @State private var vlcRestartToken = 0
     @State private var vlcAudioTracks: [PlaybackTrackInfo] = []
@@ -787,7 +790,12 @@ struct PlayerView: View {
         playerStage2
             .onReceive(Timer.publish(every: 1, on: .main, in: .common)
                 .autoconnect()) { _ in
-                isPlaying = useExternalKernel ? vlcPlaying : (player?.rate ?? 0) > 0
+                // 外核 isPlaying 看真实状态：还没出画面或
+                // 正在缓冲时不算在播，按钮露播放键，
+                // 点下去走恢复/重启，不会误当暂停。
+                isPlaying = useExternalKernel
+                    ? (vlcPlaying && hasStartedPlayback && !isBuffering)
+                    : (player?.rate ?? 0) > 0
                 if !useExternalKernel, player?.currentItem?.status == .failed {
                     handleFailure(.network)
                 }
@@ -899,6 +907,8 @@ struct PlayerView: View {
                 #if os(tvOS)
                 pokeTVControls()
                 #endif
+                resetWatchdogTimers()
+                setBuffering(true)
                 start()
                 syncPresence()
                 maybeWhisper(companionEmotion, force: true)
@@ -1338,6 +1348,10 @@ struct PlayerView: View {
                     return
                 }
                 failureHandled = false
+                // 真重启这一刻重新计首帧超时，不拿退避
+                // 等待的时间误判新一轮还没起播就超时。
+                resetWatchdogTimers()
+                setBuffering(true)
                 if useExternalKernel {
                     vlcRestartToken += 1
                 } else {
@@ -1361,6 +1375,15 @@ struct PlayerView: View {
             setBuffering(false, markStarted: false)
             recoveryExhausted = true
             failureHandled = false
+            // 真停下来：图标露播放键，点它重新自救；
+            // 不留一个还在后台空转的播放器装在播。
+            player?.pause()
+            if useExternalKernel {
+                PlayerCommandCenter.shared.send(.pause)
+            }
+            vlcPlaying = false
+            isPlaying = false
+            userPaused = false
             showBanner(message + "点播放键可再试一次。",
                        persistent: true)
         }
@@ -1370,7 +1393,9 @@ struct PlayerView: View {
     private func handleVLCTime(position: Double, duration: Double) {
         // 外核开始报进度 = 画面已经出来，撤掉缓冲层；
         // 之后再卡住由 onBuffering / handleStall 重新点亮。
-        if position > 0 || duration > 0 { setBuffering(false) }
+        if position > 0 || duration > 0 {
+            setBuffering(false, markStarted: true)
+        }
         nowSeconds = position
         if duration > 0 { durationSeconds = duration }
         if !cues.isEmpty {
@@ -1677,7 +1702,10 @@ struct PlayerView: View {
     @ViewBuilder
     private var bufferingOverlay: some View {
         if PlaybackBufferingLogic.shouldShow(
-            isBuffering: isBuffering, userPaused: userPaused) {
+            isBuffering: isBuffering,
+            hasStartedPlayback: hasStartedPlayback,
+            userPaused: userPaused,
+            recoveryExhausted: recoveryExhausted) {
             PlaybackBufferingOverlay(
                 style: BufferingAnimationStyle.resolved(
                     bufferingStyleRaw),
@@ -1691,8 +1719,11 @@ struct PlayerView: View {
         }
     }
 
+    /// markStarted 只许真实进度/画面尺寸就绪时传 true：
+    /// 内核误报「不缓冲」不等于出了画面，误标已播
+    /// 会让首帧看门狗与进度冻结看门狗两头落空。
     private func setBuffering(_ buffering: Bool,
-                              markStarted: Bool = true) {
+                              markStarted: Bool = false) {
         if buffering {
             if !isBuffering {
                 bufferingSince = Date()
@@ -1832,12 +1863,31 @@ struct PlayerView: View {
                 withAnimation { stallBanner = "" }
             }
         }
-        if isBuffering {
-            bufferingElapsed = now.timeIntervalSince(bufferingSince)
+        if isBuffering || !hasStartedPlayback {
+            bufferingElapsed = hasStartedPlayback
+                ? now.timeIntervalSince(bufferingSince)
+                : now.timeIntervalSince(lastProgressAdvanceAt)
         }
         if !useExternalKernel {
             if let player, let item = player.currentItem {
+                // AirPlay 外放：本机只剩系统占位图标，
+                // 明说画面在外部设备，不装卡死。
+                if player.isExternalPlaybackActive {
+                    if !externalPlaybackNotified {
+                        externalPlaybackNotified = true
+                        showBanner("画面已投到外部设备，本机只显示控制；点投屏键可切回本机。")
+                    }
+                } else {
+                    externalPlaybackNotified = false
+                }
                 if item.status != .failed {
+                    // 画面尺寸就绪且真在走 = 出过画面。
+                    let frameSize = item.presentationSize
+                    if frameSize.width >= 16,
+                       frameSize.height >= 16,
+                       player.rate > 0 {
+                        hasStartedPlayback = true
+                    }
                     let waiting = player.timeControlStatus
                         == .waitingToPlayAtSpecifiedRate
                     let buffering = PlaybackBufferingLogic
@@ -1901,7 +1951,20 @@ struct PlayerView: View {
             lastProgressAdvanceAt = now
             return
         }
-        if isBuffering {
+        if !hasStartedPlayback {
+            // 首帧硬超时不看 isBuffering：内核误报
+            // 不缓冲时也必须自救，绝不永久黑屏。
+            let elapsed = now.timeIntervalSince(
+                lastProgressAdvanceAt)
+            bufferingElapsed = elapsed
+            if PlaybackWatchdog.noFrameTimedOut(
+                secondsSinceAdvance: elapsed,
+                hasStartedPlayback: hasStartedPlayback,
+                isLive: isLive) {
+                setBuffering(true)
+                handleWatchdogTimeout()
+            }
+        } else if isBuffering {
             bufferingElapsed = now.timeIntervalSince(bufferingSince)
             if PlaybackWatchdog.bufferingTimedOut(
                 elapsed: bufferingElapsed,
@@ -2204,6 +2267,9 @@ struct PlayerView: View {
         ) { time in
             Task { @MainActor in
                 nowSeconds = time.seconds
+                if time.seconds > 0.2 {
+                    hasStartedPlayback = true
+                }
                 if let duration = player?.currentItem?.duration.seconds,
                    duration.isFinite, duration > 0 {
                     durationSeconds = duration
@@ -4206,11 +4272,20 @@ extension PlayerView {
             controlsHideTask?.cancel()
             showControls = true
         } else {
-            // 自救终态下点播放 = 重新自救：清状态、真重启
-            // 当前核（系统核重建 item，外核 restartToken），
-            // 不是只把暂停标志翻回来干等。
-            if recoveryExhausted {
-                resetRecoveryState()
+            // 点播放恢复：自救终态清状态重新自救；
+            // 还没出过画面且等了几秒，真重启当前核
+            // （系统核重建 item，外核 restartToken），
+            // 不是只把暂停标志翻回来干等一个没起来的
+            // 播放器。未终态时保留已试核/重连计数，
+            // 换核链不断。
+            if PlaybackResumeLogic.shouldRestart(
+                hasStartedPlayback: hasStartedPlayback,
+                recoveryExhausted: recoveryExhausted,
+                secondsSinceAdvance: Date()
+                    .timeIntervalSince(lastProgressAdvanceAt)) {
+                if recoveryExhausted {
+                    resetRecoveryState()
+                }
                 withAnimation { stallBanner = "" }
                 resetWatchdogTimers()
                 setBuffering(true)

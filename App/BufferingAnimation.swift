@@ -113,6 +113,17 @@ struct BufferingStats: Equatable {
         guard percent <= 100 else { return nil }
         return percent
     }
+
+    /// VLC 缓冲进度是不是还在缓冲：progress 可能是
+    /// 0...100 标度，旧写法 progress < 1 在 5% 时就
+    /// 报「不缓冲」，缓冲层被撤、首帧看门狗落空。
+    /// 先归一成百分比再判；拿不到进度按还在缓冲算。
+    static func isBufferingProgress(_ progress: Double) -> Bool {
+        guard let percent = normalizedPercent(progress) else {
+            return true
+        }
+        return percent < 99.5
+    }
 }
 
 /// 网卡累计接收字节（Wi-Fi en* + 蜂窝 pdp_ip*，不含回环）。
@@ -466,6 +477,17 @@ enum PlaybackBufferingLogic {
     static func shouldShow(isBuffering: Bool,
                            userPaused: Bool) -> Bool {
         isBuffering && !userPaused
+    }
+
+    /// 还没出过画面就必须露缓冲层，哪怕内核误报
+    /// 「不缓冲」：黑屏无字最像卡死。用户暂停与
+    /// 自救终态（常驻提示换线路）时不露。
+    static func shouldShow(isBuffering: Bool,
+                           hasStartedPlayback: Bool,
+                           userPaused: Bool,
+                           recoveryExhausted: Bool) -> Bool {
+        !userPaused && !recoveryExhausted
+            && (isBuffering || !hasStartedPlayback)
     }
 
     static func isInitial(hasStartedPlayback: Bool) -> Bool {

@@ -162,6 +162,32 @@ enum PlaybackWatchdog {
         recoveryExhausted: Bool) -> Bool {
         !recoveryExhausted
     }
+
+    /// 还没出过画面时的硬超时：不看 isBuffering。
+    /// 外核会在首帧前误报「不缓冲」（VLC 进度标度、
+    /// mpv paused-for-cache 初值），旧逻辑只在
+    /// isBuffering 时查首帧超时、只在出过画面后查
+    /// 进度冻结，两头落空就永久黑屏（2026-12-25
+    /// 真机：无缓冲层、无进度条、点播放也没反应）。
+    static func noFrameTimedOut(secondsSinceAdvance: Double,
+                                hasStartedPlayback: Bool,
+                                isLive: Bool) -> Bool {
+        !hasStartedPlayback
+            && secondsSinceAdvance >= initialTimeout(isLive: isLive)
+    }
+}
+
+/// 点播放键恢复时要不要真重启当前核：自救终态必重启；
+/// 还没出过画面且已等了几秒，只发 resume 给一个
+/// 没起来的播放器等于没救，必须重建/restartToken；
+/// 刚进来还在正常缓冲时不重启，免得越点越慢。
+enum PlaybackResumeLogic {
+    static func shouldRestart(hasStartedPlayback: Bool,
+                              recoveryExhausted: Bool,
+                              secondsSinceAdvance: Double) -> Bool {
+        if recoveryExhausted { return true }
+        return !hasStartedPlayback && secondsSinceAdvance >= 4
+    }
 }
 
 enum KernelFallbackPlanner {

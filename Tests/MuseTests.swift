@@ -1294,6 +1294,41 @@ extension MuseTests {
             secondsSinceAdvance: 15, hasStartedPlayback: true,
             userPaused: false, isScrubbing: false,
             position: 0, duration: 0, isLive: true))
+        // 首帧硬超时不看 isBuffering：内核误报不缓冲
+        // 也必须自救；出过画面后不走这条。
+        XCTAssertFalse(PlaybackWatchdog.noFrameTimedOut(
+            secondsSinceAdvance: 11.9,
+            hasStartedPlayback: false, isLive: false))
+        XCTAssertTrue(PlaybackWatchdog.noFrameTimedOut(
+            secondsSinceAdvance: 12,
+            hasStartedPlayback: false, isLive: false))
+        XCTAssertTrue(PlaybackWatchdog.noFrameTimedOut(
+            secondsSinceAdvance: 10,
+            hasStartedPlayback: false, isLive: true))
+        XCTAssertFalse(PlaybackWatchdog.noFrameTimedOut(
+            secondsSinceAdvance: 60,
+            hasStartedPlayback: true, isLive: false))
+        // 点播放恢复：终态必重启；没出画面等够 4 秒
+        // 重启；刚进来正常缓冲不重启；出过画面不重启。
+        XCTAssertTrue(PlaybackResumeLogic.shouldRestart(
+            hasStartedPlayback: true, recoveryExhausted: true,
+            secondsSinceAdvance: 0))
+        XCTAssertTrue(PlaybackResumeLogic.shouldRestart(
+            hasStartedPlayback: false, recoveryExhausted: false,
+            secondsSinceAdvance: 4))
+        XCTAssertFalse(PlaybackResumeLogic.shouldRestart(
+            hasStartedPlayback: false, recoveryExhausted: false,
+            secondsSinceAdvance: 3.9))
+        XCTAssertFalse(PlaybackResumeLogic.shouldRestart(
+            hasStartedPlayback: true, recoveryExhausted: false,
+            secondsSinceAdvance: 60))
+        // VLC 缓冲进度两标度：5 是 5% 还在缓冲，
+        // 不是旧写法的「大于 1 就不缓冲」。
+        XCTAssertTrue(BufferingStats.isBufferingProgress(5))
+        XCTAssertTrue(BufferingStats.isBufferingProgress(0.5))
+        XCTAssertFalse(BufferingStats.isBufferingProgress(100))
+        XCTAssertFalse(BufferingStats.isBufferingProgress(1))
+        XCTAssertTrue(BufferingStats.isBufferingProgress(-1))
     }
 
     func testRecoveryExhaustedTerminalState() {
@@ -3796,6 +3831,20 @@ extension MuseTests {
             isBuffering: true, userPaused: true))
         XCTAssertFalse(PlaybackBufferingLogic.shouldShow(
             isBuffering: false, userPaused: false))
+        // 没出过画面必须露缓冲层，哪怕内核误报不缓冲；
+        // 用户暂停/自救终态不露。
+        XCTAssertTrue(PlaybackBufferingLogic.shouldShow(
+            isBuffering: false, hasStartedPlayback: false,
+            userPaused: false, recoveryExhausted: false))
+        XCTAssertFalse(PlaybackBufferingLogic.shouldShow(
+            isBuffering: false, hasStartedPlayback: true,
+            userPaused: false, recoveryExhausted: false))
+        XCTAssertFalse(PlaybackBufferingLogic.shouldShow(
+            isBuffering: false, hasStartedPlayback: false,
+            userPaused: true, recoveryExhausted: false))
+        XCTAssertFalse(PlaybackBufferingLogic.shouldShow(
+            isBuffering: true, hasStartedPlayback: false,
+            userPaused: false, recoveryExhausted: true))
         XCTAssertTrue(PlaybackBufferingLogic.isInitial(
             hasStartedPlayback: false))
         XCTAssertFalse(PlaybackBufferingLogic.isInitial(
