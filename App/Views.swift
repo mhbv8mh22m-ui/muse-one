@@ -2690,6 +2690,7 @@ var sourceCardColumns: [GridItem] {
 struct WarehouseSourcesView: View {
     @EnvironmentObject private var store: Store
     let record: SubscriptionRecord
+    @State private var showingTest = false
 
     /// 仓的最新记录：长按源/仓「刷新」后 store 里的仓
     /// 已换新（id 也变，按订阅地址认），本页不能还拿着
@@ -2729,10 +2730,30 @@ struct WarehouseSourcesView: View {
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
-                        Text("包含 \(visibleCount) 个源，点源看海报墙")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 4)
+                        HStack(spacing: 12) {
+                            Text("包含 \(visibleCount) 个源，点源看海报墙")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            // 仓内一键测源：不用长按仓找入口，
+                            // 点开只测本仓这批源并自动开测，
+                            // 测完能隐藏失效源。
+                            Button {
+                                showingTest = true
+                            } label: {
+                                Label("一键测源",
+                                      systemImage: "gauge.with.dots.needle.67percent")
+                                    .font(.subheadline.weight(.bold))
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 10)
+                                    .background(Theme.amberGradient,
+                                                in: Capsule())
+                                    .foregroundStyle(Theme.onAmber)
+                                    .contentShape(Capsule())
+                            }
+                            .buttonStyle(.droplet)
+                        }
+                        .padding(.horizontal, 4)
                         ForEach(pinnedSites) { site in
                             PinnedSitePosterWall(
                                 site: site,
@@ -2754,6 +2775,17 @@ struct WarehouseSourcesView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        .sheet(isPresented: $showingTest) {
+            NavigationStack {
+                DetectSitesView(
+                    scopeTitle: "源测试 · \(currentRecord.displayName)",
+                    scopedSites: pinnedSites + otherSites,
+                    scopedWarehouseName: currentRecord.displayName,
+                    autoStart: true,
+                    showsCloseButton: true)
+            }
+            .environmentObject(store)
+        }
     }
 
 }
