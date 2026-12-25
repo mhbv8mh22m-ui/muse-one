@@ -709,14 +709,14 @@ struct TVHomePage: View {
                         LazyHStack(spacing: 30) {
                             ForEach(store.history.prefix(18)) { entry in
                                 NavigationLink {
-                                    PlayerView(
-                                        title: "\(entry.item.title) · \(entry.episodeTitle)",
-                                        urlString: entry.episodeURL,
-                                        vodItem: entry.item,
+                                    ResolvePlayView(
+                                        item: entry.item,
                                         episode: Episode(
                                             sourceName: "",
                                             title: entry.episodeTitle,
-                                            urlString: entry.episodeURL))
+                                            urlString: entry.episodeURL),
+                                        initialResolvedURL: entry.episodeURL,
+                                        startsFullscreen: true)
                                 } label: {
                                     VStack(alignment: .leading,
                                            spacing: 8) {
@@ -1341,14 +1341,14 @@ struct TVHistoryPage: View {
                     ) {
                         ForEach(store.history) { entry in
                             NavigationLink {
-                                PlayerView(
-                                    title: "\(entry.item.title) · \(entry.episodeTitle)",
-                                    urlString: entry.episodeURL,
-                                    vodItem: entry.item,
+                                ResolvePlayView(
+                                    item: entry.item,
                                     episode: Episode(
                                         sourceName: "",
                                         title: entry.episodeTitle,
-                                        urlString: entry.episodeURL))
+                                        urlString: entry.episodeURL),
+                                    initialResolvedURL: entry.episodeURL,
+                                    startsFullscreen: true)
                             } label: {
                                 VStack(alignment: .leading, spacing: 8) {
                                     PosterCard(item: entry.item)

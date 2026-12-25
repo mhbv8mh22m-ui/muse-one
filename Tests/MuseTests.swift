@@ -2113,6 +2113,28 @@ extension MuseTests {
         XCTAssertFalse(TrailerRevealPolicy.shouldHide(state: 3))
         XCTAssertGreaterThan(
             TrailerRevealPolicy.revealDelayMilliseconds, 0)
+        // 预告无画面修复：嵌入身份用 Bundle ID 自报，
+        // 不冒充 youtube 域名；状态事件丢了兜底露出，
+        // 明确暂停/报错仍藏回海报。
+        XCTAssertEqual(
+            TrailerRevealPolicy.embedOrigin(
+                bundleID: "com.liujie.muse.player"),
+            "https://com.liujie.muse.player")
+        XCTAssertEqual(
+            TrailerRevealPolicy.embedOrigin(bundleID: nil),
+            "https://com.liujie.muse.player")
+        XCTAssertTrue(TrailerRevealPolicy
+            .shouldFallbackReveal(state: -1))
+        XCTAssertTrue(TrailerRevealPolicy
+            .shouldFallbackReveal(state: 3))
+        XCTAssertFalse(TrailerRevealPolicy
+            .shouldFallbackReveal(state: 2))
+        XCTAssertFalse(TrailerRevealPolicy
+            .shouldFallbackReveal(
+                state: TrailerRevealPolicy.errorState))
+        XCTAssertGreaterThan(
+            TrailerRevealPolicy.fallbackRevealMilliseconds,
+            TrailerRevealPolicy.revealDelayMilliseconds)
         // 从播放页返回：小头像同一个形象复用播放器接着播，
         // 不重建（重建会先黑屏、大图盖住现在播放页）；
         // 换形象才新建。

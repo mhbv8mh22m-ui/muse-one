@@ -108,13 +108,14 @@ struct AIChatView: View {
                 ResolvePlayView(item: target.item, episode: target.episode)
             }
             .navigationDestination(item: $resumeTarget) { target in
-                PlayerView(
-                    title: "\(target.item.title) · \(target.episodeTitle)",
-                    urlString: target.episodeURL,
-                    vodItem: target.item,
+                // 助手续播同历史：原地换集，不弹小界面。
+                ResolvePlayView(
+                    item: target.item,
                     episode: Episode(sourceName: "",
                                      title: target.episodeTitle,
-                                     urlString: target.episodeURL))
+                                     urlString: target.episodeURL),
+                    initialResolvedURL: target.episodeURL,
+                    startsFullscreen: true)
             }
             .onAppear(perform: appear)
             .onChange(of: voice.transcript) { _, transcript in

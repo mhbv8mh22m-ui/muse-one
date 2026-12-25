@@ -1510,15 +1510,19 @@ struct NowView: View {
 
     private func playerDestination(
         _ entry: HistoryEntry) -> some View {
-        PlayerView(
-            title: "\(entry.item.title) · \(entry.episodeTitle)",
-            urlString: entry.episodeURL,
-            vodItem: entry.item,
+        // 继续观看也走 ResolvePlayView 持有选集状态：
+        // 弧形剧集点哪集原地换哪集、全屏跳转播放，
+        // 不再弹一个小界面盖在旧集上面（真机反馈）。
+        // 首集地址已是解析后直链，直接播不重解析。
+        ResolvePlayView(
+            item: entry.item,
             episode: Episode(
                 sourceName: "",
                 title: entry.episodeTitle,
                 urlString: entry.episodeURL
-            )
+            ),
+            initialResolvedURL: entry.episodeURL,
+            startsFullscreen: true
         )
     }
 
@@ -7833,14 +7837,15 @@ struct PlaybackHistoryView: View {
             get: { resumeEntry != nil },
             set: { if !$0 { resumeEntry = nil } })) {
             if let resumeEntry {
-                PlayerView(
-                    title: "\(resumeEntry.item.title) · \(resumeEntry.episodeTitle)",
-                    urlString: resumeEntry.episodeURL,
-                    vodItem: resumeEntry.item,
+                // 历史续播同继续观看：原地换集，不弹小界面。
+                ResolvePlayView(
+                    item: resumeEntry.item,
                     episode: Episode(
                         sourceName: "",
                         title: resumeEntry.episodeTitle,
-                        urlString: resumeEntry.episodeURL))
+                        urlString: resumeEntry.episodeURL),
+                    initialResolvedURL: resumeEntry.episodeURL,
+                    startsFullscreen: true)
             }
         }
         .task(id: deduped.first?.item.pic) {
@@ -7992,11 +7997,29 @@ struct ResolvePlayView: View {
     @EnvironmentObject private var store: Store
     let item: VodItem
     @State var episode: Episode
+    /// 历史/继续观看首集已是解析后直链：直接播，
+    /// 不拿直链再走一遍插件解析（会解析失败）。
+    /// 换集后 episode 换成选集原始地址，照常解析。
+    var initialResolvedURL: String?
+    /// 历史/继续观看进来直接全屏（旧行为），不先进
+    /// 竖屏信息页；详情选集进来仍竖屏页起步。
+    var startsFullscreen = false
 
     @State private var resolved: APIClient.PlayResult?
     @State private var error: String?
     /// 用户切到全屏后换集/连播保持全屏，不掉回竖屏页。
-    @State private var preferFullscreen = false
+    @State private var preferFullscreen: Bool
+
+    init(item: VodItem, episode: Episode,
+         initialResolvedURL: String? = nil,
+         startsFullscreen: Bool = false) {
+        self.item = item
+        _episode = State(initialValue: episode)
+        self.initialResolvedURL = initialResolvedURL
+        self.startsFullscreen = startsFullscreen
+        _preferFullscreen = State(
+            initialValue: startsFullscreen)
+    }
 
     var body: some View {
         Group {
@@ -8038,6 +8061,13 @@ struct ResolvePlayView: View {
         .task(id: episode.urlString) {
             resolved = nil
             error = nil
+            if let initialResolvedURL,
+               episode.urlString == initialResolvedURL {
+                resolved = APIClient.PlayResult(
+                    url: initialResolvedURL, headers: [:],
+                    needsSniffing: false)
+                return
+            }
             do {
                 var result = try await APIClient.resolvePlay(
                     site: store.site(forKey: item.siteKey),

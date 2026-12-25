@@ -6,6 +6,36 @@ import SwiftUI
 import UIKit
 #endif
 
+
+/// 换集兜底呈现：全屏覆盖跳转播放，不用 sheet 小窗
+/// （iPad 上 sheet 是居中小卡，旧集还留在后面）。
+/// macOS 没有 fullScreenCover，退回 sheet。
+private struct EpisodeFallbackPresentation: ViewModifier {
+    @Binding var episode: Episode?
+    let item: VodItem?
+    @EnvironmentObject private var store: Store
+
+    func body(content: Content) -> some View {
+        #if os(iOS) || os(tvOS)
+        content.fullScreenCover(item: $episode) { selected in
+            if let item {
+                ResolvePlayView(item: item, episode: selected,
+                                startsFullscreen: true)
+                    .environmentObject(store)
+            }
+        }
+        #else
+        content.sheet(item: $episode) { selected in
+            if let item {
+                ResolvePlayView(item: item, episode: selected,
+                                startsFullscreen: true)
+                    .environmentObject(store)
+            }
+        }
+        #endif
+    }
+}
+
 struct PlayerView: View {
     let title: String
     let urlString: String
@@ -720,15 +750,13 @@ struct PlayerView: View {
             .sheet(isPresented: $showSubtitleSheet) {
                 subtitleSheet.playbackGlassSheet()
             }
-            // 历史续播入口没给换集回调：弧形选集点哪集，
-            // 就地解析播放哪集，不返回详情页。
-            .sheet(item: $fallbackEpisode) { selected in
-                if let episodeItem {
-                    ResolvePlayView(item: episodeItem,
-                                    episode: selected)
-                        .environmentObject(store)
-                }
-            }
+            // 入口没给换集回调时的兜底：弧形选集点哪集，
+            // 全屏跳转播放哪集，绝不弹小界面盖在旧集上
+            // （真机反馈：点剧集出现小界面、不是跳转播放）。
+            // 正常入口（详情/继续观看/历史）都走
+            // ResolvePlayView 原地换集，不经过这里。
+            .modifier(EpisodeFallbackPresentation(
+                episode: $fallbackEpisode, item: episodeItem))
     }
 
     private var playerBody: some View {

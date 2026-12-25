@@ -155,10 +155,32 @@ enum TrailerLookup {
 enum TrailerRevealPolicy {
     /// 起播后等嵌入层标题淡掉再露出画面。
     static let revealDelayMilliseconds = 1400
+    /// 状态事件迟迟不来时的兜底露出（真机反馈：
+    /// 预告无画面）：状态握手丢了但视频其实在播时，
+    /// 一直藏着就只剩海报。等够久标题早淡掉了，
+    /// 露出来至少有画面；明确报错（-2）仍藏回海报，
+    /// 不把错误卡压在海报上。
+    static let fallbackRevealMilliseconds = 7000
+    /// 嵌入层报错时 JS 转发的状态码（非 YouTube 官方码）。
+    static let errorState = -2
     /// YouTube 播放状态：1 播放、3 缓冲，其余都不露。
     static func shouldReveal(state: Int) -> Bool { state == 1 }
     static func shouldHide(state: Int) -> Bool {
         state != 1 && state != 3
+    }
+    static func shouldFallbackReveal(state: Int) -> Bool {
+        // 只兜「没收到事件 / 一直缓冲」：明确暂停、播完、
+        // 报错都藏回海报，不露嵌入层标题和错误卡。
+        state == -1 || state == 3
+    }
+    /// 嵌入页身份：YouTube 现在要求嵌入方用 Referer
+    /// 自报家门（https://<Bundle ID>）。以前 baseURL
+    /// 写成 youtube-nocookie.com 等于冒充 YouTube 自己，
+    /// 被拒播（152/153），预告只有海报没有画面。
+    static func embedOrigin(bundleID: String?) -> String {
+        let id = (bundleID ?? "com.liujie.muse.player")
+            .lowercased()
+        return "https://" + id
     }
 }
 
@@ -194,6 +216,19 @@ struct TrailerWebView: View {
                 revealed = false
             }
         }
+        // 兜底露出：状态事件丢了也不能一直没画面。
+        .task(id: youtubeKey) {
+            revealed = false
+            playerState = -1
+            try? await Task.sleep(for: .milliseconds(
+                TrailerRevealPolicy.fallbackRevealMilliseconds))
+            guard !Task.isCancelled, !revealed,
+                  TrailerRevealPolicy.shouldFallbackReveal(
+                    state: playerState) else { return }
+            withAnimation(.easeInOut(duration: 0.45)) {
+                revealed = true
+            }
+        }
     }
 }
 
@@ -204,6 +239,9 @@ private struct TrailerWebRepresentable {
 
     final class Coordinator: NSObject, WKScriptMessageHandler {
         var onStateChange: (Int) -> Void
+        /// 已加载的预告 key：换片时同一 WebView 要重载，
+        /// 不能还放上一部的预告 / 黑画面。
+        var loadedKey: String?
         init(onStateChange: @escaping (Int) -> Void) {
             self.onStateChange = onStateChange
         }
@@ -245,46 +283,86 @@ private struct TrailerWebRepresentable {
         // 同时监听播放状态，真正播起来才露出画面，
         // 嵌入层的标题 / 频道名 / 播放钮不压在视频上。
         // iv_load_policy=3 关标注，cc_load_policy=0 不自动出字幕。
+        // 身份必须自报：baseURL 与 origin 都用
+        // https://<Bundle ID>，冒充 youtube 域名会被
+        // YouTube 拒播（152/153），真机就是无画面。
+        let origin = TrailerRevealPolicy.embedOrigin(
+            bundleID: Bundle.main.bundleIdentifier)
+        let encodedOrigin = origin
+            .replacingOccurrences(of: ":", with: "%3A")
+            .replacingOccurrences(of: "/", with: "%2F")
         let html = """
         <!DOCTYPE html><html><head>
         <meta name="viewport" content="width=device-width,initial-scale=1">
+        <meta name="referrer" content="strict-origin-when-cross-origin">
         <style>html,body{margin:0;padding:0;background:#000;height:100%;overflow:hidden}
         iframe{position:absolute;top:50%;left:50%;width:104vw;height:58.5vw;\
         min-height:104vh;min-width:184.9vh;transform:translate(-50%,-50%);\
         border:0;pointer-events:none}
         </style></head><body>
         <iframe id="player" allow="autoplay; encrypted-media" \
-        src="https://www.youtube-nocookie.com/embed/\(youtubeKey)?autoplay=1&mute=\(muted ? 1 : 0)&controls=0&loop=1&playlist=\(youtubeKey)&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&cc_load_policy=0&fs=0&disablekb=1&enablejsapi=1">
+        referrerpolicy="strict-origin-when-cross-origin" \
+        src="https://www.youtube.com/embed/\(youtubeKey)?autoplay=1&mute=\(muted ? 1 : 0)&controls=0&loop=1&playlist=\(youtubeKey)&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&cc_load_policy=0&fs=0&disablekb=1&enablejsapi=1&origin=\(encodedOrigin)">
         </iframe>
         <script>
         var frame=document.getElementById('player');
+        var playing=false;
+        function post(state){
+          if(window.webkit&&window.webkit.messageHandlers
+             &&window.webkit.messageHandlers.trailerState){
+            window.webkit.messageHandlers.trailerState
+              .postMessage(state);
+          }
+        }
+        function command(func){
+          if(frame&&frame.contentWindow){
+            frame.contentWindow.postMessage(JSON.stringify(
+              {event:'command',func:func,args:[]}),'*');
+          }
+        }
         function listen(){
           if(frame&&frame.contentWindow){
             frame.contentWindow.postMessage(
-              JSON.stringify({event:'listening',id:'player'}),'*');
+              JSON.stringify({event:'listening',id:'player',
+                              channel:'widget'}),'*');
           }
         }
-        frame.addEventListener('load',listen);
+        frame.addEventListener('load',function(){
+          listen(); command('playVideo');
+        });
         var tries=0;
         var timer=setInterval(function(){
           listen();
-          if(++tries>20){clearInterval(timer);}
+          // 自动播放被拦 / 还没起播就催播，播起来停催。
+          if(!playing){ command('playVideo'); }
+          if(++tries>24||playing){clearInterval(timer);}
         },500);
         window.addEventListener('message',function(event){
           try{
             var data=typeof event.data==='string'
               ?JSON.parse(event.data):event.data;
-            if(data&&data.event==='onStateChange'
-               &&window.webkit&&window.webkit.messageHandlers
-               &&window.webkit.messageHandlers.trailerState){
-              window.webkit.messageHandlers.trailerState
-                .postMessage(data.info);
+            if(!data){return;}
+            if(data.event==='onStateChange'){
+              playing=(data.info===1);
+              post(data.info);
+            }else if(data.event==='onError'){
+              post(\(TrailerRevealPolicy.errorState));
+            }else if(data.event==='onReady'){
+              command('playVideo');
+            }else if(data.info
+                     &&typeof data.info.currentTime==='number'
+                     &&data.info.currentTime>0.5
+                     &&data.info.playerState===1){
+              // 状态事件丢了但进度在走：就是在播。
+              playing=true;
+              post(1);
             }
           }catch(error){}
         });
         </script></body></html>
         """
-        webView.loadHTMLString(html, baseURL: URL(string: "https://www.youtube-nocookie.com"))
+        webView.loadHTMLString(
+            html, baseURL: URL(string: origin))
     }
 
     func applyMute(to webView: WKWebView) {
@@ -300,11 +378,17 @@ private struct TrailerWebRepresentable {
 #if os(iOS)
 extension TrailerWebRepresentable: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
-        makeWebView(coordinator: context.coordinator)
+        context.coordinator.loadedKey = youtubeKey
+        return makeWebView(coordinator: context.coordinator)
     }
     func updateUIView(_ webView: WKWebView, context: Context) {
         context.coordinator.onStateChange = onStateChange
-        applyMute(to: webView)
+        if context.coordinator.loadedKey != youtubeKey {
+            context.coordinator.loadedKey = youtubeKey
+            load(into: webView)
+        } else {
+            applyMute(to: webView)
+        }
     }
     static func dismantleUIView(
         _ webView: WKWebView, coordinator: Coordinator) {
@@ -315,11 +399,17 @@ extension TrailerWebRepresentable: UIViewRepresentable {
 #elseif os(macOS)
 extension TrailerWebRepresentable: NSViewRepresentable {
     func makeNSView(context: Context) -> WKWebView {
-        makeWebView(coordinator: context.coordinator)
+        context.coordinator.loadedKey = youtubeKey
+        return makeWebView(coordinator: context.coordinator)
     }
     func updateNSView(_ webView: WKWebView, context: Context) {
         context.coordinator.onStateChange = onStateChange
-        applyMute(to: webView)
+        if context.coordinator.loadedKey != youtubeKey {
+            context.coordinator.loadedKey = youtubeKey
+            load(into: webView)
+        } else {
+            applyMute(to: webView)
+        }
     }
     static func dismantleNSView(
         _ webView: WKWebView, coordinator: Coordinator) {
