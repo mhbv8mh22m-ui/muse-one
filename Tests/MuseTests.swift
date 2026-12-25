@@ -2813,8 +2813,9 @@ extension MuseTests {
         XCTAssertEqual(PadLayout.contentTopInset(pinned: false), 0)
         // 顶栏是居中纯文字小胶囊，不占满横屏。
         XCTAssertEqual(PadLayout.topBarHeight, 44)
-        // 顶栏字体是他选的 9 号隶变体。
-        XCTAssertEqual(PadLayout.topBarFontName, "STLibian-SC-Regular")
+        // 顶栏字体和挂件同一套系统字（15pt 半粗/加粗），
+        // 隶变体太细压亮海报看不见，已撤。
+        XCTAssertEqual(PadLayout.topBarFontSize, 15)
         // 侧栏浮动面板：四边留边距、大圆角，浮在背景上。
         XCTAssertEqual(PadLayout.sidebarMargin, 14)
         XCTAssertEqual(PadLayout.sidebarCornerRadius, 28)
