@@ -202,14 +202,44 @@ enum PlaybackHeaders {
 
 /// 起播自动换线：死线换核没用，同一条线三核轮完
 /// 近 20 秒才收尾（2026-12-26 真机一直卡死）。
-/// 第一核不出画面先换核（排除格式问题），第二核
-/// 还不出画面就换同集另一条线路，不再轮第三核。
+/// 前两条线第一核不出画面就先换线（死线最常见，
+/// 每条线只等一核的超时）；第三条起先换核排除
+/// 格式问题、第二核还不出画再换线，免得四条线
+/// 同一编码问题全被 AV 白试一遍、轮不到 VLC。
 enum StartupLineFallback {
     static let maxLines = 4
     static func shouldSwitchLine(
         hasStartedPlayback: Bool,
-        triedKernelCount: Int) -> Bool {
-        !hasStartedPlayback && triedKernelCount >= 1
+        triedKernelCount: Int,
+        lineAttempt: Int = 0) -> Bool {
+        !hasStartedPlayback
+            && (triedKernelCount >= 1 || lineAttempt < 2)
+    }
+}
+
+/// 解析播放地址总截止：插件 play() 本地 JS 给 30 秒、
+/// 网关给 90 秒、嗅探再给 20 秒，串起来最坏等两分
+/// 多钟骨架屏，看着就是卡死（1541 真机仍卡）。
+/// 整段解析封顶 25 秒，到点判这条线解析失败、
+/// 自动换同集另一条线，不让用户干等一条挂死的解析。
+enum ResolveDeadline {
+    static let seconds: Double = 25
+    static func shouldSwitchLineOnFailure(
+        triedLineCount: Int) -> Bool {
+        triedLineCount < StartupLineFallback.maxLines
+    }
+}
+
+/// 真出画判定：续播 seek 到 13:44 后，周期回调立刻
+/// 报 13:44、画面尺寸也可能先就绪，旧逻辑凭
+/// 「位置 > 0.2」就标已出画——首帧看门狗被关掉、
+/// 自动换线也不走，只剩 15 秒缓冲超时慢慢轮，
+/// 看着一直卡死。必须真往前播过起播锚点才算。
+enum PlaybackStartedLogic {
+    static func isRealStart(position: Double,
+                            anchorSeconds: Double) -> Bool {
+        position.isFinite
+            && position > anchorSeconds + 0.5
     }
 }
 
@@ -419,30 +449,39 @@ enum PlaybackWatchdog {
     /// 首帧超时按下载实况伸缩：几乎没数据（<20KB/s）
     /// 5 秒就换核/换线，不干等满 8 秒；数据在走
     /// （>250KB/s）说明线在送、只是首帧/解码慢，
-    /// 给到 14 秒，免得换核把已下载的全丢掉重下
-    /// （2026-12-25 真机：已加载几 MB 还不出画，
-    /// 换核重下越换越卡）。没测到网速按旧 8 秒。
+    /// 给到 10 秒（旧版 14 秒×两核×四线最坏等
+    /// 近两分钟，1541 真机看着一直卡死，封顶收紧）。
+    /// 已下载 2MB 还不出画多半是格式/解码问题，
+    /// 不再按高网速续命，8 秒就换。网速是整机
+    /// 网卡口径，海报/预告在下也会把数字顶高，
+    /// 更不能只凭它无限续命。没测到网速按旧 8 秒。
     static func noFrameTimeout(
         isLive: Bool,
-        speedBytesPerSecond: Double?) -> Double {
+        speedBytesPerSecond: Double?,
+        loadedBytes: Double? = nil) -> Double {
+        if let loadedBytes, loadedBytes >= 2_000_000 {
+            return 8
+        }
         guard let speed = speedBytesPerSecond,
               speed.isFinite, speed >= 0 else {
             return initialTimeout(isLive: isLive)
         }
         if speed < 20_000 { return 5 }
-        if speed > 250_000 { return 14 }
+        if speed > 250_000 { return 10 }
         return initialTimeout(isLive: isLive)
     }
 
     static func noFrameTimedOut(secondsSinceAdvance: Double,
                                 hasStartedPlayback: Bool,
                                 isLive: Bool,
-                                speedBytesPerSecond: Double? = nil)
+                                speedBytesPerSecond: Double? = nil,
+                                loadedBytes: Double? = nil)
         -> Bool {
         !hasStartedPlayback
             && secondsSinceAdvance >= noFrameTimeout(
                 isLive: isLive,
-                speedBytesPerSecond: speedBytesPerSecond)
+                speedBytesPerSecond: speedBytesPerSecond,
+                loadedBytes: loadedBytes)
     }
 }
 
@@ -497,19 +536,35 @@ enum KernelFallbackPlanner {
     /// 都卡在 VLC 缓冲 0%）。MKV 等 AV 播不了的格式
     /// 仍尊重手动核；默认 AV/自动照常逐级换核，
     /// 已试过的核不回头。
+    /// 系统核能不能播这个地址：扩展名不是 VLC 专属、
+    /// 文件名没明说 VP9/AV1、不是直播协议。少查
+    /// 后两样时，救回 AV 的 override 会被选核逻辑
+    /// 映射回 VLC（同核），换核回调不触发、
+    /// failureHandled 一直挂着，看门狗被永久堵死。
+    static func systemCanPlay(urlString: String) -> Bool {
+        let ext = SmartKernel.pathExtension(of: urlString)
+        let lower = urlString.lowercased()
+        return !SmartKernel.vlcExtensions.contains(ext)
+            && !SmartKernel.hasUnsupportedSystemCodecHint(
+                urlString)
+            && !lower.hasPrefix("rtmp")
+            && !lower.hasPrefix("rtsp")
+            && !lower.hasPrefix("udp")
+            && !lower.hasPrefix("rtp")
+    }
+
     static func noFrameRescueKernel(
         current: PlaybackKernelChoice,
         preference: String,
         urlString: String,
         tried: Set<PlaybackKernelChoice>)
         -> PlaybackKernelChoice? {
-        let ext = SmartKernel.pathExtension(of: urlString)
         // 只要不是 AV 明确播不了的格式（含无扩展名、
         // 未知扩展名直链）就先救回 AV 试：旧判定只认
         // 空/系统格式，域名后缀被误认成格式时救不回。
         if current != .system,
            !tried.contains(.system),
-           !SmartKernel.vlcExtensions.contains(ext) {
+           systemCanPlay(urlString: urlString) {
             return .system
         }
         guard PlaybackKernelDefault.allowsAutoSwitch(
@@ -585,15 +640,21 @@ enum KernelFallbackPlanner {
     }
 
     /// 另一核能不能播这个地址（换核前先问，避免换过去也播不了）。
-    static func otherKernelCanPlay(urlString: String,
-                                   current: PlaybackKernelChoice) -> Bool {
+    /// 下一站要按已试过的核算：旧版不带 tried，强核
+    /// 失败时以为下一站是 VLC（其实 VLC 已试过、
+    /// 真下一站是系统核），MKV 也判能换，换过去
+    /// override 被映射回 VLC 同核打转。
+    static func otherKernelCanPlay(
+        urlString: String,
+        current: PlaybackKernelChoice,
+        tried: Set<PlaybackKernelChoice> = []) -> Bool {
+        let next = nextKernel(
+            current: current, tried: tried.union([current]))
+        guard let next else { return false }
         // 换核链下一站是 VLC/强核时覆盖面广，基本都值得一试；
         // 只有绕回系统核时才挑主场格式（其余它也播不了）。
-        let next = nextKernel(current: current, tried: [current])
         if next == .system {
-            let ext = SmartKernel.pathExtension(of: urlString)
-            return SmartKernel.systemExtensions.contains(ext)
-                || ext.isEmpty
+            return systemCanPlay(urlString: urlString)
         }
         return true
     }

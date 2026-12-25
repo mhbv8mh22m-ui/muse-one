@@ -67,7 +67,11 @@ struct MPVPlayerView: UIViewRepresentable {
         coordinator.setSuperResolution(superResolution)
         coordinator.setResolution(resolution)
         coordinator.setAspectMode(aspectMode)
-        if coordinator.restartToken != restartToken {
+        // 同页换地址/换请求头必须重起（同 VLC 核）：
+        // 只认 restartToken 会挂着旧流看着卡死。
+        if coordinator.restartToken != restartToken
+            || coordinator.currentURLString != urlString
+            || coordinator.currentHeaders != headers {
             coordinator.restartToken = restartToken
             coordinator.begin(
                 urlString: urlString, headers: headers, rate: rate,
@@ -117,6 +121,10 @@ struct MPVPlayerView: UIViewRepresentable {
         var lastCommandSeq = 0
         var lastTrackSeq = 0
         var restartToken = 0
+        /// 当前在播地址/请求头：updateUIView 靠它
+        /// 发现同页换线并重起。
+        var currentURLString: String?
+        var currentHeaders: [String: String] = [:]
         var onEnded: (() -> Void)?
         var onError: (() -> Void)?
         var onStall: (() -> Void)?
@@ -172,6 +180,8 @@ struct MPVPlayerView: UIViewRepresentable {
                    resolution: PlaybackResolution = .auto,
                    aspectMode: VideoAspectMode = .fit,
                    startPositionSeconds: Double) {
+            currentURLString = urlString
+            currentHeaders = headers
             self.superResolution = superResolution
             self.resolution = resolution
             self.aspectMode = aspectMode

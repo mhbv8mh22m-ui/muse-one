@@ -76,7 +76,12 @@ struct VLCPlayerView: UIViewRepresentable {
         coordinator.onTracks = onTracks
         coordinator.applyRate(rate)
         coordinator.applyAspectMode(aspectMode)
-        if coordinator.restartToken != restartToken {
+        // 同页换地址/换请求头必须重起：旧版只认
+        // restartToken，地址变了还播旧流/挂旧流，
+        // 看着卡死（系统核同类问题修过，外核漏了）。
+        if coordinator.restartToken != restartToken
+            || coordinator.currentURLString != urlString
+            || coordinator.currentHeaders != headers {
             coordinator.restartToken = restartToken
             startPlayback(coordinator)
         }
@@ -143,6 +148,10 @@ struct VLCPlayerView: UIViewRepresentable {
         var lastCommandSeq = 0
         var lastTrackSeq = 0
         var restartToken = 0
+        /// 当前在播地址/请求头：updateUIView 靠它
+        /// 发现同页换线并重起。
+        var currentURLString: String?
+        var currentHeaders: [String: String] = [:]
         var onEnded: (() -> Void)?
         var onError: (() -> Void)?
         var onStall: (() -> Void)?
@@ -243,6 +252,8 @@ struct VLCPlayerView: UIViewRepresentable {
                    cacheMillis: Int,
                    resolution: PlaybackResolution = .auto,
                    startPositionSeconds: Double) {
+            currentURLString = urlString
+            currentHeaders = headers
             player?.stop()
             appliedAspect = nil
             appliedRate = nil

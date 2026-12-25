@@ -76,6 +76,9 @@ struct PlayerView: View {
     /// 自动换线后新页顶部的短提示（哪条线不出画面、
     /// 已换哪条），进页露一次自动消失。
     var startupNotice: String?
+    /// 起播自动换线第几条（0 起，ResolvePlayView 注入）：
+    /// 前两条线第一核不出画就换线，第三条起先换核。
+    var startupLineAttempt: Int = 0
 
     /// 实际请求头：插件头 + 默认浏览器 UA（见
     /// PlaybackHeaders），三核共用同一套。
@@ -268,6 +271,9 @@ struct PlayerView: View {
     /// 后放开到用户档位（见 startupPeakBitRate）。
     @State private var startupBitrateCapActive = false
     @State private var startupAnchorSeconds: Double = 0
+    /// 首次进页已把续播位置喂给外核/锚点：onAppear
+    /// 重入（弹窗回来等）不再重置，免得锚点倒退。
+    @State private var didInitialResumeSetup = false
     /// 起播代次：续播 seek 完成/兜底定时谁先到谁起播，
     /// 只起一次；换集/重连代次变了旧回调作废。
     @State private var startupBeginToken = 0
@@ -948,10 +954,13 @@ struct PlayerView: View {
                 // 外核视图自己认地址变化，这里只管系统核。
                 if PlaybackRestartLogic.shouldRestart(
                     oldURL: oldURL, newURL: newURL,
-                    oldHeaders: headers, newHeaders: headers),
-                   !useExternalKernel {
+                    oldHeaders: headers, newHeaders: headers) {
                     resumePosition = isLive ? 0 : nowSeconds
-                    teardownSystemPlayer()
+                    startupAnchorSeconds = resumePosition
+                    lastExternalReportPosition = -1
+                    if !useExternalKernel {
+                        teardownSystemPlayer()
+                    }
                 }
                 hasStartedPlayback = false
                 userPaused = false
@@ -995,6 +1004,8 @@ struct PlayerView: View {
                 // 从刚才的进度接着播，不从头来。新核重新等首帧，
                 // 看门狗计时从零开始，不能沿用旧核的等待时长。
                 resumePosition = nowSeconds
+                startupAnchorSeconds = nowSeconds
+                lastExternalReportPosition = -1
                 failureHandled = false
                 // 手动/自动换核都解除自救终态与常驻提示；
                 // triedKernels/重连计数保留，换核链不断。
@@ -1081,6 +1092,24 @@ struct PlayerView: View {
                 #if os(tvOS)
                 pokeTVControls()
                 #endif
+                if !didInitialResumeSetup {
+                    didInitialResumeSetup = true
+                    // 外核起播位置只认 resumePosition，
+                    // 首次进页把存的续播进度喂进去，
+                    // VLC/强核不再从头播；锚点同步，
+                    // 真出画判定才有基准。系统核 start()
+                    // 里还会按同一进度定位，不冲突。
+                    if resumePosition <= 5, !isLive,
+                       let episode {
+                        let saved = store.savedPosition(
+                            itemTitle: vodItem?.title ?? title,
+                            episode: episode)
+                        if saved > 5 {
+                            resumePosition = saved
+                        }
+                    }
+                    startupAnchorSeconds = resumePosition
+                }
                 resetWatchdogTimers()
                 setBuffering(true)
                 start()
@@ -1654,7 +1683,9 @@ struct PlayerView: View {
             attempt: recoveryAttempt,
             isLive: isLive,
             otherKernelCanPlay: KernelFallbackPlanner
-                .otherKernelCanPlay(urlString: urlString, current: current),
+                .otherKernelCanPlay(
+                    urlString: urlString, current: current,
+                    tried: triedKernels),
             tried: triedKernels,
             hasStartedPlayback: hasStartedPlayback)
         switch action {
@@ -1683,12 +1714,33 @@ struct PlayerView: View {
                 }
             }
         case .switchKernel(let to, let message):
+            // override 映射回同核时换核回调不触发，
+            // failureHandled 会一直挂着堵死看门狗
+            // （VP9/直播协议救回 AV 被映射回 VLC）。
+            // 先算映射后真落到哪一核：落回同核就
+            // 换线/收尾，落到别的核按真落点报。
+            let decided = SmartKernel.decide(
+                urlString: urlString,
+                preference: to.preferenceValue,
+                isLiveHint: isLive).choice
+            if decided == current {
+                failureHandled = false
+                if !hasStartedPlayback, !isLive,
+                   let onStartupFailure,
+                   onStartupFailure() {
+                    return
+                }
+                giveUpRecovery(message: message)
+                return
+            }
             resetWatchdogTimers()
             setBuffering(true)
             recoveryAttempt = 0
             triedKernels.insert(current)
-            showBanner(message)
-            kernelOverride = to.preferenceValue
+            showBanner(decided == to
+                ? message
+                : "这条线不出画面 · 已换\(decided.rawValue)试试")
+            kernelOverride = decided.preferenceValue
         case .giveUp(let message):
             // 收尾前先自动换线：同集还有别的线路就
             // 直接切过去起播，不让用户自己回去挑。
@@ -1697,25 +1749,26 @@ struct PlayerView: View {
                 failureHandled = false
                 return
             }
-            // 放弃自救进入终态：撤掉缓冲层、提示常驻，
-            // 并解除已处理标记让用户点播放能重新自救。
-            // 重连计数不归零：归零会让下一次失败又从
-            // 重连第一轮开始，无限循环假装在连接。
-            setBuffering(false, markStarted: false)
-            recoveryExhausted = true
-            failureHandled = false
-            // 真停下来：图标露播放键，点它重新自救；
-            // 不留一个还在后台空转的播放器装在播。
-            player?.pause()
-            if useExternalKernel {
-                PlayerCommandCenter.shared.send(.pause)
-            }
-            vlcPlaying = false
-            isPlaying = false
-            userPaused = false
-            showBanner(message + " · 点播放键再试",
-                       persistent: true)
+            giveUpRecovery(message: message)
         }
+    }
+
+    /// 自救收尾终态：撤缓冲层、提示常驻、真停播放器，
+    /// 点播放键能重新自救。重连计数不归零：归零会让
+    /// 下一次失败又从重连第一轮开始，无限假装连接。
+    private func giveUpRecovery(message: String) {
+        setBuffering(false, markStarted: false)
+        recoveryExhausted = true
+        failureHandled = false
+        player?.pause()
+        if useExternalKernel {
+            PlayerCommandCenter.shared.send(.pause)
+        }
+        vlcPlaying = false
+        isPlaying = false
+        userPaused = false
+        showBanner(message + " · 点播放键再试",
+                   persistent: true)
     }
 
     /// VLC 进度回调：字幕/弹幕/陪看/续播与系统核同一套。
@@ -1726,7 +1779,11 @@ struct PlayerView: View {
         let advancing = position
             > lastExternalReportPosition + 0.05
         lastExternalReportPosition = position
-        if advancing, position > 0.2 {
+        // 续播 seek 跳到锚点本身不算出画：真往前
+        // 播过锚点才标已出画，首帧看门狗不被误关。
+        if advancing, PlaybackStartedLogic.isRealStart(
+            position: position,
+            anchorSeconds: startupAnchorSeconds) {
             setBuffering(false, markStarted: true)
         }
         nowSeconds = position
@@ -2122,7 +2179,8 @@ struct PlayerView: View {
             // 另一条线路，不再轮第三核干等。
             if StartupLineFallback.shouldSwitchLine(
                 hasStartedPlayback: hasStartedPlayback,
-                triedKernelCount: triedKernels.count),
+                triedKernelCount: triedKernels.count,
+                lineAttempt: startupLineAttempt),
                let onStartupFailure, onStartupFailure() {
                 return
             }
@@ -2133,13 +2191,22 @@ struct PlayerView: View {
                     preference: kernel,
                     urlString: urlString,
                     tried: triedKernels) {
-                failureHandled = true
-                triedKernels.insert(current)
-                recoveryAttempt = 0
-                setBuffering(true)
-                showBanner("这条线不出画面 · 已换\(next.rawValue)试试")
-                kernelOverride = next.preferenceValue
-                return
+                // 映射回同核等于没换：不设已处理标记
+                // 堵看门狗，落下去走统一失败入口收尾。
+                let decided = SmartKernel.decide(
+                    urlString: urlString,
+                    preference: next.preferenceValue,
+                    isLiveHint: isLive).choice
+                if decided != current {
+                    failureHandled = true
+                    triedKernels.insert(current)
+                    recoveryAttempt = 0
+                    setBuffering(true)
+                    showBanner(
+                        "这条线不出画面 · 已换\(decided.rawValue)试试")
+                    kernelOverride = decided.preferenceValue
+                    return
+                }
             }
             // 三核都试过还不出画面：别再轮流重连，
             // 直接收尾提示换线路（planner 会 giveUp）。
@@ -2326,12 +2393,17 @@ struct PlayerView: View {
                     externalPlaybackNotified = false
                 }
                 if item.status != .failed {
-                    // 画面尺寸就绪且真在走 = 出过画面。
+                    // 画面尺寸就绪、真在走、且真播过起播
+                    // 锚点 = 出过画面。续播 seek 落点本身
+                    // 不算，免得首帧看门狗被误关（1541）。
                     let frameSize = item.presentationSize
                     if !hasStartedPlayback,
                        frameSize.width >= 16,
                        frameSize.height >= 16,
-                       player.rate > 0 {
+                       player.rate > 0,
+                       PlaybackStartedLogic.isRealStart(
+                           position: item.currentTime().seconds,
+                           anchorSeconds: startupAnchorSeconds) {
                         hasStartedPlayback = true
                     }
                     // 竖屏片尺寸就绪后把分辨率上限宽高
@@ -2419,7 +2491,8 @@ struct PlayerView: View {
                 secondsSinceAdvance: elapsed,
                 hasStartedPlayback: hasStartedPlayback,
                 isLive: isLive,
-                speedBytesPerSecond: trafficSpeed) {
+                speedBytesPerSecond: trafficSpeed,
+                loadedBytes: sessionDownloadedBytes) {
                 setBuffering(true)
                 handleWatchdogTimeout()
             }
@@ -2792,7 +2865,11 @@ struct PlayerView: View {
         ) { time in
             Task { @MainActor in
                 nowSeconds = time.seconds
-                if time.seconds > 0.2 {
+                // 续播落点不算出画：真播过锚点才标，
+                // 首帧看门狗/自动换线不被误关。
+                if PlaybackStartedLogic.isRealStart(
+                    position: time.seconds,
+                    anchorSeconds: startupAnchorSeconds) {
                     hasStartedPlayback = true
                 }
                 if let duration = player?.currentItem?.duration.seconds,

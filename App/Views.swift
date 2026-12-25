@@ -8932,6 +8932,14 @@ struct ResolvePlayView: View {
     /// 起播自动换线试过的线路（线路名+集地址）：
     /// 死线不回头试，最多换 StartupLineFallback.maxLines 条。
     @State private var triedStartupLines: Set<String> = []
+    /// 起播自动换线第几条（0 起）：前两条第一核
+    /// 不出画就换线，第三条起先换核（见 PlayerView）。
+    @State private var startupLineIndex = 0
+    /// 预解析好的下一条线（键=线路名|集地址）：
+    /// 当前线起播时后台先解析候选线，换线时直接
+    /// 拿来播，不再等一轮插件解析/嗅探骨架屏。
+    @State private var preResolvedLines:
+        [String: APIClient.PlayResult] = [:]
     @State private var startupNotice: String?
     /// 用户切到全屏后换集/连播保持全屏，不掉回竖屏页。
     @State private var preferFullscreen: Bool
@@ -8978,6 +8986,7 @@ struct ResolvePlayView: View {
                         // 用户亲手选集/选线：自动换线记录
                         // 清零，从他选的这条重新算。
                         triedStartupLines = []
+                        startupLineIndex = 0
                         startupNotice = nil
                         episode = selected
                     },
@@ -8987,7 +8996,8 @@ struct ResolvePlayView: View {
                     onStartupFailure: {
                         switchStartupLine()
                     },
-                    startupNotice: startupNotice
+                    startupNotice: startupNotice,
+                    startupLineAttempt: startupLineIndex
                 )
                 .id(episode.urlString)
               }
@@ -9022,36 +9032,112 @@ struct ResolvePlayView: View {
                     needsSniffing: false)
                 return
             }
+            // 预解析好的线直接拿来播，换线不等解析。
+            if let cached = preResolvedLines[
+                episode.sourceName + "|" + episode.urlString] {
+                resolved = cached
+                return
+            }
             do {
                 resolved = try await resolveCurrent()
             } catch {
+                // 解析失败/超时先自动换同集另一条线，
+                // 线试完才露错误页，不停在骨架屏装卡死。
+                if ResolveDeadline
+                    .shouldSwitchLineOnFailure(
+                        triedLineCount: triedStartupLines.count),
+                   switchStartupLine(reason: "解析失败") {
+                    return
+                }
                 self.error = error.localizedDescription
             }
         }
+        .task(id: resolved?.url) {
+            // 当前线起播后稍等再预解析候选线：先让
+            // 带宽给出画，换线时解析结果已备好。
+            guard resolved != nil else { return }
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            await preResolveNextLine()
+        }
     }
+
     /// 解析当前集（插件 play() + 需要时嗅探），
     /// 历史重新解析与正常换集共用同一条路。
     private func resolveCurrent() async throws
         -> APIClient.PlayResult {
-        var result = try await APIClient.resolvePlay(
-            site: store.site(forKey: item.siteKey),
-            flag: episode.sourceName,
-            episodeURL: episode.urlString
-        )
-        if result.needsSniffing {
-            result.url = try await Sniffer.sniff(
-                pageURL: result.url, headers: result.headers
-            )
-            result.needsSniffing = false
+        try await resolveEpisode(episode)
+    }
+
+    /// 解析一集并封总截止：插件/网关/嗅探各自超时
+    /// 串起来最坏两分多钟，整段 25 秒到点判失败
+    /// 换线（见 ResolveDeadline）。被取消的解析
+    /// 后台自己收尾，不堵界面。
+    private func resolveEpisode(_ target: Episode) async throws
+        -> APIClient.PlayResult {
+        let site = store.site(forKey: item.siteKey)
+        return try await withThrowingTaskGroup(
+            of: APIClient.PlayResult.self
+        ) { group in
+            group.addTask {
+                var result = try await APIClient.resolvePlay(
+                    site: site,
+                    flag: target.sourceName,
+                    episodeURL: target.urlString
+                )
+                if result.needsSniffing {
+                    result.url = try await Sniffer.sniff(
+                        pageURL: result.url,
+                        headers: result.headers
+                    )
+                    result.needsSniffing = false
+                }
+                return result
+            }
+            group.addTask {
+                try await Task.sleep(for: .seconds(
+                    ResolveDeadline.seconds))
+                throw PlayerError.message(
+                    "这条线解析太久，已自动换线试试")
+            }
+            guard let first = try await group.next() else {
+                throw PlayerError.emptyResponse
+            }
+            group.cancelAll()
+            return first
         }
-        return result
+    }
+
+    /// 预解析下一条候选线（同集名、没试过的第一条）：
+    /// 插件源解析慢，提前备好换线才快；CMS 直链
+    /// 解析即时不用预。失败不吵，换线时现解析兜底。
+    private func preResolveNextLine() async {
+        guard let site = store.site(forKey: item.siteKey),
+              site.isPlugin else { return }
+        for group in item.episodeGroups {
+            guard let candidate = group.episodes.first(
+                where: { $0.title == episode.title })
+            else { continue }
+            let key = candidate.sourceName + "|"
+                + candidate.urlString
+            guard !triedStartupLines.contains(key),
+                  candidate.urlString != episode.urlString,
+                  preResolvedLines[key] == nil
+            else { continue }
+            if let result = try? await resolveEpisode(
+                candidate) {
+                preResolvedLines[key] = result
+            }
+            return
+        }
     }
 
     /// 起播自动换线：两核都不出画面多半线死了，
     /// 切同集名在其他线路的同一集接着起播。
     /// 试过的线不回头，最多 maxLines 条，试完返回
     /// false 交回播放页收尾提示。换线保留全屏模式。
-    private func switchStartupLine() -> Bool {
+    private func switchStartupLine(
+        reason: String = "不出画面") -> Bool {
         let currentKey = episode.sourceName + "|"
             + episode.urlString
         triedStartupLines.insert(currentKey)
@@ -9069,7 +9155,8 @@ struct ResolvePlayView: View {
                   candidate.urlString != episode.urlString
             else { continue }
             triedStartupLines.insert(key)
-            startupNotice = "「\(episode.sourceName)」不出画面"
+            startupLineIndex += 1
+            startupNotice = "「\(episode.sourceName)」\(reason)"
                 + " · 已自动换「\(candidate.sourceName)」线"
             episode = candidate
             return true
@@ -9105,6 +9192,7 @@ struct ResolvePlayView: View {
         else { return }
         startupNotice = nil
         triedStartupLines = []
+        startupLineIndex = 0
         episode = group.episodes[index - 1]
     }
 
@@ -9120,6 +9208,7 @@ struct ResolvePlayView: View {
         guard let next = nextEpisode else { return }
         startupNotice = nil
         triedStartupLines = []
+        startupLineIndex = 0
         episode = next
     }
 

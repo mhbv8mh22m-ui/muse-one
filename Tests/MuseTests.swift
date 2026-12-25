@@ -1337,13 +1337,63 @@ extension MuseTests {
             ["user-agent": "X"])["user-agent"], "X")
         XCTAssertEqual(PlaybackHeaders.vlcOptionName(
             forHeader: "Referer"), "http-referrer")
-        // 自动换线：第一核先换核，第二核还不出画换线。
-        XCTAssertFalse(StartupLineFallback.shouldSwitchLine(
-            hasStartedPlayback: false, triedKernelCount: 0))
+        // 自动换线：前两条线第一核不出画就换线
+        // （死线最常见，不等第二核）；第三条起先
+        // 换核排除格式问题，第二核还不出画再换线。
         XCTAssertTrue(StartupLineFallback.shouldSwitchLine(
-            hasStartedPlayback: false, triedKernelCount: 1))
+            hasStartedPlayback: false, triedKernelCount: 0,
+            lineAttempt: 0))
+        XCTAssertTrue(StartupLineFallback.shouldSwitchLine(
+            hasStartedPlayback: false, triedKernelCount: 0,
+            lineAttempt: 1))
         XCTAssertFalse(StartupLineFallback.shouldSwitchLine(
-            hasStartedPlayback: true, triedKernelCount: 2))
+            hasStartedPlayback: false, triedKernelCount: 0,
+            lineAttempt: 2))
+        XCTAssertTrue(StartupLineFallback.shouldSwitchLine(
+            hasStartedPlayback: false, triedKernelCount: 1,
+            lineAttempt: 2))
+        XCTAssertFalse(StartupLineFallback.shouldSwitchLine(
+            hasStartedPlayback: true, triedKernelCount: 2,
+            lineAttempt: 0))
+        // 解析总截止：线没试完解析失败自动换线，
+        // 试满 maxLines 条才露错误页。
+        XCTAssertTrue(ResolveDeadline
+            .shouldSwitchLineOnFailure(triedLineCount: 0))
+        XCTAssertTrue(ResolveDeadline
+            .shouldSwitchLineOnFailure(triedLineCount: 3))
+        XCTAssertFalse(ResolveDeadline
+            .shouldSwitchLineOnFailure(triedLineCount: 4))
+        // 真出画：续播落点本身不算，真播过锚点才算。
+        XCTAssertFalse(PlaybackStartedLogic.isRealStart(
+            position: 824, anchorSeconds: 824))
+        XCTAssertFalse(PlaybackStartedLogic.isRealStart(
+            position: 824.4, anchorSeconds: 824))
+        XCTAssertTrue(PlaybackStartedLogic.isRealStart(
+            position: 825, anchorSeconds: 824))
+        XCTAssertTrue(PlaybackStartedLogic.isRealStart(
+            position: 0.6, anchorSeconds: 0))
+        // VP9/直播协议救回 AV 会被映射回 VLC 同核
+        // 堵死看门狗：判定必须先拦下。
+        XCTAssertFalse(KernelFallbackPlanner
+            .systemCanPlay(
+                urlString: "https://x.test/a_vp9.mp4"))
+        XCTAssertFalse(KernelFallbackPlanner
+            .systemCanPlay(urlString: "rtsp://x.test/live"))
+        XCTAssertNil(KernelFallbackPlanner
+            .noFrameRescueKernel(
+                current: .vlc, preference: "vlc",
+                urlString: "https://x.test/a_vp9.mp4",
+                tried: []))
+        // 强核失败且 VLC 已试过：真下一站是系统核，
+        // MKV 判不能换，不映射回 VLC 同核打转。
+        XCTAssertFalse(KernelFallbackPlanner
+            .otherKernelCanPlay(
+                urlString: "https://x.test/a.mkv",
+                current: .strong, tried: [.vlc]))
+        XCTAssertTrue(KernelFallbackPlanner
+            .otherKernelCanPlay(
+                urlString: "https://x.test/a.m3u8",
+                current: .strong, tried: [.vlc]))
         // 第一次迁移标记已写死、之后 iCloud 盖回旧
         // VLC：第二次拉回仍要生效，之后手动保留。
         defaults.removePersistentDomain(forName: suite)
@@ -1568,7 +1618,9 @@ extension MuseTests {
             secondsSinceAdvance: 60,
             hasStartedPlayback: true, isLive: false))
         // 首帧超时按网速伸缩：没数据 5 秒早换，
-        // 数据在走给 14 秒不重下，没测到按 8 秒。
+        // 数据在走给 10 秒封顶（旧 14 秒×两核×
+        // 四线等太久），没测到按 8 秒。已下载
+        // 2MB 还不出画 8 秒就换，不按高网速续命。
         XCTAssertTrue(PlaybackWatchdog.noFrameTimedOut(
             secondsSinceAdvance: 5,
             hasStartedPlayback: false, isLive: false,
@@ -1578,9 +1630,14 @@ extension MuseTests {
             hasStartedPlayback: false, isLive: false,
             speedBytesPerSecond: 515_000))
         XCTAssertTrue(PlaybackWatchdog.noFrameTimedOut(
-            secondsSinceAdvance: 14,
+            secondsSinceAdvance: 10,
             hasStartedPlayback: false, isLive: false,
             speedBytesPerSecond: 515_000))
+        XCTAssertTrue(PlaybackWatchdog.noFrameTimedOut(
+            secondsSinceAdvance: 8,
+            hasStartedPlayback: false, isLive: false,
+            speedBytesPerSecond: 515_000,
+            loadedBytes: 5_100_000))
         // 点播放恢复：终态必重启；进度冻够 4 秒重启
         // （没出画面/播到一半定格都算）；刚推进过
         // 不重启，免越点越慢。
