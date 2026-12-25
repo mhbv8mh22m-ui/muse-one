@@ -322,14 +322,32 @@ enum APIClient {
         return try decodeCMS(json)
     }
 
+    /// 探活专用会话：不吃缓存（测的是真速度）、单域名
+    /// 连接上限放宽到 8（多仓同域名源多，共享会话的 6
+    /// 会让槽位空等），与海报/正片请求互不挤占连接池。
+    private static let probeSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.timeoutIntervalForRequest = 4
+        config.timeoutIntervalForResource = 6
+        config.httpMaximumConnectionsPerHost = 8
+        config.waitsForConnectivity = false
+        return URLSession(configuration: config)
+    }()
+
     /// CMS 探活流式早退：只打一枪 ac=list，但不等整包下完。
     /// ac=list 的整包常有几百 KB 到几 MB（全部分类+整页片单
-    /// 带简介演员），旧版下完整包再全字段解码才判可用，
+    /// 带简介演员），下完整包再全字段解码才判可用，
     /// 慢源光下包就吃掉大半截止、几十路一起下还互相抢带宽。
-    /// 现在边下边扫：前缀里一出现非空 list/class（XML 是
-    /// video/ty）立刻判可用并掐断下载；两样都明确为空判
-    /// 无片单；扫不出来才下完走原解码。4 秒无数据超时、
-    /// 不重试、不吃缓存（测的是真速度，不是缓存命中）。
+    /// 边下边扫：第一块数据到就扫，前缀里一出现非空
+    /// list/class（XML 是 video/ty）立刻判可用并掐断下载；
+    /// 两样都明确为空判无片单；扫不出来才下完走原解码。
+    /// 4 秒无数据超时、不重试、不吃缓存。
+    /// 旧版用 AsyncBytes 逐字节迭代、攒满 16KB 才扫第一
+    /// 次：逐字节 async 往返本身就慢，标记明明在包头
+    /// 几百字节里也要等满 16KB。改委托分块回调，
+    /// 一块到扫一块（带跨界重叠窗）。
     static func probeCMSOutcome(site: Site) async throws -> SiteProbe.Outcome {
         guard site.isJSONCMS || site.kind == .xmlCMS else {
             throw PlayerError.unsupportedSite(site.name)
@@ -347,51 +365,172 @@ enum APIClient {
         request.setValue(
             "application/json, text/plain, */*",
             forHTTPHeaderField: "Accept")
-        let (bytes, response) = try await session.bytes(for: request)
-        if let http = response as? HTTPURLResponse,
-           !(200..<300).contains(http.statusCode) {
-            throw PlayerError.http(http.statusCode)
-        }
-        let isXML = site.kind == .xmlCMS
-        var data = Data()
-        data.reserveCapacity(64 * 1024)
-        var scanned = 0
-        for try await byte in bytes {
-            data.append(byte)
-            // 每攒 16KB 扫一次新到部分（含跨界重叠窗），
-            // 扫中即返回、下载随之取消。
-            if data.count - scanned >= 16 * 1024 {
-                scanned = data.count
-                // 只扫尾部 32KB 窗（新到 16KB + 重叠 16KB
-                // 防标记跨界），不整包反复转字符串。
-                if let outcome = probeScan(
-                    Data(data.suffix(32 * 1024)), isXML: isXML) {
-                    return outcome
-                }
-                // 超过 2MB 还扫不出标记：不是正常 CMS 包，
-                // 别再下下去占槽位。
-                if data.count > 2 * 1024 * 1024 {
-                    throw PlayerError.message("服务器返回格式不对")
-                }
-            }
-        }
-        guard !data.isEmpty else { throw PlayerError.emptyResponse }
-        if let outcome = probeScan(data, isXML: isXML) {
-            return outcome
-        }
-        // 前缀扫不出来（标记在包尾等）：整包已下完，
-        // 走原解码分类，结果与旧版一致。
-        if isXML {
-            return SiteProbe.outcome(for: XMLCMSParser.parse(data))
-        }
-        return SiteProbe.outcome(for: try decodeCMSResponse(data))
+        let stream = ProbeStream(
+            isXML: site.kind == .xmlCMS, session: probeSession)
+        return try await stream.run(request: request)
     }
 
-    /// 探活前缀扫描的预编译正则（64 路并发边下边扫，
+    /// 分块流式探活：委托每收到一块就扫一块，扫中立刻
+    /// 取消下载返回。只保留前 1MB 供扫不出来时整包
+    /// 解码兜底（标记在包头，1MB 还扫不到的包解码
+    /// 兜底也救不回来），几十路并发不囤内存；
+    /// 超过 2MB 还扫不出标记判格式不对，别占槽位。
+    private final class ProbeStream: NSObject,
+        URLSessionDataDelegate, @unchecked Sendable {
+        private let isXML: Bool
+        private let session: URLSession
+        private let lock = NSLock()
+        private var continuation:
+            CheckedContinuation<SiteProbe.Outcome, Error>?
+        private var task: URLSessionDataTask?
+        private var retained = Data()
+        private var totalBytes = 0
+        private var overlap = Data()
+        private var scan = ProbeScanState()
+        private var finished = false
+        private var cancelled = false
+
+        init(isXML: Bool, session: URLSession) {
+            self.isXML = isXML
+            self.session = session
+        }
+
+        func run(request: URLRequest) async throws -> SiteProbe.Outcome {
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation {
+                    (cont: CheckedContinuation<
+                        SiteProbe.Outcome, Error>) in
+                    lock.lock()
+                    if cancelled {
+                        finished = true
+                        lock.unlock()
+                        cont.resume(throwing: CancellationError())
+                        return
+                    }
+                    continuation = cont
+                    let dataTask = session.dataTask(with: request)
+                    dataTask.delegate = self
+                    dataTask.priority = URLSessionTask.highPriority
+                    task = dataTask
+                    lock.unlock()
+                    dataTask.resume()
+                }
+            } onCancel: {
+                lock.lock()
+                cancelled = true
+                let dataTask = task
+                lock.unlock()
+                // 取消后 didCompleteWithError 会收尾；
+                // 任务还没建出来时靠上面的 cancelled 标记。
+                dataTask?.cancel()
+            }
+        }
+
+        private func finish(
+            _ result: Result<SiteProbe.Outcome, Error>
+        ) {
+            lock.lock()
+            if finished {
+                lock.unlock()
+                return
+            }
+            finished = true
+            let cont = continuation
+            continuation = nil
+            let dataTask = task
+            lock.unlock()
+            dataTask?.cancel()
+            cont?.resume(with: result)
+        }
+
+        func urlSession(
+            _ session: URLSession, dataTask: URLSessionDataTask,
+            didReceive response: URLResponse,
+            completionHandler: @escaping (
+                URLSession.ResponseDisposition) -> Void
+        ) {
+            if let http = response as? HTTPURLResponse,
+               !(200..<300).contains(http.statusCode) {
+                completionHandler(.cancel)
+                finish(.failure(PlayerError.http(http.statusCode)))
+                return
+            }
+            completionHandler(.allow)
+        }
+
+        func urlSession(
+            _ session: URLSession, dataTask: URLSessionDataTask,
+            didReceive data: Data
+        ) {
+            lock.lock()
+            if finished {
+                lock.unlock()
+                return
+            }
+            totalBytes += data.count
+            if retained.count < 1024 * 1024 {
+                retained.append(
+                    data.prefix(1024 * 1024 - retained.count))
+            }
+            var window = overlap
+            window.append(data)
+            overlap = Data(window.suffix(256))
+            let outcome = scan.consume(window, isXML: isXML)
+            let total = totalBytes
+            lock.unlock()
+            if let outcome {
+                finish(.success(outcome))
+            } else if total > 2 * 1024 * 1024 {
+                finish(.failure(
+                    PlayerError.message("服务器返回格式不对")))
+            }
+        }
+
+        func urlSession(
+            _ session: URLSession, task: URLSessionTask,
+            didCompleteWithError error: Error?
+        ) {
+            if let error {
+                finish(.failure(error))
+                return
+            }
+            lock.lock()
+            let all = retained
+            let scanned = scan.outcome
+            lock.unlock()
+            if let scanned {
+                finish(.success(scanned))
+                return
+            }
+            guard !all.isEmpty else {
+                finish(.failure(PlayerError.emptyResponse))
+                return
+            }
+            if let outcome = APIClient.probeScan(all, isXML: isXML) {
+                finish(.success(outcome))
+                return
+            }
+            // 前缀扫不出来（标记在包尾等）：整包已下完，
+            // 走原解码分类，结果与旧版一致。
+            do {
+                if isXML {
+                    finish(.success(SiteProbe.outcome(
+                        for: XMLCMSParser.parse(all))))
+                } else {
+                    finish(.success(SiteProbe.outcome(
+                        for: try APIClient.decodeCMSResponse(all))))
+                }
+            } catch {
+                finish(.failure(error))
+            }
+        }
+    }
+
+    /// 探活前缀扫描的预编译正则（几十路并发边下边扫，
     /// 不能每扫一次现编译）。
-    private static let probeListRegex = try? NSRegularExpression(
+    static let probeListRegex = try? NSRegularExpression(
         pattern: "\"list\"\\s*:\\s*\\[\\s*(\\{|\\])")
-    private static let probeClassRegex = try? NSRegularExpression(
+    static let probeClassRegex = try? NSRegularExpression(
         pattern: "\"class\"\\s*:\\s*\\[\\s*(\\{|\\])")
 
     /// 前缀扫描判可用/无片单，判不了返回 nil 继续下。
@@ -399,15 +538,57 @@ enum APIClient {
     /// 只要有一个非空就是可用，两个都明确为空才是无片单
     /// （只看到一个空、另一个还没下到不能提前判）。
     static func probeScan(_ data: Data, isXML: Bool) -> SiteProbe.Outcome? {
-        let text = String(decoding: data, as: UTF8.self)
-        if isXML {
-            if text.contains("<video") || text.contains("<ty ")
-                || text.contains("<ty>") {
-                return .ok
-            }
-            return text.contains("</rss>") ? .empty : nil
+        var state = ProbeScanState()
+        return state.consume(data, isXML: isXML)
+    }
+
+    /// 跨块扫描状态：list/class 标记可能分在相隔很远的
+    /// 两块里（空 list 在包头、空 class 在包尾），逐块
+    /// 记住各自状态，两个都明确为空才判无片单，不用
+    /// 等整包下完再扫。调用方带 256 字节重叠窗，
+    /// 标记被块边界切开也扫得中。
+    struct ProbeScanState {
+        private var listState = -1
+        private var classState = -1
+        private var xmlEnded = false
+
+        init() {}
+
+        var outcome: SiteProbe.Outcome? {
+            if listState == 1 || classState == 1 { return .ok }
+            if listState == 0 && classState == 0 { return .empty }
+            if xmlEnded { return .empty }
+            return nil
         }
-        func arrayState(_ regex: NSRegularExpression?) -> Int {
+
+        mutating func consume(
+            _ data: Data, isXML: Bool
+        ) -> SiteProbe.Outcome? {
+            if let outcome { return outcome }
+            let text = String(decoding: data, as: UTF8.self)
+            if isXML {
+                if text.contains("<video") || text.contains("<ty ")
+                    || text.contains("<ty>") {
+                    listState = 1
+                } else if text.contains("</rss>") {
+                    xmlEnded = true
+                }
+            } else {
+                if listState < 0 {
+                    listState = Self.arrayState(
+                        APIClient.probeListRegex, in: text)
+                }
+                if classState < 0 {
+                    classState = Self.arrayState(
+                        APIClient.probeClassRegex, in: text)
+                }
+            }
+            return outcome
+        }
+
+        private static func arrayState(
+            _ regex: NSRegularExpression?, in text: String
+        ) -> Int {
             // 1=非空 0=空 -1=还没扫到
             guard let regex,
                   let match = regex.firstMatch(
@@ -417,11 +598,6 @@ enum APIClient {
             else { return -1 }
             return text[range] == "{" ? 1 : 0
         }
-        let list = arrayState(probeListRegex)
-        if list == 1 { return .ok }
-        let categories = arrayState(probeClassRegex)
-        if categories == 1 { return .ok }
-        return (list == 0 && categories == 0) ? .empty : nil
     }
 
     static func catalog(
@@ -597,7 +773,8 @@ extension APIClient {
 // MARK: - 源探活（测速/检测共用）
 
 /// 统一探活：CMS / 本地 JS / 网关插件三条并发道
-/// （64 / 6 / 6）并行跑、相同源只测一次、同域名打散
+/// （CMS 按网络 96/48、JS 6、网关 6）并行跑、
+/// 相同源只测一次、同域名打散
 /// 排队、单源单请求短超时加硬截止，CMS 边下边扫
 /// 前缀早退，结果分可用 / 无片单 / 失效（带原因）三类。
 /// 多仓导入后源可达几百个，探活必须快进快出，
@@ -638,11 +815,17 @@ enum SiteProbe {
         return 5
     }
 
-    /// CMS 道并发上限。探活只下前缀就早退、单请求小包，
-    /// 64 路并行在普通宽带下没问题；同域名打散排队后
-    /// 不会被单域名连接上限堵住槽位。旧版 32 路时几百
-    /// 个源死源排队仍要等好几轮截止。
-    static let cmsConcurrency = 64
+    /// CMS 道并发上限，按网络分档。探活只下前缀就早退、
+    /// 单请求小包，整批时间主要被死源占槽决定：Wi-Fi
+    /// 放到 96 路，死源排队轮次最少；蜂窝/热点收回
+    /// 48 路——弱 4G 上 64 路同时握手互相抢带宽，
+    /// 活源也被拖到超时误判，适度收窄结果更准，
+    /// 让槽机制补回吞吐。同域名打散排队后不会被单域名连接
+    /// 上限堵住槽位。慢源让槽（probeLane）还会让
+    /// 实际并行度在死源多时自动翻倍，见下。
+    static func cmsConcurrency(expensiveNetwork: Bool) -> Int {
+        expensiveNetwork ? 48 : 96
+    }
     /// 本地 JS 道并发上限：每个源一个 JSContext 独立队列，
     /// 会话缓存封顶 6 个，6 路与之对齐不互相淘汰；
     /// 本地跑不占网关、也不等网关唤醒，进页立刻开测。
@@ -734,21 +917,27 @@ enum SiteProbe {
 
     /// 批量探活：相同源去重只测一次，CMS / 本地 JS /
     /// 网关插件三道并行（互不堵槽位），逐个回调进度
-    /// （主线程）。concurrency 是 CMS 道上限，JS/网关道
+    /// （主线程）。concurrency 是 CMS 道上限，不传按
+    /// 网络分档（Wi-Fi 96 / 蜂窝 48），JS/网关道
     /// 固定 jsConcurrency / gatewayConcurrency；网关道
     /// 开跑前先唤醒网关（唤醒不算进各源截止，最多等
     /// 30 秒就先开测），JS 道不等唤醒立刻开跑——旧版
     /// 全部插件排在唤醒后面，网关冷启动时 JS 源也白等。
+    /// softSeconds 是慢源让槽时间（见 probeLane），
+    /// 不传各道用自己的默认值。
     @MainActor
     static func probeAll(
         sites: [Site],
-        concurrency: Int = cmsConcurrency,
+        concurrency: Int? = nil,
+        softSeconds: TimeInterval? = nil,
         warmGateway: Bool = true,
         work: @escaping (Site) async -> Result = { site in
             await SiteProbe.probe(site: site)
         },
         onProgress: (Site, Result) -> Void
     ) async {
+        let concurrency = concurrency ?? cmsConcurrency(
+            expensiveNetwork: CacheSettings.isExpensiveNetwork)
         var groups: [[Site]] = []
         var groupIndex: [String: Int] = [:]
         for site in sites {
@@ -769,12 +958,15 @@ enum SiteProbe {
         }
         async let cmsDone: Void = probeLane(
             groups: cmsGroups, concurrency: concurrency,
+            softSeconds: softSeconds ?? 2.5,
             work: work, onProgress: onProgress)
         async let jsDone: Void = probeLane(
             groups: jsGroups, concurrency: jsConcurrency,
+            softSeconds: softSeconds ?? 15,
             work: work, onProgress: onProgress)
         async let gatewayDone: Void = probeGatewayLane(
             groups: gatewayGroups, warmGateway: warmGateway,
+            softSeconds: softSeconds ?? 25,
             work: work, onProgress: onProgress)
         _ = await (cmsDone, jsDone, gatewayDone)
     }
@@ -812,6 +1004,7 @@ enum SiteProbe {
     private static func probeGatewayLane(
         groups: [[Site]],
         warmGateway: Bool,
+        softSeconds: TimeInterval,
         work: @escaping (Site) async -> Result,
         onProgress: (Site, Result) -> Void
     ) async {
@@ -832,33 +1025,90 @@ enum SiteProbe {
         }
         await probeLane(
             groups: groups, concurrency: gatewayConcurrency,
+            softSeconds: softSeconds,
             work: work, onProgress: onProgress)
     }
 
+    private enum LaneEvent {
+        case result(Int, Result)
+        case softExpired(Int)
+    }
+
+    /// 一条探活道：并发上限内滚动开测，慢源让槽——
+    /// 一个源测了 softSeconds 还没回来（CMS 2.5 秒，
+    /// 活源通常 1 秒内出结果，拖到这时多半是死源或
+    /// 极慢源），先把槽位让给排队后面的源，它自己
+    /// 继续测到硬截止、结果回来照常上报，不误判。
+    /// 旧版死源占满整个 5 秒截止才让槽，几百个源里
+    /// 一半是死的时整批要等好几轮截止；让槽后死源
+    /// 吞吐翻倍。实际同时在测的封顶并发的 2 倍，
+    /// 不无限堆连接。
     @MainActor
     private static func probeLane(
         groups: [[Site]],
         concurrency: Int,
+        softSeconds: TimeInterval,
         work: @escaping (Site) async -> Result,
         onProgress: (Site, Result) -> Void
     ) async {
+        guard !groups.isEmpty else { return }
+        let cap = max(1, concurrency)
+        let hardCap = cap * 2
         var index = 0
-        await withTaskGroup(of: (Int, Result).self) { group in
+        var inFlight = 0
+        var slotsUsed = 0
+        var returned = Set<Int>()
+        var softFired = Set<Int>()
+        await withTaskGroup(of: LaneEvent.self) { group in
             func enqueue() {
-                guard index < groups.count else { return }
-                let current = index
-                index += 1
-                let site = groups[current][0]
-                group.addTask { (current, await work(site)) }
-            }
-            for _ in 0..<min(max(1, concurrency), groups.count) {
-                enqueue()
-            }
-            for await (current, result) in group {
-                for site in groups[current] {
-                    onProgress(site, result)
+                while index < groups.count,
+                      slotsUsed < cap, inFlight < hardCap {
+                    let current = index
+                    index += 1
+                    slotsUsed += 1
+                    inFlight += 1
+                    let site = groups[current][0]
+                    group.addTask {
+                        .result(current, await work(site))
+                    }
+                    group.addTask {
+                        try? await Task.sleep(nanoseconds:
+                            UInt64(softSeconds * 1_000_000_000))
+                        return .softExpired(current)
+                    }
                 }
-                enqueue()
+            }
+            enqueue()
+            events: for await event in group {
+                if Task.isCancelled {
+                    group.cancelAll()
+                    break events
+                }
+                switch event {
+                case .softExpired(let current):
+                    // 已回来或已让过槽的不重复让。
+                    if !returned.contains(current),
+                       !softFired.contains(current) {
+                        softFired.insert(current)
+                        slotsUsed -= 1
+                        enqueue()
+                    }
+                case .result(let current, let result):
+                    returned.insert(current)
+                    inFlight -= 1
+                    if !softFired.contains(current) {
+                        slotsUsed -= 1
+                    }
+                    for site in groups[current] {
+                        onProgress(site, result)
+                    }
+                    if returned.count == groups.count {
+                        // 全部有结果了，不等剩下的让槽计时器。
+                        group.cancelAll()
+                        break events
+                    }
+                    enqueue()
+                }
             }
         }
     }

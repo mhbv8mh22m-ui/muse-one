@@ -125,6 +125,7 @@ enum PluginEngine {
     private static var sessions: [String: SpiderSession] = [:]
     private static var sessionOrder: [String] = []
     private static var scriptCache: [String: String] = [:]
+    private static var scriptFetches: [String: Task<String, Error>] = [:]
 
     private static func cacheKey(_ site: Site) -> String {
         site.key + "|" + site.api + "|" + (site.ext ?? "")
@@ -159,23 +160,46 @@ enum PluginEngine {
         sessions.removeAll()
         sessionOrder.removeAll()
         scriptCache.removeAll()
+        let inflight = Array(scriptFetches.values)
+        scriptFetches.removeAll()
         cacheLock.unlock()
+        inflight.forEach { $0.cancel() }
     }
 
+    /// 拉插件脚本，相同地址并发合并成一枪：测速时几十个
+    /// JS 源常共用同一份 drpy 引擎脚本，旧版 6 路同时
+    /// 开测就把同一份几百 KB 脚本拉 6 遍，互相抢带宽。
+    /// 现在先到的一路真拉，其余等同一份结果。
     static func fetchScript(_ urlString: String) async throws -> String {
         cacheLock.lock()
-        let cached = scriptCache[urlString]
-        cacheLock.unlock()
-        if let cached { return cached }
-        let text = try await APIClient.fetchText(urlString)
-        cacheLock.lock()
-        // 脚本缓存封顶：最多 24 份、单份超 2MB 不常驻，防内存涨。
-        if text.utf8.count <= 2 * 1024 * 1024 {
-            if scriptCache.count >= 24 { scriptCache.removeAll() }
-            scriptCache[urlString] = text
+        if let cached = scriptCache[urlString] {
+            cacheLock.unlock()
+            return cached
         }
+        if let inflight = scriptFetches[urlString] {
+            cacheLock.unlock()
+            return try await inflight.value
+        }
+        let task = Task { try await APIClient.fetchText(urlString) }
+        scriptFetches[urlString] = task
         cacheLock.unlock()
-        return text
+        do {
+            let text = try await task.value
+            cacheLock.lock()
+            scriptFetches[urlString] = nil
+            // 脚本缓存封顶：最多 24 份、单份超 2MB 不常驻，防内存涨。
+            if text.utf8.count <= 2 * 1024 * 1024 {
+                if scriptCache.count >= 24 { scriptCache.removeAll() }
+                scriptCache[urlString] = text
+            }
+            cacheLock.unlock()
+            return text
+        } catch {
+            cacheLock.lock()
+            scriptFetches[urlString] = nil
+            cacheLock.unlock()
+            throw error
+        }
     }
 }
 

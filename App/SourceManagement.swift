@@ -659,8 +659,9 @@ struct DetectSitesView: View {
                     among: all, server: server))
             }
         }
-        // 统一快速探活：CMS 64 路 / JS 6 路 / 网关 6 路
-        // 三道并行、相同源只测一次、CMS 前缀早退。
+        // 统一快速探活：CMS 按网络 96/48 路、JS 6 路、
+        // 网关 6 路三道并行，慢源让槽不堵队、
+        // 相同源只测一次、CMS 前缀早退。
         await SiteProbe.probeAll(sites: all, work: { site in
             if let host = URL(string: site.api)?.host,
                deadHosts.contains(host) {

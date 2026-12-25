@@ -7092,7 +7092,8 @@ struct SettingsView: View {
             }
         }
         speedWarehouseNames = names
-        // CMS 64 路 / JS 6 路 / 网关 6 路三道探活、相同源只测一次；
+        // CMS 按网络 96/48 路、JS 6 路、网关 6 路三道探活、
+        // 相同源只测一次、慢源让槽不堵队；
         // 结果攒批进界面（24 个或 120ms 刷一次），
         // 几百个源逐个 append 会把整页重排几百轮。
         var pending: [(site: Site, result: SiteProbe.Result)] = []

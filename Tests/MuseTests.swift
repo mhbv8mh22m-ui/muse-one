@@ -3158,8 +3158,12 @@ extension MuseTests {
         XCTAssertEqual(SiteProbe.deadline(for: cms), 5)
         XCTAssertEqual(SiteProbe.deadline(for: js), 30)
         XCTAssertEqual(SiteProbe.deadline(for: plugin), 45)
-        // 三道并发：CMS 道宽、JS/网关道窄，互不堵槽位。
-        XCTAssertEqual(SiteProbe.cmsConcurrency, 64)
+        // 三道并发：CMS 道按网络分档（Wi-Fi 宽、蜂窝收窄
+        // 防自堵），JS/网关道窄，互不堵槽位。
+        XCTAssertEqual(
+            SiteProbe.cmsConcurrency(expensiveNetwork: false), 96)
+        XCTAssertEqual(
+            SiteProbe.cmsConcurrency(expensiveNetwork: true), 48)
         XCTAssertEqual(SiteProbe.jsConcurrency, 6)
         XCTAssertEqual(SiteProbe.gatewayConcurrency, 6)
     }
@@ -3203,6 +3207,56 @@ extension MuseTests {
                 isXML: true), .empty)
         XCTAssertNil(APIClient.probeScan(
             Data("<rss><list>".utf8), isXML: true))
+    }
+
+    func testSiteProbeScanAcrossChunks() {
+        // 分块扫描：标记被块边界切开（调用方带重叠窗）、
+        // 空 list 与空 class 分在相隔很远的两块，都要判对，
+        // 不用等整包下完。
+        var split = APIClient.ProbeScanState()
+        XCTAssertNil(split.consume(
+            Data(#"{"code":1,"li"#.utf8), isXML: false))
+        XCTAssertEqual(split.consume(
+            Data(#"{"code":1,"list":[{"vod_id":1}"#.utf8),
+            isXML: false), .ok)
+        var separated = APIClient.ProbeScanState()
+        XCTAssertNil(separated.consume(
+            Data(#"{"list":[],"page":1}"#.utf8), isXML: false))
+        XCTAssertEqual(separated.consume(
+            Data(#"{"class":[]}"#.utf8), isXML: false), .empty)
+        var xml = APIClient.ProbeScanState()
+        XCTAssertNil(xml.consume(
+            Data("<rss><list>".utf8), isXML: true))
+        XCTAssertEqual(xml.consume(
+            Data("</list></rss>".utf8), isXML: true), .empty)
+    }
+
+    @MainActor
+    func testSiteProbeSlowSourceYieldsSlot() async {
+        // 慢源让槽：并发 1 时第一个源拖住不回，过了
+        // 让槽时间后面的源先开测先上报，慢源结果回来
+        // 照常上报、不丢不误判。
+        let sites = [
+            Site(key: "a", name: "慢", type: 1,
+                 api: "https://a.test/api"),
+            Site(key: "b", name: "快1", type: 1,
+                 api: "https://b.test/api"),
+            Site(key: "c", name: "快2", type: 1,
+                 api: "https://c.test/api"),
+        ]
+        var reported: [String] = []
+        await SiteProbe.probeAll(
+            sites: sites, concurrency: 1, softSeconds: 0.1,
+            work: { site in
+                if site.key == "a" {
+                    try? await Task.sleep(
+                        nanoseconds: 500_000_000)
+                }
+                return SiteProbe.Result(outcome: .ok, ms: 1)
+            }) { site, _ in
+                reported.append(site.key)
+            }
+        XCTAssertEqual(reported, ["b", "c", "a"])
     }
 
     func testSiteProbeInterleavesByHost() {
