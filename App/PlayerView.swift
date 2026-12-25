@@ -2213,6 +2213,13 @@ struct PlayerView: View {
                        bufferedAheadSeconds()) {
                 startupBitrateCapActive = false
                 applyResolutionToSystemItem(player?.currentItem)
+                // 出画顺播了：前方预缓冲从起播小值
+                // 升回设定值抗抖动。
+                player?.currentItem?
+                    .preferredForwardBufferDuration =
+                    PlaybackBufferPolicy.policy(
+                        isLive: isLive, stallLevel: stallLevel)
+                    .forwardBufferSeconds
             }
             // 进度真在走 = 播起来了：终态与常驻提示解除。
             if recoveryExhausted {
@@ -2591,8 +2598,12 @@ struct PlayerView: View {
         // 分辨率档位 + 卡顿自救降档 + 起播低码率
         // 一起应用，先低档出画再升档。
         applyResolutionToSystemItem(item)
+        // 起播先小预缓冲出画（默认设定 30 秒起播
+        // 就套会拖慢 HLS 首帧），顺播放开起播
+        // 低码率时升回设定值。
         item.preferredForwardBufferDuration =
-            bufferPolicy.forwardBufferSeconds
+            PlaybackBufferPolicy.startupForwardBufferSeconds(
+                isLive: isLive, stallLevel: stallLevel)
         item.canUseNetworkResourcesForLiveStreamingWhilePaused = isLive
         // HDR 动态映射/增强层：逐帧 HDR 元数据开关（下次播放生效）。
         item.appliesPerFrameHDRDisplayMetadata =
@@ -2613,8 +2624,18 @@ struct PlayerView: View {
                         ?? group.defaultOption?.displayName ?? ""
                 }
             }
+        }
+        // 字幕组与色彩转换不抢首帧：延后几秒再加载
+        // （外部分析指出起播主线程任务偏多；音轨
+        // 首选语言要赶在出声前，上面已先做）。
+        // 期间换集/换核则作废，不给旧 item 套设置。
+        Task { @MainActor in
+            try? await Task.sleep(
+                nanoseconds: 3_000_000_000)
+            guard player?.currentItem === item else { return }
             if let group = try? await asset.loadMediaSelectionGroup(
                 for: .legible) {
+                guard player?.currentItem === item else { return }
                 legibleGroup = group
                 legibleOptions = group.options
                 selectedLegibleName = item.currentMediaSelection

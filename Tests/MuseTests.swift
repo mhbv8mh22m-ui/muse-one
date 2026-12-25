@@ -1621,6 +1621,21 @@ extension MuseTests {
                 .vlcCacheMillis,
             PlaybackBufferPolicy.policy(isLive: false, stallLevel: 1)
                 .vlcCacheMillis)
+        // 起播先小预缓冲出画，顺播再升回设定值；
+        // 直播与卡过不压小。
+        XCTAssertLessThanOrEqual(
+            PlaybackBufferPolicy.startupForwardBufferSeconds(
+                isLive: false, stallLevel: 0), 6)
+        XCTAssertEqual(
+            PlaybackBufferPolicy.startupForwardBufferSeconds(
+                isLive: true, stallLevel: 0),
+            PlaybackBufferPolicy.policy(isLive: true, stallLevel: 0)
+                .forwardBufferSeconds)
+        XCTAssertEqual(
+            PlaybackBufferPolicy.startupForwardBufferSeconds(
+                isLive: false, stallLevel: 1),
+            PlaybackBufferPolicy.policy(isLive: false, stallLevel: 1)
+                .forwardBufferSeconds)
     }
 
     func testSmartKernelFormatsAndStrongSlot() {

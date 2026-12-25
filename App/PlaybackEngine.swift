@@ -591,6 +591,21 @@ extension PlaybackBufferPolicy {
                      vlcCacheMillis: cappedVlcMillis,
                      waitsToMinimizeStalling: stallLevel > 0)
     }
+
+    /// 起播瞬间的前方预缓冲（秒）：点播默认设定
+    /// 30 秒若起播就套上，慢网 HLS 首帧要先攒
+    /// 一大截才出画（外部分析指出、与真机慢网
+    /// 起播卡吻合）。起播先给 6 秒小缓冲出画，
+    /// 顺播放开起播低码率时再升回设定值抗抖动；
+    /// 直播本就小、卡过要大缓冲，都不压。
+    static func startupForwardBufferSeconds(
+        isLive: Bool, stallLevel: Int) -> Double {
+        let full = policy(isLive: isLive,
+                          stallLevel: stallLevel)
+            .forwardBufferSeconds
+        guard !isLive, stallLevel == 0 else { return full }
+        return min(full, 6)
+    }
 }
 
 // MARK: 下一集预加载资产复用
