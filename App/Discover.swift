@@ -33,7 +33,19 @@ enum DiscoverHeroLayout {
     static let autoAdvances = false
     /// 竖海报不硬铺满横幅（会裁脸/看着失真）：整张
     /// 原比例靠右露出，左边留给片名信息，底垫同图模糊。
+    /// 这条只管横屏——竖屏时大海报还是正常显示
+    /// （真机要求）：整幅铺满，不做右边一张卡加
+    /// 左边模糊垫底，竖海报在竖屏里比例本来就对。
     static let posterKeepsAspect = true
+    static let portraitHeroFillsFullBleed = true
+
+    /// 大图是否整幅铺满：有横版剧照整幅；竖屏时
+    /// 只有竖海报也整幅正常显示；横屏只有竖海报
+    /// 才整张靠右、模糊垫底防裁脸。
+    static func heroFillsFullBleed(isPortrait: Bool,
+                                   hasBackdrop: Bool) -> Bool {
+        hasBackdrop || (isPortrait && portraitHeroFillsFullBleed)
+    }
     /// 头图铺满屏宽，iPad Retina 需要约 2360px，
     /// 按 2400px 解码。
     static let imageMaxPixel = 1800
@@ -540,8 +552,13 @@ struct DiscoverView: View {
                 url: URL(string: item.backdrop ?? item.poster ?? ""),
                 maxPixel: DiscoverHeroLayout.imageMaxPixel
             ) { image in
-                if item.backdrop != nil {
-                    // 横版剧照比例对得上：整幅铺满居中裁切。
+                if DiscoverHeroLayout.heroFillsFullBleed(
+                    isPortrait: isPortraitLayout,
+                    hasBackdrop: item.backdrop != nil) {
+                    // 整幅铺满正常显示：横版剧照居中裁切；
+                    // 竖屏只有竖海报也整幅铺满（真机要求
+                    // 大海报正常显示，不做右边一张卡），
+                    // 偏上裁切保脸。
                     Color.clear
                         .frame(width: geo.size.width,
                                height: heroHeight)
@@ -554,11 +571,12 @@ struct DiscoverView: View {
                                     .focalOffset(
                                         width: geo.size.width,
                                         height: heroHeight,
-                                        hasBackdrop: true))
+                                        hasBackdrop:
+                                            item.backdrop != nil))
                         }
                         .clipped()
                 } else {
-                    // 只有竖海报：不再硬铺满横幅裁脸失真。
+                    // 横屏只有竖海报：不再硬铺满横幅裁脸失真。
                     // 同图模糊垫底，整张海报原比例（2:3）
                     // 靠右露出，左边留给片名/评分/按钮。
                     ZStack(alignment: .trailing) {

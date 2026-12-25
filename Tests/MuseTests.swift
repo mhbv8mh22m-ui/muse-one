@@ -3482,6 +3482,20 @@ extension MuseTests {
                                 isPad: false, cardScale: 1)
         XCTAssertLessThan(phonePortrait, phone)
         XCTAssertGreaterThan(874 - phonePortrait, 300)
+        // 竖屏大海报还是正常显示：只有竖海报也整幅
+        // 铺满，不做右边一张卡加左边模糊垫底；
+        // 横屏只有竖海报才整张靠右防裁脸；
+        // 有横版剧照两种方向都整幅。
+        XCTAssertTrue(
+            DiscoverHeroLayout.portraitHeroFillsFullBleed)
+        XCTAssertTrue(DiscoverHeroLayout.heroFillsFullBleed(
+            isPortrait: true, hasBackdrop: false))
+        XCTAssertFalse(DiscoverHeroLayout.heroFillsFullBleed(
+            isPortrait: false, hasBackdrop: false))
+        XCTAssertTrue(DiscoverHeroLayout.heroFillsFullBleed(
+            isPortrait: true, hasBackdrop: true))
+        XCTAssertTrue(DiscoverHeroLayout.heroFillsFullBleed(
+            isPortrait: false, hasBackdrop: true))
     }
 
     func testDiscoverMasonryIrregularSizes() {
