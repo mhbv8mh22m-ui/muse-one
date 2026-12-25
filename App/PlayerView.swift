@@ -175,7 +175,17 @@ struct PlayerView: View {
     @State private var userPaused = false
     @State private var bufferingSince = Date()
     @State private var bufferingElapsed: Double = 0
-    @State private var bufferingSpeedText: String?
+    /// 缓冲层数据：网速（三核网卡实测）+ 已加载量。
+    @State private var bufferingStats = BufferingStats()
+    /// 外核上报的缓冲数据（VLC 进度 / 强核缓存），
+    /// 与网卡网速合并后进 bufferingStats。
+    @State private var externalBufferStats = BufferingStats()
+    @State private var trafficBaselineBytes: UInt64?
+    @State private var trafficBaselineAt = Date()
+    @State private var trafficSpeed: Double?
+    /// 进入播放页以来网卡累计下载（外核「已加载」兜底）。
+    @State private var sessionDownloadedBytes: Double = 0
+    @State private var lastTrafficBytes: UInt64?
     /// 播放看门狗：记录进度最后一次真往前走的时刻，
     /// 首帧不来/进度冻住超时自动重连或换核（见 PlaybackWatchdog）。
     @State private var lastProgressPosition: Double = -1
@@ -924,6 +934,7 @@ struct PlayerView: View {
                     onError: { handleFailure(.unknown) },
                     onStall: { handleStall() },
                     onBuffering: { setBuffering($0) },
+                    onBufferStats: { externalBufferStats = $0 },
                     onTime: { position, duration in
                         handleVLCTime(position: position,
                                       duration: duration)
@@ -949,6 +960,7 @@ struct PlayerView: View {
                 onError: { handleFailure(.unknown) },
                 onStall: { handleStall() },
                 onBuffering: { setBuffering($0) },
+                onBufferStats: { externalBufferStats = $0 },
                 onTime: { position, duration in
                     handleVLCTime(position: position, duration: duration)
                 },
@@ -1591,7 +1603,7 @@ struct PlayerView: View {
                 isInitial: PlaybackBufferingLogic.isInitial(
                     hasStartedPlayback: hasStartedPlayback),
                 elapsedSeconds: bufferingElapsed,
-                speedText: bufferingSpeedText)
+                stats: bufferingStats)
                 .transition(.opacity.combined(
                     with: .scale(scale: 1.04)))
         }
@@ -1659,6 +1671,41 @@ struct PlayerView: View {
         handleFailure(.network)
     }
 
+    /// 网卡流量采样：每拍累加本次下载量；攒满约
+    /// 0.75 秒算一次网速并平滑，数字不乱跳。
+    /// 计数回绕/重置就重建基线，不显示假速度。
+    private func sampleTraffic(now: Date) {
+        guard let current = InterfaceTraffic.receivedBytes()
+        else { return }
+        if let last = lastTrafficBytes, current >= last {
+            sessionDownloadedBytes += Double(current - last)
+        }
+        lastTrafficBytes = current
+        guard let baseline = trafficBaselineBytes else {
+            trafficBaselineBytes = current
+            trafficBaselineAt = now
+            return
+        }
+        if current < baseline {
+            trafficBaselineBytes = current
+            trafficBaselineAt = now
+            trafficSpeed = nil
+            return
+        }
+        if now.timeIntervalSince(trafficBaselineAt) >= 0.75 {
+            if let speed = InterfaceTraffic.speed(
+                previousBytes: baseline,
+                previousAt: trafficBaselineAt,
+                currentBytes: current, currentAt: now) {
+                trafficSpeed = trafficSpeed.map {
+                    $0 * 0.5 + speed * 0.5
+                } ?? speed
+            }
+            trafficBaselineBytes = current
+            trafficBaselineAt = now
+        }
+    }
+
     /// 每 0.25 秒核对一次缓冲状态：系统核看 AVPlayerItem，
     /// 外核状态由 onBuffering 回调维护；三核共用看门狗，
     /// 首帧不来/进度冻住超时自动自救，不无限缓冲。
@@ -1670,6 +1717,20 @@ struct PlayerView: View {
             resetWatchdogTimers()
         }
         lastWatchdogTick = now
+        sampleTraffic(now: now)
+        // 外核：网卡网速 + 外核上报的进度/缓存 +
+        // 本次播放累计下载，合并成缓冲层数据。
+        if useExternalKernel, isBuffering {
+            var stats = externalBufferStats
+            if stats.speedBytesPerSecond == nil {
+                stats.speedBytesPerSecond = trafficSpeed
+            }
+            if stats.loadedBytes == nil,
+               sessionDownloadedBytes > 0 {
+                stats.loadedBytes = sessionDownloadedBytes
+            }
+            bufferingStats = stats
+        }
         // 进度真往前走（或用户 seek 跳转）= 活着，刷新
         // 冻结计时；顺畅推进也清掉之前的重连计数。
         if abs(nowSeconds - lastProgressPosition) > 0.2 {
@@ -1696,16 +1757,32 @@ struct PlayerView: View {
                                 item.isPlaybackLikelyToKeepUp)
                     // 画面真在走（rate > 0）就不算缓冲，避免闪一下。
                     setBuffering(buffering && player.rate == 0)
-                    // 缓冲层显示系统核实测网速（observedBitrate）；
-                    // 外核拿不到这个数，不显示、不编造。
-                    if isBuffering,
-                       let bitrate = item.accessLog()?.events.last?
-                           .observedBitrate,
-                       bitrate.isFinite, bitrate > 0 {
-                        bufferingSpeedText = NetworkSpeed.format(
-                            bitsPerSecond: bitrate)
-                    } else if !isBuffering {
-                        bufferingSpeedText = nil
+                    // 系统核已加载量：accessLog 累计字节 +
+                    // loadedTimeRanges 前方已缓冲秒数。
+                    if isBuffering {
+                        let events = item.accessLog()?.events ?? []
+                        let loaded = events.reduce(0.0) {
+                            $0 + Double($1.numberOfBytesTransferred)
+                        }
+                        let position = item.currentTime().seconds
+                        let bufferedEnd = item.loadedTimeRanges
+                            .map { $0.timeRangeValue.end.seconds }
+                            .filter { $0.isFinite }
+                            .max()
+                        var stats = BufferingStats()
+                        stats.speedBytesPerSecond = trafficSpeed
+                            ?? events.last.flatMap { event in
+                                event.observedBitrate.isFinite
+                                    && event.observedBitrate > 0
+                                    ? event.observedBitrate / 8 : nil
+                            }
+                        stats.loadedBytes = loaded > 0
+                            ? loaded : sessionDownloadedBytes
+                        if let bufferedEnd, position.isFinite {
+                            stats.bufferedSeconds =
+                                max(0, bufferedEnd - position)
+                        }
+                        bufferingStats = stats
                     }
                 }
             } else if !hasStartedPlayback {

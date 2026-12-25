@@ -1,4 +1,110 @@
 import SwiftUI
+import Darwin
+
+/// 缓冲时给用户看的真实数据：网速 + 已加载量。
+/// 网速三核共用网卡流量实测（见 InterfaceTraffic），
+/// 已加载量各核报各自的：系统核是 accessLog 累计字节 +
+/// 前方已缓冲秒数，VLC 是缓冲进度，强核是缓存秒数/百分比；
+/// 外核另用进入播放页以来网卡累计下载字节兜底。
+/// 没有真实数据就不显示，绝不编造。
+struct BufferingStats: Equatable {
+    var speedBytesPerSecond: Double?
+    var loadedBytes: Double?
+    var bufferedSeconds: Double?
+    var percent: Double?
+
+    var isEmpty: Bool {
+        speedBytesPerSecond == nil && loadedBytes == nil
+            && bufferedSeconds == nil && percent == nil
+    }
+
+    /// 第一行：网速。测到 0 也显示「0 KB/s」，
+    /// 让用户一眼看出是线没数据，而不是界面没更新。
+    var speedLine: String? {
+        guard let speedBytesPerSecond else { return nil }
+        return "网速 " + NetworkSpeed.format(
+            bytesPerSecond: speedBytesPerSecond)
+    }
+
+    /// 第二行：已加载量 + 前方缓冲/进度，有什么显示什么。
+    var loadedLine: String? {
+        var parts: [String] = []
+        if let loadedBytes, loadedBytes > 0 {
+            parts.append("已加载 " + Self.formatBytes(loadedBytes))
+        }
+        if let bufferedSeconds, bufferedSeconds >= 1 {
+            parts.append("前方缓冲 \(Int(bufferedSeconds.rounded())) 秒")
+        }
+        if let percent {
+            let clamped = min(100, max(0, percent))
+            parts.append("缓冲进度 \(Int(clamped.rounded()))%")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    static func formatBytes(_ bytes: Double) -> String {
+        if bytes >= 1024 * 1024 * 1024 {
+            return String(format: "%.2f GB",
+                          bytes / 1024 / 1024 / 1024)
+        }
+        if bytes >= 1024 * 1024 {
+            return String(format: "%.1f MB", bytes / 1024 / 1024)
+        }
+        return String(format: "%.0f KB", bytes / 1024)
+    }
+
+    /// VLC 缓冲回调的进度：不同版本有 0...1 与 0...100
+    /// 两种标度，统一成百分比；越界/NaN 直接丢弃。
+    static func normalizedPercent(_ progress: Double) -> Double? {
+        guard progress.isFinite, progress >= 0 else { return nil }
+        let percent = progress <= 1 ? progress * 100 : progress
+        guard percent <= 100 else { return nil }
+        return percent
+    }
+}
+
+/// 网卡累计接收字节（Wi-Fi en* + 蜂窝 pdp_ip*，不含回环）。
+/// 三核都走系统网络栈，采样差分就是实时下载网速，
+/// 不依赖各核私有接口。计数是设备级：播放时流量
+/// 绝大部分来自当前视频，后台小流量会有少量偏差。
+enum InterfaceTraffic {
+    static func receivedBytes() -> UInt64? {
+        var addresses: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&addresses) == 0,
+              let first = addresses else { return nil }
+        defer { freeifaddrs(addresses) }
+        var total: UInt64 = 0
+        var found = false
+        var cursor: UnsafeMutablePointer<ifaddrs>? = first
+        while let entry = cursor {
+            defer { cursor = entry.pointee.ifa_next }
+            guard let namePtr = entry.pointee.ifa_name,
+                  let addr = entry.pointee.ifa_addr,
+                  addr.pointee.sa_family == UInt8(AF_LINK)
+            else { continue }
+            let name = String(cString: namePtr)
+            guard name.hasPrefix("en") || name.hasPrefix("pdp_ip")
+            else { continue }
+            guard let data = entry.pointee.ifa_data else { continue }
+            let stats = data.assumingMemoryBound(to: if_data.self)
+                .pointee
+            total += UInt64(stats.ifi_ibytes)
+            found = true
+        }
+        return found ? total : nil
+    }
+
+    /// 两次采样算网速：计数回绕/重置（变小）时返回 nil，
+    /// 调用方重置基线，下一拍再出数，不显示假速度。
+    static func speed(previousBytes: UInt64, previousAt: Date,
+                      currentBytes: UInt64, currentAt: Date)
+        -> Double? {
+        let elapsed = currentAt.timeIntervalSince(previousAt)
+        guard elapsed >= 0.5, currentBytes >= previousBytes
+        else { return nil }
+        return Double(currentBytes - previousBytes) / elapsed
+    }
+}
 
 /// Muse One 自己的缓冲等待动画。
 ///
@@ -207,14 +313,30 @@ struct PlaybackBufferingOverlay: View {
     var title: String
     var isInitial: Bool
     var elapsedSeconds: Double
-    /// 当前下载网速（系统核实测），没有就不显示。
-    var speedText: String? = nil
+    /// 网速 + 已加载量（真实数据），没有就不显示。
+    var stats: BufferingStats = BufferingStats()
 
     private var label: String {
         if elapsedSeconds >= 12 {
             return "网络有点慢，正在继续连接…"
         }
         return isInitial ? "正在准备画面…" : "正在缓冲…"
+    }
+
+    /// 网速一行、已加载一行，字号比状态文案小一档，
+    /// 数字等宽不跳动；两行都没有时整块不占位。
+    @ViewBuilder
+    private func statsLines(opacity: Double) -> some View {
+        if let speedLine = stats.speedLine {
+            Label(speedLine, systemImage: "speedometer")
+                .font(.callout.weight(.medium).monospacedDigit())
+                .foregroundStyle(.white.opacity(opacity))
+        }
+        if let loadedLine = stats.loadedLine {
+            Label(loadedLine, systemImage: "arrow.down.circle")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.white.opacity(opacity * 0.85))
+        }
     }
 
     var body: some View {
@@ -229,12 +351,7 @@ struct PlaybackBufferingOverlay: View {
                     Text(label)
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(.white.opacity(0.82))
-                    if let speedText {
-                        Label(speedText, systemImage:
-                            "speedometer")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.white.opacity(0.6))
-                    }
+                    statsLines(opacity: 0.65)
                 }
             } else {
                 BufferingDotMatrix(style: style)
@@ -248,12 +365,7 @@ struct PlaybackBufferingOverlay: View {
                     Text(label)
                         .font(.subheadline)
                         .foregroundStyle(.white.opacity(0.68))
-                    if let speedText {
-                        Label(speedText, systemImage:
-                            "speedometer")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.white.opacity(0.55))
-                    }
+                    statsLines(opacity: 0.72)
                     if !title.isEmpty {
                         Text(title)
                             .font(.caption)

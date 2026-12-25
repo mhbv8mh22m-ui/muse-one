@@ -1134,6 +1134,55 @@ extension MuseTests {
         } else { XCTFail("手动强核不应自动换核") }
     }
 
+    func testBufferingStatsLines() {
+        // 网速 + 已加载 + 前方缓冲三样都显示。
+        var stats = BufferingStats()
+        stats.speedBytesPerSecond = 3.2 * 1024 * 1024
+        stats.loadedBytes = 45.6 * 1024 * 1024
+        stats.bufferedSeconds = 18.4
+        XCTAssertEqual(stats.speedLine, "网速 3.2 MB/s")
+        XCTAssertEqual(stats.loadedLine,
+                       "已加载 45.6 MB · 前方缓冲 18 秒")
+        // VLC 只有进度时只显示进度，不编造字节数。
+        var vlc = BufferingStats()
+        vlc.percent = 42
+        XCTAssertNil(vlc.speedLine)
+        XCTAssertEqual(vlc.loadedLine, "缓冲进度 42%")
+        // 空数据整块不显示；0 网速要显示（线没数据）。
+        XCTAssertTrue(BufferingStats().isEmpty)
+        XCTAssertNil(BufferingStats().loadedLine)
+        var zero = BufferingStats()
+        zero.speedBytesPerSecond = 0
+        XCTAssertEqual(zero.speedLine, "网速 0 KB/s")
+        // 字节格式化三档。
+        XCTAssertEqual(BufferingStats.formatBytes(512 * 1024),
+                       "512 KB")
+        XCTAssertEqual(BufferingStats.formatBytes(
+            1.5 * 1024 * 1024 * 1024), "1.50 GB")
+        // VLC 进度两标度归一，越界丢弃。
+        XCTAssertEqual(BufferingStats.normalizedPercent(0.42) ?? -1,
+                       42, accuracy: 0.001)
+        XCTAssertEqual(BufferingStats.normalizedPercent(42), 42)
+        XCTAssertNil(BufferingStats.normalizedPercent(420))
+        XCTAssertNil(BufferingStats.normalizedPercent(-1))
+        // 网卡采样算速：1 秒涨 2MB = 2MB/s；
+        // 计数变小（回绕）不算，间隔太短不算。
+        let t0 = Date()
+        XCTAssertEqual(InterfaceTraffic.speed(
+            previousBytes: 1_000_000, previousAt: t0,
+            currentBytes: 1_000_000 + 2 * 1024 * 1024,
+            currentAt: t0.addingTimeInterval(1)),
+            Double(2 * 1024 * 1024))
+        XCTAssertNil(InterfaceTraffic.speed(
+            previousBytes: 5_000_000, previousAt: t0,
+            currentBytes: 100,
+            currentAt: t0.addingTimeInterval(1)))
+        XCTAssertNil(InterfaceTraffic.speed(
+            previousBytes: 0, previousAt: t0,
+            currentBytes: 1000,
+            currentAt: t0.addingTimeInterval(0.2)))
+    }
+
     func testPlaybackWatchdog() {
         // 首帧超时：点播 12 秒、直播 10 秒；出过画面 15 秒。
         XCTAssertFalse(PlaybackWatchdog.bufferingTimedOut(

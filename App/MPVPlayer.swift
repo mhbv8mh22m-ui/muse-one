@@ -27,6 +27,8 @@ struct MPVPlayerView: UIViewRepresentable {
     var onStall: (() -> Void)?
     /// 缓冲状态（true = 正在等数据），驱动流光点阵等待层。
     var onBuffering: ((Bool) -> Void)?
+    /// 缓存秒数/百分比/填充速率，驱动缓冲层数据行。
+    var onBufferStats: ((BufferingStats) -> Void)?
     var onTime: ((Double, Double) -> Void)?
     var onTracks: (([PlaybackTrackInfo], [PlaybackTrackInfo]) -> Void)?
     var command: PlayerCommandEnvelope?
@@ -113,6 +115,7 @@ struct MPVPlayerView: UIViewRepresentable {
         var onError: (() -> Void)?
         var onStall: (() -> Void)?
         var onBuffering: ((Bool) -> Void)?
+        var onBufferStats: ((BufferingStats) -> Void)?
         var onTime: ((Double, Double) -> Void)?
         var onTracks: (([PlaybackTrackInfo], [PlaybackTrackInfo]) -> Void)?
 
@@ -137,6 +140,7 @@ struct MPVPlayerView: UIViewRepresentable {
             onError = view.onError
             onStall = view.onStall
             onBuffering = view.onBuffering
+            onBufferStats = view.onBufferStats
             onTime = view.onTime
             onTracks = view.onTracks
         }
@@ -220,6 +224,9 @@ struct MPVPlayerView: UIViewRepresentable {
             mpv_observe_property(handle, 0, "time-pos", MPV_FORMAT_DOUBLE)
             mpv_observe_property(handle, 0, "paused-for-cache",
                                  MPV_FORMAT_FLAG)
+            mpv_observe_property(handle, 0,
+                                 "cache-buffering-state",
+                                 MPV_FORMAT_INT64)
             mpv_observe_property(handle, 0, "track-list", MPV_FORMAT_NONE)
             mpv_set_wakeup_callback(handle, { ctx in
                 guard let ctx else { return }
@@ -442,6 +449,7 @@ struct MPVPlayerView: UIViewRepresentable {
                 DispatchQueue.main.async { [weak self] in
                     self?.onBuffering?(buffering)
                 }
+                if buffering { reportBufferStats() }
                 guard buffering else { return }
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.hasPlayed,
@@ -451,12 +459,40 @@ struct MPVPlayerView: UIViewRepresentable {
                     self.lastStallReport = Date()
                     self.onStall?()
                 }
+            case "cache-buffering-state":
+                // 缓冲百分比变化时把缓存数据报给缓冲层：
+                // 前方缓存秒数 + 百分比 + 缓存填充速率。
+                reportBufferStats()
             case "track-list":
                 DispatchQueue.main.async { [weak self] in
                     self?.reportTracks()
                 }
             default:
                 break
+            }
+        }
+
+        /// 强核缓冲数据：demuxer-cache-duration 是前方
+        /// 已缓存秒数，cache-speed 是缓存填充字节/秒，
+        /// cache-buffering-state 是 0...100 百分比。
+        /// 拿不到的字段留空，不编造。
+        private func reportBufferStats() {
+            var stats = BufferingStats()
+            let seconds = getDouble("demuxer-cache-duration")
+            if seconds.isFinite, seconds > 0 {
+                stats.bufferedSeconds = seconds
+            }
+            let percent = getDouble("cache-buffering-state")
+            if percent.isFinite, percent >= 0, percent <= 100 {
+                stats.percent = percent
+            }
+            let speed = getDouble("cache-speed")
+            if speed.isFinite, speed > 0 {
+                stats.speedBytesPerSecond = speed
+            }
+            guard !stats.isEmpty else { return }
+            DispatchQueue.main.async { [weak self] in
+                self?.onBufferStats?(stats)
             }
         }
 
@@ -604,6 +640,7 @@ struct MPVPlayerView: View {
     var onStall: (() -> Void)?
     /// 缓冲状态（true = 正在等数据），驱动流光点阵等待层。
     var onBuffering: ((Bool) -> Void)?
+    var onBufferStats: ((BufferingStats) -> Void)?
     var onTime: ((Double, Double) -> Void)?
     var onTracks: (([PlaybackTrackInfo], [PlaybackTrackInfo]) -> Void)?
     var command: PlayerCommandEnvelope?

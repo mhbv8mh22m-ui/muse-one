@@ -27,6 +27,8 @@ struct VLCPlayerView: UIViewRepresentable {
     var onStall: (() -> Void)?
     /// 缓冲状态（true = 正在等数据），驱动流光点阵等待层。
     var onBuffering: ((Bool) -> Void)?
+    /// 缓冲进度（百分比），驱动缓冲层「缓冲进度」。
+    var onBufferStats: ((BufferingStats) -> Void)?
     /// 进度回调（秒, 总时长秒），约每秒一次：字幕/陪看/续播共用。
     var onTime: ((Double, Double) -> Void)?
     /// 轨道清单回调：(音轨, 字幕轨)，含当前选中项。
@@ -42,6 +44,7 @@ struct VLCPlayerView: UIViewRepresentable {
         coordinator.onError = onError
         coordinator.onStall = onStall
         coordinator.onBuffering = onBuffering
+        coordinator.onBufferStats = onBufferStats
         coordinator.onTime = onTime
         coordinator.onTracks = onTracks
         // 不重放进入播放页之前发出的旧指令。
@@ -66,6 +69,7 @@ struct VLCPlayerView: UIViewRepresentable {
         coordinator.onError = onError
         coordinator.onStall = onStall
         coordinator.onBuffering = onBuffering
+        coordinator.onBufferStats = onBufferStats
         coordinator.onTime = onTime
         coordinator.onTracks = onTracks
         coordinator.player?.rate = Float(rate)
@@ -140,6 +144,7 @@ struct VLCPlayerView: UIViewRepresentable {
         var onError: (() -> Void)?
         var onStall: (() -> Void)?
         var onBuffering: ((Bool) -> Void)?
+        var onBufferStats: ((BufferingStats) -> Void)?
         var onTime: ((Double, Double) -> Void)?
         var onTracks: (([PlaybackTrackInfo], [PlaybackTrackInfo]) -> Void)?
         private var hasPlayed = false
@@ -285,6 +290,13 @@ struct VLCPlayerView: UIViewRepresentable {
         func mediaPlayerBufferingChanged(_ progress: Float) {
             // 缓冲层跟真实进度走：没满就是在等，满了撤层。
             onBuffering?(progress < 1)
+            // 进度报给缓冲层显示（0...1 / 0...100 两标度兼容）。
+            if let percent = BufferingStats.normalizedPercent(
+                Double(progress)) {
+                var stats = BufferingStats()
+                stats.percent = percent
+                onBufferStats?(stats)
+            }
             // 播起来之后又缓冲 = 卡顿（限频上报，防刷屏）。
             guard hasPlayed, progress < 1,
                   Date().timeIntervalSince(lastStallReport) > 5
@@ -366,6 +378,7 @@ struct VLCPlayerView: View {
     var onStall: (() -> Void)?
     /// 缓冲状态（true = 正在等数据），驱动流光点阵等待层。
     var onBuffering: ((Bool) -> Void)?
+    var onBufferStats: ((BufferingStats) -> Void)?
     var onTime: ((Double, Double) -> Void)?
     var onTracks: (([PlaybackTrackInfo], [PlaybackTrackInfo]) -> Void)?
     var command: PlayerCommandEnvelope?
