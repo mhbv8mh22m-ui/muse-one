@@ -60,7 +60,7 @@ struct PlayerView: View {
     var onLiveChannelStep: ((Int) -> Void)?
     /// 竖屏播放页入口（点播详情选集进来）：设备竖向时上面
     /// 视频、下面评分/缓存/换源/收藏/简介/选集；设备转横向
-    /// 自动切全屏画面。方向跟随手机/iPad，程序不强制横屏
+    /// 自动切全屏画面。方向平时跟随手机/iPad，点横屏键才请求横屏
     /// （2026-12-24 用户要求）。直播与无选集上下文不走竖屏页，
     /// 但同样跟随设备方向。
     var startsInPortrait: Bool = false
@@ -88,6 +88,15 @@ struct PlayerView: View {
     /// 当前窗口尺寸：只用来判断设备现在是竖向还是横向，
     /// 据此在竖屏信息页与全屏画面之间切换，不掰方向。
     @State private var windowSize: CGSize = .zero
+    /// 是否已按用户点横屏请求过横屏：离开播放页时
+    /// 据此把方向还回去，不把主界面留在横屏。
+    @State private var requestedLandscape = false
+    /// 最近一次自救发生时的进度：顺播过它 20 秒
+    /// 才清重连计数（见 PlaybackWatchdog）。
+    @State private var recoveryPosition: Double = 0
+    /// 外核上次上报的进度：同一位置重复上报不算
+    /// 在播，不许撤掉缓冲层装正常。
+    @State private var lastExternalReportPosition: Double = -1
     /// 竖屏页视频要让开状态栏（全屏则铺满整屏）。
     @State private var windowSafeTop: CGFloat = 0
     @State private var windowSafeBottom: CGFloat = 0
@@ -919,16 +928,22 @@ struct PlayerView: View {
             }
             .onDisappear {
                 #if os(iOS)
-                // 退出播放只恢复底栏，方向继续跟随设备，
-                // 不把界面掰回竖屏；延迟一拍，直播换台重建
-                // 新页时旧页不误恢复（序号变了就作废）。
+                // 退出播放恢复底栏；点横屏进来的把方向
+                // 还回竖屏，不把主界面留在横屏；没点过
+                // 横屏就继续跟随设备。延迟一拍，直播换台
+                // 重建新页时旧页不误恢复（序号变了作废）。
                 let seq = Self.appearanceSeq
+                let wasLandscape = requestedLandscape
                 Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(400))
                     guard Self.appearanceSeq == seq else { return }
                     UserDefaults.standard.set(
                         false, forKey: "musePlayerActive")
-                    PlayerOrientation.followDevice()
+                    if wasLandscape {
+                        PlayerOrientation.returnToPortrait()
+                    } else {
+                        PlayerOrientation.followDevice()
+                    }
                 }
                 #endif
                 stop()
@@ -1161,23 +1176,44 @@ struct PlayerView: View {
 
     private func setFullscreen(_ fullscreen: Bool) {
         isFullscreen = fullscreen
+        // 切换布局会重建外核视图并从当前进度续播，
+        // 看门狗重新计时、缓冲层如实露出来带网速，
+        // 不留一帧定格画面装卡死。
+        resumePosition = nowSeconds
+        resetWatchdogTimers()
+        if useExternalKernel, !userPaused {
+            setBuffering(true)
+        }
         if fullscreen {
-            // 进全屏只收起竖屏信息页与助手输入条，在当前
-            // 方向上铺满；竖着拿就竖屏全屏，不掰横屏。
+            // 点横屏/全屏 = 明确要横过来：收起竖屏信息
+            // 页并真请求横屏，不再停在竖屏全屏留上下
+            // 大黑边（2026-12-25 真机反馈）。
             portraitMode = false
             showAssistantBar = false
             assistantBarTask?.cancel()
             assistantInputFocused = false
-            resumePosition = nowSeconds
+            requestedLandscape = true
+            PlayerOrientation.perform(
+                PortraitPlayerLogic
+                    .fullscreenOrientationAction(
+                        entering: true,
+                        returnToPortrait: false))
         } else {
-            // 退出全屏回竖屏信息页（入口允许时）；设备还
-            // 横着就先留在全屏画面，转回竖向自动回信息页。
-            if startsInPortrait, !isLive, vodItem != nil {
+            // 退出横屏：能回竖屏信息页就请求竖屏回来；
+            // 直播/iPad 等不回信息页的放开跟随设备。
+            let backToPortrait = startsInPortrait
+                && !isLive && vodItem != nil
+            if backToPortrait {
                 portraitMode = true
-                resumePosition = nowSeconds
             }
+            requestedLandscape = false
+            PlayerOrientation.perform(
+                PortraitPlayerLogic
+                    .fullscreenOrientationAction(
+                        entering: false,
+                        returnToPortrait: backToPortrait
+                            || !PadLayout.isPad))
         }
-        PlayerOrientation.followDevice()
         onFullscreenChange?(fullscreen)
         pokeControls()
     }
@@ -1305,6 +1341,7 @@ struct PlayerView: View {
         failureHandled = false
         recoveryExhausted = false
         recoveryAttempt = 0
+        recoveryPosition = 0
         triedKernels = []
         recoveryGeneration += 1
     }
@@ -1317,6 +1354,7 @@ struct PlayerView: View {
             recoveryExhausted: recoveryExhausted,
             userPaused: false) else { return }
         failureHandled = true
+        recoveryPosition = nowSeconds
         // 直播多线路：失败立刻自动换线，不等退避重连；
         // 没线路可换时回调返回 false，继续下面的重连/换核。
         // 换线成功也要解除已处理标记：新线再失败还要能自救，
@@ -1395,9 +1433,13 @@ struct PlayerView: View {
 
     /// VLC 进度回调：字幕/弹幕/陪看/续播与系统核同一套。
     private func handleVLCTime(position: Double, duration: Double) {
-        // 外核开始报进度 = 画面已经出来，撤掉缓冲层；
-        // 之后再卡住由 onBuffering / handleStall 重新点亮。
-        if position > 0 || duration > 0 {
+        // 外核进度真往前走才算在播、才撤缓冲层；同一
+        // 位置重复上报是冻住了，不许撤层装正常，也
+        // 不许只凭时长就标已出画面（2026-12-25 卡死）。
+        let advancing = position
+            > lastExternalReportPosition + 0.05
+        lastExternalReportPosition = position
+        if advancing, position > 0.2 {
             setBuffering(false, markStarted: true)
         }
         nowSeconds = position
@@ -1851,21 +1893,36 @@ struct PlayerView: View {
             }
             bufferingStats = stats
         }
-        // 进度真往前走（或用户 seek 跳转）= 活着，刷新
-        // 冻结计时；顺畅推进也清掉之前的重连计数。
-        if abs(nowSeconds - lastProgressPosition) > 0.2 {
+        // 进度超过历史最高点才算真推进：冻住时位置
+        // 来回抖报不刷新冻结计时，看门狗到点必自救。
+        if PlaybackWatchdog.isRealAdvance(
+            position: nowSeconds,
+            highWaterMark: lastProgressPosition) {
             lastProgressPosition = nowSeconds
             lastProgressAdvanceAt = now
-            if hasStartedPlayback, nowSeconds > 5 {
+            // 顺播过恢复点 20 秒才清重连计数；只前进
+            // 一两秒又冻住不清，免得无限同核重连、
+            // 永远轮不到换核。
+            if hasStartedPlayback,
+               PlaybackWatchdog.shouldClearRecovery(
+                   position: nowSeconds,
+                   recoveryPosition: recoveryPosition) {
                 recoveryAttempt = 0
+                recoveryPosition = 0
             }
             // 进度真在走 = 播起来了：终态与常驻提示解除。
             if recoveryExhausted {
                 recoveryExhausted = false
                 recoveryAttempt = 0
+                recoveryPosition = 0
                 triedKernels = []
                 withAnimation { stallBanner = "" }
             }
+        } else if nowSeconds < lastProgressPosition - 5 {
+            // 用户往回 seek / 换集从头：最高点跟着落，
+            // 冻结计时重新算，不拿旧高点误判。
+            lastProgressPosition = nowSeconds
+            lastProgressAdvanceAt = now
         }
         if isBuffering || !hasStartedPlayback {
             bufferingElapsed = hasStartedPlayback
@@ -3737,8 +3794,8 @@ extension PlayerView {
             .accessibilityLabel("投屏 AirPlay")
     }
 
-    /// 竖屏页进度条右端全屏键：点它在当前方向铺满，
-    /// 不强制横屏；全屏里退出全屏再回竖屏页。
+    /// 竖屏页进度条右端横屏键：点它真转横屏铺满
+    /// （2026-12-25 用户要求）；退出走「…」菜单。
     private var portraitFullscreenButton: some View {
         Button { setFullscreen(true) } label: {
             Image(systemName:
@@ -3750,7 +3807,7 @@ extension PlayerView {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.droplet)
-        .accessibilityLabel("全屏播放")
+        .accessibilityLabel("横屏播放")
     }
 
     // MARK: 弧形剧集（右下呼出，点集真播放）
@@ -4365,6 +4422,7 @@ extension PlayerView {
                     resetRecoveryState()
                 }
                 withAnimation { stallBanner = "" }
+                resumePosition = nowSeconds
                 resetWatchdogTimers()
                 setBuffering(true)
                 if useExternalKernel {
@@ -4384,6 +4442,7 @@ extension PlayerView {
     }
 
     func seekRelative(_ seconds: Double) {
+        resetWatchdogTimers()
         if useExternalKernel {
             PlayerCommandCenter.shared.send(.seek(seconds))
             showSeekHint(seconds)
@@ -4401,6 +4460,7 @@ extension PlayerView {
                                    preferredTimescale: 600))
         }
         nowSeconds = target
+        resetWatchdogTimers()
     }
     #endif
 

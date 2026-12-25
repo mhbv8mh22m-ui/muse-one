@@ -119,8 +119,31 @@ enum PlaybackWatchdog {
         isLive ? 10 : 12
     }
 
-    /// 出过画面后持续缓冲或进度冻结 15 秒判超时。
+    /// 出过画面后持续缓冲 15 秒判超时。
     static let stallTimeout: Double = 15
+
+    /// 进度冻结 10 秒判卡死：画面定格、没报缓冲时
+    /// 等满 15 秒太像真卡死（2026-12-25 真机反馈），
+    /// 10 秒无真实推进就重连/换核。
+    static let frozenTimeout: Double = 10
+
+    /// 真实推进：只认超过历史最高点。外核冻住时会
+    /// 在同一位置附近来回抖报（18.0↔18.4），旧逻辑
+    /// 用绝对差判推进，抖一下就刷新冻结计时，
+    /// 看门狗永远等不到超时、画面无限卡死。
+    static func isRealAdvance(position: Double,
+                              highWaterMark: Double) -> Bool {
+        position > highWaterMark + 0.2
+    }
+
+    /// 重连计数清零要等真顺播一段：重连后只前进
+    /// 一两秒又冻住就清零，会无限同核重连、永远
+    /// 轮不到换核。顺播过恢复点 20 秒才算真恢复。
+    static func shouldClearRecovery(
+        position: Double, recoveryPosition: Double) -> Bool {
+        recoveryPosition <= 0
+            || position >= recoveryPosition + 20
+    }
 
     static func bufferingTimedOut(elapsed: Double,
                                   hasStartedPlayback: Bool,
@@ -140,7 +163,7 @@ enum PlaybackWatchdog {
                                duration: Double,
                                isLive: Bool) -> Bool {
         guard hasStartedPlayback, !userPaused, !isScrubbing,
-              secondsSinceAdvance >= stallTimeout else {
+              secondsSinceAdvance >= frozenTimeout else {
             return false
         }
         if isLive || duration <= 0 { return true }
@@ -178,15 +201,17 @@ enum PlaybackWatchdog {
 }
 
 /// 点播放键恢复时要不要真重启当前核：自救终态必重启；
-/// 还没出过画面且已等了几秒，只发 resume 给一个
-/// 没起来的播放器等于没救，必须重建/restartToken；
-/// 刚进来还在正常缓冲时不重启，免得越点越慢。
+/// 进度已冻住几秒（没出画面或播到一半定格都算），
+/// 只发 resume 给一个冻住的播放器等于没救，必须
+/// 重建/restartToken 并从当前进度续播；刚进来还在
+/// 正常缓冲、进度刚推进过时不重启，免越点越慢。
+/// 用户正常暂停期间冻结计时被顺延，不会误重启。
 enum PlaybackResumeLogic {
     static func shouldRestart(hasStartedPlayback: Bool,
                               recoveryExhausted: Bool,
                               secondsSinceAdvance: Double) -> Bool {
         if recoveryExhausted { return true }
-        return !hasStartedPlayback && secondsSinceAdvance >= 4
+        return secondsSinceAdvance >= 4
     }
 }
 

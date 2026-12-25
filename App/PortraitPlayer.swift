@@ -11,14 +11,32 @@ import SwiftUI
 
 // MARK: - 纯逻辑（单测覆盖）
 
+/// 播放方向动作（纯逻辑，单测覆盖）。
+enum PlayerOrientationAction: Equatable {
+    case followDevice
+    case landscape
+    case portrait
+}
+
 enum PortraitPlayerLogic {
     /// 窗口当前是否竖向。尺寸还没量到时先按竖向处理，
     /// 避免进页第一帧闪一下全屏；量到真实尺寸后立刻纠正。
-    /// 播放方向跟随手机/iPad 本身，程序不强制横屏或竖屏
+    /// 播放方向平时跟随手机/iPad，点横屏键才请求横屏
     /// （2026-12-24 用户要求）。
     static func isWindowPortrait(width: Double,
                                  height: Double) -> Bool {
         width <= 0 || height <= 0 || height >= width
+    }
+
+    /// 点「横屏/全屏」键后的方向动作：平时跟随设备，
+    /// 只有用户亲手点横屏才请求横屏（2026-12-25 真机：
+    /// 点了横屏还停在竖屏全屏、上下大黑边）；退出时
+    /// 回竖屏信息页的入口请求竖屏，其余放开跟随设备。
+    static func fullscreenOrientationAction(
+        entering: Bool, returnToPortrait: Bool)
+        -> PlayerOrientationAction {
+        if entering { return .landscape }
+        return returnToPortrait ? .portrait : .followDevice
     }
 
     /// 窗口当前是否横向（尺寸未知时不算横向）。
@@ -30,7 +48,7 @@ enum PortraitPlayerLogic {
     /// 是否走竖屏播放页：点播且有影片信息且入口允许，
     /// 并且窗口当前真是竖向时；设备转成横向就切全屏画面，
     /// 转回竖向再回来。直播、网盘/本地文件等无选集上下文
-    /// 保持全屏，但同样只跟随设备方向、不强制横屏。
+    /// 保持全屏；点横屏键请求横屏，退出回竖屏。
     static func shouldUsePortrait(startsInPortrait: Bool,
                                   isLive: Bool,
                                   hasVodItem: Bool,

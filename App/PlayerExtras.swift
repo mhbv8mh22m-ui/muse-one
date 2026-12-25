@@ -359,14 +359,28 @@ enum PiPStarter {
     }
 }
 
-/// 播放方向：跟随手机/iPad 本身，程序不强制横屏，
-/// 也不强制竖屏（2026-12-24 用户要求）。这里只做一件事：
-/// 把旧版本可能留下的方向限制放开到全部方向，之后转不转、
-/// 转哪边全由设备姿态和系统方向锁决定。
+/// 播放方向：平时跟随手机/iPad 本身，程序不自动
+/// 强制横屏（2026-12-24 用户要求）；但用户亲手点
+/// 「横屏/全屏」键就是明确要横过来，必须真请求横屏，
+/// 不能只切成竖屏全屏留上下大黑边（2026-12-25 真机：
+/// 「播放点横屏依然是这样，而且卡死」）。退出横屏
+/// 回竖屏信息页时请求竖屏，离开播放页恢复跟随/竖屏。
 /// 用 UIWindowScene.requestGeometryUpdate（iOS 16+，本应用
-/// 部署目标 iOS 17）；Info.plist 已声明支持横竖四方向。
+/// 部署目标 iOS 17）；Info.plist 已声明支持横竖方向。
 enum PlayerOrientation {
-    static func followDevice() { request(.all) }
+    static func followDevice() { request(.allButUpsideDown) }
+
+    static func enterLandscape() { request(.landscape) }
+
+    static func returnToPortrait() { request(.portrait) }
+
+    static func perform(_ action: PlayerOrientationAction) {
+        switch action {
+        case .followDevice: followDevice()
+        case .landscape: enterLandscape()
+        case .portrait: returnToPortrait()
+        }
+    }
 
     private static func request(_ orientations: UIInterfaceOrientationMask) {
         DispatchQueue.main.async {

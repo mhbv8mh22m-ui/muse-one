@@ -1268,10 +1268,14 @@ extension MuseTests {
             elapsed: 14.9, hasStartedPlayback: true, isLive: false))
         XCTAssertTrue(PlaybackWatchdog.bufferingTimedOut(
             elapsed: 15, hasStartedPlayback: true, isLive: false))
-        // 进度冻结：播到一半冻住 15 秒算卡死；
+        // 进度冻结：播到一半冻住 10 秒算卡死；
         // 暂停/拖进度/接近片尾/还没出画面都不算。
+        XCTAssertFalse(PlaybackWatchdog.progressFrozen(
+            secondsSinceAdvance: 9.9, hasStartedPlayback: true,
+            userPaused: false, isScrubbing: false,
+            position: 120, duration: 3600, isLive: false))
         XCTAssertTrue(PlaybackWatchdog.progressFrozen(
-            secondsSinceAdvance: 15, hasStartedPlayback: true,
+            secondsSinceAdvance: 10, hasStartedPlayback: true,
             userPaused: false, isScrubbing: false,
             position: 120, duration: 3600, isLive: false))
         XCTAssertFalse(PlaybackWatchdog.progressFrozen(
@@ -1291,9 +1295,25 @@ extension MuseTests {
             userPaused: false, isScrubbing: false,
             position: 0, duration: 0, isLive: false))
         XCTAssertTrue(PlaybackWatchdog.progressFrozen(
-            secondsSinceAdvance: 15, hasStartedPlayback: true,
+            secondsSinceAdvance: 10, hasStartedPlayback: true,
             userPaused: false, isScrubbing: false,
             position: 0, duration: 0, isLive: true))
+        // 真实推进只认超过最高点：冻住时位置来回抖
+        // （18.0↔18.4）不算推进，看门狗照样到点。
+        XCTAssertTrue(PlaybackWatchdog.isRealAdvance(
+            position: 18.3, highWaterMark: 18.0))
+        XCTAssertFalse(PlaybackWatchdog.isRealAdvance(
+            position: 18.1, highWaterMark: 18.0))
+        XCTAssertFalse(PlaybackWatchdog.isRealAdvance(
+            position: 18.0, highWaterMark: 18.4))
+        // 重连计数要顺播过恢复点 20 秒才清：只前进
+        // 一两秒又冻住不清，免无限同核重连不换核。
+        XCTAssertFalse(PlaybackWatchdog.shouldClearRecovery(
+            position: 20, recoveryPosition: 18))
+        XCTAssertTrue(PlaybackWatchdog.shouldClearRecovery(
+            position: 38, recoveryPosition: 18))
+        XCTAssertTrue(PlaybackWatchdog.shouldClearRecovery(
+            position: 5, recoveryPosition: 0))
         // 首帧硬超时不看 isBuffering：内核误报不缓冲
         // 也必须自救；出过画面后不走这条。
         XCTAssertFalse(PlaybackWatchdog.noFrameTimedOut(
@@ -1308,8 +1328,9 @@ extension MuseTests {
         XCTAssertFalse(PlaybackWatchdog.noFrameTimedOut(
             secondsSinceAdvance: 60,
             hasStartedPlayback: true, isLive: false))
-        // 点播放恢复：终态必重启；没出画面等够 4 秒
-        // 重启；刚进来正常缓冲不重启；出过画面不重启。
+        // 点播放恢复：终态必重启；进度冻够 4 秒重启
+        // （没出画面/播到一半定格都算）；刚推进过
+        // 不重启，免越点越慢。
         XCTAssertTrue(PlaybackResumeLogic.shouldRestart(
             hasStartedPlayback: true, recoveryExhausted: true,
             secondsSinceAdvance: 0))
@@ -1319,9 +1340,12 @@ extension MuseTests {
         XCTAssertFalse(PlaybackResumeLogic.shouldRestart(
             hasStartedPlayback: false, recoveryExhausted: false,
             secondsSinceAdvance: 3.9))
-        XCTAssertFalse(PlaybackResumeLogic.shouldRestart(
+        XCTAssertTrue(PlaybackResumeLogic.shouldRestart(
             hasStartedPlayback: true, recoveryExhausted: false,
             secondsSinceAdvance: 60))
+        XCTAssertFalse(PlaybackResumeLogic.shouldRestart(
+            hasStartedPlayback: true, recoveryExhausted: false,
+            secondsSinceAdvance: 1))
         // VLC 缓冲进度两标度：5 是 5% 还在缓冲，
         // 不是旧写法的「大于 1 就不缓冲」。
         XCTAssertTrue(BufferingStats.isBufferingProgress(5))
@@ -3591,8 +3615,22 @@ extension MuseTests {
     }
 
     func testPlayerOrientationFollowsDevice() {
-        // 播放不强制横屏：窗口竖向就是竖向，横向就是横向，
-        // 程序只按当前窗口选布局，不掰方向。
+        // 平时跟随设备不自动掰方向；只有亲手点横屏
+        // 才请求横屏，退出回竖屏页请求竖屏，其余放开。
+        XCTAssertEqual(PortraitPlayerLogic
+            .fullscreenOrientationAction(
+                entering: true, returnToPortrait: false),
+            .landscape)
+        XCTAssertEqual(PortraitPlayerLogic
+            .fullscreenOrientationAction(
+                entering: false, returnToPortrait: true),
+            .portrait)
+        XCTAssertEqual(PortraitPlayerLogic
+            .fullscreenOrientationAction(
+                entering: false, returnToPortrait: false),
+            .followDevice)
+        // 窗口竖向就是竖向，横向就是横向，
+        // 程序按当前窗口选布局。
         XCTAssertTrue(PortraitPlayerLogic.isWindowPortrait(
             width: 402, height: 874))
         XCTAssertFalse(PortraitPlayerLogic.isWindowLandscape(
