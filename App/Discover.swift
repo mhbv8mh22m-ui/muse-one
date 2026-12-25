@@ -5,8 +5,10 @@ import SwiftUI
 // 放弃旧版发现逻辑，按用户参考软件的界面结构重写：
 // 全幅大图（手指横滑翻页、预告静音自动播），上拉时
 // 大图钉住视差慢移、微微放大变暗，下方深炭紫货架面
-// 像纸一样盖上来，货架依次是今日热播横卡排、推荐
-// 竖海报排、分类浏览卡排、高分榜双面板；竖屏大图
+// 像纸一样盖上来，货架依次是今日热播横卡排、每个
+// 分类一排海报（热门剧集/韩剧/美剧…全部往下排，
+// 不只露一排推荐）、分类浏览卡排、高分榜双面板；
+// 竖屏大图
 // 整幅、下方竖海报网格自适应列数。只借结构与节奏，
 // 原创实现（共用层见 ReferenceBrowse.swift）；
 // 不加日历、云存储、Trakt、观影统计、追剧提醒。
@@ -706,11 +708,12 @@ struct DiscoverView: View {
                spacing: ReferenceBrowsePolicy.shelfSpacing) {
             if isPortraitLayout {
                 portraitPosterGrid
+                categoryPosterShelves
                 categoryShelf
                 rankShelf
             } else {
                 todayShelf
-                recommendedShelf
+                categoryPosterShelves
                 categoryShelf
                 rankShelf
             }
@@ -784,28 +787,46 @@ struct DiscoverView: View {
         }
     }
 
-    /// 推荐：一排竖海报卡。优先拿另一个分类的真实
-    /// 片单（货架之间不重复同一批片），没有就用
-    /// 当前片单热播之后的余下部分。
+    /// 分类海报排：每个分类一排海报往下排（当前类
+    /// 已在今日热播/竖屏网格里，不重复）。以前只露
+    /// 一排「推荐」，其余十几个分类的海报全藏着，
+    /// 往下滑几下就到底——现在全部排出来，滑到底
+    /// 才是分类浏览与高分榜。每四排一排横卡换节奏，
+    /// 其余竖海报整张露出。
     @ViewBuilder
-    private var recommendedShelf: some View {
-        let other = rows.first {
+    private var categoryPosterShelves: some View {
+        let others = rows.filter {
             $0.id != currentCategoryID && !$0.items.isEmpty
         }
-        let fallback = Array(sortedItems.dropFirst(10))
-        let recommended = other?.items ?? fallback
-        if !recommended.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                ReferenceShelfHeader(
-                    title: "推荐",
-                    subtitle: other?.label
-                        ?? categoryLabel(currentCategoryID))
-                    .padding(.horizontal, contentPadding)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(
-                        spacing: ReferenceBrowsePolicy.cardSpacing) {
-                        ForEach(recommended) { item in
-                            NavigationLink(value: item.sourceContext) {
+        ForEach(Array(others.enumerated()),
+                id: \.element.id) { index, row in
+            categoryPosterShelf(row, landscape: index % 4 == 3)
+        }
+    }
+
+    private func categoryPosterShelf(_ row: DiscoverRow,
+                                     landscape: Bool)
+        -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ReferenceShelfHeader(
+                title: row.label,
+                subtitle: "\(row.items.count) 部")
+                .padding(.horizontal, contentPadding)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(
+                    spacing: ReferenceBrowsePolicy.cardSpacing) {
+                    ForEach(row.items) { item in
+                        NavigationLink(value: item.sourceContext) {
+                            if landscape {
+                                ReferenceLandscapeCard(
+                                    title: item.title,
+                                    rating: item.rating,
+                                    year: item.year,
+                                    posterURL: posterURL(item),
+                                    backdropURL: backdropURL(item),
+                                    size: ReferenceBrowsePolicy
+                                        .landscapeCardSize(isPad: isPad))
+                            } else {
                                 ReferencePortraitCard(
                                     title: item.title,
                                     rating: item.rating,
@@ -814,14 +835,14 @@ struct DiscoverView: View {
                                     size: ReferenceBrowsePolicy
                                         .portraitCardSize(isPad: isPad))
                             }
-                            .buttonStyle(.droplet)
-                            .accessibilityLabel(
-                                "\(item.title)，点开搜索片源")
                         }
+                        .buttonStyle(.droplet)
+                        .accessibilityLabel(
+                            "\(row.label)，\(item.title)，点开搜索片源")
                     }
-                    .padding(.horizontal, contentPadding)
-                    .padding(.vertical, 4)
                 }
+                .padding(.horizontal, contentPadding)
+                .padding(.vertical, 4)
             }
         }
     }
@@ -906,6 +927,8 @@ struct DiscoverView: View {
     private func rankPanels(rated: [DiscoverItem],
                             newest: [DiscoverItem]) -> some View {
         if isPortraitLayout || rated.isEmpty || newest.isEmpty {
+            // 只剩一个面板时不撑满整宽（豆瓣无年份，
+            // 最新上映为空，面板整宽内容全挤在左边）。
             VStack(spacing: ReferenceBrowsePolicy.cardSpacing) {
                 if !rated.isEmpty {
                     rankPanel(title: "评分最高", items: rated)
@@ -914,6 +937,8 @@ struct DiscoverView: View {
                     rankPanel(title: "最新上映", items: newest)
                 }
             }
+            .frame(maxWidth: isPortraitLayout
+                   ? .infinity : 620, alignment: .leading)
         } else {
             HStack(alignment: .top,
                    spacing: ReferenceBrowsePolicy.cardSpacing) {
@@ -1290,7 +1315,7 @@ struct DiscoverView: View {
             return
         }
         // 分类显隐/顺序/改名/自定义都按用户设置走；
-        // TMDB 内置题材只取前 13 类控制并发，自定义类全上。
+        // TMDB 内置题材全上（每类一排海报），自定义类也全上。
         var categories = wall.categories(source: source)
         if source == "tmdb" {
             let rowIDs = Set(DiscoverFeed.tmdbRowCategories.map(\.id))
@@ -1583,10 +1608,10 @@ enum DiscoverFeed {
         .init(id: "99", label: "纪录片"),
     ]
 
-    /// 横排模式展示的 TMDB 类（控制并发请求数，
-    /// 其余题材仍可在三点菜单里单看）。
+    /// 货架展示的 TMDB 类：全部题材各一排海报，
+    /// 不再只露前 13 类。
     static let tmdbRowCategories: [TMDBCategory] =
-        Array(tmdbCategories.prefix(13))
+        tmdbCategories
 
     /// 豆瓣分类：电影与剧集的热门标签，
     /// 横排模式每类一行。
@@ -1626,6 +1651,18 @@ enum DiscoverFeed {
               type: "tv", tag: "日剧"),
         .init(id: "movie-classic", label: "经典",
               type: "movie", tag: "经典"),
+        .init(id: "tv-cn", label: "国产剧",
+              type: "tv", tag: "国产剧"),
+        .init(id: "tv-uk", label: "英剧",
+              type: "tv", tag: "英剧"),
+        .init(id: "movie-kr", label: "韩国电影",
+              type: "movie", tag: "韩国"),
+        .init(id: "movie-jp", label: "日本电影",
+              type: "movie", tag: "日本"),
+        .init(id: "movie-horror", label: "恐怖",
+              type: "movie", tag: "恐怖"),
+        .init(id: "tv-doc", label: "纪录片",
+              type: "tv", tag: "纪录片"),
     ]
 
     static func tmdbCategoryLabel(_ id: String) -> String {

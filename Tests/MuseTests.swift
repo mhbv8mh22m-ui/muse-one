@@ -2032,6 +2032,17 @@ extension MuseTests {
         XCTAssertTrue(DiscoverFeed.tmdbRowCategories.allSatisfy {
             DiscoverFeed.tmdbCategories.map(\.id).contains($0.id)
         })
+        // 分类海报排：豆瓣 20 类、TMDB 全部题材，
+        // 每类一排往下排，不只露一排推荐。
+        XCTAssertGreaterThanOrEqual(
+            DiscoverFeed.doubanCategories.count, 20)
+        XCTAssertEqual(DiscoverFeed.tmdbRowCategories.count,
+                       DiscoverFeed.tmdbCategories.count)
+        for label in ["国产剧", "英剧", "韩国电影",
+                      "日本电影", "恐怖", "纪录片"] {
+            XCTAssertTrue(DiscoverFeed.doubanCategories
+                .contains { $0.label == label }, label)
+        }
     }
 
     func testPosterWallCustomization() {
