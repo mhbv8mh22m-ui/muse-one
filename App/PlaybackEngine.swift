@@ -89,27 +89,38 @@ enum FormatCoverageTable {
 // MARK: 默认内核（AVPlayer 先播）
 
 /// 默认内核改 AVPlayer（2026-12-25 真机要求）：新装直接
-/// 默认 AV；旧设备存的是「自动」时一次性迁到 AV，之后
-/// 他在设置里改回自动/手动选核都保留，不再被迁移覆盖。
-/// 手动选过 VLC/强核的不动。AV 是「先播」不是锁死：
-/// 播不了仍自动换 VLC/强核（见 KernelFallbackPlanner）。
+/// 默认 AV；旧设备存的是「自动」时一次性迁到 AV。后来
+/// 真机点播/找片源都卡在手动 VLC（缓冲 0% 已加载
+/// 5.1MB 不出画面），再一次性把旧手动 VLC 拉回 AV；
+/// 强核不动。两次迁移之后他再改回自动/手动都保留。
+/// AV 是「先播」不是锁死：播不了仍自动换 VLC/强核
+/// （见 KernelFallbackPlanner）。
 enum PlaybackKernelDefault {
     static let key = "playbackKernel"
     static let migrationKey = "playbackKernelDefaultAVMigrated"
+    static let vlcResetKey = "playbackKernelVLCResetToAV"
     static let defaultValue = "av"
 
     @discardableResult
     static func applyMigration(
         defaults: UserDefaults = .standard) -> Bool {
-        guard !defaults.bool(forKey: migrationKey) else {
-            return false
+        var changed = false
+        if !defaults.bool(forKey: migrationKey) {
+            let stored = defaults.string(forKey: key)
+            if stored == nil || stored == "auto" {
+                defaults.set(defaultValue, forKey: key)
+            }
+            defaults.set(true, forKey: migrationKey)
+            changed = true
         }
-        let stored = defaults.string(forKey: key)
-        if stored == nil || stored == "auto" {
-            defaults.set(defaultValue, forKey: key)
+        if !defaults.bool(forKey: vlcResetKey) {
+            if defaults.string(forKey: key) == "vlc" {
+                defaults.set(defaultValue, forKey: key)
+            }
+            defaults.set(true, forKey: vlcResetKey)
+            changed = true
         }
-        defaults.set(true, forKey: migrationKey)
-        return true
+        return changed
     }
 
     /// AV 与自动都允许自动换核；只有手动 VLC/强核不擅自换。
@@ -362,6 +373,32 @@ enum KernelFallbackPlanner {
         return ordered.first { !tried.contains($0) }
     }
 
+    /// 首帧超时救回哪一核：手动 VLC/强核播 HLS/MP4 等
+    /// 系统核主场格式却不出画面时，直接救回 AV，不再
+    /// 同核重连干等（2026-12-25 真机：找片源与点播
+    /// 都卡在 VLC 缓冲 0%）。MKV 等 AV 播不了的格式
+    /// 仍尊重手动核；默认 AV/自动照常逐级换核，
+    /// 已试过的核不回头。
+    static func noFrameRescueKernel(
+        current: PlaybackKernelChoice,
+        preference: String,
+        urlString: String,
+        tried: Set<PlaybackKernelChoice>)
+        -> PlaybackKernelChoice? {
+        let ext = SmartKernel.pathExtension(of: urlString)
+        if current != .system,
+           !tried.contains(.system),
+           ext.isEmpty
+            || SmartKernel.systemExtensions.contains(ext) {
+            return .system
+        }
+        guard PlaybackKernelDefault.allowsAutoSwitch(
+            preference: preference) else { return nil }
+        return nextKernel(
+            current: current,
+            tried: tried.union([current]))
+    }
+
     static func nextAction(current: PlaybackKernelChoice,
                            preference: String,
                            failure: PlaybackFailureKind,
@@ -509,8 +546,15 @@ extension PlaybackBufferPolicy {
         // 起播优先：没卡过就不等攒够缓冲、先出画
         // （旧版这里恒 true，与基础策略的起播优先相悖，
         // 每集起播都被多等一截）；卡过之后才等缓冲保流畅。
+        // VLC 缓存封顶：用户缓存秒数调大时 network-caching
+        // 跟着涨到 10 秒，点播起播先攒缓存不出画；
+        // 首播最多 2 秒，卡过最多 5 秒抗抖动。
+        let cappedVlcMillis = isLive
+            ? vlcMillis(forSeconds: seconds)
+            : min(vlcMillis(forSeconds: seconds),
+                  stallLevel > 0 ? 5000 : 2000)
         return .init(forwardBufferSeconds: seconds,
-                     vlcCacheMillis: vlcMillis(forSeconds: seconds),
+                     vlcCacheMillis: cappedVlcMillis,
                      waitsToMinimizeStalling: stallLevel > 0)
     }
 }

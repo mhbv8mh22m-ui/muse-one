@@ -1190,8 +1190,9 @@ extension MuseTests {
     }
 
     func testDefaultAVKernel() {
-        // 默认 AV：旧存档自动一次性迁到 AV，之后改回
-        // 自动保留；手动 VLC 不被迁移覆盖。
+        // 默认 AV：旧存档自动一次性迁到 AV，旧手动 VLC
+        // 也一次性拉回 AV（真机点播/找片源卡在 VLC）；
+        // 迁移后他再改回自动/手动都保留。
         let suite = "muse.test.defaultAV"
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
@@ -1209,8 +1210,36 @@ extension MuseTests {
         defaults.set("vlc", forKey: PlaybackKernelDefault.key)
         PlaybackKernelDefault.applyMigration(defaults: defaults)
         XCTAssertEqual(defaults.string(
+            forKey: PlaybackKernelDefault.key), "av")
+        // 迁移后手动选回 VLC 保留，不再被拉回。
+        defaults.set("vlc", forKey: PlaybackKernelDefault.key)
+        XCTAssertFalse(PlaybackKernelDefault.applyMigration(
+            defaults: defaults))
+        XCTAssertEqual(defaults.string(
             forKey: PlaybackKernelDefault.key), "vlc")
         defaults.removePersistentDomain(forName: suite)
+        // 手动 VLC 播 HLS 不出画面救回 AV；MKV 尊重手动；
+        // AV 已试过时逐级去强核不回头。
+        XCTAssertEqual(KernelFallbackPlanner
+            .noFrameRescueKernel(
+                current: .vlc, preference: "vlc",
+                urlString: "https://x.test/a.m3u8",
+                tried: []), .system)
+        XCTAssertNil(KernelFallbackPlanner
+            .noFrameRescueKernel(
+                current: .vlc, preference: "vlc",
+                urlString: "https://x.test/a.mkv",
+                tried: []))
+        XCTAssertEqual(KernelFallbackPlanner
+            .noFrameRescueKernel(
+                current: .vlc, preference: "av",
+                urlString: "https://x.test/a.m3u8",
+                tried: [.system]), .strong)
+        // VLC 起播缓存封顶 2 秒，不先攒 10 秒缓存。
+        XCTAssertLessThanOrEqual(
+            PlaybackBufferPolicy.policy(
+                isLive: false, stallLevel: 0)
+                .vlcCacheMillis, 2000)
         XCTAssertTrue(PlaybackKernelDefault.allowsAutoSwitch(
             preference: "av"))
         XCTAssertFalse(PlaybackKernelDefault.allowsAutoSwitch(

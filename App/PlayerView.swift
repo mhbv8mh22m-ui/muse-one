@@ -250,6 +250,10 @@ struct PlayerView: View {
     /// 后放开到用户档位（见 startupPeakBitRate）。
     @State private var startupBitrateCapActive = false
     @State private var startupAnchorSeconds: Double = 0
+    /// 起播代次：续播 seek 完成/兜底定时谁先到谁起播，
+    /// 只起一次；换集/重连代次变了旧回调作废。
+    @State private var startupBeginToken = 0
+    @State private var startupBeganToken = 0
     @State private var nextPreloaded = false
     @State private var preloadedAsset: AVURLAsset?
     // 内核升级：失败自动换核/断线重连/卡顿分级/双核轨道
@@ -2010,26 +2014,26 @@ struct PlayerView: View {
         lastWatchdogTick = now
     }
 
-    /// 看门狗超时：还没出画面且自动选核时直接换下一核，
-    /// 不在同一核上反复重连同一条挂死的线路；已出画面
-    /// 中途冻住先原地自救（降档退 2 秒续播，不拆
-    /// 播放器丢已缓冲），还不行再重连、换核。
-    /// 直播先走换线判定（handleFailure 内含）。
+    /// 看门狗超时：还没出画面直接换核救回，不在同一核
+    /// 上反复重连同一条挂死的线路。手动 VLC/强核播
+    /// 系统核主场格式不出画面也救回 AV（找片源与点播
+    /// 都卡过）；已出画面中途冻住先原地自救（降档
+    /// 退 2 秒续播，不拆播放器丢已缓冲），还不行再
+    /// 重连、换核。直播先走换线判定（handleFailure）。
     private func handleWatchdogTimeout() {
         guard PlaybackWatchdog.shouldAct(
             failureHandled: failureHandled,
             recoveryExhausted: recoveryExhausted,
             userPaused: userPaused) else { return }
         resetWatchdogTimers()
-        if !hasStartedPlayback, !isLive,
-           PlaybackKernelDefault.allowsAutoSwitch(
-               preference: kernel) {
+        if !hasStartedPlayback, !isLive {
             let current = kernelDecision.choice
-            if let next = KernelFallbackPlanner.nextKernel(
-                current: current,
-                tried: triedKernels.union([current])),
-               KernelFallbackPlanner.otherKernelCanPlay(
-                   urlString: urlString, current: current) {
+            if let next = KernelFallbackPlanner
+                .noFrameRescueKernel(
+                    current: current,
+                    preference: kernel,
+                    urlString: urlString,
+                    tried: triedKernels) {
                 failureHandled = true
                 triedKernels.insert(current)
                 recoveryAttempt = 0
@@ -2595,10 +2599,17 @@ struct PlayerView: View {
         // 先定位再播：旧写法 seek 还没完成就
         // playImmediately，系统会先下片头分片再跳，
         // 慢网白抢带宽、续播出画更慢。容差对齐
-        // 关键帧，不精确 seek 干等。
+        // 关键帧，不精确 seek 干等。但 seek 回调
+        // 一直不来时也不能永远不起播（点播卡死）：
+        // 2 秒兜底先播，seek 完成后再到也不重复起。
+        startupBeginToken += 1
+        let beginToken = startupBeginToken
         let beginPlayback = { [weak avPlayer] in
             guard let avPlayer, self.player === avPlayer,
+                  self.startupBeginToken == beginToken,
+                  self.startupBeganToken != beginToken,
                   !self.userPaused else { return }
+            self.startupBeganToken = beginToken
             if bufferPolicy.waitsToMinimizeStalling {
                 avPlayer.play()
                 avPlayer.rate = Float(self.rate)
@@ -2619,6 +2630,10 @@ struct PlayerView: View {
                            preferredTimescale: 600),
                 toleranceBefore: tolerance,
                 toleranceAfter: tolerance) { _ in
+                Task { @MainActor in beginPlayback() }
+            }
+            DispatchQueue.main.asyncAfter(
+                deadline: .now() + 2) {
                 Task { @MainActor in beginPlayback() }
             }
         } else {
