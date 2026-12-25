@@ -2789,7 +2789,7 @@ extension MuseTests {
         // 简化 = 纯文字玻璃胶囊浮在海报上方（内容不让位，
         // 玻璃清透不压海报色）。
         XCTAssertEqual(PadLayout.sidebarWidth, 152)
-        XCTAssertEqual(PadLayout.contentLeadingInset(pinned: true), 172)
+        XCTAssertEqual(PadLayout.contentLeadingInset(pinned: true), 176)
         XCTAssertEqual(PadLayout.contentLeadingInset(pinned: false), 0)
         XCTAssertEqual(PadLayout.contentTopInset(pinned: true), 0)
         XCTAssertEqual(PadLayout.contentTopInset(pinned: false), 0)
@@ -2797,7 +2797,10 @@ extension MuseTests {
         XCTAssertEqual(PadLayout.topBarHeight, 44)
         // 顶栏字体是他选的 9 号隶变体。
         XCTAssertEqual(PadLayout.topBarFontName, "STLibian-SC-Regular")
-        // 左沟槽装得下栏本身加边距呼吸。
+        // 侧栏浮动面板：四边留边距、大圆角，浮在背景上。
+        XCTAssertEqual(PadLayout.sidebarMargin, 14)
+        XCTAssertEqual(PadLayout.sidebarCornerRadius, 28)
+        // 安全区让位装得下栏本身加边距呼吸。
         XCTAssertGreaterThan(PadLayout.contentLeadingInset(pinned: true),
                              PadLayout.sidebarWidth)
         // 长按置顶的页签排最前，后置顶的更靠前；设置不参与。

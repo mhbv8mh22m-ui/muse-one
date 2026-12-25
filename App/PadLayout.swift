@@ -21,12 +21,15 @@ enum PadLayout {
     static let topBarHeight: CGFloat = 44
     /// 顶栏字体：9 号隶变体（隶变-简，系统可下载字体）。
     static let topBarFontName = "STLibian-SC-Regular"
-    /// 内容区给导航栏硬让出的空间（真机反馈：只靠
-    /// safeAreaPadding 时设置副页的 List 会钻到左栏底下，
-    /// 左边文字被遮。改成给 TabView 本身加 padding 缩小
-    /// 它的框，栏只待在让出的沟槽里，永不压内容）。
-    /// 展开：左沟槽 = 12 边距 + 152 侧栏 + 8 呼吸。
-    static let contentLeadingInset: CGFloat = 172
+    /// 侧栏浮动边距与圆角：整块玻璃面板四边离屏边
+    /// 留一圈，浮在背景上（参考图效果），不是贴边分区。
+    static let sidebarMargin: CGFloat = 14
+    static let sidebarCornerRadius: CGFloat = 28
+    /// 内容安全区左让位 = 14 边距 + 152 侧栏 + 10 呼吸。
+    /// 内容本身全宽铺到侧栏底下（背景/氛围色连成一幅，
+    /// 玻璃折射的是后面的画面），只靠安全区让文字和
+    /// 列表避开侧栏，不再把 TabView 框硬挤出一条沟槽。
+    static let contentLeadingInset: CGFloat = 176
     /// 简化：纯文字玻璃胶囊直接浮在内容（海报）上方，
     /// 内容不留沟槽——玻璃是清透的，背景海报颜色原样
     /// 透出来，不被栏压暗/染色（真机反馈按参考图做）。
@@ -170,9 +173,13 @@ struct PadSidebar: View {
                    : .spring(response: 0.42, dampingFraction: 0.78),
                    value: pinned)
         .frame(maxHeight: .infinity)
-        .liquidGlass(cornerRadius: 30, strong: true)
-        .padding(.leading, 12)
-        .padding(.vertical, 12)
+        // 液态玻璃浮动面板：清透折射后面的背景，
+        // 镜面收边 + 投影让它浮起来，不像一块分区。
+        .liquidGlass(cornerRadius: PadLayout.sidebarCornerRadius,
+                     strong: true)
+        .sidebarGlassRim(onDark: !Theme.isLight)
+        .padding(.leading, PadLayout.sidebarMargin)
+        .padding(.vertical, PadLayout.sidebarMargin)
     }
 
     private var brand: some View {

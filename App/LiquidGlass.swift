@@ -237,6 +237,37 @@ extension View {
                 radius: 16, y: 7)
     }
 
+    /// 侧栏玻璃收边：整块浮动面板的镜面高光描边 +
+    /// 顶部内高光 + 大投影，浮在背景上而不是分区。
+    /// 不压底色，后面的海报/氛围色透出来折射。
+    func sidebarGlassRim(onDark: Bool = true) -> some View {
+        let shape = RoundedRectangle(
+            cornerRadius: PadLayout.sidebarCornerRadius,
+            style: .continuous)
+        return overlay {
+            shape.stroke(
+                LinearGradient(
+                    colors: [
+                        .white.opacity(onDark ? 0.70 : 0.95),
+                        .white.opacity(0.16),
+                        .white.opacity(onDark ? 0.38 : 0.35),
+                    ],
+                    startPoint: .top, endPoint: .bottom),
+                lineWidth: 1.1)
+                .allowsHitTesting(false)
+        }
+        .overlay {
+            shape.fill(LinearGradient(
+                colors: [.white.opacity(onDark ? 0.14 : 0.36),
+                         .clear],
+                startPoint: .top,
+                endPoint: UnitPoint(x: 0.5, y: 0.4)))
+                .allowsHitTesting(false)
+        }
+        .shadow(color: .black.opacity(onDark ? 0.45 : 0.18),
+                radius: 26, y: 12)
+    }
+
     /// 液态玻璃圆钮。
     func liquidGlassCircle(tint: Color? = nil,
                            interactive: Bool = true,

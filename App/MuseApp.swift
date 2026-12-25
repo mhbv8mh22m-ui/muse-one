@@ -215,16 +215,15 @@ struct MuseApp: App {
                     .tag(tab)
                 }
             }
-            // 左栏与内容硬让位：给 TabView 本身加 padding
-            // 缩小它的框，左栏只待在左侧沟槽，永不压住
-            // 后面的界面（真机反馈左栏遮住设置副页左边
-            // 文字；safeAreaPadding 管不住导航栈里推入的
-            // List）。简化后的纯文字玻璃顶栏则浮在海报
-            // 上方（清透不压海报色），内容不留沟槽。
+            // 侧栏是浮在背景上的液态玻璃面板（参考图）：
+            // 内容全宽铺到侧栏底下，背景连成一幅供玻璃
+            // 折射，不再硬挤出一条沟槽做分区；只用安全区
+            // 让文字/列表避开侧栏。简化后的纯文字玻璃顶栏
+            // 同样浮在海报上方，内容不留沟槽。
             // 点「简化为顶栏」整栏拉到上面，点顶栏左端
             // 侧栏图标再拉回左边。竖屏自动顶栏、内容全宽，
             // 转回横屏恢复侧栏（effectivePadPinned）。
-            .padding(.leading, usePadShell
+            .safeAreaPadding(.leading, usePadShell
                      ? PadLayout.contentLeadingInset(
                         pinned: effectivePadPinned) : 0)
             .padding(.top, usePadShell
