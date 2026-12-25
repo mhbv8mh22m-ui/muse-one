@@ -257,6 +257,10 @@ struct PlayerView: View {
     @State private var episodeFocusIndex = 0
     @State private var episodeArcHideTask: Task<Void, Never>?
     @State private var episodeArcDragStart: Int?
+    /// 滑动展开进度：0 是牌堆，1 是展开成一列；
+    /// 滑过一截松手定住展开，下次打开回到牌堆。
+    @State private var episodeArcSpread: CGFloat = 0
+    @State private var episodeArcSpreadLatched = false
     /// 历史/继续观看进来时影片可能没带选集（playURL 为空）：
     /// 点「剧集」时现拉详情补齐，不再点选集就返回。
     @State private var fetchedVodItem: VodItem?
@@ -3763,6 +3767,8 @@ extension PlayerView {
         controlsHideTask?.cancel()
         showControls = true
         focusCurrentEpisode()
+        episodeArcSpread = 0
+        episodeArcSpreadLatched = false
         withAnimation(.spring(response: 0.42,
                               dampingFraction: 0.82)) {
             showEpisodePanel = true
@@ -3804,6 +3810,8 @@ extension PlayerView {
     private func closeEpisodePanel() {
         episodeArcHideTask?.cancel()
         episodeArcDragStart = nil
+        episodeArcSpreadLatched = false
+        episodeArcSpread = 0
         withAnimation(.spring(response: 0.38,
                               dampingFraction: 0.86)) {
             showEpisodePanel = false
@@ -3841,8 +3849,10 @@ extension PlayerView {
     /// 牌堆选集：点「剧集」先只露出焦点集一张大卡，
     /// 其余集同尺寸叠在正后方、逐张往右上冒出一条边，
     /// 像一摞牌压在右下角（用户 2026-12-25 手绘）。
-    /// 背景透明只留卡本身，上滑下一集换到最前面，
-    /// 点最前面那张立刻播。左侧和中间画面不遮挡。
+    /// 手指一滑动牌堆向上展开成一列（手绘「滑动后」），
+    /// 选择区仍在右下最大，其余集往上大小错落排开，
+    /// 松手定住展开可点任意集；上滑下一集换到选择区。
+    /// 背景透明只留卡本身，左侧和中间画面不遮挡。
     private func episodePanel(container: CGSize) -> some View {
         let episodes = orderedPanelEpisodes
         let focus = EpisodeArcLogic.clampedFocus(
@@ -3882,7 +3892,8 @@ extension PlayerView {
         .task(id: episodeItem?.id ?? "") {
             await loadEpisodeArtwork()
         }
-        // 在牌堆上上下滑动找集：上滑看后面的集。
+        // 在牌堆上上下滑动找集：上滑看后面的集，
+        // 同时牌堆跟手向上展开成一列。
         // 与卡片点按并行，轻点不触发换焦点。
         .simultaneousGesture(
             DragGesture(minimumDistance: 18)
@@ -3890,6 +3901,15 @@ extension PlayerView {
                     if episodeArcDragStart == nil {
                         episodeArcDragStart = focus
                         episodeArcHideTask?.cancel()
+                    }
+                    if !episodeArcSpreadLatched {
+                        episodeArcSpread = EpisodeArcLogic
+                            .spreadProgress(
+                                translationHeight:
+                                    value.translation.height)
+                        if episodeArcSpread >= 1 {
+                            episodeArcSpreadLatched = true
+                        }
                     }
                     let start = episodeArcDragStart ?? focus
                     let next = EpisodeArcLogic.focusAfterDrag(
@@ -3906,6 +3926,18 @@ extension PlayerView {
                 }
                 .onEnded { _ in
                     episodeArcDragStart = nil
+                    // 滑过一截松手定住展开的样子，
+                    // 上面每张都能点；只蹭一下就弹回牌堆。
+                    withAnimation(.spring(
+                        response: 0.38,
+                        dampingFraction: 0.86)) {
+                        if episodeArcSpread > 0.35 {
+                            episodeArcSpreadLatched = true
+                            episodeArcSpread = 1
+                        } else if !episodeArcSpreadLatched {
+                            episodeArcSpread = 0
+                        }
+                    }
                     scheduleEpisodeArcHide()
                 })
     }
@@ -4014,10 +4046,13 @@ extension PlayerView {
         let artwork = PortraitPlayerLogic.episodeNumber(
             fromTitle: item.title).flatMap { episodeArtwork[$0] }
         let isSelection = EpisodeArcLogic.isSelectionSlot(slot)
+        let spread = episodeArcSpread
         let width = EpisodeArcLogic.cardWidth(
-            slot: slot, containerHeight: container.height)
+            slot: slot, containerHeight: container.height,
+            spreadProgress: spread)
         let center = EpisodeArcLogic.center(
-            slot: slot, container: container)
+            slot: slot, container: container,
+            spreadProgress: spread)
         let imageURL = (artwork?.stillURL ?? episodeItem?.pic)
             .flatMap(URL.init(string:))
         return Button {
@@ -4034,8 +4069,8 @@ extension PlayerView {
             }
             pokeControls()
         } label: {
-            // 只有最前面那张完整露出，集名压左上；
-            // 后面的只露上边和右边一条卡边。
+            // 牌堆时只有最前面那张完整露出，集名压左上；
+            // 滑动展开后每张都露出来，集名跟着淡入。
             ZStack(alignment: .topLeading) {
                 CachedPosterImage(
                     url: imageURL,
@@ -4053,10 +4088,14 @@ extension PlayerView {
                             Image(systemName: "play.rectangle")
                                 .foregroundStyle(.white.opacity(0.6)))
                 }
-                if isSelection {
+                if isSelection || spread > 0 {
                     LinearGradient(
                         colors: [.black.opacity(0.62), .clear],
                         startPoint: .top, endPoint: .center)
+                        .opacity(isSelection
+                                 ? 1 : Double(spread))
+                }
+                if isSelection {
                     // 选择区三角：透明底白三角。
                     Image(systemName: "play.fill")
                         .font(.system(size: 22, weight: .bold))
@@ -4068,18 +4107,20 @@ extension PlayerView {
                                maxHeight: .infinity,
                                alignment: .center)
                 } else {
-                    // 后面的卡只露边：压暗分层，
-                    // 不露集名和三角，牌堆才干净。
+                    // 后面的卡牌堆时只露边、压暗分层；
+                    // 展开后压暗退掉，每张都看得清。
                     Color.black.opacity(
                         Double(EpisodeArcLogic.depth(slot: slot))
-                            * 0.07)
+                            * 0.07 * Double(1 - spread))
                 }
-                if isSelection {
+                if isSelection || spread > 0 {
                 HStack(spacing: 5) {
                     Text(episodeArcTitle(item))
                         .font(.system(
                             size: EpisodeArcLogic
-                                .titleFontSize(slot: slot),
+                                .titleFontSize(
+                                    slot: slot,
+                                    spreadProgress: spread),
                             weight: .bold))
                         .lineLimit(1)
                     if isCurrent {
@@ -4100,7 +4141,8 @@ extension PlayerView {
                 }
                 .foregroundStyle(.white)
                 .shadow(color: .black.opacity(0.6), radius: 3)
-                .padding(9)
+                .padding(isSelection ? 9 : 7)
+                .opacity(isSelection ? 1 : Double(spread))
                 }
             }
             .frame(width: width, height: width * 9 / 16)

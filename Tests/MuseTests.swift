@@ -4278,6 +4278,73 @@ extension MuseTests {
             XCTAssertEqual(EpisodeArcLogic.opacity(slot: slot), 1)
         }
         XCTAssertEqual(EpisodeArcLogic.autoHideSeconds, 2)
+        // 滑动后展开（用户手绘）：跟手进度 140pt 全展开，
+        // 选择区仍最大，其余往上大小错落、右沿对齐成一列，
+        // 集名都露出来；展开不压顶栏和进度条。
+        XCTAssertEqual(EpisodeArcLogic.spreadProgress(
+            translationHeight: 0), 0)
+        XCTAssertEqual(EpisodeArcLogic.spreadProgress(
+            translationHeight: -70), 0.5, accuracy: 0.001)
+        XCTAssertEqual(EpisodeArcLogic.spreadProgress(
+            translationHeight: -280), 1)
+        let spreadFront = EpisodeArcLogic.center(
+            slot: 3, container: pad, spreadProgress: 1)
+        let spreadBack = EpisodeArcLogic.center(
+            slot: -3, container: pad, spreadProgress: 1)
+        let spreadMid = EpisodeArcLogic.center(
+            slot: 0, container: pad, spreadProgress: 1)
+        XCTAssertEqual(EpisodeArcLogic.cardWidth(
+            slot: 3, containerHeight: pad.height,
+            spreadProgress: 1), 232)
+        XCTAssertLessThan(EpisodeArcLogic.cardWidth(
+            slot: 2, containerHeight: pad.height,
+            spreadProgress: 1),
+            EpisodeArcLogic.cardWidth(
+                slot: 0, containerHeight: pad.height,
+                spreadProgress: 1))
+        XCTAssertGreaterThan(EpisodeArcLogic.cardWidth(
+            slot: 0, containerHeight: pad.height,
+            spreadProgress: 1),
+            EpisodeArcLogic.cardWidth(
+                slot: -3, containerHeight: pad.height,
+                spreadProgress: 1))
+        // 右沿对齐：每张右沿都离屏边 18pt。
+        for slot in -3...3 {
+            let c = EpisodeArcLogic.center(
+                slot: slot, container: pad, spreadProgress: 1)
+            let w = EpisodeArcLogic.cardWidth(
+                slot: slot, containerHeight: pad.height,
+                spreadProgress: 1)
+            XCTAssertEqual(pad.width - (c.x + w / 2), 18,
+                           accuracy: 0.001)
+        }
+        // 从上往下集数递增：越靠后（集数越小）越靠上，
+        // 选择区在最下面；整列不压顶栏和进度条。
+        XCTAssertLessThan(spreadBack.y, spreadMid.y)
+        XCTAssertLessThan(spreadMid.y, spreadFront.y)
+        XCTAssertGreaterThan(spreadBack.y
+            - EpisodeArcLogic.cardWidth(
+                slot: -3, containerHeight: pad.height,
+                spreadProgress: 1) * 9 / 32, 40)
+        XCTAssertLessThan(spreadFront.y + cardHeight / 2,
+                          pad.height - 70)
+        // 展开中间值在牌堆和展开之间平滑插值。
+        let half = EpisodeArcLogic.center(
+            slot: -3, container: pad, spreadProgress: 0.5)
+        XCTAssertGreaterThan(half.y, spreadBack.y)
+        XCTAssertLessThan(half.y, back.y)
+        XCTAssertEqual(EpisodeArcLogic.titleFontSize(
+            slot: 3, spreadProgress: 1), 19)
+        XCTAssertEqual(EpisodeArcLogic.titleFontSize(
+            slot: -3, spreadProgress: 1), 13)
+        // 手机横屏展开同样不出屏、不压进度条。
+        let phoneSpreadBack = EpisodeArcLogic.center(
+            slot: -3, container: phone, spreadProgress: 1)
+        XCTAssertGreaterThan(phoneSpreadBack.y, 30)
+        XCTAssertLessThan(phoneSpreadBack.x
+            + EpisodeArcLogic.cardWidth(
+                slot: -3, containerHeight: phone.height,
+                spreadProgress: 1) / 2, phone.width)
         // 「剧集」键移出播放面板常驻右下：点播有影片就给，
         // 历史续播没换集回调/没选集也给（现拉+就地解析），
         // 不再点选集就返回；直播与竖屏信息页不给。

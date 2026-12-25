@@ -215,9 +215,11 @@ enum TouchAdjustLogic {
 /// 右下角「剧集」键呼出，先只露出焦点集一张大卡，
 /// 其余集同尺寸叠在它正后方，每张只往右上错开一条边，
 /// 上边和右边能看见一层层卡边，像一摞牌压在右下角。
-/// 焦点集在最前面完整露出；上下滑动换焦点，
-/// 点最前面那张播焦点集（真选集，不是花架子），
-/// 无操作 2 秒收回。
+/// 焦点集在最前面完整露出；手指一滑动，牌堆向上
+/// 展开成一列（用户 2026-12-25 手绘「滑动后」）：
+/// 选择区仍在右下最大，其余集往上排开、大小错落，
+/// 每张集名都露出来；松手定住展开的样子可点任意集。
+/// 点卡播那一集（真选集，不是花架子），无操作 2 秒收回。
 enum EpisodeArcLogic {
     /// 一次叠的张数：最前面焦点集 1 张 + 后面 6 张。
     static let visibleRadius = 3
@@ -271,18 +273,42 @@ enum EpisodeArcLogic {
         1
     }
 
-    /// 卡宽度：iPad 横屏（高约 820）232pt，集数和剧照
-    /// 都看得清；手机横屏随屏高收，不撑出画面。
-    /// 七张同宽，牌堆才像一摞整齐的牌。
-    static func cardWidth(slot: Int,
-                          containerHeight: CGFloat) -> CGFloat {
-        min(232, max(132, containerHeight * 0.42))
+    /// 滑动展开后每张的大小（用户手绘「滑动后」）：
+    /// 选择区（深度 0）最大；往上依次小、中、大、
+    /// 中、小、最小，中间那张是上面一列里最大的。
+    static func spreadScale(slot: Int) -> CGFloat {
+        let scales: [CGFloat] = [1, 0.55, 0.68, 0.82,
+                                 0.72, 0.64, 0.55]
+        return scales[min(depth(slot: slot), scales.count - 1)]
     }
 
-    /// 集名字号：只有最前面那张完整露出，用 19 号；
-    /// 后面的只露卡边，字号同档，滑动换到前面不跳字。
-    static func titleFontSize(slot: Int) -> CGFloat {
-        19
+    /// 手指滑多远牌堆全展开：约 140pt 跟手展开，
+    /// 滑一点露一点，不是松手才跳变。
+    static func spreadProgress(
+        translationHeight: CGFloat) -> CGFloat {
+        min(1, abs(translationHeight) / 140)
+    }
+
+    /// 卡宽度：iPad 横屏（高约 820）232pt，集数和剧照
+    /// 都看得清；手机横屏随屏高收，不撑出画面。
+    /// 牌堆时七张同宽；滑动展开后按 spreadScale
+    /// 大小错落，进度中间值平滑插值。
+    static func cardWidth(slot: Int,
+                          containerHeight: CGFloat,
+                          spreadProgress: CGFloat = 0) -> CGFloat {
+        let base = min(232, max(132, containerHeight * 0.42))
+        let progress = min(max(spreadProgress, 0), 1)
+        let scale = 1 + (spreadScale(slot: slot) - 1) * progress
+        return base * scale
+    }
+
+    /// 集名字号：选择区 19 号；展开后其余集 13 号，
+    /// 跟展开进度走，牌堆时不露字所以不跳。
+    static func titleFontSize(slot: Int,
+                              spreadProgress: CGFloat = 0) -> CGFloat {
+        if isSelectionSlot(slot) { return 19 }
+        let progress = min(max(spreadProgress, 0), 1)
+        return 19 - 6 * progress
     }
 
     /// 后一张比前一张往右上错开的距离：iPad 9pt、
@@ -295,7 +321,21 @@ enum EpisodeArcLogic {
     /// 后面的同尺寸卡依次往右上错开一条边，只露上边
     /// 和右边。最靠后那张的右沿离屏边 18pt，
     /// 最前面那张的下沿给「剧集」键和进度条留位。
-    static func center(slot: Int, container: CGSize) -> CGPoint {
+    static func center(slot: Int, container: CGSize,
+                       spreadProgress: CGFloat = 0) -> CGPoint {
+        let progress = min(max(spreadProgress, 0), 1)
+        let deck = deckCenter(slot: slot, container: container)
+        if progress == 0 { return deck }
+        let spread = spreadCenter(slot: slot,
+                                  container: container)
+        return CGPoint(
+            x: deck.x + (spread.x - deck.x) * progress,
+            y: deck.y + (spread.y - deck.y) * progress)
+    }
+
+    /// 牌堆中心点（未滑动时）。
+    static func deckCenter(slot: Int,
+                           container: CGSize) -> CGPoint {
         let width = cardWidth(slot: slot,
                               containerHeight: container.height)
         let height = width * 9 / 16
@@ -309,6 +349,31 @@ enum EpisodeArcLogic {
             + depth * step
         let y = container.height - bottomInset - height / 2
             - depth * step
+        return CGPoint(x: x, y: y)
+    }
+
+    /// 滑动展开后的中心点（用户手绘「滑动后」）：
+    /// 七张右沿对齐排成一列，选择区在右下最大，
+    /// 其余集依次往上排到接近顶栏下方，大小错落；
+    /// 选择区下沿仍给「剧集」键和进度条留位。
+    static func spreadCenter(slot: Int,
+                             container: CGSize) -> CGPoint {
+        let width = cardWidth(slot: slot,
+                              containerHeight: container.height,
+                              spreadProgress: 1)
+        let baseWidth = cardWidth(
+            slot: selectionSlot,
+            containerHeight: container.height)
+        let baseHeight = baseWidth * 9 / 16
+        let bottomInset: CGFloat = container.height >= 600
+            ? 118 : 88
+        let bottomY = container.height - bottomInset
+            - baseHeight / 2
+        let topY = max(64, container.height * 0.11)
+        let spacing = (bottomY - topY)
+            / CGFloat(visibleRadius * 2)
+        let x = container.width - 18 - width / 2
+        let y = bottomY - CGFloat(depth(slot: slot)) * spacing
         return CGPoint(x: x, y: y)
     }
 
