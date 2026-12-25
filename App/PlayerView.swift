@@ -836,8 +836,6 @@ struct PlayerView: View {
                 maybeWhisper(companionEmotion, force: true)
             }
             .onDisappear {
-                sleepTask?.cancel()
-                sleepTask = nil
                 #if os(iOS)
                 // 退出播放只恢复底栏，方向继续跟随设备，
                 // 不把界面掰回竖屏；延迟一拍，直播换台重建
