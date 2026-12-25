@@ -2478,18 +2478,41 @@ extension MuseTests {
     }
 
     func testVideoAspectModeCycle() {
-        // 放大键循环：适应→放大→拉伸→适应，标签与 mpv 属性对应。
-        XCTAssertEqual(VideoAspectMode.fit.next, .fill)
+        // 画面四分类（用户定版）：菜单顺序放大/拉伸/
+        // 自适应/原画，TV 点按按同一顺序循环。
+        XCTAssertEqual(VideoAspectMode.menuOrder,
+                       [.fill, .stretch, .fit, .original])
         XCTAssertEqual(VideoAspectMode.fill.next, .stretch)
         XCTAssertEqual(VideoAspectMode.stretch.next, .fit)
+        XCTAssertEqual(VideoAspectMode.fit.next, .original)
+        XCTAssertEqual(VideoAspectMode.original.next, .fill)
         XCTAssertEqual(VideoAspectMode.fill.label, "放大")
         XCTAssertEqual(VideoAspectMode.stretch.label, "拉伸")
+        XCTAssertEqual(VideoAspectMode.fit.label, "自适应")
+        XCTAssertEqual(VideoAspectMode.original.label, "原画")
         XCTAssertTrue(VideoAspectMode.fill.mpvProperties
             .contains { $0.0 == "panscan" && $0.1 == "1" })
         XCTAssertTrue(VideoAspectMode.stretch.mpvProperties
             .contains { $0.0 == "keepaspect" && $0.1 == "no" })
         XCTAssertTrue(VideoAspectMode.fit.mpvProperties
             .contains { $0.0 == "keepaspect" && $0.1 == "yes" })
+        XCTAssertTrue(VideoAspectMode.original.mpvProperties
+            .contains { $0.0 == "video-unscaled"
+                && $0.1 == "downscale-big" })
+        // 原画相对缩放：小片缩回原始尺寸，大片完整收进
+        // 屏幕不裁切，尺寸未知不乱缩。
+        XCTAssertEqual(VideoAspectMode.originalRelativeScale(
+            videoSize: CGSize(width: 640, height: 360),
+            containerSize: CGSize(width: 1280, height: 720)),
+            0.5, accuracy: 0.001)
+        XCTAssertEqual(VideoAspectMode.originalRelativeScale(
+            videoSize: CGSize(width: 1920, height: 1080),
+            containerSize: CGSize(width: 1180, height: 820)),
+            1, accuracy: 0.001)
+        XCTAssertEqual(VideoAspectMode.originalRelativeScale(
+            videoSize: .zero,
+            containerSize: CGSize(width: 1180, height: 820)),
+            1, accuracy: 0.001)
         XCTAssertNil(VideoAspectMode(rawValue: "bogus"))
     }
 

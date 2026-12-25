@@ -16,7 +16,7 @@ struct VLCPlayerView: UIViewRepresentable {
     var isLive: Bool = false
     /// 卡顿等级（0 正常）：越高网络缓存越大，抗抖动。
     var stallLevel: Int = 0
-    /// 画面模式：适应/放大（裁切铺满）/拉伸（强制屏幕比例）。
+    /// 画面四分类：放大/拉伸/自适应/原画（见 VideoAspectMode）。
     var aspectMode: VideoAspectMode = .fit
     /// 换核/重连时从这里接着播（秒）；0 = 从头/直播边缘。
     var startPositionSeconds: Double = 0
@@ -155,35 +155,43 @@ struct VLCPlayerView: UIViewRepresentable {
 
         func attach(to view: UIView) { drawableView = view }
 
-        private var appliedAspect: (VideoAspectMode, CGSize)?
+        /// 已应用的画面档位 + 容器尺寸 + 片源尺寸；
+        /// 片源尺寸晚到时靠它发现变化并重算。
+        private var appliedAspect:
+            (VideoAspectMode, CGSize, CGSize)?
 
-        /// 画面模式：放大 = 按屏幕比例裁切（crop）后铺满，
+        /// 画面四分类：放大 = 相对自适应再放大到铺满裁切，
         /// 去黑边；拉伸 = 强制画面比例等于屏幕比例，不等比
-        /// 拉满；适应 = 清掉两者。屏幕比例取 drawable 实际
-        /// 尺寸，旋转后尺寸变了会重算（updateUIView 驱动）。
+        /// 拉满；自适应 = 清掉两者等比收进屏幕；原画 =
+        /// 相对自适应缩回原始尺寸（小片不硬放大）。
+        /// 屏幕比例取 drawable 实际尺寸，旋转/片源尺寸
+        /// 就绪后会重算（updateUIView 驱动）。
         func applyAspectMode(_ mode: VideoAspectMode) {
             guard let player, let bounds = drawableView?.bounds,
                   bounds.width > 1, bounds.height > 1 else { return }
+            let video = player.videoSize
             if let applied = appliedAspect,
                applied.0 == mode,
                abs(applied.1.width - bounds.width) < 2,
-               abs(applied.1.height - bounds.height) < 2 {
+               abs(applied.1.height - bounds.height) < 2,
+               abs(applied.2.width - video.width) < 2,
+               abs(applied.2.height - video.height) < 2 {
                 return
             }
-            appliedAspect = (mode, bounds.size)
+            appliedAspect = (mode, bounds.size, video)
             let ratio = String(
                 format: "%d:%d",
                 Int(bounds.width.rounded()),
                 Int(bounds.height.rounded()))
             // VLCKit 4 的 Swift 接口没有 videoCropGeometry，
-            // 放大改用 scaleFactor：相对「适应」再放大到铺满。
+            // 放大/原画改用 scaleFactor：相对「自适应」再
+            // 放大到铺满 / 缩回原始尺寸；倍数 1 用 0 表示。
             switch mode {
             case .fit:
                 player.videoAspectRatio = nil
                 player.scaleFactor = 0
             case .fill:
                 player.videoAspectRatio = nil
-                let video = player.videoSize
                 if video.width > 1, video.height > 1 {
                     let fit = min(bounds.width / video.width,
                                   bounds.height / video.height)
@@ -196,6 +204,14 @@ struct VLCPlayerView: UIViewRepresentable {
             case .stretch:
                 player.scaleFactor = 0
                 player.videoAspectRatio = ratio
+            case .original:
+                player.videoAspectRatio = nil
+                let scale = VideoAspectMode
+                    .originalRelativeScale(
+                        videoSize: video,
+                        containerSize: bounds.size)
+                player.scaleFactor = scale < 1
+                    ? Float(scale) : 0
             }
         }
 

@@ -1712,8 +1712,8 @@ struct TVPlayerControlBar: View {
     let onPlayPause: () -> Void
     let onSeek: (Double) -> Void
     let onRate: (Double) -> Void
-    /// 当前画面模式（适应/放大/拉伸），圆钮里直接显示。
-    var aspectLabel: String = "适应"
+    /// 当前画面分类（放大/拉伸/自适应/原画），圆钮里直接显示。
+    var aspectLabel: String = "自适应"
     var onAspect: () -> Void = {}
     let onSubtitles: () -> Void
     let onAudio: () -> Void
@@ -1792,7 +1792,7 @@ struct TVPlayerControlBar: View {
                 }
                 .buttonStyle(.droplet)
                 .focused(focus, equals: .aspect)
-                .accessibilityLabel("画面模式：\(aspectLabel)，点按切换放大拉伸")
+                .accessibilityLabel("画面分类：\(aspectLabel)，点按切换放大、拉伸、自适应、原画")
 
                 controlButton(.subtitles, icon: "captions.bubble",
                               label: "字幕") { onSubtitles() }

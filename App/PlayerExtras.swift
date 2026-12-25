@@ -83,42 +83,87 @@ enum AVPlaybackPreferences {
     }
 }
 
-/// 画面显示模式（播放控件「放大」键循环切换，记住选择）：
-/// 适应 = 完整画面留黑边；放大 = 等比放大铺满屏幕、裁掉
-/// 多余边缘（去黑边）；拉伸 = 不等比拉满整屏（画面会变形）。
+/// 画面显示模式（用户 2026-12-25 定版四分类，记住选择）：
+/// 放大 = 等比放大铺满屏幕、裁掉多余边缘（去黑边）；
+/// 拉伸 = 不等比拉满整屏（画面会变形）；
+/// 自适应 = 完整画面等比收进屏幕、留黑边；
+/// 原画 = 按片源原始尺寸显示，小片不硬放大到满屏，
+/// 大片完整收进屏幕（不裁不拉）。
+/// 「…」菜单里「画面」展开四分类直选、当前档带对勾；
+/// TV 控制条点按按同一顺序循环。
 /// 三核统一走这个模式：系统核 videoGravity、强核 mpv
-/// panscan/keepaspect、VLC crop/aspect-ratio。
+/// panscan/keepaspect/video-unscaled、VLC scaleFactor。
 enum VideoAspectMode: String, CaseIterable {
-    case fit, fill, stretch
+    case fit, fill, stretch, original
 
     static let storageKey = "videoAspectMode"
 
+    /// 菜单里的分类顺序（用户原话顺序）：
+    /// 放大、拉伸、自适应、原画。
+    static let menuOrder: [VideoAspectMode] =
+        [.fill, .stretch, .fit, .original]
+
     var label: String {
         switch self {
-        case .fit: return "适应"
+        case .fit: return "自适应"
         case .fill: return "放大"
         case .stretch: return "拉伸"
+        case .original: return "原画"
+        }
+    }
+
+    /// 切换后浮层提示（说清这一档干什么）。
+    var toastText: String {
+        switch self {
+        case .fit: return "自适应画面"
+        case .fill: return "放大铺满"
+        case .stretch: return "拉伸全屏"
+        case .original: return "原画尺寸"
         }
     }
 
     var next: VideoAspectMode {
         switch self {
-        case .fit: return .fill
         case .fill: return .stretch
         case .stretch: return .fit
+        case .fit: return .original
+        case .original: return .fill
         }
     }
 
+    /// 原画相对「自适应」显示的缩放倍数：片源比屏幕小
+    /// 时缩回原始尺寸（<1），片源不小于屏幕时完整收进
+    /// 屏幕（=1，和自适应同形、不裁切）。尺寸未知按 1，
+    /// 等拿到真实尺寸再重算，绝不先缩错。
+    static func originalRelativeScale(videoSize: CGSize,
+                                      containerSize: CGSize)
+        -> CGFloat {
+        guard videoSize.width > 1, videoSize.height > 1,
+              containerSize.width > 1,
+              containerSize.height > 1 else { return 1 }
+        let fit = min(containerSize.width / videoSize.width,
+                      containerSize.height / videoSize.height)
+        guard fit > 1 else { return 1 }
+        return 1 / fit
+    }
+
     /// mpv 属性：放大 = panscan 裁切铺满；拉伸 = 关 keepaspect
-    /// 不等比拉满；适应 = 原样。
+    /// 不等比拉满；自适应 = 原样等比；原画 = video-unscaled
+    /// 只缩小大片、不放大小片。
     var mpvProperties: [(String, String)] {
         switch self {
         case .fit:
-            return [("keepaspect", "yes"), ("panscan", "0")]
+            return [("keepaspect", "yes"), ("panscan", "0"),
+                    ("video-unscaled", "no")]
         case .fill:
-            return [("keepaspect", "yes"), ("panscan", "1")]
+            return [("keepaspect", "yes"), ("panscan", "1"),
+                    ("video-unscaled", "no")]
         case .stretch:
-            return [("keepaspect", "no"), ("panscan", "0")]
+            return [("keepaspect", "no"), ("panscan", "0"),
+                    ("video-unscaled", "no")]
+        case .original:
+            return [("keepaspect", "yes"), ("panscan", "0"),
+                    ("video-unscaled", "downscale-big")]
         }
     }
 }
@@ -143,6 +188,7 @@ struct PiPPlayerView: UIViewControllerRepresentable {
         controller.showsPlaybackControls = false
         #endif
         controller.videoGravity = videoGravity
+        applyOriginalScale(to: controller)
         context.coordinator.controller = controller
         PiPStarter.current = context.coordinator
         applyAVPreferences(to: controller)
@@ -158,6 +204,9 @@ struct PiPPlayerView: UIViewControllerRepresentable {
         if controller.videoGravity != videoGravity {
             controller.videoGravity = videoGravity
         }
+        // 原画缩放随片源尺寸就绪/旋转重算（进度刷新
+        // 会持续驱动 update，不用另加观察者）。
+        applyOriginalScale(to: controller)
         context.coordinator.controller = controller
         PiPStarter.current = context.coordinator
         applyAVPreferences(to: controller)
@@ -173,9 +222,29 @@ struct PiPPlayerView: UIViewControllerRepresentable {
 
     private var videoGravity: AVLayerVideoGravity {
         switch aspectMode {
-        case .fit: return .resizeAspect
+        case .fit, .original: return .resizeAspect
         case .fill: return .resizeAspectFill
         case .stretch: return .resize
+        }
+    }
+
+    /// 原画：videoGravity 先等比收进屏幕，再按原始尺寸
+    /// 相对缩小（小片不硬放大）；其余档位复位不变形。
+    /// 系统控件已关，缩放只作用在画面本身。
+    private func applyOriginalScale(
+        to controller: AVPlayerViewController) {
+        let scale: CGFloat
+        if aspectMode == .original {
+            scale = VideoAspectMode.originalRelativeScale(
+                videoSize: player.currentItem?
+                    .presentationSize ?? .zero,
+                containerSize: controller.view.bounds.size)
+        } else {
+            scale = 1
+        }
+        let target = CGAffineTransform(scaleX: scale, y: scale)
+        if controller.view.transform != target {
+            controller.view.transform = target
         }
     }
 

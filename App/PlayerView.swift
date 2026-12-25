@@ -101,14 +101,14 @@ struct PlayerView: View {
     @State private var outroTriggered = false
     @AppStorage("playbackKernel") private var kernel = "auto"
     @AppStorage("mpvSuperResolution") private var superResolution = "standard"
-    /// 画面模式（放大键循环：适应→放大铺满→拉伸），记住选择。
+    /// 画面四分类（放大/拉伸/自适应/原画），记住选择。
     @AppStorage(VideoAspectMode.storageKey)
     private var aspectModeRaw = VideoAspectMode.fit.rawValue
     private var aspectMode: VideoAspectMode {
         VideoAspectMode(rawValue: aspectModeRaw) ?? .fit
     }
     /// 实际生效的画面模式：竖屏信息页是正常 16:9 空间，
-    /// 不强制放大铺满、不裁切；适应/放大/拉伸都按用户
+    /// 不强制放大铺满、不裁切；四分类都按用户
     /// 选的走，竖横屏一致（2026-12-25 用户定版）。
     private var effectiveAspectMode: VideoAspectMode {
         aspectMode
@@ -2149,14 +2149,18 @@ struct PlayerView: View {
         }
     }
 
-    /// 放大键：适应 → 放大（铺满去黑边）→ 拉伸 → 适应。
-    private func cycleAspectMode() {
-        let next = aspectMode.next
-        aspectModeRaw = next.rawValue
+    /// 画面分类直选：「…」→「画面」子菜单点哪档切哪档，
+    /// 当场生效并记住，浮层报清当前档。
+    private func setAspectMode(_ mode: VideoAspectMode) {
+        aspectModeRaw = mode.rawValue
         pinchScale = 1
         pinchBaseScale = nil
-        showPlayerToast(next == .fit ? "适应画面"
-                        : next == .fill ? "放大铺满" : "拉伸全屏")
+        showPlayerToast(mode.toastText)
+    }
+
+    /// TV 控制条点按循环：放大 → 拉伸 → 自适应 → 原画。
+    private func cycleAspectMode() {
+        setAspectMode(aspectMode.next)
     }
 
     /// 画中画键：只有系统核能进小窗；VLC/强核没有可交给
@@ -3421,23 +3425,50 @@ extension PlayerView {
     }
 
     /// 「…」菜单：画面/内核/助手/全屏收这里，
-    /// 点开才看见字，圆形键上没有字。
+    /// 点开才看见字，圆形键上没有字。「画面」展开
+    /// 四分类子菜单（放大/拉伸/自适应/原画，当前档
+    /// 带对勾），点哪档切哪档，不再轮流切碰运气。
     private func moreProgressItem(
         diameter: CGFloat) -> some View {
         Menu {
             ForEach(PlayerProgressControlLogic.menuItems()) { item in
-                Button {
-                    performProgressControl(item)
-                    pokeControls()
-                } label: {
-                    Label(PlayerProgressControlLogic.title(
-                        for: item, isLive: isLive,
-                        isFullscreen: isFullscreen,
-                        isFavorite: progressFavoriteOn),
-                        systemImage: PlayerProgressControlLogic
-                            .icon(for: item,
-                                  isFullscreen: isFullscreen,
-                                  isFavorite: progressFavoriteOn))
+                if item == .aspect {
+                    Menu {
+                        ForEach(VideoAspectMode.menuOrder,
+                                id: \.self) { mode in
+                            Button {
+                                setAspectMode(mode)
+                                pokeControls()
+                            } label: {
+                                if mode == aspectMode {
+                                    Label(mode.label,
+                                          systemImage: "checkmark")
+                                } else {
+                                    Text(mode.label)
+                                }
+                            }
+                        }
+                    } label: {
+                        Label("画面 · \(aspectMode.label)",
+                              systemImage: PlayerProgressControlLogic
+                                .icon(for: item,
+                                      isFullscreen: isFullscreen,
+                                      isFavorite: progressFavoriteOn))
+                    }
+                } else {
+                    Button {
+                        performProgressControl(item)
+                        pokeControls()
+                    } label: {
+                        Label(PlayerProgressControlLogic.title(
+                            for: item, isLive: isLive,
+                            isFullscreen: isFullscreen,
+                            isFavorite: progressFavoriteOn),
+                            systemImage: PlayerProgressControlLogic
+                                .icon(for: item,
+                                      isFullscreen: isFullscreen,
+                                      isFavorite: progressFavoriteOn))
+                    }
                 }
             }
         } label: {

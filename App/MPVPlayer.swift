@@ -18,7 +18,7 @@ struct MPVPlayerView: UIViewRepresentable {
     var isLive: Bool = false
     var stallLevel: Int = 0
     var superResolution: String = "standard"
-    /// 画面模式：适应/放大（panscan 裁切铺满）/拉伸。
+    /// 画面四分类：放大/拉伸/自适应/原画（见 VideoAspectMode）。
     var aspectMode: VideoAspectMode = .fit
     var startPositionSeconds: Double = 0
     var restartToken: Int = 0
@@ -631,7 +631,7 @@ struct MPVPlayerView: View {
     var isLive: Bool = false
     var stallLevel: Int = 0
     var superResolution: String = "standard"
-    /// 画面模式：适应/放大（panscan 裁切铺满）/拉伸。
+    /// 画面四分类：放大/拉伸/自适应/原画（见 VideoAspectMode）。
     var aspectMode: VideoAspectMode = .fit
     var startPositionSeconds: Double = 0
     var restartToken: Int = 0
