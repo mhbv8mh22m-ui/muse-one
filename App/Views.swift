@@ -5156,7 +5156,9 @@ struct SettingsView: View {
                         Image(systemName: "antenna.radiowaves.left.and.right")
                             .foregroundStyle(Theme.amber)
                         VStack(alignment: .leading) {
-                            Text(subscription.name)
+                            // 和点播源/全部订阅源一样显示中文仓名，
+                            // 不露拼音文件名（feimao → 肥猫）。
+                            Text(subscription.displayName)
                                 .lineLimit(1).truncationMode(.tail)
                             Text("\(subscription.sites.count) 个来源")
                                 .font(.subheadline)
