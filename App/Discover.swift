@@ -796,6 +796,16 @@ struct DiscoverView: View {
         .accessibilityHidden(true)
     }
 
+    /// 翻页扩展中的圆角：偏离停稳位置越远圆角
+    /// 越大（缩成圆角卡），停稳归零；减动效不裁。
+    private func heroCornerRadius(minX: CGFloat,
+                                  width: CGFloat) -> CGFloat {
+        if reduceMotion { return 0 }
+        let phase = min(1, abs(minX / max(width, 1)))
+        return CinemaPagingPolicy.pageCornerRadius(
+            phase: Double(phase))
+    }
+
     /// 大图翻页：手机/iPad 手指横滑分页，画面视差
     /// 慢移、整页轻微缩放变暗，停稳就是正图；
     /// 不自动轮播。TV/Mac 保持系统分页（遥控器焦点）。
@@ -807,30 +817,27 @@ struct DiscoverView: View {
                 ForEach(Array(sortedItems
                     .prefix(wall.heroCount).enumerated()),
                         id: \.offset) { index, item in
-                    heroPage(index: index, item: item)
+                    // 扩展中的圆角：VisualEffect 没有
+                    // clipShape（#40/#41 两次栽在这），
+                    // 改用 GeometryReader 量页面偏离
+                    // 停稳位置的比例，在真视图上裁，
+                    // 停稳圆角归零接满整幅。
+                    GeometryReader { geo in
+                        heroPage(index: index, item: item)
+                            .frame(width: geo.size.width,
+                                   height: heroHeight)
+                            .clipShape(RoundedRectangle(
+                                cornerRadius: heroCornerRadius(
+                                    minX: geo.frame(
+                                        in: .named(
+                                            "heroPagerScroll"))
+                                        .minX,
+                                    width: geo.size.width),
+                                style: .continuous))
+                    }
+                    .frame(height: heroHeight)
                         .containerRelativeFrame(.horizontal)
                         .id(index)
-                        // 扩展中的圆角：scrollTransition
-                        // 的 VisualEffect 没有 clipShape，
-                        // 圆角单独用 visualEffect 按页面
-                        // 偏离停稳位置的比例裁，停稳归零。
-                        .visualEffect { content, proxy in
-                            let width = max(proxy.size.width, 1)
-                            let phase = min(
-                                1,
-                                abs(proxy.frame(
-                                    in: .scrollView(
-                                        axis: .horizontal)).minX
-                                    / width))
-                            return content.clipShape(
-                                RoundedRectangle(
-                                    cornerRadius: reduceMotion
-                                        ? 0
-                                        : CinemaPagingPolicy
-                                            .pageCornerRadius(
-                                                phase: Double(phase)),
-                                    style: .continuous))
-                        }
                         .scrollTransition(
                             .interactive, axis: .horizontal
                         ) { content, phase in
@@ -859,6 +866,7 @@ struct DiscoverView: View {
             .scrollTargetLayout()
         }
         .scrollTargetBehavior(.paging)
+        .coordinateSpace(name: "heroPagerScroll")
         .scrollPosition(id: $heroScrollID)
         .onChange(of: heroScrollID) { _, newValue in
             if let newValue, newValue != heroIndex {
