@@ -41,22 +41,29 @@ enum DiscoverHeroLayout {
     /// Retina 需要；旧版 1600px 每张都大，滚动解码卡。
     static let cardMaxPixel = 900
 
-    /// 全景大图高度：整幅占屏大半，下面的热门榜单
-    /// 只露标题和海报上沿，勾着往下滑（全景效果图）。
-    /// iPad 横屏约占屏高八成，手机竖屏约七成。
+    /// 全景大图高度：下面海报墙只留一排，给大海报
+    /// 留出空间（真机要求）——大图再加高，下面的
+    /// 一排榜单只在屏底露头，往下滑才看全。
+    /// iPad 横屏（高约 820）大图约占九成，
+    /// 手机竖屏约占八成。
     static func panoramaHeight(isPad: Bool, isTV: Bool,
                                isMac: Bool,
                                cardScale: Double) -> CGFloat {
         let base: CGFloat
         if isTV {
-            base = 560
+            base = 640
         } else if isMac {
-            base = 540
+            base = 620
         } else {
-            base = isPad ? 680 : 600
+            base = isPad ? 760 : 700
         }
         return base * CGFloat(0.85 + 0.15 * cardScale)
     }
+
+    /// 大图下面只留一排（真机要求）：不再往下堆
+    /// 宽卡/分类行/分类卡/高分榜，分类切换走
+    /// 右上「…」菜单。
+    static let rowsBelowHero = 1
 
     /// 大图左下热度行：第几名就是轮播顺序，不编造。
     static func rankLabel(index: Int) -> String {
@@ -624,7 +631,17 @@ struct DiscoverView: View {
                         .scrollTransition(
                             .interactive, axis: .horizontal
                         ) { content, phase in
+                            // 下一张从中间位置扩展：
+                            // 以中心为锚点缩小成圆角卡，
+                            // 滑到停稳展开成整幅大海报。
                             content
+                                .clipShape(RoundedRectangle(
+                                    cornerRadius: reduceMotion
+                                        ? 0
+                                        : CinemaPagingPolicy
+                                            .pageCornerRadius(
+                                                phase: phase.value),
+                                    style: .continuous))
                                 .offset(x: reduceMotion
                                     ? 0
                                     : CinemaPagingPolicy
@@ -634,7 +651,8 @@ struct DiscoverView: View {
                                     ? 1
                                     : CinemaPagingPolicy
                                         .pageScale(
-                                            phase: phase.value))
+                                            phase: phase.value),
+                                    anchor: .center)
                                 .opacity(reduceMotion
                                     ? 1
                                     : CinemaPagingPolicy
@@ -1068,62 +1086,23 @@ struct DiscoverView: View {
         .accessibilityLabel("更多")
     }
 
-    /// 分类横排：每类一行、标题在左、卡片横滑，
-    /// 上下滑换类，左右滑看这一类。
+    /// 大图下面只留一排（真机要求）：热门榜单
+    /// 一排横滑，给大海报留出空间；不再往下堆
+    /// 备受欢迎宽卡、分类行、分类浏览卡、高分榜。
+    /// 换分类走右上「…」菜单，榜单跟着换。
     private var categoryRows: some View {
-        // 深海影院节奏：Top 10 打头，每类一行坐一张货架，
-        // 区块之间留呼吸，行尾露出下一张勾着横滑。
-        LazyVStack(alignment: .leading,
-                   spacing: max(wall.rowSpacing,
-                                DeepSeaBrowse.sectionSpacing(
-                                    isPad: PadLayout.isPad))) {
+        LazyVStack(alignment: .leading, spacing: 0) {
             if CineBrowse.topTen(sortedItems).count >= 5 {
                 CineTop10Row(items: CineBrowse.topTen(sortedItems),
                              title: categoryLabel(currentCategoryID),
                              scale: wall.cardScale)
+            } else if let first = rows.first {
+                // 片单太少凑不齐榜单时，退回当前类一排。
+                categoryRow(first)
             }
-            // 备受欢迎宽卡横排（参考视频）：用第二类
-            // 的片单，没有第二类就用当前类后半段。
-            if let wide = wideRowItems, wide.count >= 3 {
-                DiscoverWideRow(title: "备受欢迎",
-                                items: wide,
-                                scale: wall.cardScale)
-            }
-            ForEach(rows) { row in
-                categoryRow(row)
-            }
-            // 分类浏览卡 + 高分榜双卡（参考视频下半页）。
-            if rows.count >= 2 {
-                DiscoverCategoryCards(
-                    rows: rows, currentID: currentCategoryID
-                ) { id in
-                    selectCategory(id)
-                    heroIndex = 0
-                }
-            }
-            DiscoverScoreBoard(items: scoreBoardItems)
         }
         .padding(.top, 6)
         .padding(.bottom, 16)
-    }
-
-    /// 宽卡片单：优先第二类（和榜单不重样），
-    /// 没有就取当前类第 9 部往后。
-    private var wideRowItems: [DiscoverItem]? {
-        if rows.count >= 2 {
-            return Array(rows[1].items.prefix(10))
-        }
-        let rest = Array(sortedItems.dropFirst(8).prefix(10))
-        return rest.isEmpty ? nil : rest
-    }
-
-    /// 高分榜数据：全部类合并去重，真实评分/年份排序。
-    private var scoreBoardItems: [DiscoverItem] {
-        var seen = Set<String>()
-        let all = rows.flatMap(\.items).filter {
-            seen.insert($0.title).inserted
-        }
-        return all.isEmpty ? sortedItems : all
     }
 
     private func categoryRow(_ row: DiscoverRow) -> some View {

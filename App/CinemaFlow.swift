@@ -14,9 +14,10 @@ import SwiftUI
 /// phase 是 scrollTransition 的相位，-1...1，
 /// 0 = 正停在这一页。
 enum CinemaPagingPolicy {
-    /// 大图视差：画面比手指慢一截，翻页时有纵深。
+    /// 大图视差只留一点：主效果是下一张从中间
+    /// 扩展，横移太多会抢了扩展的感觉。
     static func imageParallax(phase: Double) -> CGFloat {
-        CGFloat(phase) * 52
+        CGFloat(phase) * 24
     }
     /// 片名信息反向滑：比画面快，先一步落位。
     static func infoSlide(phase: Double) -> CGFloat {
@@ -25,12 +26,23 @@ enum CinemaPagingPolicy {
     static func infoOpacity(phase: Double) -> Double {
         max(0, 1 - abs(phase) * 1.15)
     }
-    /// 整页轻微缩放/变暗，停稳时是 1。
+    /// 翻页时下一张从海报中间位置开始扩展（真机
+    /// 要求，看着舒服）：还没停稳时整页以中心为
+    /// 锚点缩小成一张圆角卡，越接近停稳越展开
+    /// 到整幅；停稳时是 1、无圆角。
     static func pageScale(phase: Double) -> CGFloat {
-        1 - CGFloat(abs(phase)) * 0.035
+        let progress = 1 - min(1, abs(phase))
+        // 缓出：前段展开快、落位前收住，不生硬。
+        let eased = 1 - pow(1 - progress, 2)
+        return 0.7 + 0.3 * CGFloat(eased)
     }
     static func pageOpacity(phase: Double) -> Double {
-        1 - abs(phase) * 0.22
+        0.45 + 0.55 * (1 - min(1, abs(phase)))
+    }
+    /// 扩展中的圆角：中间小卡时圆角明显，
+    /// 展开到整幅时归零接满屏。
+    static func pageCornerRadius(phase: Double) -> CGFloat {
+        CGFloat(min(1, abs(phase))) * 30
     }
     /// 3D 海报翻页：两边向中间倾，中间正对。
     static func coverRotation(phase: Double) -> Double {

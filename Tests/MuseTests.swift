@@ -3267,8 +3267,19 @@ extension MuseTests {
             .infoSlide(phase: 0.5), 0)
         XCTAssertLessThan(CinemaPagingPolicy
             .infoOpacity(phase: 0.5), 0.6)
+        // 下一张从中间扩展：还没停稳时明显缩小成
+        // 圆角卡，越接近停稳越大、圆角越小。
+        XCTAssertEqual(CinemaPagingPolicy
+            .pageScale(phase: 1), 0.7, accuracy: 0.01)
+        XCTAssertGreaterThan(CinemaPagingPolicy
+            .pageScale(phase: 0.5), 0.85)
         XCTAssertLessThan(CinemaPagingPolicy
-            .pageScale(phase: 1), 1)
+            .pageScale(phase: 0.5), 1)
+        XCTAssertEqual(CinemaPagingPolicy
+            .pageCornerRadius(phase: 0), 0, accuracy: 0.01)
+        XCTAssertGreaterThan(CinemaPagingPolicy
+            .pageCornerRadius(phase: 1),
+            CinemaPagingPolicy.pageCornerRadius(phase: 0.5))
         XCTAssertLessThan(CinemaPagingPolicy
             .coverRotation(phase: 1), -30)
         XCTAssertGreaterThan(CinemaPagingPolicy
@@ -3280,14 +3291,15 @@ extension MuseTests {
     }
 
     func testDiscoverPanoramaHero() {
-        // 全景大图：iPad 比手机高、都比旧版 460/520 大，
+        // 全景大图：下面只留一排，大图加高占屏；
         // 卡片大小调节仍能缩放；热度行按轮播顺序。
         let pad = DiscoverHeroLayout.panoramaHeight(
             isPad: true, isTV: false, isMac: false, cardScale: 1)
         let phone = DiscoverHeroLayout.panoramaHeight(
             isPad: false, isTV: false, isMac: false, cardScale: 1)
-        XCTAssertEqual(pad, 680, accuracy: 0.01)
-        XCTAssertEqual(phone, 600, accuracy: 0.01)
+        XCTAssertEqual(pad, 760, accuracy: 0.01)
+        XCTAssertEqual(phone, 700, accuracy: 0.01)
+        XCTAssertEqual(DiscoverHeroLayout.rowsBelowHero, 1)
         XCTAssertGreaterThan(
             DiscoverHeroLayout.panoramaHeight(
                 isPad: true, isTV: false, isMac: false,
