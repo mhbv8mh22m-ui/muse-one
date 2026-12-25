@@ -17,6 +17,7 @@ from pathlib import Path
 
 os.environ.setdefault("CACHE_DIR", tempfile.mkdtemp(prefix="gw-test-"))
 os.environ.setdefault("ALLOW_NO_AUTH", "1")
+os.environ.setdefault("ALLOW_PRIVATE", "1")  # 下载兜底测试不真连外网
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import gateway  # noqa: E402
@@ -141,12 +142,52 @@ def test_site_error_keeps_worker():
     print("ok 单站报错不杀共用 worker")
 
 
+def test_download_mirror_fallback():
+    """fan.txt 原链 403（冷归档）时走镜像，不整排挂。"""
+    import urllib.error
+    dead = ("https://fs-im-kefu.7moor-fs1.com/29397395/x/"
+            "1707044072121/fan.txt")
+    assert gateway.mirror_urls(dead) == [gateway._FAN_MIRROR]
+    assert gateway.mirror_urls(
+        "https://github.moeyy.xyz/raw.githubusercontent.com/a/b/main/x.jar"
+    ) == ["https://raw.githubusercontent.com/a/b/main/x.jar"]
+    assert gateway.mirror_urls("https://example.com/x.jar") == []
+
+    real_fetch = gateway._fetch_to
+    tried = []
+
+    def fake_fetch(url, tmp, max_bytes, headers):
+        tried.append(url)
+        if url == dead:
+            raise urllib.error.HTTPError(url, 403, "Forbidden", None, None)
+        tmp.write_bytes(b"PK-mirror")
+
+    gateway._fetch_to = fake_fetch
+    try:
+        path = gateway.download(dead, 1 << 20)
+        assert path.read_bytes() == b"PK-mirror"
+        assert tried[-1] == gateway._FAN_MIRROR, tried
+        # 都下不动时错误说人话，带站名和 HTTP 码。
+        def always_403(url, tmp, max_bytes, headers):
+            raise urllib.error.HTTPError(url, 403, "Forbidden", None, None)
+        gateway._fetch_to = always_403
+        try:
+            gateway.download("https://dead.example.com/x.jar", 1 << 20)
+            raise AssertionError("应抛下载失败")
+        except ValueError as exc:
+            assert "dead.example.com" in str(exc) and "403" in str(exc), exc
+    finally:
+        gateway._fetch_to = real_fetch
+    print("ok 下载 403 走镜像兜底、报错说人话")
+
+
 if __name__ == "__main__":
     gateway.TIMEOUT = 10
     test_creation_not_serialized()
     test_same_key_created_once()
     test_multiplex_parallel_and_routed()
     test_site_error_keeps_worker()
+    test_download_mirror_fallback()
     for worker in list(gateway._workers.values()):
         worker.kill()
     print("全部通过")

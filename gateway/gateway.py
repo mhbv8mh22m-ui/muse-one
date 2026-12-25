@@ -42,7 +42,10 @@ TIMEOUT = float(os.environ.get("WORKER_TIMEOUT", "40"))
 # 健康检查带版本号：App/人工核对 Render 是否已部署新网关代码，
 # 不用拿 Token 试调用。v2 = 同 JAR 共用一个 JVM 并行跑多站、
 # 建 worker 不再堵全局锁（此前插件探活整排超时）。
-GATEWAY_VERSION = 2
+# v3 = 插件文件下载 403/死链时换头重试 + 已知死链走镜像兜底
+# （饭太硬 fan.txt 原链进冷归档回 403 archive unrestored，
+# 没自带 JAR 的源整排挂「插件脚本加载失败 HTTP 403」）。
+GATEWAY_VERSION = 3
 ALLOW_PRIVATE = os.environ.get("ALLOW_PRIVATE", "") == "1"
 ALLOW_NO_AUTH = os.environ.get("ALLOW_NO_AUTH", "") == "1"
 JAVA = os.environ.get("JAVA_BIN", "java")
@@ -107,12 +110,55 @@ class _Redirect(urllib.request.HTTPRedirectHandler):
 
 _opener = urllib.request.build_opener(_Redirect)
 
+# 已知死链的镜像兜底。饭太硬 fan.txt 原链在 7moor 对象存储，
+# 文件已进冷归档，任何请求头都回 403 archive unrestored，
+# 仓里没自带 JAR 的源（顶层 spider）整排因此挂掉。
+# 镜像钉 2024-02-27 版（无原生 guard、纯 DEX，网关能跑；
+# 新版 fan 带 .so guard，JVM 里跑不了，不能拿新版顶替）。
+_FAN_MIRROR = ("https://raw.githubusercontent.com/qist/tvbox/"
+               "62e919730c8177d5f42817a6419942df33681686/jar/fan.txt")
+
+
+def mirror_urls(url: str) -> list[str]:
+    """原链下不动时的备用地址（同文件镜像/去代理直连）。"""
+    parsed = urllib.parse.urlparse(url)
+    host = (parsed.hostname or "").lower()
+    mirrors: list[str] = []
+    if host.endswith("7moor-fs1.com") and parsed.path.endswith("/fan.txt"):
+        mirrors.append(_FAN_MIRROR)
+    # GitHub 加速代理常年抽风/封机房 IP，去掉代理层直连 raw。
+    if host in ("github.moeyy.xyz", "ghproxy.com", "gh-proxy.com",
+                "mirror.ghproxy.com"):
+        rest = parsed.path.lstrip("/")
+        if rest.startswith("raw.githubusercontent.com/"):
+            mirrors.append("https://" + rest)
+        elif rest.startswith("https://") or rest.startswith("http://"):
+            mirrors.append(rest)
+    return [m for m in mirrors if m != url]
+
+
+def _fetch_to(url: str, tmp: Path, max_bytes: int, headers: dict):
+    req = urllib.request.Request(url, headers=headers)
+    with _opener.open(req, timeout=30) as resp, open(tmp, "wb") as fh:
+        total = 0
+        while True:
+            chunk = resp.read(1 << 16)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise ValueError("文件过大")
+            fh.write(chunk)
+
 
 def download(url: str, max_bytes: int) -> Path:
     """下载到缓存（6 小时），返回本地路径。
 
     同一地址并发下载只下一次（探活一批同仓源共用一个 JAR，
-    旧版各下各的、临时文件互相踩）。"""
+    旧版各下各的、临时文件互相踩）。
+    原链 403/404/连不上时依次试：换 okhttp 头+同源 Referer
+    重试原链（防盗链类 403）、已知镜像。都失败才报错，
+    错误说清是哪个站拒绝，别只甩 HTTP 码让人猜。"""
     url = validate_url(url)
     CACHE.mkdir(parents=True, exist_ok=True)
     key = hashlib.sha256(url.encode()).hexdigest()
@@ -122,24 +168,35 @@ def download(url: str, max_bytes: int) -> Path:
     with _key_lock("download|" + key):
         if dest.exists() and time.time() - dest.stat().st_mtime < CACHE_TTL:
             return dest
-        req = urllib.request.Request(url, headers={"User-Agent": UA})
+        parsed = urllib.parse.urlparse(url)
+        attempts: list[tuple[str, dict]] = [
+            (url, {"User-Agent": UA}),
+            (url, {"User-Agent": "okhttp/4.12.0",
+                   "Referer": f"{parsed.scheme}://{parsed.netloc}/"}),
+        ]
+        attempts += [(m, {"User-Agent": UA}) for m in mirror_urls(url)]
         tmp = dest.with_suffix(f".part-{threading.get_ident()}")
-        try:
-            with _opener.open(req, timeout=30) as resp, open(tmp, "wb") as fh:
-                total = 0
-                while True:
-                    chunk = resp.read(1 << 16)
-                    if not chunk:
-                        break
-                    total += len(chunk)
-                    if total > max_bytes:
-                        raise ValueError("文件过大")
-                    fh.write(chunk)
-            tmp.replace(dest)
-        except BaseException:
-            tmp.unlink(missing_ok=True)
-            raise
-        return dest
+        last_error: Exception | None = None
+        for attempt_url, headers in attempts:
+            try:
+                _fetch_to(validate_url(attempt_url), tmp, max_bytes, headers)
+                tmp.replace(dest)
+                if attempt_url != url:
+                    log("download fallback ok:", parsed.hostname,
+                        "->", urllib.parse.urlparse(attempt_url).hostname)
+                return dest
+            except Exception as exc:  # noqa: BLE001
+                tmp.unlink(missing_ok=True)
+                last_error = exc
+                # 文件过大是确定性失败，换地址也没用。
+                if isinstance(exc, ValueError) and str(exc) == "文件过大":
+                    raise
+        host = parsed.hostname or url[:60]
+        if isinstance(last_error, urllib.error.HTTPError):
+            raise ValueError(
+                f"插件文件下载失败：{host} 返回 HTTP {last_error.code}"
+                "（地址已失效或封了服务器，换个仓或同名源试）")
+        raise ValueError(f"插件文件下载失败：连不上 {host}（{last_error}）")
 
 
 # ---------------------------------------------------------------- JAR 准备
