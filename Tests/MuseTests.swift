@@ -3729,33 +3729,36 @@ extension MuseTests {
     }
 
     func testDiscoverParallaxCover() {
-        // 纵向视差覆盖：静止无位移无缩放无变暗；
-        // 上拉大图慢移+放大+变暗，信息淡出；
-        // 下拉过滚大图缩下；软曲线后段收住不生硬。
+        // 上拉大图完全不动（2026-12-25 定版）：
+        // 补偿位移全额抵消滚动，净位移为零；
+        // 不放大、不变暗，片名不淡不漂；
+        // 货架整幅盖住后补偿封顶，大图随滚动离开。
+        // 下拉过滚仍缩下、不压暗。
         let hero: CGFloat = 800
         XCTAssertEqual(DiscoverParallaxPolicy
-            .heroOffset(scroll: 0), 0, accuracy: 0.01)
+            .heroOffset(scroll: 0, heroHeight: hero),
+            0, accuracy: 0.01)
+        // 上拉任意距离：补偿 = 滚动量，大图钉在原位。
+        for scroll: CGFloat in [1, 120, 300, 799, 800] {
+            XCTAssertEqual(DiscoverParallaxPolicy
+                .heroOffset(scroll: scroll, heroHeight: hero),
+                scroll, accuracy: 0.01)
+            XCTAssertEqual(DiscoverParallaxPolicy
+                .imageScale(scroll: scroll, heroHeight: hero),
+                1, accuracy: 0.001)
+            XCTAssertEqual(DiscoverParallaxPolicy
+                .dimOpacity(scroll: scroll, heroHeight: hero),
+                0, accuracy: 0.001)
+            XCTAssertEqual(DiscoverParallaxPolicy
+                .infoOpacity(scroll: scroll), 1, accuracy: 0.001)
+            XCTAssertEqual(DiscoverParallaxPolicy
+                .infoOffset(scroll: scroll), 0, accuracy: 0.001)
+        }
+        // 拉过整幅大图：补偿封顶在大图高度，
+        // 大图在货架底下随滚动离开，不空转。
         XCTAssertEqual(DiscoverParallaxPolicy
-            .imageScale(scroll: 0, heroHeight: hero),
-            1, accuracy: 0.001)
-        XCTAssertEqual(DiscoverParallaxPolicy
-            .dimOpacity(scroll: 0, heroHeight: hero),
-            0, accuracy: 0.001)
-        XCTAssertEqual(DiscoverParallaxPolicy
-            .infoOpacity(scroll: 0), 1, accuracy: 0.001)
-        // 上拉 300：补偿约三分之二，大图净移约三分之一。
-        XCTAssertEqual(DiscoverParallaxPolicy
-            .heroOffset(scroll: 300), 198, accuracy: 0.01)
-        let upScale = DiscoverParallaxPolicy
-            .imageScale(scroll: 300, heroHeight: hero)
-        XCTAssertGreaterThan(upScale, 1.03)
-        XCTAssertLessThan(upScale, 1.085)
-        XCTAssertGreaterThan(DiscoverParallaxPolicy
-            .dimOpacity(scroll: 300, heroHeight: hero), 0.2)
-        XCTAssertLessThan(DiscoverParallaxPolicy
-            .infoOpacity(scroll: 300), 0.05)
-        XCTAssertLessThan(DiscoverParallaxPolicy
-            .infoOffset(scroll: 300), 0)
+            .heroOffset(scroll: 1500, heroHeight: hero),
+            hero, accuracy: 0.01)
         // 下拉过滚：缩下但不压暗，信息不淡。
         let downScale = DiscoverParallaxPolicy
             .imageScale(scroll: -160, heroHeight: hero)
@@ -3766,19 +3769,9 @@ extension MuseTests {
             0, accuracy: 0.001)
         XCTAssertEqual(DiscoverParallaxPolicy
             .infoOpacity(scroll: -160), 1, accuracy: 0.001)
-        // 软曲线：拉得越远每 100pt 的放大增量越小，
-        // 不会到某个点突然停住（不生硬）。
-        let early = DiscoverParallaxPolicy.imageScale(
-            scroll: 200, heroHeight: hero)
-            - DiscoverParallaxPolicy.imageScale(
-                scroll: 100, heroHeight: hero)
-        let late = DiscoverParallaxPolicy.imageScale(
-            scroll: 900, heroHeight: hero)
-            - DiscoverParallaxPolicy.imageScale(
-                scroll: 800, heroHeight: hero)
-        XCTAssertGreaterThan(early, late)
-        XCTAssertLessThan(DiscoverParallaxPolicy
-            .imageScale(scroll: 5000, heroHeight: hero), 1.09)
+        XCTAssertEqual(DiscoverParallaxPolicy
+            .heroOffset(scroll: -160, heroHeight: hero),
+            -48, accuracy: 0.01)
     }
 
     func testReferenceDiscoverShelves() {

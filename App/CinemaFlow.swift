@@ -57,58 +57,48 @@ enum CinemaPagingPolicy {
 }
 
 /// 发现页纵向视差覆盖（参考视频，真机要求）：
-/// 海报墙向上拉时大海报钉在顶部只以约三分之一
-/// 速度慢移，下面的海报排像一张纸盖上来；
-/// 上拉大图微微放大、逐渐变暗，下拉（过滚）
-/// 大图缩下一点，松手跟手指一起回来。
-/// 全部用 tanh 软曲线跟手映射：前段跟得紧、
-/// 后段自动收住，没有到点突然停的生硬感。
+/// 海报墙向上拉时大图部分完全不动（2026-12-25
+/// 用户定版，取代慢移视差）：大图钉在顶部原位，
+/// 不移、不放大、不变暗，片名信息也不漂不淡，
+/// 下面的货架面像一张纸直接盖上来，盖到哪
+/// 遮到哪。下拉（过滚）仍缩下一点，松手跟
+/// 手指一起回来。
 /// scroll = 纵向滚动距离，上拉为正、下拉过滚为负。
 enum DiscoverParallaxPolicy {
-    /// 上拉进度 0...1，软饱和：拉得越远增量越小。
-    static func progress(scroll: CGFloat,
-                         heroHeight: CGFloat) -> Double {
-        guard scroll > 0, heroHeight > 0 else { return 0 }
-        return tanh(Double(scroll) / Double(heroHeight * 0.55))
-    }
-
-    /// 大图补偿位移：上拉时抵消约三分之二滚动，
-    /// 大图净移动只有海报排的约三分之一（钉住感）；
+    /// 大图补偿位移：上拉时全额抵消滚动，大图
+    /// 净位移为零、钉在原位；补偿上限为大图
+    /// 高度——货架面已整幅盖住大图之后，大图
+    /// 在货架底下随滚动离开，不再钉着空转
+    /// （预告也不必在看不见处一直播）。
     /// 下拉过滚只抵消三成，大图跟着下来但慢半拍。
-    static func heroOffset(scroll: CGFloat) -> CGFloat {
-        scroll >= 0 ? scroll * 0.66 : scroll * 0.30
+    static func heroOffset(scroll: CGFloat,
+                           heroHeight: CGFloat) -> CGFloat {
+        scroll >= 0 ? min(scroll, max(heroHeight, 0))
+                    : scroll * 0.30
     }
 
-    /// 上拉放大（最多约 +8.5%）、下拉缩下
-    /// （最多约 -6%），都走软曲线不生硬。
+    /// 上拉不放大（大图不动）；下拉缩下
+    /// （最多约 -6%），走软曲线不生硬。
     static func imageScale(scroll: CGFloat,
                            heroHeight: CGFloat) -> CGFloat {
-        if scroll >= 0 {
-            return 1 + 0.085 * CGFloat(progress(
-                scroll: scroll, heroHeight: heroHeight))
-        }
+        if scroll >= 0 { return 1 }
         return 1 - 0.06 * CGFloat(tanh(Double(-scroll) / 180))
     }
 
-    /// 上拉时大图变暗淡出，让盖上来的海报排
-    /// 成为前景；下拉不压暗。
+    /// 上拉不变暗：大图保持原样，等货架面盖住。
     static func dimOpacity(scroll: CGFloat,
                            heroHeight: CGFloat) -> Double {
-        0.5 * progress(scroll: scroll, heroHeight: heroHeight)
+        0
     }
 
-    /// 片名信息先一步淡出上漂，不等被海报排
-    /// 盖住才消失；平滑步进，无硬切。
+    /// 片名信息不淡出、不上漂，和大图一起钉在
+    /// 原位，由盖上来的货架面自然遮住。
     static func infoOpacity(scroll: CGFloat) -> Double {
-        guard scroll > 0 else { return 1 }
-        let t = min(1, Double(scroll) / 260)
-        let smooth = t * t * (3 - 2 * t)
-        return 1 - smooth
+        1
     }
 
     static func infoOffset(scroll: CGFloat) -> CGFloat {
-        guard scroll > 0 else { return 0 }
-        return -min(46, scroll * 0.18)
+        0
     }
 }
 

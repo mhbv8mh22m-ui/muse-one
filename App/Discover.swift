@@ -4,7 +4,7 @@ import SwiftUI
 //
 // 放弃旧版发现逻辑，按用户参考软件的界面结构重写：
 // 全幅大图（手指横滑翻页、预告静音自动播），上拉时
-// 大图钉住视差慢移、微微放大变暗，下方深炭紫货架面
+// 大图部分完全不动，下方深炭紫货架面
 // 像纸一样盖上来，货架依次是今日热播横卡排、每个
 // 分类一排海报（热门剧集/韩剧/美剧…全部往下排，
 // 不只露一排推荐）、分类浏览卡排（点卡进该分类
@@ -542,8 +542,8 @@ struct DiscoverView: View {
     private func heroPage(index: Int, item: DiscoverItem) -> some View {
         NavigationLink(value: item.sourceContext) {
             ZStack(alignment: .bottom) {
-                // 纵向视差：上拉画面微微放大、下拉缩下，
-                // 软曲线跟手；片名信息不跟着缩放，只淡出。
+                // 上拉大图不动（不移不放大不变暗）；
+                // 只有下拉过滚时缩下一点。
                 ZStack {
                     heroImageLayer(item: item)
                     heroTrailerLayer(index: index, item: item)
@@ -560,21 +560,10 @@ struct DiscoverView: View {
                 LinearGradient(
                     colors: [.black.opacity(0.5), .clear],
                     startPoint: .top, endPoint: .center)
-                // 上拉视差变暗：货架面盖上来时大图退成
-                // 背景层，逐渐暗下去不抢前景。
-                Color.black.opacity(
-                    DiscoverParallaxPolicy.dimOpacity(
-                        scroll: parallaxScroll,
-                        heroHeight: heroHeight))
-                    .frame(height: heroHeight)
-                    .allowsHitTesting(false)
                 // 翻页过渡：片名信息反向滑入 + 淡入；
-                // 纵向拉动时信息先淡出上漂。
+                // 纵向上拉时信息和大图一起钉在原位，
+                // 由盖上来的货架面自然遮住。
                 heroInfo(index: index, item: item)
-                    .opacity(DiscoverParallaxPolicy.infoOpacity(
-                        scroll: parallaxScroll))
-                    .offset(y: DiscoverParallaxPolicy.infoOffset(
-                        scroll: parallaxScroll))
                     .scrollTransition(.interactive,
                                       axis: .horizontal) {
                         content, phase in
@@ -795,10 +784,8 @@ struct DiscoverView: View {
                             muted: $heroTrailerMuted)
                             .padding(.trailing, 16)
                             .padding(.bottom, shelfOverlap + 16)
-                            // 上拉时跟片名一起淡出，不浮在
-                            // 盖上来的货架面上。
-                            .opacity(DiscoverParallaxPolicy
-                                .infoOpacity(scroll: parallaxScroll))
+                            // 上拉时和大图一起钉在原位，
+                            // 由货架面盖住，不浮在面上。
                     }
                 }
                 .onChange(of: heroIndex) { _, newValue in
@@ -815,7 +802,7 @@ struct DiscoverView: View {
     // MARK: 货架面
 
     /// 深炭紫货架面：压住大图下沿，上拉时像一张纸
-    /// 盖上来（大图在底下钉住慢移、放大变暗）。
+    /// 盖上来（大图在底下完全不动）。
     /// 面本身铺到左边缘（侧栏玻璃底下也是这张面），
     /// 货架内容留在内容区不被侧栏压住。
     private var shelfSurface: some View {
@@ -1408,13 +1395,14 @@ struct DiscoverView: View {
     private var loadedContent: some View {
         ScrollView {
             LazyVStack(spacing: 0) {
-                // 视差覆盖：大图钉在顶部慢移（补偿位移
-                // 抵消约三分之二滚动），货架面在上层
-                // 像一张纸盖上来；下拉过滚大图缩下、
+                // 大图不动：补偿位移全额抵消上拉滚动，
+                // 大图钉在顶部原位，货架面在上层像
+                // 一张纸盖上来；下拉过滚大图缩下、
                 // 松手跟手指回来。
                 heroCarousel
                     .offset(y: DiscoverParallaxPolicy
-                        .heroOffset(scroll: parallaxScroll))
+                        .heroOffset(scroll: parallaxScroll,
+                                    heroHeight: heroHeight))
                     .zIndex(0)
                 shelfSurface
                     .offset(y: -shelfOverlap)
