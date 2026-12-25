@@ -3781,14 +3781,13 @@ extension PlayerView {
         }
     }
 
-    /// 焦点落在正在播放那集（中间最大）。
+    /// 初始焦点 = 当前播放集（用户 2026-12-25）：
+    /// 点「剧集」第一屏选择区就是正在播的那集。
+    /// 按链接、集名（去前导零）、集号三层认，
+    /// 集名写法不同（第01集/第1集）也不会落错。
     private func focusCurrentEpisode() {
-        let episodes = orderedPanelEpisodes
-        episodeFocusIndex = episodes.firstIndex {
-            $0.title == episode?.title
-                && ($0.sourceName.isEmpty
-                    || $0.sourceName == episode?.sourceName)
-        } ?? 0
+        episodeFocusIndex = EpisodeArcLogic.initialFocusIndex(
+            episodes: orderedPanelEpisodes, current: episode)
     }
 
     private func fetchEpisodeGroupsIfNeeded() async {
@@ -3849,7 +3848,7 @@ extension PlayerView {
     /// 牌堆选集：点「剧集」先只露出焦点集一张大卡，
     /// 其余集同尺寸叠在正后方、逐张往右上冒出一条边，
     /// 像一摞牌压在右下角（用户 2026-12-25 手绘）。
-    /// 手指一滑动牌堆像扇面一样往左上打开，
+    /// 手指一滑动牌堆像扇面一样往右上打开，
     /// 选择区仍在右下最大，其余集往上大小错落排开，
     /// 松手定住扇面可点任意集；上滑下一集换到选择区。
     /// 背景透明只留卡本身，左侧和中间画面不遮挡。
@@ -3956,7 +3955,9 @@ extension PlayerView {
                         ForEach(groups, id: \.source) { candidate in
                             Button {
                                 episodePanelSource = candidate.source
-                                episodeFocusIndex = 0
+                                // 换线路也落回当前集，
+                                // 不跳回第一集。
+                                focusCurrentEpisode()
                                 scheduleEpisodeArcHide()
                             } label: {
                                 if candidate.source == group.source {

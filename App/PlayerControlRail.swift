@@ -268,6 +268,74 @@ enum EpisodeArcLogic {
         !isLive && hasVodItem && !isPortraitInfo
     }
 
+    /// 初始焦点 = 当前播放集（用户 2026-12-25）：
+    /// 点「剧集」第一屏选择区就是正在播的那集，
+    /// 不是第一集、也不是上次滑到的位置。认法三层：
+    /// 播放链接相同最准；集名去掉空格和前导零相同
+    /// （「第01集」=「第1集」）；再不行认集号。
+    /// 都认不出才落第一集，不编造。
+    static func initialFocusIndex(episodes: [Episode],
+                                  current: Episode?) -> Int {
+        guard let current, !episodes.isEmpty else { return 0 }
+        if !current.urlString.isEmpty,
+           let index = episodes.firstIndex(where: {
+               $0.urlString == current.urlString
+           }) {
+            return index
+        }
+        let currentTitle = normalizedEpisodeTitle(current.title)
+        if !currentTitle.isEmpty,
+           let index = episodes.firstIndex(where: {
+               normalizedEpisodeTitle($0.title) == currentTitle
+           }) {
+            return index
+        }
+        if let number = episodeNumber(in: current.title),
+           let index = episodes.firstIndex(where: {
+               episodeNumber(in: $0.title) == number
+           }) {
+            return index
+        }
+        return 0
+    }
+
+    /// 集名归一：去空格、转小写、数字去掉前导零。
+    static func normalizedEpisodeTitle(_ title: String) -> String {
+        var result = ""
+        var digits = ""
+        func flushDigits() {
+            if !digits.isEmpty {
+                result += String(Int(digits) ?? 0)
+                digits = ""
+            }
+        }
+        for character in title.lowercased() {
+            if character.isNumber {
+                digits.append(character)
+            } else {
+                flushDigits()
+                if !character.isWhitespace {
+                    result.append(character)
+                }
+            }
+        }
+        flushDigits()
+        return result
+    }
+
+    /// 集名里的第一个数字（集号），没有返回 nil。
+    static func episodeNumber(in title: String) -> Int? {
+        var digits = ""
+        for character in title {
+            if character.isNumber {
+                digits.append(character)
+            } else if !digits.isEmpty {
+                break
+            }
+        }
+        return digits.isEmpty ? nil : Int(digits)
+    }
+
     static func clampedFocus(_ focus: Int, count: Int) -> Int {
         guard count > 0 else { return 0 }
         return min(max(focus, 0), count - 1)

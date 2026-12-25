@@ -4282,6 +4282,33 @@ extension MuseTests {
         for slot in -3...3 {
             XCTAssertEqual(EpisodeArcLogic.opacity(slot: slot), 1)
         }
+        // 初始焦点 = 当前播放集：链接最准，集名去
+        // 前导零次之，集号兜底，认不出落第一集。
+        let panelEpisodes = (1...25).map {
+            Episode(sourceName: "hhyun",
+                    title: "第\($0)集",
+                    urlString: "https://example.com/\($0).m3u8")
+        }
+        XCTAssertEqual(EpisodeArcLogic.initialFocusIndex(
+            episodes: panelEpisodes,
+            current: Episode(
+                sourceName: "hhyun", title: "第01集",
+                urlString: "https://example.com/1.m3u8")), 0)
+        XCTAssertEqual(EpisodeArcLogic.initialFocusIndex(
+            episodes: panelEpisodes,
+            current: Episode(
+                sourceName: "other", title: "第11集 HD中字",
+                urlString: "https://other.example.com/x.m3u8")), 10)
+        XCTAssertEqual(EpisodeArcLogic.initialFocusIndex(
+            episodes: panelEpisodes,
+            current: Episode(
+                sourceName: "hhyun", title: "HD中字",
+                urlString: "")), 0)
+        XCTAssertEqual(EpisodeArcLogic.initialFocusIndex(
+            episodes: panelEpisodes, current: nil), 0)
+        XCTAssertEqual(
+            EpisodeArcLogic.normalizedEpisodeTitle("第 01 集"),
+            "第1集")
         XCTAssertEqual(EpisodeArcLogic.autoHideSeconds, 2)
         // 扇面打开（用户 2026-12-25）：跟手进度 140pt
         // 全打开，选择区仍在右下最大，其余往右上沿弧线
