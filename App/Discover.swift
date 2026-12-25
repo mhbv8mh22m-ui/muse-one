@@ -827,6 +827,9 @@ struct DiscoverView: View {
                 PosterWallSkeleton(label: "海报加载中…",
                                    compact: true)
             }
+            // 编辑功能放货架最底部：滑到底就能改分类
+            // 显隐/排序/改名/新增，不用再钻右上「…」。
+            bottomEditButton
             // 横屏滚到货架底自动续载下一页（去重追加）。
             Color.clear
                 .frame(height: 1)
@@ -1114,24 +1117,11 @@ struct DiscoverView: View {
     private var categoryShelf: some View {
         if !rows.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .firstTextBaseline) {
-                    ReferenceShelfHeader(
-                        title: "分类浏览",
-                        subtitle: source == "douban"
-                            ? "豆瓣热门" : "TMDB 趋势")
-                    Button {
-                        showCustomize = true
-                    } label: {
-                        Label("编辑",
-                              systemImage: "slider.horizontal.3")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Theme.amber)
-                    }
-                    .buttonStyle(.droplet)
-                    .accessibilityLabel(
-                        "编辑分类，显隐、排序、改名、新增")
-                }
-                .padding(.horizontal, contentPadding)
+                ReferenceShelfHeader(
+                    title: "分类浏览",
+                    subtitle: source == "douban"
+                        ? "豆瓣热门" : "TMDB 趋势")
+                    .padding(.horizontal, contentPadding)
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(
                         alignment: .bottom,
@@ -1146,6 +1136,37 @@ struct DiscoverView: View {
                 }
             }
         }
+    }
+
+    /// 底部编辑：货架滑到底的大按钮，点开分类编辑
+    /// （显隐/排序/改名/新增）。只留主字，整行可点，
+    /// 按压有水滴回馈；分类还没加载出来也能点。
+    private var bottomEditButton: some View {
+        Button {
+            showCustomize = true
+        } label: {
+            Label("编辑分类",
+                  systemImage: "slider.horizontal.3")
+                .font(.headline.weight(.semibold))
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .frame(height: 56)
+                .background(Color.white.opacity(0.08),
+                            in: RoundedRectangle(
+                                cornerRadius: 18,
+                                style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 18,
+                                     style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.14),
+                                      lineWidth: 1)
+                }
+                .contentShape(RoundedRectangle(
+                    cornerRadius: 18, style: .continuous))
+        }
+        .buttonStyle(.droplet)
+        .accessibilityLabel("编辑分类，显隐、排序、改名、新增")
+        .padding(.horizontal, contentPadding)
     }
 
     private func categoryCard(_ row: DiscoverRow,
