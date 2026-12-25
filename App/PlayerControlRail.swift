@@ -138,6 +138,58 @@ enum PlayerProgressControlLogic {
     }
 }
 
+/// 播放控件还原参数（2026-12-25 用户问效果图能否
+/// 做得一样、要求提升还原）：数值直接按已确认的
+/// 1180×820 iPad 横屏效果图量取——顶栏圆钮 52、
+/// 中央播放键 90、两侧快进退 68、锁定 56、跳过
+/// 片头 150×48、底部胶囊高 44、信息小牌高 30。
+/// 顶栏/中央/底部/进度条共用这一套，效果图与
+/// 代码同源，不再各画各的。手机横屏等比收一档，
+/// 但点按区不小于 44。
+struct PlayerControlsFidelityLayout: Equatable {
+    let isLarge: Bool
+
+    init(containerWidth: CGFloat) {
+        isLarge = containerWidth >= 1000
+    }
+
+    var edgeInset: CGFloat { isLarge ? 28 : 16 }
+    var topInset: CGFloat { isLarge ? 26 : 12 }
+    var topButton: CGFloat { isLarge ? 52 : 44 }
+    var topSpacing: CGFloat { isLarge ? 6 : 8 }
+    var titleFontSize: CGFloat { isLarge ? 22 : 17 }
+    var statusFontSize: CGFloat { isLarge ? 17 : 12 }
+    var statusHeight: CGFloat { isLarge ? 40 : 28 }
+    var statusMinWidth: CGFloat { isLarge ? 104 : 76 }
+    var centerTopSpacer: CGFloat { isLarge ? 78 : 30 }
+    var lockButton: CGFloat { isLarge ? 56 : 46 }
+    var centerSideButton: CGFloat { isLarge ? 68 : 54 }
+    var centerPlayButton: CGFloat { isLarge ? 90 : 70 }
+    var centerSpacing: CGFloat { isLarge ? 59 : 32 }
+    var centerSideIconSize: CGFloat { isLarge ? 30 : 24 }
+    var centerPlayIconSize: CGFloat { isLarge ? 38 : 30 }
+    var skipWidth: CGFloat { isLarge ? 150 : 118 }
+    var skipHeight: CGFloat { isLarge ? 48 : 42 }
+    var bottomCapsuleHeight: CGFloat { isLarge ? 44 : 40 }
+    var bottomFontSize: CGFloat { isLarge ? 17 : 15 }
+    var bottomSpacing: CGFloat { isLarge ? 10 : 8 }
+    var chipHeight: CGFloat { isLarge ? 30 : 26 }
+    var chipFontSize: CGFloat { isLarge ? 14 : 12 }
+    var timeCapsuleMinWidth: CGFloat { isLarge ? 150 : 122 }
+    var bottomInset: CGFloat { isLarge ? 48 : 14 }
+    var progressHeight: CGFloat { isLarge ? 24 : 22 }
+    var progressTrackHeight: CGFloat { 5 }
+    var progressThumb: CGFloat { isLarge ? 22 : 20 }
+    var fillOpacity: Double { 0.62 }
+    var borderOpacity: Double { 0.32 }
+
+    /// 中央三键总宽（单测与几何复算共用）。
+    var centerRowWidth: CGFloat {
+        centerSideButton * 2 + centerPlayButton
+            + centerSpacing * 2
+    }
+}
+
 /// 分辨率选择（用户 2026-12-25 要求控件里加
 /// 分辨率选择键）：档位是「上限」，不是把低清
 /// 源变高清。自适应流（HLS 多码率）三核都按
@@ -792,6 +844,8 @@ struct SystemVolumeSetter: UIViewRepresentable {
 /// 写在图标里面）。跟控件一起显示/隐藏，不拦点按；
 /// 充电绿色带小闪电，低电量变红提醒。
 struct PlayerDeviceStatusView: View {
+    var layout = PlayerControlsFidelityLayout(
+        containerWidth: 0)
     @State private var now = Date()
     @State private var batteryLevel: Float = -1
     @State private var batteryState: UIDevice.BatteryState = .unknown
@@ -811,12 +865,19 @@ struct PlayerDeviceStatusView: View {
                 batteryIcon(percent: percent)
             }
         }
-        .font(.system(size: 11, weight: .semibold))
+        .font(.system(size: layout.statusFontSize,
+                      weight: .semibold))
         .monospacedDigit()
         .foregroundStyle(.white)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .playerDropletCapsule()
+        .padding(.horizontal, layout.isLarge ? 14 : 8)
+        .frame(minWidth: layout.statusMinWidth,
+               minHeight: layout.statusHeight)
+        .background(
+            Color.black.opacity(layout.fillOpacity),
+            in: Capsule())
+        .overlay(Capsule().strokeBorder(
+            Color.white.opacity(layout.borderOpacity),
+            lineWidth: 1))
         .shadow(color: .black.opacity(0.35), radius: 3)
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
@@ -843,6 +904,8 @@ struct PlayerDeviceStatusView: View {
             percent: percent) && !isCharging
         let fill: Color = low ? .red
             : (isCharging ? .green : .white)
+        let batteryWidth: CGFloat = layout.isLarge ? 44 : 35
+        let batteryHeight: CGFloat = layout.isLarge ? 20 : 16
         return HStack(spacing: 1) {
             ZStack(alignment: .leading) {
                 RoundedRectangle(cornerRadius: 4,
@@ -852,27 +915,29 @@ struct PlayerDeviceStatusView: View {
                                  style: .continuous)
                     .fill(fill)
                     .frame(width: max(
-                        3, 32 * CGFloat(percent) / 100))
+                        3, (batteryWidth - 3) * CGFloat(percent) / 100))
                     .padding(1.5)
                 Text("\(percent)")
-                    .font(.system(size: 9, weight: .black))
+                    .font(.system(size: layout.isLarge ? 11 : 9,
+                                  weight: .black))
                     .monospacedDigit()
                     .foregroundStyle(
                         PlayerDeviceStatusLogic
                             .batteryTextIsDark(percent: percent)
                             ? Color.black : Color.white)
-                    .frame(width: 35, alignment: .center)
+                    .frame(width: batteryWidth, alignment: .center)
                 if isCharging {
                     Image(systemName: "bolt.fill")
                         .font(.system(size: 7, weight: .black))
                         .foregroundStyle(.green)
                         .shadow(color: .black.opacity(0.6),
                                 radius: 2)
-                        .frame(width: 35, alignment: .trailing)
+                        .frame(width: batteryWidth, alignment: .trailing)
                         .offset(x: 3, y: -7)
                 }
             }
-            .frame(width: 35, height: 16)
+            .frame(width: batteryWidth,
+                   height: batteryHeight)
             .overlay(
                 RoundedRectangle(cornerRadius: 4,
                                  style: .continuous)

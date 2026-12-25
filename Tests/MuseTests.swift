@@ -3871,6 +3871,35 @@ extension MuseTests {
         XCTAssertEqual(PlayerProgressControlLogic
             .circleRowWidth(itemCount: 0,
                             containerWidth: 844), 0)
+        // 还原参数与 1180×820 效果图同源量取：
+        // 顶栏 52、中央播放 90、两侧 68、底部胶囊
+        // 44；手机横屏收一档但点按区不小于 44。
+        let padLayout = PlayerControlsFidelityLayout(
+            containerWidth: 1180)
+        XCTAssertTrue(padLayout.isLarge)
+        XCTAssertEqual(padLayout.edgeInset, 28)
+        XCTAssertEqual(padLayout.topInset, 26)
+        XCTAssertEqual(padLayout.topButton, 52)
+        XCTAssertEqual(padLayout.centerPlayButton, 90)
+        XCTAssertEqual(padLayout.centerSideButton, 68)
+        XCTAssertEqual(padLayout.centerSpacing, 59)
+        XCTAssertEqual(padLayout.centerRowWidth, 344)
+        XCTAssertEqual(padLayout.lockButton, 56)
+        XCTAssertEqual(padLayout.skipWidth, 150)
+        XCTAssertEqual(padLayout.bottomCapsuleHeight, 44)
+        XCTAssertEqual(padLayout.chipHeight, 30)
+        XCTAssertEqual(padLayout.progressThumb, 22)
+        XCTAssertEqual(padLayout.bottomInset, 48)
+        let phoneLayout = PlayerControlsFidelityLayout(
+            containerWidth: 844)
+        XCTAssertFalse(phoneLayout.isLarge)
+        let compactLayout = PlayerControlsFidelityLayout(
+            containerWidth: 667)
+        XCTAssertFalse(compactLayout.isLarge)
+        XCTAssertGreaterThanOrEqual(
+            compactLayout.topButton, 44)
+        XCTAssertGreaterThanOrEqual(
+            compactLayout.bottomCapsuleHeight, 40)
         // 暂停键图标/主字随播放状态变，键上无字靠图标认。
         XCTAssertEqual(PlayerProgressControlLogic.title(
             for: .playPause, isLive: false, isFullscreen: true,

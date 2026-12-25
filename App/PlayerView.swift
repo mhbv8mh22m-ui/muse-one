@@ -380,6 +380,13 @@ struct PlayerView: View {
         #endif
     }
 
+    /// 控件还原参数：与已确认效果图同源量取，
+    /// iPad 横屏用效果图尺寸，手机横屏收一档。
+    private var controlsLayout: PlayerControlsFidelityLayout {
+        PlayerControlsFidelityLayout(
+            containerWidth: windowSize.width)
+    }
+
     /// 选集用的影片：优先用现拉详情补齐的那份。
     private var episodeItem: VodItem? {
         fetchedVodItem ?? vodItem
@@ -1187,54 +1194,64 @@ struct PlayerView: View {
     @ViewBuilder
     private var fullscreenTopBar: some View {
         if isFullscreen && showControls && !controlsLocked {
-            HStack(spacing: 10) {
+            HStack(spacing: controlsLayout.topSpacing) {
                 // 直播的返回由 LivePlayerView 常显在最上层，
                 // 这里不重复放，免得两个键叠在一起。
                 if !isLive {
                     Button { dismiss() } label: {
                         Image(systemName: "chevron.left")
-                            .font(.headline.weight(.bold))
+                            .font(.system(size: controlsLayout.isLarge ? 22 : 18,
+                                          weight: .bold))
                             .foregroundStyle(.white)
-                            .frame(width: 44, height: 44)
-                            .background(Color.black.opacity(0.38),
+                            .frame(width: controlsLayout.topButton,
+                                       height: controlsLayout.topButton)
+                            .background(Color.black.opacity(controlsLayout.fillOpacity),
                                         in: Circle())
                             .overlay(Circle().strokeBorder(
-                                Color.white.opacity(0.28),
+                                Color.white.opacity(controlsLayout.borderOpacity),
                                 lineWidth: 1))
                             .contentShape(Circle())
                     }
                     .buttonStyle(.droplet)
                     .accessibilityLabel("返回")
                 } else {
-                    Color.clear.frame(width: 44, height: 44)
+                    Color.clear.frame(width: controlsLayout.topButton,
+                                       height: controlsLayout.topButton)
                 }
                 Text(title)
-                    .font(.headline)
+                    .font(.system(
+                        size: controlsLayout.titleFontSize,
+                        weight: .semibold))
+                    .padding(.leading, controlsLayout.isLarge ? 8 : 2)
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .shadow(color: .black.opacity(0.6), radius: 4)
                 Spacer()
-                PlayerDeviceStatusView()
+                PlayerDeviceStatusView(layout: controlsLayout)
                 AirPlayRoutePicker()
-                    .frame(width: 24, height: 24)
-                    .frame(width: 44, height: 44)
-                    .background(Color.black.opacity(0.38),
+                    .frame(width: controlsLayout.isLarge ? 28 : 24,
+                                   height: controlsLayout.isLarge ? 28 : 24)
+                    .frame(width: controlsLayout.topButton,
+                                       height: controlsLayout.topButton)
+                    .background(Color.black.opacity(controlsLayout.fillOpacity),
                                 in: Circle())
                     .overlay(Circle().strokeBorder(
-                        Color.white.opacity(0.28), lineWidth: 1))
+                        Color.white.opacity(controlsLayout.borderOpacity), lineWidth: 1))
                     .accessibilityLabel("投屏 AirPlay")
                 Button {
                     startPictureInPicture()
                     pokeControls()
                 } label: {
                     Image(systemName: "pip.enter")
-                        .font(.headline.weight(.semibold))
+                        .font(.system(size: controlsLayout.isLarge ? 22 : 18,
+                                          weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
-                        .background(Color.black.opacity(0.38),
+                        .frame(width: controlsLayout.topButton,
+                                       height: controlsLayout.topButton)
+                        .background(Color.black.opacity(controlsLayout.fillOpacity),
                                     in: Circle())
                         .overlay(Circle().strokeBorder(
-                            Color.white.opacity(0.28),
+                            Color.white.opacity(controlsLayout.borderOpacity),
                             lineWidth: 1))
                         .contentShape(Circle())
                 }
@@ -1242,21 +1259,23 @@ struct PlayerView: View {
                 .accessibilityLabel("画中画")
                 Button { openMorePanel() } label: {
                     Image(systemName: "gearshape.fill")
-                        .font(.headline.weight(.semibold))
+                        .font(.system(size: controlsLayout.isLarge ? 22 : 18,
+                                          weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
-                        .background(Color.black.opacity(0.38),
+                        .frame(width: controlsLayout.topButton,
+                                       height: controlsLayout.topButton)
+                        .background(Color.black.opacity(controlsLayout.fillOpacity),
                                     in: Circle())
                         .overlay(Circle().strokeBorder(
-                            Color.white.opacity(0.28),
+                            Color.white.opacity(controlsLayout.borderOpacity),
                             lineWidth: 1))
                         .contentShape(Circle())
                 }
                 .buttonStyle(.droplet)
                 .accessibilityLabel("播放设置")
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 10)
+            .padding(.horizontal, controlsLayout.edgeInset)
+            .padding(.top, controlsLayout.topInset)
             .transition(.opacity)
         }
     }
@@ -3814,10 +3833,16 @@ extension PlayerView {
                             pokeControls()
                         } label: {
                             Image(systemName: "lock.fill")
-                                .font(.headline)
+                                .font(.system(
+                                    size: controlsLayout.isLarge
+                                        ? 22 : 18,
+                                    weight: .semibold))
                                 .foregroundStyle(.white)
-                                .frame(width: 48, height: 48)
-                                .background(Color.black.opacity(0.38),
+                                .frame(
+                                    width: controlsLayout.lockButton,
+                                    height: controlsLayout.lockButton)
+                                .background(Color.black.opacity(
+                                    controlsLayout.fillOpacity),
                                             in: Circle())
                                 .overlay(Circle().strokeBorder(
                                     Color.white.opacity(0.28),
@@ -3828,10 +3853,16 @@ extension PlayerView {
                         .accessibilityLabel("解锁控件")
                         Spacer()
                     }
-                    .padding(.leading, 14)
+                    .padding(.leading, controlsLayout.edgeInset)
                 } else if showControls {
                     VStack(spacing: 0) {
-                        Spacer()
+                        if effectivePortrait {
+                            Spacer()
+                        } else {
+                            Spacer()
+                                .frame(height: controlsLayout
+                                    .centerTopSpacer)
+                        }
                         // 照参考视频：画面中间 -10/大播放键/
                         // +10，左边锁定、右边跳过片头；
                         // 选集扇面打开时中间键让位。
@@ -3978,13 +4009,18 @@ extension PlayerView {
                     controlsHideTask?.cancel()
                 } label: {
                     Image(systemName: "lock.open.fill")
-                        .font(.headline.weight(.semibold))
+                        .font(.system(
+                            size: controlsLayout.isLarge
+                                ? 22 : 18,
+                            weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 48, height: 48)
-                        .background(Color.black.opacity(0.38),
+                        .frame(width: controlsLayout.lockButton,
+                               height: controlsLayout.lockButton)
+                        .background(Color.black.opacity(
+                            controlsLayout.fillOpacity),
                                     in: Circle())
                         .overlay(Circle().strokeBorder(
-                            Color.white.opacity(0.28),
+                            Color.white.opacity(controlsLayout.borderOpacity),
                             lineWidth: 1))
                         .contentShape(Circle())
                 }
@@ -4004,43 +4040,45 @@ extension PlayerView {
                             ? skipIntro : nowSeconds + 90)
                         pokeControls()
                     } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "forward.fill")
-                                .font(.caption.weight(.bold))
-                            Text("跳过片头")
-                                .font(.subheadline.weight(.bold))
-                        }
+                        Text("跳过片头")
+                            .font(.system(
+                                size: controlsLayout.bottomFontSize,
+                                weight: .semibold))
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 11)
-                        .background(Color.black.opacity(0.45),
+                        .frame(width: controlsLayout.skipWidth,
+                               height: controlsLayout.skipHeight)
+                        .background(Color.black.opacity(
+                            controlsLayout.fillOpacity),
                                     in: Capsule())
                         .overlay(Capsule().strokeBorder(
-                            Color.white.opacity(0.28),
+                            Color.white.opacity(controlsLayout.borderOpacity),
                             lineWidth: 1))
                         .contentShape(Capsule())
                     }
                     .buttonStyle(.droplet)
                     .accessibilityLabel("跳过片头")
                 } else {
-                    Color.clear.frame(width: 118, height: 44)
+                    Color.clear.frame(width: controlsLayout.skipWidth,
+                                          height: controlsLayout.skipHeight)
                 }
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, controlsLayout.edgeInset)
     }
 
     private var centerControls: some View {
-        HStack(spacing: 36) {
+        HStack(spacing: controlsLayout.centerSpacing) {
             Button { seekRelative(-10); pokeControls() } label: {
                 Image(systemName: "gobackward.10")
-                    .font(.system(size: 26, weight: .semibold))
+                    .font(.system(size: controlsLayout.centerSideIconSize,
+                                  weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 58, height: 58)
-                    .background(Color.black.opacity(0.42),
+                    .frame(width: controlsLayout.centerSideButton,
+                           height: controlsLayout.centerSideButton)
+                    .background(Color.black.opacity(controlsLayout.fillOpacity),
                                 in: Circle())
                     .overlay(Circle().strokeBorder(
-                        Color.white.opacity(0.22), lineWidth: 1))
+                        Color.white.opacity(controlsLayout.borderOpacity), lineWidth: 1))
                     .contentShape(Circle())
             }
             .buttonStyle(.droplet)
@@ -4048,26 +4086,30 @@ extension PlayerView {
             Button { togglePlayPause() } label: {
                 Image(systemName: isPlaying
                       ? "pause.fill" : "play.fill")
-                    .font(.system(size: 34, weight: .bold))
+                    .font(.system(size: controlsLayout.centerPlayIconSize,
+                                  weight: .bold))
                     .foregroundStyle(.white)
-                    .frame(width: 76, height: 76)
-                    .background(Color.black.opacity(0.5),
+                    .frame(width: controlsLayout.centerPlayButton,
+                           height: controlsLayout.centerPlayButton)
+                    .background(Color.black.opacity(controlsLayout.fillOpacity),
                                 in: Circle())
                     .overlay(Circle().strokeBorder(
-                        Color.white.opacity(0.25), lineWidth: 1))
+                        Color.white.opacity(controlsLayout.borderOpacity), lineWidth: 1))
                     .contentShape(Circle())
             }
             .buttonStyle(.droplet)
             .accessibilityLabel(isPlaying ? "暂停" : "播放")
             Button { seekRelative(10); pokeControls() } label: {
                 Image(systemName: "goforward.10")
-                    .font(.system(size: 26, weight: .semibold))
+                    .font(.system(size: controlsLayout.centerSideIconSize,
+                                  weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 58, height: 58)
-                    .background(Color.black.opacity(0.42),
+                    .frame(width: controlsLayout.centerSideButton,
+                           height: controlsLayout.centerSideButton)
+                    .background(Color.black.opacity(controlsLayout.fillOpacity),
                                 in: Circle())
                     .overlay(Circle().strokeBorder(
-                        Color.white.opacity(0.22), lineWidth: 1))
+                        Color.white.opacity(controlsLayout.borderOpacity), lineWidth: 1))
                     .contentShape(Circle())
             }
             .buttonStyle(.droplet)
@@ -4098,9 +4140,11 @@ extension PlayerView {
                 }
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, effectivePortrait
+                 ? 16 : controlsLayout.edgeInset)
         .padding(.top, 16)
-        .padding(.bottom, 10)
+        .padding(.bottom, effectivePortrait
+                 ? 10 : controlsLayout.bottomInset)
         .background(
             LinearGradient(colors: [.clear, .black.opacity(0.55)],
                            startPoint: .top, endPoint: .bottom)
@@ -4132,7 +4176,35 @@ extension PlayerView {
 
     private var progressSlider: some View {
         GeometryReader { geo in
-            Slider(
+            ZStack(alignment: .leading) {
+                // 效果图同款进度条外观：5pt 轨道 +
+                // 白色已播段 + 22pt 圆钮；拖动仍走
+                // 下面透明的系统 Slider，行为不变。
+                Capsule()
+                    .fill(Color.white.opacity(0.32))
+                    .frame(height: controlsLayout
+                        .progressTrackHeight)
+                Capsule()
+                    .fill(Color.white)
+                    .frame(
+                        width: max(
+                            controlsLayout.progressThumb,
+                            geo.size.width * progressFraction),
+                        height: controlsLayout
+                            .progressTrackHeight)
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: controlsLayout.progressThumb,
+                           height: controlsLayout.progressThumb)
+                    .offset(x: min(
+                        max(0,
+                            geo.size.width * progressFraction
+                                - controlsLayout.progressThumb / 2),
+                        max(0, geo.size.width
+                            - controlsLayout.progressThumb)))
+                    .shadow(color: .black.opacity(0.35),
+                            radius: 3)
+                Slider(
                 value: Binding(
                     get: { scrubValue ?? nowSeconds },
                     set: {
@@ -4162,7 +4234,9 @@ extension PlayerView {
                     }
                 }
             }
-            .tint(.white)
+                .opacity(0.001)
+                .accessibilityLabel("播放进度")
+            }
             .overlay(alignment: .topLeading) {
                 if isScrubbing {
                     scrubPreview(trackWidth: geo.size.width)
@@ -4170,7 +4244,14 @@ extension PlayerView {
                 }
             }
         }
-        .frame(height: 28)
+        .frame(height: controlsLayout.progressHeight)
+    }
+
+    private var progressFraction: CGFloat {
+        guard durationSeconds > 0 else { return 0 }
+        return CGFloat(min(max(
+            (scrubValue ?? nowSeconds) / durationSeconds,
+            0), 1))
     }
 
     /// 信息小牌：真实清晰度/内核/网速，拿不到不编。
@@ -4196,19 +4277,24 @@ extension PlayerView {
     private func bottomCapsule<Content: View>(
         @ViewBuilder content: () -> Content) -> some View {
         HStack(spacing: 6) { content() }
-            .font(.subheadline.weight(.bold))
+            .font(.system(size: controlsLayout.bottomFontSize,
+                          weight: .semibold))
             .foregroundStyle(.white)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(Color.black.opacity(0.45),
+            .padding(.horizontal,
+                     controlsLayout.isLarge ? 18 : 14)
+            .frame(minHeight: controlsLayout
+                .bottomCapsuleHeight)
+            .background(Color.black.opacity(
+                controlsLayout.fillOpacity),
                         in: Capsule())
             .overlay(Capsule().strokeBorder(
-                Color.white.opacity(0.28), lineWidth: 1))
+                Color.white.opacity(
+                    controlsLayout.borderOpacity), lineWidth: 1))
             .contentShape(Capsule())
     }
 
     private var fullscreenCapsuleRow: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: controlsLayout.bottomSpacing) {
             // 左：时间胶囊（直播露「直播」）。
             bottomCapsule {
                 if isLive {
@@ -4218,23 +4304,32 @@ extension PlayerView {
                 } else {
                     Text("\(timeText(scrubValue ?? nowSeconds)) / \(timeText(durationSeconds))")
                         .monospacedDigit()
+                        .frame(minWidth: controlsLayout
+                            .timeCapsuleMinWidth
+                            - (controlsLayout.isLarge ? 36 : 28))
                 }
             }
             Spacer()
             // 右：信息小牌，窄屏只露清晰度不挤胶囊。
             ForEach(Array(infoChips.enumerated()),
                     id: \.offset) { index, chip in
-                if windowSize.width >= 700 || index == 0 {
+                if windowSize.width >= 1000 || index == 0 {
                     Text(chip)
-                        .font(.caption.weight(.bold))
+                        .font(.system(
+                            size: controlsLayout.chipFontSize,
+                            weight: .semibold))
                         .monospacedDigit()
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .background(Color.black.opacity(0.45),
+                        .padding(.horizontal,
+                                 controlsLayout.isLarge ? 14 : 10)
+                        .frame(minHeight: controlsLayout
+                            .chipHeight)
+                        .background(Color.black.opacity(
+                            controlsLayout.fillOpacity),
                                     in: Capsule())
                         .overlay(Capsule().strokeBorder(
-                            Color.white.opacity(0.22),
+                            Color.white.opacity(
+                                controlsLayout.borderOpacity),
                             lineWidth: 1))
                 }
             }
@@ -4263,7 +4358,7 @@ extension PlayerView {
                     if onEnded != nil {
                         Button { onEnded?(); pokeControls() }
                             label: {
-                            Image(systemName: "forward.end.fill")
+                            Text("下一集")
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("下一集")
@@ -4272,12 +4367,7 @@ extension PlayerView {
                     }
                     if canSwipeEpisodes {
                         Button { openEpisodePanel() } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName:
-                                    "rectangle.stack.fill")
-                                    .font(.caption.weight(.bold))
-                                Text("选集")
-                            }
+                            Text("选集")
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("打开选集")
@@ -4291,7 +4381,7 @@ extension PlayerView {
                 resolutionMenuItems
             } label: {
                 bottomCapsule {
-                    Image(systemName: "4k.tv.fill")
+                    Image(systemName: "rectangle")
                         .font(.caption.weight(.bold))
                     Text(resolution.label)
                         .monospacedDigit()
@@ -4320,8 +4410,6 @@ extension PlayerView {
                 }
             } label: {
                 bottomCapsule {
-                    Image(systemName: "text.bubble")
-                        .font(.caption.weight(.bold))
                     Text(rate == 1 ? "倍速"
                          : "\(rate, specifier: "%g")×")
                         .monospacedDigit()
@@ -4339,11 +4427,13 @@ extension PlayerView {
                           : "arrow.up.left.and.arrow.down.right")
                         .font(.headline.weight(.semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
-                        .background(Color.black.opacity(0.45),
+                        .frame(width: controlsLayout.bottomCapsuleHeight,
+                               height: controlsLayout.bottomCapsuleHeight)
+                        .background(Color.black.opacity(
+                            controlsLayout.fillOpacity),
                                     in: Circle())
                         .overlay(Circle().strokeBorder(
-                            Color.white.opacity(0.28),
+                            Color.white.opacity(controlsLayout.borderOpacity),
                             lineWidth: 1))
                         .contentShape(Circle())
                 }
@@ -4662,13 +4752,21 @@ extension PlayerView {
                     "arrow.down.right.and.arrow.up.left")
                     .font(.caption.weight(.bold))
                 Text("回竖屏")
-                    .font(.subheadline.weight(.bold))
+                    .font(.system(
+                        size: controlsLayout.bottomFontSize,
+                        weight: .semibold))
             }
             .foregroundStyle(.white)
             .shadow(color: .black.opacity(0.5), radius: 3)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .playerDropletCapsule(selected: false)
+            .padding(.horizontal,
+                     controlsLayout.isLarge ? 18 : 14)
+            .frame(minHeight: controlsLayout
+                .bottomCapsuleHeight)
+            .background(Color.black.opacity(
+                controlsLayout.fillOpacity), in: Capsule())
+            .overlay(Capsule().strokeBorder(
+                Color.white.opacity(
+                    controlsLayout.borderOpacity), lineWidth: 1))
             .contentShape(Capsule())
         }
         .buttonStyle(.droplet)
