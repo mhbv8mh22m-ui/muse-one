@@ -3291,15 +3291,21 @@ extension MuseTests {
     }
 
     func testDiscoverPanoramaHero() {
-        // 全景大图：下面只留一排，大图加高占屏；
+        // 全景大图：下面只留一排横向卡，横卡矮、
+        // 大图加高占屏，背景随大海报延伸；
         // 卡片大小调节仍能缩放；热度行按轮播顺序。
         let pad = DiscoverHeroLayout.panoramaHeight(
             isPad: true, isTV: false, isMac: false, cardScale: 1)
         let phone = DiscoverHeroLayout.panoramaHeight(
             isPad: false, isTV: false, isMac: false, cardScale: 1)
-        XCTAssertEqual(pad, 760, accuracy: 0.01)
-        XCTAssertEqual(phone, 700, accuracy: 0.01)
+        XCTAssertEqual(pad, 800, accuracy: 0.01)
+        XCTAssertEqual(phone, 760, accuracy: 0.01)
         XCTAssertEqual(DiscoverHeroLayout.rowsBelowHero, 1)
+        XCTAssertTrue(DiscoverHeroLayout.lowerRowIsLandscape)
+        XCTAssertEqual(DiscoverHeroLayout.lowerCardAspect,
+                       16.0 / 9.0, accuracy: 0.01)
+        XCTAssertTrue(
+            DiscoverHeroLayout.backgroundExtendsFromHero)
         XCTAssertGreaterThan(
             DiscoverHeroLayout.panoramaHeight(
                 isPad: true, isTV: false, isMac: false,

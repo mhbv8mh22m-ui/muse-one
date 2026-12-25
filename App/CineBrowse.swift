@@ -80,31 +80,45 @@ struct CineHeroActions: View {
     }
 }
 
-/// 全景热门榜单：紧贴大图下方，标题就是当前分类
-/// （热门电影/热门剧集…），海报横排，排名大数字压在
-/// 海报左下、片名和年份排在数字右边（全景效果图）。
-/// 不再套货架盒子，和大图融成一整页。
+/// 全景热门榜单：紧贴大图下方只留一排横向卡
+/// （16:9，真机要求）——横卡高度矮，省出的高度
+/// 给大海报；排名数字、片名、评分都压在卡内，
+/// 卡下面不再占一行。背景由发现页拿大海报延伸
+/// 下来垫底（见 heroExtensionBackground），
+/// 这一排和大图连成一整幅。
 struct CineTop10Row: View {
     let items: [DiscoverItem]
     var title: String = "热门电影"
     var scale: Double = 1.0
+    /// 当前大图（背景延伸在发现页做，这里只收
+    /// 备将来对齐；不参与排版）。
+    var heroItem: DiscoverItem? = nil
 
-    private var posterHeight: CGFloat {
+    private var cardHeight: CGFloat {
         #if os(tvOS)
-        return 300 * scale
+        return 156 * scale
+        #elseif os(macOS)
+        return 128 * scale
         #else
-        return (PadLayout.isPad ? 210 : 168) * scale
+        return (PadLayout.isPad ? 122 : 102) * scale
         #endif
     }
 
+    private var cardWidth: CGFloat {
+        cardHeight * DiscoverHeroLayout.lowerCardAspect
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .font(.title2.weight(.black))
+                .font(.title3.weight(.black))
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.55),
+                        radius: 5, y: 1)
                 .padding(.horizontal, PadLayout.isPad ? 34 : 20)
                 .accessibilityAddTraits(.isHeader)
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 16) {
+                LazyHStack(alignment: .top, spacing: 14) {
                     ForEach(Array(items.enumerated()),
                             id: \.element.id) { index, item in
                         // 值导航进发现页路径，返回清路径才弹得回
@@ -120,22 +134,45 @@ struct CineTop10Row: View {
                 .padding(.vertical, 4)
             }
         }
-        .padding(.vertical, 10)
+        .padding(.top, 14)
+        .padding(.bottom, 6)
     }
 
     private func rankedCard(index: Int,
                             item: DiscoverItem) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            poster(index: index, item: item)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(item.title)
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                rankedSubtitle(item)
+        ZStack(alignment: .bottomLeading) {
+            poster(item: item)
+            LinearGradient(
+                colors: [.clear, .black.opacity(0.72)],
+                startPoint: .center, endPoint: .bottom)
+            HStack(alignment: .bottom, spacing: 8) {
+                // 排名大数字压横卡左下。
+                Text("\(index + 1)")
+                    .font(.system(size: 36, weight: .black,
+                                  design: .rounded))
+                    .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.75),
+                            radius: 5, y: 2)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(item.title)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .shadow(color: .black.opacity(0.7),
+                                radius: 4, y: 1)
+                    rankedSubtitle(item)
+                }
+                Spacer(minLength: 0)
             }
-            .frame(width: posterHeight * 2 / 3, alignment: .leading)
+            .padding(.leading, 10)
+            .padding(.trailing, 8)
+            .padding(.bottom, 7)
         }
+        .frame(width: cardWidth, height: cardHeight)
+        .clipped()
+        .clipShape(RoundedRectangle(cornerRadius: 14,
+                                    style: .continuous))
+        .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
     }
 
     @ViewBuilder
@@ -146,42 +183,31 @@ struct CineTop10Row: View {
         if !parts.isEmpty {
             Text(parts.joined(separator: " · "))
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.white.opacity(0.88))
                 .lineLimit(1)
         }
     }
 
-    private func poster(index: Int,
-                        item: DiscoverItem) -> some View {
-        ZStack(alignment: .bottomLeading) {
-            CachedPosterImage(
-                url: URL(string: item.poster ?? ""),
-                maxPixel: 800) { image in
-                // 原比例完整显示，不裁切不拉伸。
-                ZStack {
-                    LinearGradient(
-                        colors: [Theme.amberDeep.opacity(0.55),
-                                 Color.black.opacity(0.85)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing)
+    private func poster(item: DiscoverItem) -> some View {
+        CachedPosterImage(
+            url: URL(string: item.backdrop ?? item.poster ?? ""),
+            maxPixel: 800) { image in
+            if item.backdrop != nil {
+                // 横版剧照铺满横卡，比例对得上不失真。
+                image.resizable().scaledToFill()
+            } else {
+                // 只有竖海报：同图模糊垫底，整张原比例
+                // 靠右露出，不硬裁不变形。
+                ZStack(alignment: .trailing) {
+                    image.resizable().scaledToFill()
+                        .blur(radius: 18)
+                        .overlay(Color.black.opacity(0.30))
                     image.resizable().scaledToFit()
                 }
-            } placeholder: { Theme.amberGradient }
-            // 排名大数字压海报左下（定版排列），
-            // 不再排在海报下面和片名挤一行。
-            Text("\(index + 1)")
-                .font(.system(size: 44, weight: .black,
-                              design: .rounded))
-                .foregroundStyle(.white)
-                .shadow(color: .black.opacity(0.75),
-                        radius: 6, y: 2)
-                .padding(.leading, 8)
-                .padding(.bottom, 2)
-        }
-        .frame(width: posterHeight * 2 / 3, height: posterHeight)
+            }
+        } placeholder: { Theme.amberGradient }
+        .frame(width: cardWidth, height: cardHeight)
         .clipped()
-        .clipShape(RoundedRectangle(cornerRadius: 14,
-                                    style: .continuous))
     }
 }
 

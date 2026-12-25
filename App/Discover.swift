@@ -41,21 +41,20 @@ enum DiscoverHeroLayout {
     /// Retina 需要；旧版 1600px 每张都大，滚动解码卡。
     static let cardMaxPixel = 900
 
-    /// 全景大图高度：下面海报墙只留一排，给大海报
-    /// 留出空间（真机要求）——大图再加高，下面的
-    /// 一排榜单只在屏底露头，往下滑才看全。
-    /// iPad 横屏（高约 820）大图约占九成，
-    /// 手机竖屏约占八成。
+    /// 全景大图高度：下面只留一排横向海报，横卡
+    /// 高度比竖海报矮一大截，省出的高度全给大海报
+    /// （真机要求）——大图再加高，下面的横排只在
+    /// 屏底露头，往下滑才看全。
     static func panoramaHeight(isPad: Bool, isTV: Bool,
                                isMac: Bool,
                                cardScale: Double) -> CGFloat {
         let base: CGFloat
         if isTV {
-            base = 640
+            base = 720
         } else if isMac {
-            base = 620
+            base = 690
         } else {
-            base = isPad ? 760 : 700
+            base = isPad ? 800 : 760
         }
         return base * CGFloat(0.85 + 0.15 * cardScale)
     }
@@ -64,6 +63,12 @@ enum DiscoverHeroLayout {
     /// 宽卡/分类行/分类卡/高分榜，分类切换走
     /// 右上「…」菜单。
     static let rowsBelowHero = 1
+    /// 下面一排改横向卡（16:9）：高度矮，给大海报
+    /// 留出更大空间；背景是大海报向下延伸的模糊图，
+    /// 和大图连成一整幅，不再是另一块底色。
+    static let lowerRowIsLandscape = true
+    static let lowerCardAspect: CGFloat = 16.0 / 9.0
+    static let backgroundExtendsFromHero = true
 
     /// 大图左下热度行：第几名就是轮播顺序，不编造。
     static func rankLabel(index: Int) -> String {
@@ -1095,14 +1100,51 @@ struct DiscoverView: View {
             if CineBrowse.topTen(sortedItems).count >= 5 {
                 CineTop10Row(items: CineBrowse.topTen(sortedItems),
                              title: categoryLabel(currentCategoryID),
-                             scale: wall.cardScale)
+                             scale: wall.cardScale,
+                             heroItem: heroItem)
             } else if let first = rows.first {
                 // 片单太少凑不齐榜单时，退回当前类一排。
                 categoryRow(first)
             }
         }
-        .padding(.top, 6)
-        .padding(.bottom, 16)
+        .padding(.bottom, 28)
+        // 背景随大海报延伸下来：同一张图模糊压暗垫在
+        // 横排后面，翻页换图跟着换，和大图连成一幅。
+        .background { heroExtensionBackground }
+        .environment(\.colorScheme, .dark)
+    }
+
+    /// 大海报延伸背景：当前大图的剧照/海报模糊后
+    /// 从大图下沿接下去，顶部与大图底部压暗融在一起，
+    /// 向下渐渐沉到深色，横排海报浮在这层延伸上。
+    @ViewBuilder
+    private var heroExtensionBackground: some View {
+        ZStack {
+            AmbienceSpillBackground(ambience: ambience)
+            if let heroItem {
+                CachedPosterImage(
+                    url: URL(string: heroItem.backdrop
+                             ?? heroItem.poster ?? ""),
+                    maxPixel: 900) { image in
+                    image.resizable().scaledToFill()
+                        .blur(radius: 30)
+                        .saturation(1.15)
+                } placeholder: { Color.clear }
+                .id(heroItem.id)
+                .transition(.opacity)
+            }
+            LinearGradient(
+                stops: [
+                    .init(color: .black.opacity(0.82), location: 0),
+                    .init(color: .black.opacity(0.38), location: 0.35),
+                    .init(color: .black.opacity(0.72), location: 1),
+                ],
+                startPoint: .top, endPoint: .bottom)
+        }
+        .clipped()
+        .animation(.easeInOut(duration: 0.65),
+                   value: heroItem?.id)
+        .allowsHitTesting(false)
     }
 
     private func categoryRow(_ row: DiscoverRow) -> some View {
@@ -1127,9 +1169,6 @@ struct DiscoverView: View {
             }
         }
         .padding(.vertical, 14)
-        .deepSeaShelf(shadow: false)
-        .padding(.horizontal,
-                 DeepSeaBrowse.pagePadding(isPad: PadLayout.isPad))
     }
 
     /// 横排模式一次拉全部类：并发请求、保序，
@@ -1569,35 +1608,38 @@ struct DiscoverRowCard: View {
     var scale: Double = 1.0
     @Environment(\.isFocused) private var focused
 
-    /// 横排也用竖海报卡（2:3）：旧版横卡里塞竖海报，
-    /// 海报只占中间一小条、两边空，排列看着不对。
+    /// 下面一排横向卡（16:9，真机要求）：高度矮，
+    /// 给大海报留空间。有横版剧照铺满；只有竖海报
+    /// 时同图模糊垫底、整张靠右露出，不拉伸不变形。
     private var cardSize: CGSize {
-        let width: CGFloat
+        let height: CGFloat
         #if os(tvOS)
-        width = 220
+        height = 156
         #elseif os(macOS)
-        width = 180
+        height = 128
         #else
-        width = PadLayout.isPad ? 168 : 138
+        height = PadLayout.isPad ? 122 : 102
         #endif
-        let w = width * scale
-        return CGSize(width: w, height: w * 1.5)
+        let h = height * scale
+        return CGSize(width: h * DiscoverHeroLayout.lowerCardAspect,
+                      height: h)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ZStack(alignment: .topTrailing) {
+        ZStack(alignment: .topTrailing) {
                 CachedPosterImage(
-                    url: URL(string: item.poster ?? item.backdrop ?? ""),
+                    url: URL(string: item.backdrop ?? item.poster ?? ""),
                     maxPixel: DiscoverHeroLayout.cardMaxPixel
                 ) { image in
-                    ZStack {
-                        LinearGradient(
-                            colors: [Theme.amberDeep.opacity(0.55),
-                                     Color.black.opacity(0.85)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing)
-                        image.resizable().scaledToFit()
+                    if item.backdrop != nil {
+                        image.resizable().scaledToFill()
+                    } else {
+                        ZStack(alignment: .trailing) {
+                            image.resizable().scaledToFill()
+                                .blur(radius: 18)
+                                .overlay(Color.black.opacity(0.32))
+                            image.resizable().scaledToFit()
+                        }
                     }
                 } placeholder: { Theme.amberGradient }
                 .frame(width: cardSize.width,
@@ -1615,14 +1657,25 @@ struct DiscoverRowCard: View {
                 }
             }
             .frame(width: cardSize.width, height: cardSize.height)
+            .overlay(alignment: .bottomLeading) {
+                // 片名压横卡左下，不再在卡下面占一行高度。
+                Text(item.title)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .shadow(color: .black.opacity(0.7),
+                            radius: 4, y: 1)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 8)
+                    .frame(width: cardSize.width,
+                           alignment: .leading)
+                    .background(LinearGradient(
+                        colors: [.clear, .black.opacity(0.62)],
+                        startPoint: .top, endPoint: .bottom))
+            }
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12)
                 .strokeBorder(.white, lineWidth: focused ? 3 : 0))
-            Text(item.title)
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
-                .frame(width: cardSize.width, alignment: .leading)
-        }
         #if os(tvOS)
         .scaleEffect(focused ? 1.06 : 1)
         .animation(.spring(response: 0.28, dampingFraction: 0.8),
