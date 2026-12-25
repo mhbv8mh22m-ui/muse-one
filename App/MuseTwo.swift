@@ -509,8 +509,8 @@ enum SmartKernel {
             return .init(
                 choice: .system, formatLabel: format,
                 reason: unsupported
-                    ? "试用只留 AVPlayer，\(format) 它播不了，会自动换线路；没有别的线请换 HLS / MP4 源。"
-                    : "试用只留 AVPlayer：省电、画中画、AirPlay；不出画面自动换线路。",
+                    ? "试用只留 AVPlayer，\(format) 它播不了；线路已锁死，请手动换 HLS / MP4 线路。"
+                    : "试用只留 AVPlayer：省电、画中画、AirPlay；线路已锁死，不自动切换。",
                 isLive: isLive || isLiveProtocol)
         }
 
@@ -654,8 +654,8 @@ enum StallAdvisor {
             return "网络有点慢 · 已自动降一档接着播"
         case .suggestSwitch:
             return isLive
-                ? "这条直播线不太稳 · 换条线路更顺"
-                : "这条线反复卡 · 换条线路更顺"
+                ? "这条直播线不太稳 · 手动换条线路更顺"
+                : "这条线反复卡 · 手动换条线路更顺"
         }
     }
 }

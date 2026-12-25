@@ -6010,6 +6010,6 @@ extension PlayerView {
 
     private var kernelOptions:
         [(value: String, name: String, summary: String)] {
-        [("av", "AVPlayer", "试用只留 AV，不出画面自动换线")]
+        [("av", "AVPlayer", "试用只留 AV，线路锁死不自动切换")]
     }
 }

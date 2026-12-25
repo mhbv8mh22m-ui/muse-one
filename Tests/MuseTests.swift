@@ -1311,27 +1311,22 @@ extension MuseTests {
             ["user-agent": "X"])["user-agent"], "X")
         XCTAssertEqual(PlaybackHeaders.vlcOptionName(
             forHeader: "Referer"), "http-referrer")
-        // 自动换线：AV-only 每条线不出画就换线。
-        XCTAssertTrue(StartupLineFallback.shouldSwitchLine(
+        // 锁死线路试用：起播不出画、解析失败都不
+        // 自动换线，只同线重试/收尾提示手动换线。
+        XCTAssertTrue(PlaybackLineLock.locked)
+        XCTAssertFalse(PlaybackLineLock.allowsAutoSwitch)
+        XCTAssertFalse(StartupLineFallback.shouldSwitchLine(
             hasStartedPlayback: false, triedKernelCount: 0,
             lineAttempt: 0))
-        XCTAssertTrue(StartupLineFallback.shouldSwitchLine(
-            hasStartedPlayback: false, triedKernelCount: 0,
-            lineAttempt: 1))
-        XCTAssertTrue(StartupLineFallback.shouldSwitchLine(
-            hasStartedPlayback: false, triedKernelCount: 0,
-            lineAttempt: 2))
-        XCTAssertTrue(StartupLineFallback.shouldSwitchLine(
+        XCTAssertFalse(StartupLineFallback.shouldSwitchLine(
             hasStartedPlayback: false, triedKernelCount: 1,
             lineAttempt: 2))
         XCTAssertFalse(StartupLineFallback.shouldSwitchLine(
             hasStartedPlayback: true, triedKernelCount: 2,
             lineAttempt: 0))
-        // 解析总截止：线没试完解析失败自动换线，
-        // 试满 maxLines 条才露错误页。
-        XCTAssertTrue(ResolveDeadline
+        XCTAssertFalse(ResolveDeadline
             .shouldSwitchLineOnFailure(triedLineCount: 0))
-        XCTAssertTrue(ResolveDeadline
+        XCTAssertFalse(ResolveDeadline
             .shouldSwitchLineOnFailure(triedLineCount: 3))
         XCTAssertFalse(ResolveDeadline
             .shouldSwitchLineOnFailure(triedLineCount: 4))
@@ -2029,10 +2024,17 @@ extension MuseTests {
         ])
         let controller = LivePlaybackController(entries: entries,
                                                 startIndex: 0)
-        // 起播 8 秒内的卡顿算缓冲，不触发自动换线（返回已处理）。
-        XCTAssertTrue(controller.handleStall(
+        // 锁死线路：直播卡顿/失败都不自动换源，
+        // 返回 false 走同线自救，线路纹丝不动；
+        // 手动换线仍然可用。
+        XCTAssertFalse(controller.handleStall(
             generation: controller.generation))
         XCTAssertEqual(controller.lineIndex, 0)
+        XCTAssertFalse(controller.handleFailure(
+            generation: controller.generation))
+        XCTAssertEqual(controller.lineIndex, 0)
+        controller.switchLineManually(1)
+        XCTAssertEqual(controller.lineIndex, 1)
     }
 }
 

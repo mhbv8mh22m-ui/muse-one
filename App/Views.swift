@@ -7511,7 +7511,7 @@ struct SettingsView: View {
             HStack {
                 Text("失败自救")
                 Spacer()
-                Text("断线重连 · 自动换线")
+                Text("断线重连 · 线路锁死不自动切换")
                     .foregroundStyle(.secondary)
             }
             Divider().opacity(0.3)
@@ -9075,7 +9075,9 @@ struct ResolvePlayView: View {
                 try await Task.sleep(for: .seconds(
                     ResolveDeadline.seconds))
                 throw PlayerError.message(
-                    "这条线解析太久，已自动换线试试")
+                    PlaybackLineLock.locked
+                        ? "这条线解析太久 · 线路已锁死，返回手动换线"
+                        : "这条线解析太久，已自动换线试试")
             }
             guard let first = try await group.next() else {
                 throw PlayerError.emptyResponse
@@ -9089,7 +9091,10 @@ struct ResolvePlayView: View {
     /// 插件源解析慢，提前备好换线才快；CMS 直链
     /// 解析即时不用预。失败不吵，换线时现解析兜底。
     private func preResolveNextLine() async {
-        guard let site = store.site(forKey: item.siteKey),
+        // 锁死线路：不预解析下一条线，带宽全给正片，
+        // 弱网下后台解析只会跟起播抢流量。
+        guard PlaybackLineLock.allowsAutoSwitch,
+              let site = store.site(forKey: item.siteKey),
               site.isPlugin else { return }
         for group in item.episodeGroups {
             guard let candidate = group.episodes.first(
@@ -9115,6 +9120,11 @@ struct ResolvePlayView: View {
     /// false 交回播放页收尾提示。换线保留全屏模式。
     private func switchStartupLine(
         reason: String = "不出画面") -> Bool {
+        // 锁死线路：起播/解析失败都不自动换线，
+        // 返回 false 交回播放页同线重试/收尾提示。
+        guard PlaybackLineLock.allowsAutoSwitch else {
+            return false
+        }
         let currentKey = episode.sourceName + "|"
             + episode.urlString
         triedStartupLines.insert(currentKey)

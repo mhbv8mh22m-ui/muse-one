@@ -15,6 +15,20 @@ enum PlaybackKernelAvailability {
     static var avOnlyTrial: Bool { !externalKernelsEnabled }
 }
 
+// MARK: - 锁死线路（试用）
+//
+// 2026-12-26 真机仍卡，用户定：锁死这一条线路不切换，
+// 先隔离卡死是不是自动换线来回折腾造成的。锁死期
+// 点播起播/解析失败不自动换线、直播卡顿/失败不自动
+// 换源，也不再后台预解析下一条线抢带宽；失败只在
+// 同一条线重连重试，收尾明说手动换线。用户亲手选集/
+// 选线/换台永远可用，锁的只是自动切换。恢复自动换线
+// 把 locked 改回 false 即可，各入口判定都走这里。
+enum PlaybackLineLock {
+    static let locked = true
+    static var allowsAutoSwitch: Bool { !locked }
+}
+
 // MARK: 内核注册表（第三核插槽）
 
 struct PlaybackKernelDescriptor: Equatable, Identifiable {
@@ -39,8 +53,8 @@ enum PlaybackKernelRegistry {
     }
 
     static let strongKernelNote =
-        "试用只留 AVPlayer；不出画面自动换线路，"
-        + "MKV / RTSP 等格式请换 HLS / MP4 线路。"
+        "试用只留 AVPlayer，线路已锁死不自动切换；"
+        + "MKV / RTSP 等格式请手动换 HLS / MP4 线路。"
 }
 
 // MARK: 格式覆盖说明
@@ -75,7 +89,7 @@ enum FormatCoverageTable {
               vlc: false, strong: false,
               note: "AV 不支持，换 HLS 线路"),
         .init(format: "无扩展名直链", system: true, vlc: false,
-              strong: false, note: "AVPlayer 试播，失败自动换线"),
+              strong: false, note: "AVPlayer 试播，线路锁死不自动切换"),
     ]
 
     static var summaryText: String {
@@ -200,17 +214,18 @@ enum PlaybackHeaders {
     }
 }
 
-/// 起播自动换线：AV-only 试用没有第二核可换，
-/// 每条线不出画面就直接换同集下一条线路，不在
-/// 死线上重连干等。没线路可换时由失败入口给
-/// 同线一次快重试，再收尾提示换源。
+/// 起播自动换线：锁死线路试用期一律不换（见
+/// PlaybackLineLock），失败入口给同线一次快重试，
+/// 再收尾提示手动换线。解锁后恢复旧判定：AV-only
+/// 没有第二核可换，每条线不出画面就换同集下一条。
 enum StartupLineFallback {
     static let maxLines = 4
     static func shouldSwitchLine(
         hasStartedPlayback: Bool,
         triedKernelCount: Int,
         lineAttempt: Int = 0) -> Bool {
-        !hasStartedPlayback
+        PlaybackLineLock.allowsAutoSwitch
+            && !hasStartedPlayback
     }
 }
 
@@ -223,7 +238,8 @@ enum ResolveDeadline {
     static let seconds: Double = 25
     static func shouldSwitchLineOnFailure(
         triedLineCount: Int) -> Bool {
-        triedLineCount < StartupLineFallback.maxLines
+        PlaybackLineLock.allowsAutoSwitch
+            && triedLineCount < StartupLineFallback.maxLines
     }
 }
 
@@ -601,7 +617,7 @@ enum KernelFallbackPlanner {
                         message: "有点卡 · 正在重新连接…")
                 }
                 return .giveUp(
-                    message: "这条线不出画面 · 换一条线路试试")
+                    message: "这条线不出画面 · 线路已锁死，手动换线试试")
             }
             if attempt < ReconnectPolicy.maxAttempts(isLive: isLive) {
                 return .reconnect(
