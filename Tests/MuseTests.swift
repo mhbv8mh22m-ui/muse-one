@@ -2178,10 +2178,16 @@ extension MuseTests {
         XCTAssertEqual(store.allSites.map(\.key), ["mg-a", "mg-c"])
         XCTAssertEqual(store.rawAllSites.map(\.key), ["mg-a", "mg-b", "mg-c"])
         store.setHidden(false, site: b)
-        // 关仓：整仓源不参与，开回恢复。
+        // 关仓（仓卡开关键走同一份状态）：整仓源不参与，
+        // 开关状态读得回来，开回恢复；重复关不叠加记录。
+        XCTAssertTrue(store.isEnabled(warehouse: w2))
         store.setEnabled(false, warehouse: w2)
+        store.setEnabled(false, warehouse: w2)
+        XCTAssertFalse(store.isEnabled(warehouse: w2))
+        XCTAssertEqual(store.disabledWarehouseURLs.count, 1)
         XCTAssertEqual(store.allSites.map(\.key), ["mg-a", "mg-b"])
         store.setEnabled(true, warehouse: w2)
+        XCTAssertTrue(store.isEnabled(warehouse: w2))
         // 分组：只存 key，隐藏的源不显示在分组里。
         let group = store.createGroup(name: "常用")
         store.setGroupSites(group, keys: ["mg-c", "mg-a", "mg-gone"])

@@ -1914,6 +1914,8 @@ struct AllSubscriptionsView: View {
                                 radius: 3, y: 1)
                 }
                 .padding(12)
+                // 右下给开关键留位，仓名/源数不被开关压住。
+                .padding(.trailing, 52)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .aspectRatio(1.45, contentMode: .fit)
@@ -1927,6 +1929,16 @@ struct AllSubscriptionsView: View {
             .contentShape(RoundedRectangle(cornerRadius: 14))
         }
         .buttonStyle(.droplet)
+        .overlay(alignment: .bottomTrailing) {
+            WarehousePowerSwitch(
+                isOn: store.isEnabled(warehouse: record)) {
+                store.setEnabled(
+                    !store.isEnabled(warehouse: record),
+                    warehouse: record)
+            }
+            .padding(.trailing, 4)
+            .padding(.bottom, 2)
+        }
         .overlay(alignment: .topTrailing) {
             Button {
                 store.togglePin(warehouse: record)
@@ -2080,6 +2092,50 @@ struct AllSubscriptionsView: View {
             parts.append("已关闭")
         }
         return parts.joined(separator: " · ")
+    }
+}
+
+/// 仓开关键：直接长在仓卡片上（全部订阅源 / 设置订阅源
+/// 同款），不用进管理页批量开关。开 = 绿色、关 = 红色
+/// （他定过的开关配色），点按当场切换、不进仓。关掉的仓
+/// 不出现在点播源和搜索里，数据保留，随时可开回
+/// （底层走 store.setEnabled，与批量开关同一份状态）。
+struct WarehousePowerSwitch: View {
+    let isOn: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button {
+            withAnimation(.spring(response: 0.28,
+                                  dampingFraction: 0.75)) {
+                action()
+            }
+        } label: {
+            ZStack(alignment: isOn ? .trailing : .leading) {
+                Capsule()
+                    .fill(isOn ? Color.green
+                               : Color.red.opacity(0.85))
+                    .frame(width: 46, height: 28)
+                    .overlay {
+                        Capsule()
+                            .strokeBorder(.white.opacity(0.28),
+                                          lineWidth: 1)
+                    }
+                Circle()
+                    .fill(.white)
+                    .frame(width: 24, height: 24)
+                    .padding(2)
+                    .shadow(color: .black.opacity(0.3),
+                            radius: 2, y: 1)
+            }
+            // 点击区比开关本体大一圈，手指好点，
+            // 且只吃开关这一块，不挡点卡进仓。
+            .frame(width: 56, height: 40)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(isOn ? "关闭这个仓" : "开启这个仓")
+        .accessibilityValue(isOn ? "已开启" : "已关闭")
     }
 }
 
@@ -2734,7 +2790,19 @@ struct WarehouseSourcesView: View {
                             Text("包含 \(visibleCount) 个源，点源看海报墙")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
                             Spacer()
+                            // 本仓开关键：关掉后这个仓不进
+                            // 点播源和搜索，数据保留可开回。
+                            WarehousePowerSwitch(
+                                isOn: store.isEnabled(
+                                    warehouse: currentRecord)) {
+                                store.setEnabled(
+                                    !store.isEnabled(
+                                        warehouse: currentRecord),
+                                    warehouse: currentRecord)
+                            }
                             // 仓内一键测源：不用长按仓找入口，
                             // 点开只测本仓这批源并自动开测，
                             // 测完能隐藏失效源。
@@ -6316,6 +6384,8 @@ struct SettingsView: View {
                                 radius: 3, y: 1)
                 }
                 .padding(12)
+                // 右下给开关键留位，仓名/源数不被开关压住。
+                .padding(.trailing, 52)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .aspectRatio(1.45, contentMode: .fit)
@@ -6329,6 +6399,16 @@ struct SettingsView: View {
             .contentShape(RoundedRectangle(cornerRadius: 14))
         }
         .buttonStyle(.droplet)
+        .overlay(alignment: .bottomTrailing) {
+            WarehousePowerSwitch(
+                isOn: store.isEnabled(warehouse: record)) {
+                store.setEnabled(
+                    !store.isEnabled(warehouse: record),
+                    warehouse: record)
+            }
+            .padding(.trailing, 4)
+            .padding(.bottom, 2)
+        }
         .overlay(alignment: .topTrailing) {
             Button {
                 store.togglePin(warehouse: record)
