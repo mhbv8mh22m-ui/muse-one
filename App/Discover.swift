@@ -810,6 +810,27 @@ struct DiscoverView: View {
                     heroPage(index: index, item: item)
                         .containerRelativeFrame(.horizontal)
                         .id(index)
+                        // 扩展中的圆角：scrollTransition
+                        // 的 VisualEffect 没有 clipShape，
+                        // 圆角单独用 visualEffect 按页面
+                        // 偏离停稳位置的比例裁，停稳归零。
+                        .visualEffect { content, proxy in
+                            let width = max(proxy.size.width, 1)
+                            let phase = min(
+                                1,
+                                abs(proxy.frame(
+                                    in: .scrollView(
+                                        axis: .horizontal)).minX
+                                    / width))
+                            return content.clipShape(
+                                RoundedRectangle(
+                                    cornerRadius: reduceMotion
+                                        ? 0
+                                        : CinemaPagingPolicy
+                                            .pageCornerRadius(
+                                                phase: Double(phase)),
+                                    style: .continuous))
+                        }
                         .scrollTransition(
                             .interactive, axis: .horizontal
                         ) { content, phase in
@@ -817,13 +838,6 @@ struct DiscoverView: View {
                             // 以中心为锚点缩小成圆角卡，
                             // 滑到停稳展开成整幅大海报。
                             content
-                                .clipShape(RoundedRectangle(
-                                    cornerRadius: reduceMotion
-                                        ? 0
-                                        : CinemaPagingPolicy
-                                            .pageCornerRadius(
-                                                phase: phase.value),
-                                    style: .continuous))
                                 .offset(x: reduceMotion
                                     ? 0
                                     : CinemaPagingPolicy
@@ -833,8 +847,7 @@ struct DiscoverView: View {
                                     ? 1
                                     : CinemaPagingPolicy
                                         .pageScale(
-                                            phase: phase.value),
-                                    anchor: .center)
+                                            phase: phase.value))
                                 .opacity(reduceMotion
                                     ? 1
                                     : CinemaPagingPolicy
