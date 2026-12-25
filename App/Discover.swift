@@ -1981,6 +1981,10 @@ struct DiscoverCategoryView: View {
     @State private var loadFailed = false
     @State private var emptyPageStreak = 0
     @State private var viewportSize: CGSize = .zero
+    /// 版式面板开合。真机反馈系统 Menu 点了没反应：
+    /// 菜单埋在滚动懒加载栈里、续载重绘时容易被拆掉，
+    /// 改成页内玻璃面板，点开当场有回馈。
+    @State private var showLayoutPanel = false
 
     init(route: DiscoverCategoryRoute,
          initialItems: [DiscoverItem],
@@ -2018,9 +2022,17 @@ struct DiscoverCategoryView: View {
     }
 
     var body: some View {
-        ScrollView {
+        // 页头固定在滚动区外：返回键和版式键不随海报
+        // 滚走、也不进懒加载栈（真机反馈版式键点了
+        // 没反应，菜单在 LazyVStack 里会被续载重绘拆掉）。
+        ZStack(alignment: .topTrailing) {
+          VStack(spacing: 0) {
+            header
+                .padding(.horizontal, contentPadding)
+                .padding(.top, 14)
+                .padding(.bottom, 12)
+            ScrollView {
             LazyVStack(alignment: .leading, spacing: 18) {
-                header
                 if items.isEmpty {
                     if loadFailed {
                         VStack(spacing: 12) {
@@ -2043,8 +2055,14 @@ struct DiscoverCategoryView: View {
                 }
             }
             .padding(.horizontal, contentPadding)
-            .padding(.top, 14)
+            .padding(.top, 2)
             .padding(.bottom, 40)
+            }
+          }
+          if showLayoutPanel {
+              layoutPanelBackdrop
+              layoutPanel
+          }
         }
         .background {
             ReferenceBrowsePolicy.shelfGradient
@@ -2109,22 +2127,14 @@ struct DiscoverCategoryView: View {
         }
     }
 
-    /// 版式编辑菜单：横竖混合 / 竖海报 / 横海报 / 大海报。
+    /// 版式编辑键：横竖混合 / 竖海报 / 横海报 / 大海报。
+    /// 不用系统 Menu（真机点了没反应），点开页内玻璃
+    /// 面板，箭头翻转、面板当场弹出，点哪档立刻换。
     private var layoutMenu: some View {
-        Menu {
-            ForEach(DiscoverCategoryLayout.allCases,
-                    id: \.rawValue) { option in
-                Button {
-                    layoutRaw = option.rawValue
-                } label: {
-                    if layout == option {
-                        Label(option.label,
-                              systemImage: "checkmark")
-                    } else {
-                        Label(option.label,
-                              systemImage: option.symbol)
-                    }
-                }
+        Button {
+            withAnimation(.spring(response: 0.32,
+                                  dampingFraction: 0.82)) {
+                showLayoutPanel.toggle()
             }
         } label: {
             HStack(spacing: 5) {
@@ -2132,12 +2142,15 @@ struct DiscoverCategoryView: View {
                 Text(layout.label)
                 Image(systemName: "chevron.down")
                     .font(.caption.weight(.bold))
+                    .rotationEffect(.degrees(
+                        showLayoutPanel ? 180 : 0))
             }
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(.white)
             .padding(.horizontal, 13)
-            .padding(.vertical, 9)
-            .background(.white.opacity(0.10),
+            .frame(minHeight: 44)
+            .background(.white.opacity(
+                showLayoutPanel ? 0.20 : 0.10),
                         in: Capsule())
             .overlay {
                 Capsule().strokeBorder(
@@ -2145,7 +2158,95 @@ struct DiscoverCategoryView: View {
             }
             .contentShape(Capsule())
         }
+        .buttonStyle(.droplet)
         .accessibilityLabel("编辑版式，当前\(layout.label)")
+        .accessibilityHint(showLayoutPanel
+            ? "点按收起版式面板" : "点按打开版式面板")
+    }
+
+    /// 面板外点按收起：轻压暗海报，面板本身不被盖。
+    private var layoutPanelBackdrop: some View {
+        Color.black.opacity(0.22)
+            .ignoresSafeArea()
+            .contentShape(Rectangle())
+            .onTapGesture {
+                withAnimation(.spring(response: 0.32,
+                                      dampingFraction: 0.82)) {
+                    showLayoutPanel = false
+                }
+            }
+            .transition(.opacity)
+            .accessibilityHidden(true)
+    }
+
+    /// 版式面板：四档一列，当前档带对勾和亮底，
+    /// 点哪档当场切换版式并收起面板。
+    private var layoutPanel: some View {
+        VStack(spacing: 2) {
+            ForEach(DiscoverCategoryLayout.allCases,
+                    id: \.rawValue) { option in
+                Button {
+                    layoutRaw = option.rawValue
+                    withAnimation(.spring(response: 0.32,
+                                          dampingFraction: 0.82)) {
+                        showLayoutPanel = false
+                    }
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: option.symbol)
+                            .frame(width: 22)
+                        Text(option.label)
+                        Spacer(minLength: 0)
+                        if layout == option {
+                            Image(systemName: "checkmark")
+                                .font(.subheadline.weight(.bold))
+                        }
+                    }
+                    .font(.body.weight(
+                        layout == option ? .bold : .regular))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 46)
+                    .background(
+                        layout == option
+                            ? Color.white.opacity(0.16)
+                            : Color.clear,
+                        in: RoundedRectangle(
+                            cornerRadius: 12,
+                            style: .continuous))
+                    .contentShape(RoundedRectangle(
+                        cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.droplet)
+                .accessibilityLabel(
+                    layout == option
+                        ? "\(option.label)，当前版式"
+                        : option.label)
+            }
+        }
+        .padding(6)
+        .frame(width: 218)
+        .background(.ultraThinMaterial,
+                    in: RoundedRectangle(cornerRadius: 18,
+                                         style: .continuous))
+        .background(Color.black.opacity(0.38),
+                    in: RoundedRectangle(cornerRadius: 18,
+                                         style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 18,
+                             style: .continuous)
+                .strokeBorder(.white.opacity(0.16),
+                              lineWidth: 1)
+        }
+        .shadow(color: .black.opacity(0.45),
+                radius: 22, y: 10)
+        .padding(.trailing, contentPadding)
+        .padding(.top, 66)
+        .transition(.opacity.combined(
+            with: .scale(scale: 0.92,
+                         anchor: .topTrailing))
+            .combined(with: .move(edge: .top)))
+        .environment(\.colorScheme, .dark)
     }
 
     private var subtitle: String {
