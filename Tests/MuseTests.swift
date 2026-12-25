@@ -4190,12 +4190,17 @@ extension MuseTests {
 
     func testEpisodeArcLogic() {
         // 牌堆（用户 2026-12-25 手绘）：最前面一张在
-        // 右下角完整露出，后面六张同尺寸叠在正后方，
-        // 每张只往右上错开一条边，不缩小、不倾斜。
+        // 右下角完整露出，后面同尺寸叠在正后方。
+        // 第一屏一点点堆叠感、分层不用太多：只露
+        // 两层卡边，更靠后的藏在牌堆里。
         XCTAssertTrue(EpisodeArcLogic.isSelectionSlot(3))
         XCTAssertFalse(EpisodeArcLogic.isSelectionSlot(0))
         XCTAssertEqual(EpisodeArcLogic.depth(slot: 3), 0)
         XCTAssertEqual(EpisodeArcLogic.depth(slot: -3), 6)
+        XCTAssertEqual(EpisodeArcLogic.deckVisibleDepth, 2)
+        XCTAssertEqual(EpisodeArcLogic.deckDepth(slot: 3), 0)
+        XCTAssertEqual(EpisodeArcLogic.deckDepth(slot: 1), 2)
+        XCTAssertEqual(EpisodeArcLogic.deckDepth(slot: -3), 2)
         for slot in -3...3 {
             XCTAssertEqual(EpisodeArcLogic.scale(slot: slot), 1)
             XCTAssertEqual(
@@ -4222,18 +4227,18 @@ extension MuseTests {
             startFocus: 0, translationHeight: 540, count: 20), 0)
         XCTAssertEqual(EpisodeArcLogic.focusAfterDrag(
             startFocus: 19, translationHeight: -540, count: 20), 19)
-        // iPad 横屏每张 232pt 同宽；错开步距 9pt，
-        // 手机横屏 6pt。
+        // iPad 横屏每张 232pt 同宽；错开步距 8pt，
+        // 手机横屏 5pt，只露两层总共错开 16/10pt。
         XCTAssertEqual(EpisodeArcLogic.cardWidth(
             slot: 3, containerHeight: 820), 232)
         XCTAssertEqual(EpisodeArcLogic.cardWidth(
             slot: -3, containerHeight: 820), 232)
         XCTAssertEqual(EpisodeArcLogic.stackStep(
-            containerHeight: 820), 9)
+            containerHeight: 820), 8)
         XCTAssertEqual(EpisodeArcLogic.stackStep(
-            containerHeight: 390), 6)
-        // 牌堆几何：越靠后越往右上，只露上边和右边；
-        // 相邻两张中心距正好一步，不是扇形散开。
+            containerHeight: 390), 5)
+        // 牌堆几何：只露两层卡边，深度 2 以后同位
+        // 藏在牌堆里，第一屏只看见三层。
         let pad = CGSize(width: 1180, height: 820)
         let front = EpisodeArcLogic.center(slot: 3,
                                            container: pad)
@@ -4241,11 +4246,11 @@ extension MuseTests {
                                             container: pad)
         let back = EpisodeArcLogic.center(slot: -3,
                                           container: pad)
-        XCTAssertEqual(second.x - front.x, 9, accuracy: 0.001)
-        XCTAssertEqual(front.y - second.y, 9, accuracy: 0.001)
-        XCTAssertEqual(back.x - front.x, 54, accuracy: 0.001)
-        XCTAssertEqual(front.y - back.y, 54, accuracy: 0.001)
-        // 最靠后那张右沿离屏边 18pt；最前面那张下沿
+        XCTAssertEqual(second.x - front.x, 8, accuracy: 0.001)
+        XCTAssertEqual(front.y - second.y, 8, accuracy: 0.001)
+        XCTAssertEqual(back.x - front.x, 16, accuracy: 0.001)
+        XCTAssertEqual(front.y - back.y, 16, accuracy: 0.001)
+        // 最外层卡边离屏边 18pt；最前面那张下沿
         // 在进度条和「剧集」键上方；整摞不压顶栏。
         let cardHeight = EpisodeArcLogic.cardWidth(
             slot: 3, containerHeight: pad.height) * 9 / 16
@@ -4260,9 +4265,9 @@ extension MuseTests {
             slot: 3, container: phone)
         let phoneBack = EpisodeArcLogic.center(
             slot: -3, container: phone)
-        XCTAssertEqual(phoneBack.x - phoneFront.x, 36,
+        XCTAssertEqual(phoneBack.x - phoneFront.x, 10,
                        accuracy: 0.001)
-        XCTAssertEqual(phoneFront.y - phoneBack.y, 36,
+        XCTAssertEqual(phoneFront.y - phoneBack.y, 10,
                        accuracy: 0.001)
         XCTAssertLessThan(phoneBack.x
             + EpisodeArcLogic.cardWidth(
@@ -4278,9 +4283,10 @@ extension MuseTests {
             XCTAssertEqual(EpisodeArcLogic.opacity(slot: slot), 1)
         }
         XCTAssertEqual(EpisodeArcLogic.autoHideSeconds, 2)
-        // 滑动后展开（用户手绘）：跟手进度 140pt 全展开，
-        // 选择区仍最大，其余往上大小错落、右沿对齐成一列，
-        // 集名都露出来；展开不压顶栏和进度条。
+        // 扇面打开（用户 2026-12-25）：跟手进度 140pt
+        // 全打开，选择区仍在右下最大，其余往左上沿弧线
+        // 展开、逐张倾斜、大小错落，集名都露出来；
+        // 扇面不压顶栏和进度条。
         XCTAssertEqual(EpisodeArcLogic.spreadProgress(
             translationHeight: 0), 0)
         XCTAssertEqual(EpisodeArcLogic.spreadProgress(
@@ -4308,15 +4314,38 @@ extension MuseTests {
             EpisodeArcLogic.cardWidth(
                 slot: -3, containerHeight: pad.height,
                 spreadProgress: 1))
-        // 右沿对齐：每张右沿都离屏边 18pt。
+        // 扇面弧线：越靠后越往左上，选择区留在原位；
+        // 倾斜每深一层多 5 度，牌堆时不倾斜。
+        XCTAssertEqual(spreadFront.x, front.x, accuracy: 0.001)
+        XCTAssertEqual(spreadFront.y, front.y, accuracy: 0.001)
+        XCTAssertLessThan(spreadMid.x, spreadFront.x)
+        XCTAssertLessThan(spreadBack.x, spreadMid.x)
+        XCTAssertEqual(
+            spreadFront.x - spreadBack.x, 96, accuracy: 0.001)
+        XCTAssertEqual(EpisodeArcLogic.rotationDegrees(
+            slot: 3, spreadProgress: 1), 0)
+        XCTAssertEqual(EpisodeArcLogic.rotationDegrees(
+            slot: 0, spreadProgress: 1), -15)
+        XCTAssertEqual(EpisodeArcLogic.rotationDegrees(
+            slot: -3, spreadProgress: 1), -30)
+        XCTAssertEqual(EpisodeArcLogic.rotationDegrees(
+            slot: -3, spreadProgress: 0.5), -15)
+        XCTAssertEqual(EpisodeArcLogic.rotationDegrees(
+            slot: -3), 0)
+        // 扇面每张都不出屏（按倾斜后的外接框估）。
         for slot in -3...3 {
             let c = EpisodeArcLogic.center(
                 slot: slot, container: pad, spreadProgress: 1)
             let w = EpisodeArcLogic.cardWidth(
                 slot: slot, containerHeight: pad.height,
                 spreadProgress: 1)
-            XCTAssertEqual(pad.width - (c.x + w / 2), 18,
-                           accuracy: 0.001)
+            let h = w * 9 / 16
+            let rad = abs(EpisodeArcLogic.rotationDegrees(
+                slot: slot, spreadProgress: 1)) * .pi / 180
+            let halfW = w / 2 * cos(rad) + h / 2 * sin(rad)
+            let halfH = w / 2 * sin(rad) + h / 2 * cos(rad)
+            XCTAssertLessThan(c.x + halfW, pad.width)
+            XCTAssertGreaterThan(c.y - halfH, 40)
         }
         // 从上往下集数递增：越靠后（集数越小）越靠上，
         // 选择区在最下面；整列不压顶栏和进度条。
@@ -4328,7 +4357,7 @@ extension MuseTests {
                 spreadProgress: 1) * 9 / 32, 40)
         XCTAssertLessThan(spreadFront.y + cardHeight / 2,
                           pad.height - 70)
-        // 展开中间值在牌堆和展开之间平滑插值。
+        // 扇面中间值在牌堆和打开之间平滑插值。
         let half = EpisodeArcLogic.center(
             slot: -3, container: pad, spreadProgress: 0.5)
         XCTAssertGreaterThan(half.y, spreadBack.y)
@@ -4337,7 +4366,7 @@ extension MuseTests {
             slot: 3, spreadProgress: 1), 19)
         XCTAssertEqual(EpisodeArcLogic.titleFontSize(
             slot: -3, spreadProgress: 1), 13)
-        // 手机横屏展开同样不出屏、不压进度条。
+        // 手机横屏扇面同样不出屏、不压进度条。
         let phoneSpreadBack = EpisodeArcLogic.center(
             slot: -3, container: phone, spreadProgress: 1)
         XCTAssertGreaterThan(phoneSpreadBack.y, 30)

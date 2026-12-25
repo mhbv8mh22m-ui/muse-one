@@ -257,8 +257,8 @@ struct PlayerView: View {
     @State private var episodeFocusIndex = 0
     @State private var episodeArcHideTask: Task<Void, Never>?
     @State private var episodeArcDragStart: Int?
-    /// 滑动展开进度：0 是牌堆，1 是展开成一列；
-    /// 滑过一截松手定住展开，下次打开回到牌堆。
+    /// 滑动展开进度：0 是牌堆，1 是扇面打开；
+    /// 滑过一截松手定住扇面，下次打开回到牌堆。
     @State private var episodeArcSpread: CGFloat = 0
     @State private var episodeArcSpreadLatched = false
     /// 历史/继续观看进来时影片可能没带选集（playURL 为空）：
@@ -3849,9 +3849,9 @@ extension PlayerView {
     /// 牌堆选集：点「剧集」先只露出焦点集一张大卡，
     /// 其余集同尺寸叠在正后方、逐张往右上冒出一条边，
     /// 像一摞牌压在右下角（用户 2026-12-25 手绘）。
-    /// 手指一滑动牌堆向上展开成一列（手绘「滑动后」），
+    /// 手指一滑动牌堆像扇面一样往左上打开，
     /// 选择区仍在右下最大，其余集往上大小错落排开，
-    /// 松手定住展开可点任意集；上滑下一集换到选择区。
+    /// 松手定住扇面可点任意集；上滑下一集换到选择区。
     /// 背景透明只留卡本身，左侧和中间画面不遮挡。
     private func episodePanel(container: CGSize) -> some View {
         let episodes = orderedPanelEpisodes
@@ -3893,7 +3893,7 @@ extension PlayerView {
             await loadEpisodeArtwork()
         }
         // 在牌堆上上下滑动找集：上滑看后面的集，
-        // 同时牌堆跟手向上展开成一列。
+        // 同时牌堆跟手像扇面一样打开。
         // 与卡片点按并行，轻点不触发换焦点。
         .simultaneousGesture(
             DragGesture(minimumDistance: 18)
@@ -3926,7 +3926,7 @@ extension PlayerView {
                 }
                 .onEnded { _ in
                     episodeArcDragStart = nil
-                    // 滑过一截松手定住展开的样子，
+                    // 滑过一截松手定住扇面的样子，
                     // 上面每张都能点；只蹭一下就弹回牌堆。
                     withAnimation(.spring(
                         response: 0.38,
@@ -4070,7 +4070,7 @@ extension PlayerView {
             pokeControls()
         } label: {
             // 牌堆时只有最前面那张完整露出，集名压左上；
-            // 滑动展开后每张都露出来，集名跟着淡入。
+            // 扇面打开后每张都露出来，集名跟着淡入。
             ZStack(alignment: .topLeading) {
                 CachedPosterImage(
                     url: imageURL,
@@ -4108,9 +4108,10 @@ extension PlayerView {
                                alignment: .center)
                 } else {
                     // 后面的卡牌堆时只露边、压暗分层；
-                    // 展开后压暗退掉，每张都看得清。
+                    // 扇面打开后压暗退掉，每张都看得清。
                     Color.black.opacity(
-                        Double(EpisodeArcLogic.depth(slot: slot))
+                        Double(EpisodeArcLogic
+                            .deckDepth(slot: slot))
                             * 0.07 * Double(1 - spread))
                 }
                 if isSelection || spread > 0 {
@@ -4168,24 +4169,25 @@ extension PlayerView {
         .buttonStyle(.droplet)
         .opacity(EpisodeArcLogic.opacity(slot: slot))
         .rotationEffect(.degrees(
-            EpisodeArcLogic.rotationDegrees(slot: slot)))
+            EpisodeArcLogic.rotationDegrees(
+                slot: slot, spreadProgress: spread)))
         .position(center)
         .zIndex(EpisodeArcLogic.zIndex(slot: slot))
-        // 打开时先只出最前面一张，后面的从它正后方
-        // 一张张往右上冒出卡边；收起时整摞一起退。
+        // 打开时先只出最前面一张，后面两层卡边从它
+        // 正后方冒出来（分层不用太多）；收起时一起退。
         .transition(.offset(
-            x: -CGFloat(EpisodeArcLogic.depth(slot: slot))
+            x: -CGFloat(EpisodeArcLogic.deckDepth(slot: slot))
                 * EpisodeArcLogic.stackStep(
                     containerHeight: container.height),
-            y: CGFloat(EpisodeArcLogic.depth(slot: slot))
+            y: CGFloat(EpisodeArcLogic.deckDepth(slot: slot))
                 * EpisodeArcLogic.stackStep(
                     containerHeight: container.height))
             .combined(with: .opacity))
         .animation(
             .spring(response: 0.38, dampingFraction: 0.86)
                 .delay(showEpisodePanel
-                    ? Double(EpisodeArcLogic.depth(slot: slot))
-                        * 0.05
+                    ? Double(EpisodeArcLogic
+                        .deckDepth(slot: slot)) * 0.05
                     : 0),
             value: showEpisodePanel)
         .accessibilityLabel(item.title
