@@ -211,26 +211,30 @@ enum TouchAdjustLogic {
     }
 }
 
-/// 弧形剧集（用户 2026-12-24 定版，12-25 确认加大）：
-/// 右下角「剧集」键呼出，卡片从右下角沿右边弧线延伸到
-/// 右上角。选择区在右下角（效果图里第 11 集的位置）：
-/// 焦点集落在这里放大，中间槽恢复正常小卡，其余槽位
-/// 大小不变；七张卡收紧重叠成一摞堆积效果，越靠下
-/// 越靠前，选择区压在最前面。背景透明不遮视频，
-/// 沿弧线上下滑动换焦点，
-/// 点哪张播哪张（真选集，不是花架子），无操作 2 秒收回。
+/// 牌堆剧集（用户 2026-12-24 定版，12-25 手绘定型）：
+/// 右下角「剧集」键呼出，先只露出焦点集一张大卡，
+/// 其余集同尺寸叠在它正后方，每张只往右上错开一条边，
+/// 上边和右边能看见一层层卡边，像一摞牌压在右下角。
+/// 焦点集在最前面完整露出；上下滑动换焦点，
+/// 点最前面那张播焦点集（真选集，不是花架子），
+/// 无操作 2 秒收回。
 enum EpisodeArcLogic {
-    /// 一次露出的张数：选择区上方 6 张 + 选择区 1 张。
+    /// 一次叠的张数：最前面焦点集 1 张 + 后面 6 张。
     static let visibleRadius = 3
-    /// 选择区槽位：最下面一张（右下角），焦点集在这里放大。
+    /// 选择区槽位：牌堆最前面一张（右下角大卡）。
     static let selectionSlot = visibleRadius
 
     static func isSelectionSlot(_ slot: Int) -> Bool {
         slot == selectionSlot
     }
 
-    /// 槽位 -3...3 对应的集下标：焦点集在选择区（槽位 3），
-    /// 上面的槽位依次是它前面的集，从上往下集数递增。
+    /// 牌堆深度：0 是最前面，越大越靠后、卡边露得越外。
+    static func depth(slot: Int) -> Int {
+        max(0, selectionSlot - slot)
+    }
+
+    /// 槽位 -3...3 对应的集下标：焦点集在最前面（槽位 3），
+    /// 后面的槽位依次是它前面的集，越靠后集数越小。
     static func episodeIndex(focus: Int, slot: Int) -> Int {
         focus + slot - selectionSlot
     }
@@ -261,67 +265,63 @@ enum EpisodeArcLogic {
         return clampedFocus(startFocus + steps, count: count)
     }
 
-    /// 槽位大小（用户 2026-12-25 定）：选择区（槽位 3，
-    /// 原第 11 集的位置）放大为 1，中间槽（原第 8 集）
-    /// 恢复正常小卡 0.55，其余槽位大小不变。
+    /// 牌堆里每张同尺寸（用户手绘）：后面的卡不缩小，
+    /// 只靠往右上错开一条边露出层数。
     static func scale(slot: Int) -> CGFloat {
-        if isSelectionSlot(slot) { return 1 }
-        switch abs(slot) {
-        case 1: return 0.82
-        case 2: return 0.68
-        default: return 0.55
-        }
+        1
     }
 
-    /// 选择区卡宽度：iPad 横屏（高约 820）232pt，
-    /// 集数和剧照都看得清；手机横屏随屏高收，
-    /// 不撑出画面。其余槽位按 scale 收。
+    /// 卡宽度：iPad 横屏（高约 820）232pt，集数和剧照
+    /// 都看得清；手机横屏随屏高收，不撑出画面。
+    /// 七张同宽，牌堆才像一摞整齐的牌。
     static func cardWidth(slot: Int,
                           containerHeight: CGFloat) -> CGFloat {
-        let base = min(232, max(132, containerHeight * 0.42))
-        return base * scale(slot: slot)
+        min(232, max(132, containerHeight * 0.42))
     }
 
-    /// 集名字号跟着卡走：选择区 19 号，中间槽恢复
-    /// 正常 13 号，其余槽位不变。
+    /// 集名字号：只有最前面那张完整露出，用 19 号；
+    /// 后面的只露卡边，字号同档，滑动换到前面不跳字。
     static func titleFontSize(slot: Int) -> CGFloat {
-        if isSelectionSlot(slot) { return 19 }
-        switch abs(slot) {
-        case 1: return 16
-        case 2: return 14
-        default: return 13
-        }
+        19
     }
 
-    /// 卡片中心点：槽位从上往下集数递增（用户 2026-12-25
-    /// 真机指出旧版反了），焦点集在最下面的选择区。
-    /// 堆积效果：槽位间距收紧到卡高以内，上下卡互相
-    /// 重叠压住；越靠下的卡越往左探、层级越靠前，
-    /// 像一摞牌扇在右边，选择区在最前面。
-    /// 整摞居中偏上，给右下「剧集」键和进度条留位。
+    /// 后一张比前一张往右上错开的距离：iPad 9pt、
+    /// 手机横屏 6pt，卡边一条条分得清，又不散成扇形。
+    static func stackStep(containerHeight: CGFloat) -> CGFloat {
+        containerHeight >= 600 ? 9 : 6
+    }
+
+    /// 卡片中心点：最前面一张压在右下角、完整露出，
+    /// 后面的同尺寸卡依次往右上错开一条边，只露上边
+    /// 和右边。最靠后那张的右沿离屏边 18pt，
+    /// 最前面那张的下沿给「剧集」键和进度条留位。
     static func center(slot: Int, container: CGSize) -> CGPoint {
         let width = cardWidth(slot: slot,
                               containerHeight: container.height)
-        let inset = 18 + CGFloat(selectionSlot - slot) * 9
-        let x = container.width - width / 2 - inset
-        let spacing = min(76, max(42,
-            (container.height - 150) / 9))
-        let y = container.height * 0.47
-            + CGFloat(slot) * spacing
+        let height = width * 9 / 16
+        let step = stackStep(containerHeight: container.height)
+        let depth = CGFloat(depth(slot: slot))
+        let maxDepth = CGFloat(visibleRadius * 2)
+        let rightInset = 18 + maxDepth * step
+        let bottomInset: CGFloat = container.height >= 600
+            ? 118 : 88
+        let x = container.width - rightInset - width / 2
+            + depth * step
+        let y = container.height - bottomInset - height / 2
+            - depth * step
         return CGPoint(x: x, y: y)
     }
 
-    /// 扇形倾斜跟着屏幕位置走：上半顺时针倾、
-    /// 下半逆时针倾，越靠角倾斜越大，中间不斜。
+    /// 牌堆是直的，不倾斜（用户手绘就是整齐一摞）。
     static func rotationDegrees(slot: Int) -> Double {
-        Double(-slot) * 4
+        0
     }
 
-    /// 堆积层级：越靠下越靠前、越实，选择区最实；
-    /// 上面的卡被下面压住，只露出上沿和集名。
+    /// 层级：最前面压住后面。卡本身不透，
+    /// 不然后面的集名会透过前面的卡 ghost 出来；
+    /// 后面的深浅靠卡面压暗分层（见选集卡）。
     static func opacity(slot: Int) -> Double {
-        if isSelectionSlot(slot) { return 1 }
-        return 0.80 + Double(slot + visibleRadius) * 0.03
+        1
     }
 
     static func zIndex(slot: Int) -> Double {

@@ -3838,12 +3838,11 @@ extension PlayerView {
         return groups.first
     }
 
-    /// 弧形选集：卡片从右下角「剧集」键一颗颗冒出来，
-    /// 沿右边弧线延伸到右上角。选择区在右下角（原第 11 集
-    /// 的位置）放大，中间槽恢复正常小卡，其余大小不变；
-    /// 七张卡重叠成一摞堆积效果，选择区在最前面。
-    /// 背景透明只留海报本身，上滑下一集进入选择区，
-    /// 点哪张立刻播哪张。左侧和中间画面不遮挡。
+    /// 牌堆选集：点「剧集」先只露出焦点集一张大卡，
+    /// 其余集同尺寸叠在正后方、逐张往右上冒出一条边，
+    /// 像一摞牌压在右下角（用户 2026-12-25 手绘）。
+    /// 背景透明只留卡本身，上滑下一集换到最前面，
+    /// 点最前面那张立刻播。左侧和中间画面不遮挡。
     private func episodePanel(container: CGSize) -> some View {
         let episodes = orderedPanelEpisodes
         let focus = EpisodeArcLogic.clampedFocus(
@@ -3854,8 +3853,8 @@ extension PlayerView {
                 .contentShape(Rectangle())
                 .onTapGesture { closeEpisodePanel() }
             if let group = episodePanelGroup, !episodes.isEmpty {
-                // 只渲染选择区上方 6 张 + 选择区 1 张，
-                // 集再多也不卡；焦点集落在选择区放大。
+                // 只渲染最前面 1 张 + 后面 6 张，
+                // 集再多也不卡；焦点集在最前面完整露出。
                 ForEach(-EpisodeArcLogic.visibleRadius
                         ... EpisodeArcLogic.visibleRadius,
                         id: \.self) { slot in
@@ -3883,7 +3882,7 @@ extension PlayerView {
         .task(id: episodeItem?.id ?? "") {
             await loadEpisodeArtwork()
         }
-        // 沿弧线上下滑动找集：上滑看后面的集。
+        // 在牌堆上上下滑动找集：上滑看后面的集。
         // 与卡片点按并行，轻点不触发换焦点。
         .simultaneousGesture(
             DragGesture(minimumDistance: 18)
@@ -3999,7 +3998,7 @@ extension PlayerView {
             apiKey: tmdbKey, maxEpisode: maxEpisode)
     }
 
-    /// 弧线上一张透明卡：海报 + 集名压在图上，
+    /// 牌堆里一张卡：海报 + 集名压在图上，
     /// 没有实色背景；点按立刻播这一集。
     private func episodeArcCell(_ item: Episode, slot: Int,
                                 container: CGSize) -> some View {
@@ -4035,8 +4034,8 @@ extension PlayerView {
             }
             pokeControls()
         } label: {
-            // 堆积时下面一张压住上面一张的下沿，
-            // 集名放左上露出条上才不会被压没。
+            // 只有最前面那张完整露出，集名压左上；
+            // 后面的只露上边和右边一条卡边。
             ZStack(alignment: .topLeading) {
                 CachedPosterImage(
                     url: imageURL,
@@ -4054,19 +4053,28 @@ extension PlayerView {
                             Image(systemName: "play.rectangle")
                                 .foregroundStyle(.white.opacity(0.6)))
                 }
-                LinearGradient(
-                    colors: [.black.opacity(0.62), .clear],
-                    startPoint: .top, endPoint: .center)
-                // 三角：透明底白三角，当前集蓝色。
-                Image(systemName: "play.fill")
-                    .font(.system(size: isSelection ? 22 : 16,
-                                  weight: .bold))
-                    .foregroundStyle(.white)
-                    .offset(x: 1)
-                    .shadow(color: .black.opacity(0.6), radius: 4)
-                    .frame(maxWidth: .infinity,
-                           maxHeight: .infinity,
-                           alignment: .center)
+                if isSelection {
+                    LinearGradient(
+                        colors: [.black.opacity(0.62), .clear],
+                        startPoint: .top, endPoint: .center)
+                    // 选择区三角：透明底白三角。
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 22, weight: .bold))
+                        .foregroundStyle(.white)
+                        .offset(x: 1)
+                        .shadow(color: .black.opacity(0.6),
+                                radius: 4)
+                        .frame(maxWidth: .infinity,
+                               maxHeight: .infinity,
+                               alignment: .center)
+                } else {
+                    // 后面的卡只露边：压暗分层，
+                    // 不露集名和三角，牌堆才干净。
+                    Color.black.opacity(
+                        Double(EpisodeArcLogic.depth(slot: slot))
+                            * 0.07)
+                }
+                if isSelection {
                 HStack(spacing: 5) {
                     Text(episodeArcTitle(item))
                         .font(.system(
@@ -4093,6 +4101,7 @@ extension PlayerView {
                 .foregroundStyle(.white)
                 .shadow(color: .black.opacity(0.6), radius: 3)
                 .padding(9)
+                }
             }
             .frame(width: width, height: width * 9 / 16)
             .clipShape(RoundedRectangle(cornerRadius: 14,
@@ -4101,15 +4110,16 @@ extension PlayerView {
                 RoundedRectangle(cornerRadius: 14,
                                  style: .continuous)
                     .strokeBorder(
-                        isCurrent ? Color.blue
+                        isSelection && isCurrent ? Color.blue
                             : Color.white.opacity(
-                                isSelection ? 0.75 : 0.4),
-                        lineWidth: isCurrent ? 2.5
-                            : (isSelection ? 1.6 : 1)))
-            // 堆积阴影：前面的卡在后面的卡上投下影子，
-            // 一摞牌的层次才看得出来。
-            .shadow(color: .black.opacity(0.5),
-                    radius: isSelection ? 16 : 10, y: 6)
+                                isSelection ? 0.9 : 0.55),
+                        lineWidth: isSelection && isCurrent ? 2.5
+                            : (isSelection ? 1.8 : 1.2)))
+            // 牌堆阴影：最前面那张影子最重，
+            // 后面的卡边靠亮边和影子分层。
+            .shadow(color: .black.opacity(
+                        isSelection ? 0.55 : 0.35),
+                    radius: isSelection ? 16 : 6, y: 5)
             .contentShape(RoundedRectangle(
                 cornerRadius: 14, style: .continuous))
         }
@@ -4119,9 +4129,23 @@ extension PlayerView {
             EpisodeArcLogic.rotationDegrees(slot: slot)))
         .position(center)
         .zIndex(EpisodeArcLogic.zIndex(slot: slot))
-        // 从右下角冒出来 / 收回角里。
-        .transition(.scale(scale: 0.3, anchor: .bottomTrailing)
+        // 打开时先只出最前面一张，后面的从它正后方
+        // 一张张往右上冒出卡边；收起时整摞一起退。
+        .transition(.offset(
+            x: -CGFloat(EpisodeArcLogic.depth(slot: slot))
+                * EpisodeArcLogic.stackStep(
+                    containerHeight: container.height),
+            y: CGFloat(EpisodeArcLogic.depth(slot: slot))
+                * EpisodeArcLogic.stackStep(
+                    containerHeight: container.height))
             .combined(with: .opacity))
+        .animation(
+            .spring(response: 0.38, dampingFraction: 0.86)
+                .delay(showEpisodePanel
+                    ? Double(EpisodeArcLogic.depth(slot: slot))
+                        * 0.05
+                    : 0),
+            value: showEpisodePanel)
         .accessibilityLabel(item.title
                             + (isCurrent ? "，播放中" : "")
                             + "，点按播放")
