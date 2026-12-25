@@ -6775,6 +6775,7 @@ struct SettingsView: View {
                         .contains(entry.site.key) {
                         ProgressView().controlSize(.small)
                     }
+                    VStack(alignment: .trailing, spacing: 6) {
                     if entry.result.outcome == .ok {
                         Text("\(entry.result.ms) ms")
                             .foregroundStyle(Theme.amber)
@@ -6787,7 +6788,11 @@ struct SettingsView: View {
                         Text("失效").foregroundStyle(.red)
                             .font(.subheadline.bold())
                     }
+                    HideSiteButton(site: entry.site)
+                    }
                 }
+                .opacity(store.isHidden(site: entry.site)
+                         ? 0.55 : 1)
                 .contentShape(Rectangle())
                 .contextMenu {
                     ForEach(WarehouseSourceMenuAction.allCases,

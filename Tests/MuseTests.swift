@@ -2129,6 +2129,17 @@ extension MuseTests {
         XCTAssertEqual(store.allSites.map(\.key), ["menu-b"])
         XCTAssertEqual(store.rawAllSites.map(\.key),
                        ["menu-a", "menu-b"])
+        // 每个源自己的隐藏键：再点显示、再点隐藏，
+        // 只动这一个源，别的源不受影响。
+        store.toggleHidden(site: a)
+        XCTAssertFalse(store.isHidden(site: a))
+        XCTAssertFalse(store.isHidden(site: b))
+        XCTAssertEqual(store.allSites.map(\.key),
+                       ["menu-a", "menu-b"])
+        store.toggleHidden(site: a)
+        XCTAssertTrue(store.isHidden(site: a))
+        XCTAssertFalse(store.isHidden(site: b))
+        XCTAssertEqual(store.allSites.map(\.key), ["menu-b"])
         // 没订阅地址的仓刷新直接报错，不假装刷好了。
         let local = SubscriptionRecord(
             name: "本地", urlString: "muse://sample",

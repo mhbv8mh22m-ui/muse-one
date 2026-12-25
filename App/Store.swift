@@ -557,6 +557,12 @@ final class Store: ObservableObject {
 
     func isHidden(site: Site) -> Bool { hiddenSiteKeys.contains(site.key) }
 
+    /// 每个源自己的隐藏键：点一下隐藏、再点显示，
+    /// 失效源藏不藏由用户自己定，不自动替他藏。
+    func toggleHidden(site: Site) {
+        setHidden(!isHidden(site: site), site: site)
+    }
+
     func setHidden(_ hidden: Bool, site: Site) {
         if hidden {
             if !hiddenSiteKeys.contains(site.key) {

@@ -175,6 +175,40 @@ private func manageSiteRow(_ site: Site, warehouse: String?) -> some View {
     }
 }
 
+/// 每个源行上的隐藏键（源测试、设置测速、隐藏或显示源
+/// 共用）：没隐藏时写「隐藏」，隐藏后整行变暗、键变
+/// 「显示」，点哪行只动哪个源，失效源藏不藏自己定。
+struct HideSiteButton: View {
+    @EnvironmentObject private var store: Store
+    let site: Site
+
+    var body: some View {
+        let hidden = store.isHidden(site: site)
+        Button {
+            store.toggleHidden(site: site)
+        } label: {
+            Label(hidden ? "显示" : "隐藏",
+                  systemImage: hidden ? "eye" : "eye.slash")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(hidden
+                                 ? Color.secondary : Theme.amber)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Color.primary.opacity(0.08),
+                            in: Capsule())
+                .overlay {
+                    Capsule().strokeBorder(
+                        Color.primary.opacity(0.14))
+                }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(hidden
+                            ? "显示源 \(site.name)"
+                            : "隐藏源 \(site.name)")
+    }
+}
+
 // MARK: - 分组
 
 struct SiteGroupsView: View {
@@ -376,18 +410,7 @@ struct HideSitesView: View {
                         site,
                         warehouse: store.warehouseName(forSiteKey: site.key))
                     Spacer()
-                    Button {
-                        store.setHidden(!store.isHidden(site: site),
-                                        site: site)
-                    } label: {
-                        Image(systemName: store.isHidden(site: site)
-                              ? "eye.slash.fill" : "eye")
-                            .foregroundStyle(store.isHidden(site: site)
-                                             ? Color.secondary : Theme.amber)
-                            .frame(width: 40, height: 36)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
+                    HideSiteButton(site: site)
                 }
                 .opacity(store.isHidden(site: site) ? 0.45 : 1)
             }
@@ -510,8 +533,15 @@ struct DetectSitesView: View {
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
+                        if store.isHidden(site: site) {
+                            Text("已隐藏，不出现在点播源和搜索")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
                     }
                     Spacer()
+                    VStack(alignment: .trailing, spacing: 6) {
                     if let result = results[site.key] {
                         if result.outcome == .ok {
                             Text("\(result.ms) ms")
@@ -533,7 +563,10 @@ struct DetectSitesView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
+                    HideSiteButton(site: site)
+                    }
                 }
+                .opacity(store.isHidden(site: site) ? 0.55 : 1)
             }
         }
         .navigationTitle(scopeTitle ?? "检测源")
