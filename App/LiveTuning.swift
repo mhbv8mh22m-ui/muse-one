@@ -6,8 +6,8 @@ import SwiftUI
 // 多个地址）合并成一个频道、编号只占一个，线路按出现顺序排好。
 // 编号顺序与直播列表一致：先按分组名排序，组内按导入顺序，1 起。
 //
-// 不自动换源：当前线路卡顿/失败只在同一条线降档、
-// 退避重试；手动换线/换台随时可用，由用户亲手操作。
+// 线路锁死：当前线路卡顿/失败不自动换源、不重试；
+// 手动换线/换台随时可用，由用户亲手操作。
 
 /// 合并后的一个频道：一个编号、多条线路。
 struct LiveChannelEntry: Identifiable, Hashable {
@@ -207,7 +207,7 @@ final class LivePlaybackController: ObservableObject {
         tune(number: entries[next].number)
     }
 
-    /// 手动换线：永远可用；不自动换源，卡顿/失败同线重试。
+    /// 手动换线：永远可用；不自动换源，卡顿/失败不重试。
     func switchLineManually(_ index: Int) {
         guard let current, current.lines.indices.contains(index),
               index != lineIndex else { return }

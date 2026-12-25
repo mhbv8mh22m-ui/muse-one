@@ -510,7 +510,7 @@ enum SmartKernel {
                 choice: .system, formatLabel: format,
                 reason: unsupported
                     ? "试用只留 AVPlayer，\(format) 它播不了；请手动换 HLS / MP4 线路。"
-                    : "试用只留 AVPlayer：省电、画中画、AirPlay；不自动换线、只同线重试。",
+                    : "试用只留 AVPlayer：省电、画中画、AirPlay；线路锁死、不重试。",
                 isLive: isLive || isLiveProtocol)
         }
 

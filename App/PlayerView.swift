@@ -51,7 +51,7 @@ struct PlayerView: View {
     var onEnded: (() -> Void)?
     /// 上一集（助手「上一集」指令用）；无选集上下文时为 nil。
     var onPrevious: (() -> Void)?
-    // 不自动换线：直播卡顿/失败只在当前线路同线重试，
+    // 线路锁死：直播卡顿/失败不自动换线、不重试，
     // 手动换线/换台在直播页亲手操作。
     /// 直播时遥控上下键直接换台（少按几下，不用开数字键盘）。
     var onLiveChannelStep: ((Int) -> Void)?
@@ -66,7 +66,7 @@ struct PlayerView: View {
     /// 全屏/竖屏模式变化回调：换集重建播放页时保持当前模式，
     /// 全屏连播不掉回竖屏页。
     var onFullscreenChange: ((Bool) -> Void)?
-    // 不自动换线：起播不出画面只在当前线路同线重试，
+    // 线路锁死：起播不出画面不自动换线、不重试，
     // 手动选集/选线交回 ResolvePlayView 解析新地址。
 
     /// 实际请求头：插件头 + 默认浏览器 UA（见
@@ -1632,8 +1632,8 @@ struct PlayerView: View {
         recoveryGeneration += 1
     }
 
-    /// 播放失败统一入口：不自动换线，同一条线退避重试；
-    /// 格式本身播不了才停下请用户手动换（见 planner）。
+    /// 播放失败统一入口：线路锁死，不自动换线、
+    /// 不重试，停下请用户亲手换线（见 planner）。
     private func handleFailure(_ kind: PlaybackFailureKind) {
         guard PlaybackWatchdog.shouldAct(
             failureHandled: failureHandled,
@@ -1641,8 +1641,8 @@ struct PlayerView: View {
             userPaused: false) else { return }
         failureHandled = true
         recoveryPosition = nowSeconds
-        // 点播/直播都不自动换线：落到 planner 给
-        // 同一条线退避重试，手动换线随时可用。
+        // 点播/直播都锁死当前线路：planner 直接
+        // 收尾，手动换线随时可用。
         let current = kernelDecision.choice
         // kernelOverride 是自动换核留下的当前核，不等于用户
         // 手动选核；自动模式必须继续按 auto 判定，否则换过
@@ -1708,8 +1708,8 @@ struct PlayerView: View {
                 : "这条线不出画面 · 已换\(decided.rawValue)试试")
             kernelOverride = decided.preferenceValue
         case .giveUp(let message):
-            // 只剩格式本身播不了会走到这里：不自动
-            // 换线，停下明说，由用户亲手换。
+            // 线路锁死：所有失败都走到这里停下，
+            // 不重试，由用户亲手换线。
             giveUpRecovery(message: message)
         }
     }
@@ -1728,8 +1728,7 @@ struct PlayerView: View {
         vlcPlaying = false
         isPlaying = false
         userPaused = false
-        showBanner(message + " · 点播放键再试",
-                   persistent: true)
+        showBanner(message, persistent: true)
     }
 
     /// VLC 进度回调：字幕/弹幕/陪看/续播与系统核同一套。
@@ -2122,10 +2121,9 @@ struct PlayerView: View {
         lastWatchdogTick = now
     }
 
-    /// 看门狗超时：不自动换线。还没出画面就在同一条
-    /// 线退避重试；已出画面中途冻住先原地自救（降档
-    /// 退 2 秒续播，不拆播放器丢已缓冲），还不行再
-    /// 同线重连。手动换线/换台随时可用。
+    /// 看门狗超时：线路锁死，不自动换线、不重试、
+    /// 不原地自救，停下常驻提示。手动换线/换台
+    /// 随时可用。
     private func handleWatchdogTimeout() {
         guard PlaybackWatchdog.shouldAct(
             failureHandled: failureHandled,
@@ -2157,8 +2155,8 @@ struct PlayerView: View {
                     return
                 }
             }
-            // 还不出画面：落到统一失败入口，同一条线
-            // 退避重试，不放弃、不自动换线。
+            // 还不出画面：落到统一失败入口停下，
+            // 不重试、不自动换线。
         }
         if PlaybackWatchdog.shouldRecoverInPlace(
             hasStartedPlayback: hasStartedPlayback,
@@ -2665,8 +2663,8 @@ struct PlayerView: View {
         }
         guard let url = PlaybackURLNormalizer.url(
             from: urlString) else {
-            // 地址清洗后仍无效：同线重试没意义，不自动
-            // 换线，明说请用户亲手换，不静默无限缓冲。
+            // 地址清洗后仍无效：线路锁死不重试，
+            // 明说请用户亲手换，不静默无限缓冲。
             recoveryExhausted = true
             setBuffering(false, markStarted: false)
             showBanner("这条线地址不对 · 请手动换一条线路",
@@ -2816,7 +2814,7 @@ struct PlayerView: View {
             Task { @MainActor in
                 nowSeconds = time.seconds
                 // 续播落点不算出画：真播过锚点才标，
-                // 首帧看门狗/同线重试不被误关。
+                // 首帧看门狗不被误关。
                 if PlaybackStartedLogic.isRealStart(
                     position: time.seconds,
                     anchorSeconds: startupAnchorSeconds) {
@@ -5950,6 +5948,6 @@ extension PlayerView {
 
     private var kernelOptions:
         [(value: String, name: String, summary: String)] {
-        [("av", "AVPlayer", "试用只留 AV，不自动换线、只同线重试")]
+        [("av", "AVPlayer", "试用只留 AV，线路锁死、不重试")]
     }
 }

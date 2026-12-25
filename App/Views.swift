@@ -4767,7 +4767,7 @@ struct AutoPlayBestView: View {
 // MARK: - Live TV
 //
 // 频道带编号（同名多线路合并成一个编号），列表/播放页都能
-// 数字换台；播放页卡顿/失败同线重试，手动换线保留。
+// 数字换台；播放页线路锁死不重试，手动换线保留。
 
 struct LiveView: View {
     @EnvironmentObject private var store: Store
@@ -7511,7 +7511,7 @@ struct SettingsView: View {
             HStack {
                 Text("失败自救")
                 Spacer()
-                Text("不自动换线 · 同线重试")
+                Text("线路锁死 · 不重试")
                     .foregroundStyle(.secondary)
             }
             Divider().opacity(0.3)
@@ -8905,8 +8905,8 @@ struct ResolvePlayView: View {
     var startsFullscreen = false
 
     @State private var resolved: APIClient.PlayResult?
-    /// 解析同线重试状态文案；不自动换线、不预解析
-    /// 下一条候选线，带宽全给当前这一条。
+    /// 解析状态文案；线路锁死，不自动换线、
+    /// 不重新解析、不预解析下一条候选线。
     @State private var resolveStatus = "正在解析播放地址…"
     /// 用户切到全屏后换集/连播保持全屏，不掉回竖屏页。
     @State private var preferFullscreen: Bool
@@ -8989,26 +8989,15 @@ struct ResolvePlayView: View {
                     needsSniffing: false)
                 return
             }
-            // 解析失败/超时不自动换线：退避后重新
-            // 解析同一条线，15 秒封顶一直试；用户
-            // 返回或亲手选集/选线时任务自动取消。
-            var attempt = 0
-            while !Task.isCancelled {
-                do {
-                    resolved = try await resolveCurrent()
-                    return
-                } catch {
-                    guard !Task.isCancelled,
-                          ResolveDeadline
-                            .shouldRetrySameLineOnFailure()
-                    else { return }
-                    attempt += 1
-                    resolveStatus =
-                        "这条线解析失败 · 同线重试中（第\(attempt)次）…"
-                    try? await Task.sleep(for: .seconds(
-                        SameLineRetryPolicy.delay(
-                            attempt: attempt - 1)))
-                }
+            // 解析只试一次：线路锁死，失败/超时不
+            // 重新解析、不自动换线，停下明说请用户
+            // 返回亲手换线。
+            do {
+                resolved = try await resolveCurrent()
+            } catch {
+                guard !Task.isCancelled else { return }
+                resolveStatus =
+                    "这条线解析失败 · 线路已锁死，请返回手动换线"
             }
         }
     }
@@ -9021,8 +9010,8 @@ struct ResolvePlayView: View {
     }
 
     /// 解析一集并封总截止：插件/网关/嗅探各自超时
-    /// 串起来最坏两分多钟，整段 25 秒到点判这一轮
-    /// 失败，退避后同线重试（见 ResolveDeadline）。
+    /// 串起来最坏两分多钟，整段 25 秒到点判解析
+    /// 失败，线路锁死不重试（见 ResolveDeadline）。
     /// 被取消的解析后台自己收尾，不堵界面。
     private func resolveEpisode(_ target: Episode) async throws
         -> APIClient.PlayResult {
@@ -9049,7 +9038,7 @@ struct ResolvePlayView: View {
                 try await Task.sleep(for: .seconds(
                     ResolveDeadline.seconds))
                 throw PlayerError.message(
-                    "这条线解析太久 · 同线重试中…")
+                    "这条线解析太久 · 线路已锁死")
             }
             guard let first = try await group.next() else {
                 throw PlayerError.emptyResponse
