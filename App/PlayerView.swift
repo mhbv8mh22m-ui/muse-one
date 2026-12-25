@@ -253,7 +253,7 @@ struct PlayerView: View {
     @State private var showEpisodePanel = false
     @State private var episodePanelSource: String?
     @State private var episodePanelReversed = false
-    /// 弧形剧集焦点（中间最大那张）与 2 秒无操作收回。
+    /// 弧形剧集焦点（右下角选择区放大那张）与 2 秒无操作收回。
     @State private var episodeFocusIndex = 0
     @State private var episodeArcHideTask: Task<Void, Never>?
     @State private var episodeArcDragStart: Int?
@@ -3839,8 +3839,9 @@ extension PlayerView {
     }
 
     /// 弧形选集：卡片从右下角「剧集」键一颗颗冒出来，
-    /// 沿右边弧线延伸到右上角，中间最大、两角最小，
-    /// 背景透明只留海报本身；上下滑动换焦点，
+    /// 沿右边弧线延伸到右上角。选择区在右下角（原第 11 集
+    /// 的位置）放大，中间槽恢复正常小卡，其余大小不变；
+    /// 背景透明只留海报本身，上滑下一集进入选择区，
     /// 点哪张立刻播哪张。左侧和中间画面不遮挡。
     private func episodePanel(container: CGSize) -> some View {
         let episodes = orderedPanelEpisodes
@@ -3852,14 +3853,16 @@ extension PlayerView {
                 .contentShape(Rectangle())
                 .onTapGesture { closeEpisodePanel() }
             if let group = episodePanelGroup, !episodes.isEmpty {
-                // 只渲染焦点上下各 3 张，集再多也不卡。
+                // 只渲染选择区上方 6 张 + 选择区 1 张，
+                // 集再多也不卡；焦点集落在选择区放大。
                 ForEach(-EpisodeArcLogic.visibleRadius
                         ... EpisodeArcLogic.visibleRadius,
-                        id: \.self) { offset in
-                    let index = focus + offset
+                        id: \.self) { slot in
+                    let index = EpisodeArcLogic.episodeIndex(
+                        focus: focus, slot: slot)
                     if episodes.indices.contains(index) {
                         episodeArcCell(
-                            episodes[index], offset: offset,
+                            episodes[index], slot: slot,
                             container: container)
                     }
                 }
@@ -3997,7 +4000,7 @@ extension PlayerView {
 
     /// 弧线上一张透明卡：海报 + 集名压在图上，
     /// 没有实色背景；点按立刻播这一集。
-    private func episodeArcCell(_ item: Episode, offset: Int,
+    private func episodeArcCell(_ item: Episode, slot: Int,
                                 container: CGSize) -> some View {
         let isCurrent = episode.map {
             $0.title == item.title
@@ -4010,10 +4013,11 @@ extension PlayerView {
         } ?? false
         let artwork = PortraitPlayerLogic.episodeNumber(
             fromTitle: item.title).flatMap { episodeArtwork[$0] }
+        let isSelection = EpisodeArcLogic.isSelectionSlot(slot)
         let width = EpisodeArcLogic.cardWidth(
-            distance: offset, containerHeight: container.height)
+            slot: slot, containerHeight: container.height)
         let center = EpisodeArcLogic.center(
-            offset: offset, container: container)
+            slot: slot, container: container)
         let imageURL = (artwork?.stillURL ?? episodeItem?.pic)
             .flatMap(URL.init(string:))
         return Button {
@@ -4052,7 +4056,7 @@ extension PlayerView {
                     startPoint: .center, endPoint: .bottom)
                 // 三角：透明底白三角，当前集蓝色。
                 Image(systemName: "play.fill")
-                    .font(.system(size: offset == 0 ? 22 : 16,
+                    .font(.system(size: isSelection ? 22 : 16,
                                   weight: .bold))
                     .foregroundStyle(.white)
                     .offset(x: 1)
@@ -4064,7 +4068,7 @@ extension PlayerView {
                     Text(episodeArcTitle(item))
                         .font(.system(
                             size: EpisodeArcLogic
-                                .titleFontSize(distance: offset),
+                                .titleFontSize(slot: slot),
                             weight: .bold))
                         .lineLimit(1)
                     if isCurrent {
@@ -4096,20 +4100,20 @@ extension PlayerView {
                     .strokeBorder(
                         isCurrent ? Color.blue
                             : Color.white.opacity(
-                                offset == 0 ? 0.75 : 0.4),
+                                isSelection ? 0.75 : 0.4),
                         lineWidth: isCurrent ? 2.5
-                            : (offset == 0 ? 1.6 : 1)))
+                            : (isSelection ? 1.6 : 1)))
             .shadow(color: .black.opacity(0.45),
-                    radius: offset == 0 ? 14 : 8, y: 4)
+                    radius: isSelection ? 14 : 8, y: 4)
             .contentShape(RoundedRectangle(
                 cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.droplet)
-        .opacity(EpisodeArcLogic.opacity(distance: offset))
+        .opacity(EpisodeArcLogic.opacity(slot: slot))
         .rotationEffect(.degrees(
-            EpisodeArcLogic.rotationDegrees(offset: offset)))
+            EpisodeArcLogic.rotationDegrees(slot: slot)))
         .position(center)
-        .zIndex(Double(10 - abs(offset)))
+        .zIndex(EpisodeArcLogic.zIndex(slot: slot))
         // 从右下角冒出来 / 收回角里。
         .transition(.scale(scale: 0.3, anchor: .bottomTrailing)
             .combined(with: .opacity))

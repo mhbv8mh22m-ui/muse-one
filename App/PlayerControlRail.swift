@@ -213,12 +213,25 @@ enum TouchAdjustLogic {
 
 /// 弧形剧集（用户 2026-12-24 定版，12-25 确认加大）：
 /// 右下角「剧集」键呼出，卡片从右下角沿右边弧线延伸到
-/// 右上角，中间一张最大并往左探向画面、两个角最小往右收，
-/// 背景透明不遮视频；沿弧线上下滑动换焦点，
+/// 右上角。选择区在右下角（效果图里第 11 集的位置）：
+/// 焦点集落在这里放大，中间槽恢复正常小卡，其余槽位
+/// 大小不变；背景透明不遮视频，沿弧线上下滑动换焦点，
 /// 点哪张播哪张（真选集，不是花架子），无操作 2 秒收回。
 enum EpisodeArcLogic {
-    /// 一次露出的张数：焦点上下各 3 张。
+    /// 一次露出的张数：选择区上方 6 张 + 选择区 1 张。
     static let visibleRadius = 3
+    /// 选择区槽位：最下面一张（右下角），焦点集在这里放大。
+    static let selectionSlot = visibleRadius
+
+    static func isSelectionSlot(_ slot: Int) -> Bool {
+        slot == selectionSlot
+    }
+
+    /// 槽位 -3...3 对应的集下标：焦点集在选择区（槽位 3），
+    /// 上面的槽位依次是它前面的集，从上往下集数递增。
+    static func episodeIndex(focus: Int, slot: Int) -> Int {
+        focus + slot - selectionSlot
+    }
     /// 无操作自动收回秒数。
     static let autoHideSeconds = 2.0
 
@@ -246,66 +259,77 @@ enum EpisodeArcLogic {
         return clampedFocus(startFocus + steps, count: count)
     }
 
-    /// 离焦点越远越小：中间 1，两角约 0.55。
-    static func scale(distance: Int) -> CGFloat {
-        switch abs(distance) {
-        case 0: return 1
+    /// 槽位大小（用户 2026-12-25 定）：选择区（槽位 3，
+    /// 原第 11 集的位置）放大为 1，中间槽（原第 8 集）
+    /// 恢复正常小卡 0.55，其余槽位大小不变。
+    static func scale(slot: Int) -> CGFloat {
+        if isSelectionSlot(slot) { return 1 }
+        switch abs(slot) {
         case 1: return 0.82
         case 2: return 0.68
         default: return 0.55
         }
     }
 
-    /// 中间卡宽度：iPad 横屏（高约 820）232pt，
-    /// 比旧版 168pt 大一圈，集数和剧照都看得清；
-    /// 手机横屏随屏高收，不撑出画面。
-    static func cardWidth(distance: Int,
+    /// 选择区卡宽度：iPad 横屏（高约 820）232pt，
+    /// 集数和剧照都看得清；手机横屏随屏高收，
+    /// 不撑出画面。其余槽位按 scale 收。
+    static func cardWidth(slot: Int,
                           containerHeight: CGFloat) -> CGFloat {
         let base = min(232, max(132, containerHeight * 0.42))
-        return base * scale(distance: distance)
+        return base * scale(slot: slot)
     }
 
-    /// 集名字号跟着卡一起放大，离焦点越远越小。
-    static func titleFontSize(distance: Int) -> CGFloat {
-        switch abs(distance) {
-        case 0: return 19
+    /// 集名字号跟着卡走：选择区 19 号，中间槽恢复
+    /// 正常 13 号，其余槽位不变。
+    static func titleFontSize(slot: Int) -> CGFloat {
+        if isSelectionSlot(slot) { return 19 }
+        switch abs(slot) {
         case 1: return 16
         case 2: return 14
         default: return 13
         }
     }
 
-    /// 卡片中心点：从上往下集数递增（用户 2026-12-25
-    /// 真机指出旧版反了）——offset<0 是前面的集，往
-    /// 右上角走；offset>0 是后面的集，往右下角走。
-    /// 中间一张最往左探出，两角贴右边，成一条弧线。
+    /// 卡片中心点：槽位从上往下集数递增（用户 2026-12-25
+    /// 真机指出旧版反了），焦点集在最下面的选择区。
+    /// 槽位位置不变，只换大小：选择区放大、中间槽变小，
+    /// 其余槽位中心和大小都不动，仍成一条弧线。
     /// 整列略往上提，给右下「剧集」键和进度条留位。
-    static func center(offset: Int, container: CGSize) -> CGPoint {
-        let t = CGFloat(offset) / CGFloat(visibleRadius)
-        let width = cardWidth(distance: offset,
+    static func center(slot: Int, container: CGSize) -> CGPoint {
+        let t = CGFloat(slot) / CGFloat(visibleRadius)
+        let width = cardWidth(slot: slot,
                               containerHeight: container.height)
         let bulge = (1 - t * t) * 44
         let x = container.width - width / 2 - 18 - bulge
         let spacing = min(100, max(50,
             (container.height - 150) / 6))
         let y = container.height * 0.485
-            + CGFloat(offset) * spacing
+            + CGFloat(slot) * spacing
         return CGPoint(x: x, y: y)
     }
 
     /// 扇形倾斜跟着屏幕位置走：上半顺时针倾、
     /// 下半逆时针倾，越靠角倾斜越大，中间不斜。
-    static func rotationDegrees(offset: Int) -> Double {
-        Double(-offset) * 4
+    static func rotationDegrees(slot: Int) -> Double {
+        Double(-slot) * 4
     }
 
-    static func opacity(distance: Int) -> Double {
-        switch abs(distance) {
-        case 0: return 1
+    static func opacity(slot: Int) -> Double {
+        if isSelectionSlot(slot) { return 1 }
+        switch abs(slot) {
         case 1: return 0.95
         case 2: return 0.85
         default: return 0.72
         }
+    }
+
+    /// 选择区卡压在最上层，中间正常小卡退到它下面，
+    /// 其余槽位层级不变。
+    static func zIndex(slot: Int) -> Double {
+        if isSelectionSlot(slot) { return 10 }
+        if slot == 0 { return 7 }
+        return Double(10 - abs(slot))
     }
 }
 

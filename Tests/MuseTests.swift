@@ -4189,14 +4189,29 @@ extension MuseTests {
     }
 
     func testEpisodeArcLogic() {
-        // 中间最大、两角最小。
-        XCTAssertGreaterThan(EpisodeArcLogic.scale(distance: 0),
-                             EpisodeArcLogic.scale(distance: 1))
-        XCTAssertGreaterThan(EpisodeArcLogic.scale(distance: 1),
-                             EpisodeArcLogic.scale(distance: 3))
-        XCTAssertEqual(EpisodeArcLogic.scale(distance: -3),
-                       EpisodeArcLogic.scale(distance: 3))
-        // 上滑看后面的集，下滑回前面的集，焦点不越界。
+        // 选择区在右下角（效果图里第 11 集的位置，槽位 3）
+        // 放大，中间槽（原第 8 集）恢复正常小卡，
+        // 其余槽位大小不变。
+        XCTAssertTrue(EpisodeArcLogic.isSelectionSlot(3))
+        XCTAssertFalse(EpisodeArcLogic.isSelectionSlot(0))
+        XCTAssertEqual(EpisodeArcLogic.scale(slot: 3), 1)
+        XCTAssertEqual(EpisodeArcLogic.scale(slot: 0), 0.55)
+        XCTAssertEqual(EpisodeArcLogic.scale(slot: -3), 0.55)
+        XCTAssertEqual(EpisodeArcLogic.scale(slot: -2), 0.68)
+        XCTAssertEqual(EpisodeArcLogic.scale(slot: -1), 0.82)
+        XCTAssertEqual(EpisodeArcLogic.scale(slot: 1), 0.82)
+        XCTAssertEqual(EpisodeArcLogic.scale(slot: 2), 0.68)
+        // 焦点集落在选择区，上面的槽位依次是前面的集，
+        // 从上往下集数递增：焦点 10（第 11 集）时
+        // 七个槽位正好是第 5...11 集。
+        XCTAssertEqual(EpisodeArcLogic.episodeIndex(
+            focus: 10, slot: 3), 10)
+        XCTAssertEqual(EpisodeArcLogic.episodeIndex(
+            focus: 10, slot: 0), 7)
+        XCTAssertEqual(EpisodeArcLogic.episodeIndex(
+            focus: 10, slot: -3), 4)
+        // 上滑看后面的集（进入选择区），下滑回前面的集，
+        // 焦点不越界。
         XCTAssertEqual(EpisodeArcLogic.focusAfterDrag(
             startFocus: 5, translationHeight: -108, count: 20), 7)
         XCTAssertEqual(EpisodeArcLogic.focusAfterDrag(
@@ -4205,50 +4220,53 @@ extension MuseTests {
             startFocus: 0, translationHeight: 540, count: 20), 0)
         XCTAssertEqual(EpisodeArcLogic.focusAfterDrag(
             startFocus: 19, translationHeight: -540, count: 20), 19)
-        // 弧线从上往下集数递增（2026-12-25 真机指出
-        // 旧版反了）：前面的集往右上角，后面的集往
-        // 右下角，中间一张最往左探出；倾斜跟着位置走，
-        // 上半顺时针、下半逆时针。
+        // 槽位位置不变：从上往下排，倾斜跟着位置走，
+        // 上半顺时针、下半逆时针，中间不斜。
         let size = CGSize(width: 844, height: 390)
-        let middle = EpisodeArcLogic.center(offset: 0,
+        let middle = EpisodeArcLogic.center(slot: 0,
                                             container: size)
-        let top = EpisodeArcLogic.center(offset: -3,
+        let top = EpisodeArcLogic.center(slot: -3,
                                          container: size)
-        let bottom = EpisodeArcLogic.center(offset: 3,
+        let bottom = EpisodeArcLogic.center(slot: 3,
                                             container: size)
         XCTAssertLessThan(top.y, middle.y)
         XCTAssertGreaterThan(bottom.y, middle.y)
-        XCTAssertLessThan(middle.x, top.x)
-        XCTAssertLessThan(middle.x, bottom.x)
         XCTAssertGreaterThan(
-            EpisodeArcLogic.rotationDegrees(offset: -3), 0)
+            EpisodeArcLogic.rotationDegrees(slot: -3), 0)
         XCTAssertLessThan(
-            EpisodeArcLogic.rotationDegrees(offset: 3), 0)
+            EpisodeArcLogic.rotationDegrees(slot: 3), 0)
         XCTAssertEqual(
-            EpisodeArcLogic.rotationDegrees(offset: 0), 0)
-        // 选集加大（2026-12-25 确认效果图）：iPad 横屏
-        // 中间卡 232pt、集名 19 号，两角仍明显更小；
-        // 整列不压右下「剧集」键和进度条。
+            EpisodeArcLogic.rotationDegrees(slot: 0), 0)
+        // iPad 横屏选择区卡 232pt、集名 19 号；中间槽
+        // 恢复正常小卡，集名 13 号；其余槽位不变。
         XCTAssertEqual(EpisodeArcLogic.cardWidth(
-            distance: 0, containerHeight: 820), 232)
+            slot: 3, containerHeight: 820), 232)
         XCTAssertLessThan(EpisodeArcLogic.cardWidth(
-            distance: 3, containerHeight: 820), 140)
+            slot: 0, containerHeight: 820), 140)
+        XCTAssertEqual(EpisodeArcLogic.cardWidth(
+            slot: 0, containerHeight: 820),
+            EpisodeArcLogic.cardWidth(
+                slot: -3, containerHeight: 820))
         XCTAssertEqual(EpisodeArcLogic.titleFontSize(
-            distance: 0), 19)
-        XCTAssertGreaterThan(EpisodeArcLogic.titleFontSize(
-            distance: 0),
-            EpisodeArcLogic.titleFontSize(distance: 3))
+            slot: 3), 19)
+        XCTAssertEqual(EpisodeArcLogic.titleFontSize(
+            slot: 0), 13)
+        XCTAssertGreaterThan(EpisodeArcLogic.zIndex(slot: 3),
+                             EpisodeArcLogic.zIndex(slot: 0))
+        // 整列不压顶栏；选择区放大后下沿仍在进度条上方。
         let pad = CGSize(width: 1180, height: 820)
         let padBottom = EpisodeArcLogic.center(
-            offset: 3, container: pad)
+            slot: 3, container: pad)
         let padBottomHeight = EpisodeArcLogic.cardWidth(
-            distance: 3, containerHeight: pad.height) * 9 / 16
+            slot: 3, containerHeight: pad.height) * 9 / 16
         XCTAssertLessThan(
-            padBottom.y + padBottomHeight / 2, pad.height - 70)
+            padBottom.y + padBottomHeight / 2, pad.height - 50)
         let padTop = EpisodeArcLogic.center(
-            offset: -3, container: pad)
+            slot: -3, container: pad)
+        let padTopHeight = EpisodeArcLogic.cardWidth(
+            slot: -3, containerHeight: pad.height) * 9 / 16
         XCTAssertGreaterThan(
-            padTop.y - padBottomHeight / 2, 50)
+            padTop.y - padTopHeight / 2, 50)
         XCTAssertEqual(EpisodeArcLogic.autoHideSeconds, 2)
         // 「剧集」键移出播放面板常驻右下：点播有影片就给，
         // 历史续播没换集回调/没选集也给（现拉+就地解析），
