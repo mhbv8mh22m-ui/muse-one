@@ -3252,6 +3252,33 @@ extension MuseTests {
             -(1100 * 9.0 / 16.0 - 460) / 2, accuracy: 0.01)
     }
 
+    func testCinemaPagingTransition() {
+        // 翻页过渡：停稳无偏移无缩放；滑到一半画面
+        // 视差、信息反向滑且淡出；3D 海报两边倾斜。
+        XCTAssertEqual(CinemaPagingPolicy.imageParallax(
+            phase: 0), 0, accuracy: 0.01)
+        XCTAssertEqual(CinemaPagingPolicy.infoOpacity(
+            phase: 0), 1, accuracy: 0.01)
+        XCTAssertEqual(CinemaPagingPolicy.pageScale(
+            phase: 0), 1, accuracy: 0.01)
+        XCTAssertGreaterThan(CinemaPagingPolicy
+            .imageParallax(phase: 0.5), 0)
+        XCTAssertLessThan(CinemaPagingPolicy
+            .infoSlide(phase: 0.5), 0)
+        XCTAssertLessThan(CinemaPagingPolicy
+            .infoOpacity(phase: 0.5), 0.6)
+        XCTAssertLessThan(CinemaPagingPolicy
+            .pageScale(phase: 1), 1)
+        XCTAssertLessThan(CinemaPagingPolicy
+            .coverRotation(phase: 1), -30)
+        XCTAssertGreaterThan(CinemaPagingPolicy
+            .coverRotation(phase: -1), 30)
+        XCTAssertEqual(CinemaPagingPolicy.coverRotation(
+            phase: 0), 0, accuracy: 0.01)
+        XCTAssertLessThan(CinemaPagingPolicy
+            .coverScale(phase: 1), 0.9)
+    }
+
     func testDiscoverPanoramaHero() {
         // 全景大图：iPad 比手机高、都比旧版 460/520 大，
         // 卡片大小调节仍能缩放；热度行按轮播顺序。

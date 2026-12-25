@@ -1426,8 +1426,21 @@ struct NowView: View {
         .environment(\.colorScheme, .dark)
     }
 
-    /// 继续观看横排大卡：宽幅海报 + 进度条 + 百分比。
+    /// 继续观看：3D 海报翻页（参考视频「在看」页）——
+    /// 中间一张正对放大、两边倾斜，背景随海报换色，
+    /// 点中间续播。TV 保持宽卡横排（遥控器焦点）。
+    @ViewBuilder
     private var continueRow: some View {
+        #if os(tvOS)
+        continueWideRow
+        #else
+        ContinueCoverFlow(entries: continueEntries) { entry in
+            resumeEntry = entry
+        }
+        #endif
+    }
+
+    private var continueWideRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(alignment: .top, spacing: 12) {
                 ForEach(continueEntries) { entry in

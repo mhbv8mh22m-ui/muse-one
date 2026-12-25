@@ -306,6 +306,8 @@ struct DiscoverView: View {
     @AppStorage("discoverLayout") private var layout = "rows"
     @AppStorage("discoverSort") private var sort = "hot"
     @State private var heroIndex = 0
+    /// 大图翻页滚动位置（手指横滑停在哪张就是哪张）。
+    @State private var heroScrollID: Int?
     @State private var page = 1
     @State private var loadingMore = false
     @State private var hasMore = true
@@ -485,7 +487,28 @@ struct DiscoverView: View {
                                         // 头图下沿融进页面氛围色，
                                         // 和下面货架没有硬边
                                         DeepSeaHeroMelt()
+                                        // 翻页过渡：片名信息反向
+                                        // 滑入 + 淡入，比画面先
+                                        // 一步落位（参考视频）。
                                         heroInfo(index: index, item: item)
+                                            .scrollTransition(
+                                                .interactive,
+                                                axis: .horizontal
+                                            ) { content, phase in
+                                                content
+                                                    .offset(x: reduceMotion
+                                                        ? 0
+                                                        : CinemaPagingPolicy
+                                                            .infoSlide(
+                                                                phase:
+                                                                    phase.value))
+                                                    .opacity(reduceMotion
+                                                        ? 1
+                                                        : CinemaPagingPolicy
+                                                            .infoOpacity(
+                                                                phase:
+                                                                    phase.value))
+                                            }
                                     }
                                   }
                                   .buttonStyle(.droplet)
@@ -584,20 +607,72 @@ struct DiscoverView: View {
         .accessibilityHidden(true)
     }
 
+    /// 大图翻页：手机/iPad 手指横滑分页，画面视差
+    /// 慢移、整页轻微缩放变暗，停稳就是正图；
+    /// 不自动轮播。TV/Mac 保持系统分页（遥控器焦点）。
+    @ViewBuilder
+    private var heroPager: some View {
+        #if os(iOS)
+        ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(spacing: 0) {
+                ForEach(Array(sortedItems
+                    .prefix(wall.heroCount).enumerated()),
+                        id: \.offset) { index, item in
+                    heroPage(index: index, item: item)
+                        .containerRelativeFrame(.horizontal)
+                        .id(index)
+                        .scrollTransition(
+                            .interactive, axis: .horizontal
+                        ) { content, phase in
+                            content
+                                .offset(x: reduceMotion
+                                    ? 0
+                                    : CinemaPagingPolicy
+                                        .imageParallax(
+                                            phase: phase.value))
+                                .scaleEffect(reduceMotion
+                                    ? 1
+                                    : CinemaPagingPolicy
+                                        .pageScale(
+                                            phase: phase.value))
+                                .opacity(reduceMotion
+                                    ? 1
+                                    : CinemaPagingPolicy
+                                        .pageOpacity(
+                                            phase: phase.value))
+                        }
+                }
+            }
+            .scrollTargetLayout()
+        }
+        .scrollTargetBehavior(.paging)
+        .scrollPosition(id: $heroScrollID)
+        .onChange(of: heroScrollID) { _, newValue in
+            if let newValue, newValue != heroIndex {
+                withAnimation(.easeInOut(duration: 0.35)) {
+                    heroIndex = newValue
+                }
+            }
+        }
+        #else
+        TabView(selection: $heroIndex) {
+            ForEach(Array(sortedItems.prefix(wall.heroCount)
+                .enumerated()), id: \.offset) { index, item in
+                heroPage(index: index, item: item)
+            }
+        }
+        #if os(macOS)
+        .tabViewStyle(.automatic)
+        #else
+        .tabViewStyle(.page(indexDisplayMode: .never))
+        #endif
+        #endif
+    }
+
     @ViewBuilder
     private var heroCarousel: some View {
                         if !sortedItems.isEmpty {
-                            TabView(selection: $heroIndex) {
-                                ForEach(Array(sortedItems.prefix(wall.heroCount).enumerated()),
-                                        id: \.offset) { index, item in
-                                  heroPage(index: index, item: item)
-                                }
-                            }
-                            #if os(macOS)
-                            .tabViewStyle(.automatic)
-                            #else
-                            .tabViewStyle(.page(indexDisplayMode: .never))
-                            #endif
+                            heroPager
                             .frame(height: heroHeight)
                             // 预告喇叭键浮在右下，点一下开声
                             .overlay(alignment: .bottomTrailing) {
@@ -608,10 +683,13 @@ struct DiscoverView: View {
                                         .padding(.bottom, 34)
                                 }
                             }
-                            .onChange(of: heroIndex) { _, _ in
+                            .onChange(of: heroIndex) { _, newValue in
                                 // 手滑翻页换片，预告回静音，
                                 // 不突然出声；不自动轮播。
                                 heroTrailerMuted = true
+                                if heroScrollID != newValue {
+                                    heroScrollID = newValue
+                                }
                             }
                         }
     }
@@ -857,6 +935,9 @@ struct DiscoverView: View {
         // 只留静态氛围底：动态光团是 20fps 大模糊重绘，
         // 向下滑海报时停顿卡顿的主因之一，撤掉。
         AmbienceSpillBackground(ambience: ambience)
+            // 翻页换图，整页氛围色平滑换光不跳色。
+            .animation(.easeInOut(duration: 0.65),
+                       value: ambience)
     }
 
     /// 浮在海报墙上的头部：上边挂件合并成一排——
@@ -1000,12 +1081,48 @@ struct DiscoverView: View {
                              title: categoryLabel(currentCategoryID),
                              scale: wall.cardScale)
             }
+            // 备受欢迎宽卡横排（参考视频）：用第二类
+            // 的片单，没有第二类就用当前类后半段。
+            if let wide = wideRowItems, wide.count >= 3 {
+                DiscoverWideRow(title: "备受欢迎",
+                                items: wide,
+                                scale: wall.cardScale)
+            }
             ForEach(rows) { row in
                 categoryRow(row)
             }
+            // 分类浏览卡 + 高分榜双卡（参考视频下半页）。
+            if rows.count >= 2 {
+                DiscoverCategoryCards(
+                    rows: rows, currentID: currentCategoryID
+                ) { id in
+                    selectCategory(id)
+                    heroIndex = 0
+                }
+            }
+            DiscoverScoreBoard(items: scoreBoardItems)
         }
         .padding(.top, 6)
         .padding(.bottom, 16)
+    }
+
+    /// 宽卡片单：优先第二类（和榜单不重样），
+    /// 没有就取当前类第 9 部往后。
+    private var wideRowItems: [DiscoverItem]? {
+        if rows.count >= 2 {
+            return Array(rows[1].items.prefix(10))
+        }
+        let rest = Array(sortedItems.dropFirst(8).prefix(10))
+        return rest.isEmpty ? nil : rest
+    }
+
+    /// 高分榜数据：全部类合并去重，真实评分/年份排序。
+    private var scoreBoardItems: [DiscoverItem] {
+        var seen = Set<String>()
+        let all = rows.flatMap(\.items).filter {
+            seen.insert($0.title).inserted
+        }
+        return all.isEmpty ? sortedItems : all
     }
 
     private func categoryRow(_ row: DiscoverRow) -> some View {

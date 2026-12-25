@@ -1,0 +1,432 @@
+import SwiftUI
+
+// MARK: - 影院翻页效果（参考视频结构，原创实现）
+//
+// 学的是效果感觉，不抄对方品牌/标志/素材：
+// 1. 大图手指横滑翻页：画面视差慢移、片名信息反向
+//    滑入淡入、整页氛围色跟着当前海报换。
+// 2. 大图下面：备受欢迎宽卡横排、分类浏览卡、
+//    高分榜双卡（小图 + 名次列表）。
+// 3. 继续观看 3D 海报翻页：中间一张正对放大，
+//    两边向内倾斜，背景色随中间海报走。
+
+/// 翻页过渡参数（纯逻辑，单测锁住方向和幅度）：
+/// phase 是 scrollTransition 的相位，-1...1，
+/// 0 = 正停在这一页。
+enum CinemaPagingPolicy {
+    /// 大图视差：画面比手指慢一截，翻页时有纵深。
+    static func imageParallax(phase: Double) -> CGFloat {
+        CGFloat(phase) * 52
+    }
+    /// 片名信息反向滑：比画面快，先一步落位。
+    static func infoSlide(phase: Double) -> CGFloat {
+        CGFloat(phase) * -84
+    }
+    static func infoOpacity(phase: Double) -> Double {
+        max(0, 1 - abs(phase) * 1.15)
+    }
+    /// 整页轻微缩放/变暗，停稳时是 1。
+    static func pageScale(phase: Double) -> CGFloat {
+        1 - CGFloat(abs(phase)) * 0.035
+    }
+    static func pageOpacity(phase: Double) -> Double {
+        1 - abs(phase) * 0.22
+    }
+    /// 3D 海报翻页：两边向中间倾，中间正对。
+    static func coverRotation(phase: Double) -> Double {
+        phase * -38
+    }
+    static func coverScale(phase: Double) -> CGFloat {
+        1 - CGFloat(abs(phase)) * 0.16
+    }
+    static func coverOpacity(phase: Double) -> Double {
+        1 - abs(phase) * 0.35
+    }
+}
+
+/// 备受欢迎：宽幅大卡横排，剧照优先、竖海报
+/// 原比例垫模糊底不裁脸，片名压左下。
+struct DiscoverWideRow: View {
+    let title: String
+    let items: [DiscoverItem]
+    var scale: Double = 1.0
+
+    private var cardWidth: CGFloat {
+        (PadLayout.isPad ? 430 : 300) * scale
+    }
+    private var cardHeight: CGFloat { cardWidth * 9 / 16 }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            CineRowHeader(title: title)
+                .padding(.horizontal, PadLayout.isPad ? 34 : 20)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 14) {
+                    ForEach(items) { item in
+                        NavigationLink(value: item.sourceContext) {
+                            wideCard(item)
+                        }
+                        .buttonStyle(.droplet)
+                        .accessibilityLabel(
+                            "\(item.title)，点开搜索片源")
+                    }
+                }
+                .padding(.horizontal, PadLayout.isPad ? 34 : 20)
+                .padding(.vertical, 4)
+            }
+        }
+        .padding(.vertical, 10)
+    }
+
+    private func wideCard(_ item: DiscoverItem) -> some View {
+        ZStack(alignment: .bottomLeading) {
+            CachedPosterImage(
+                url: URL(string: item.backdrop
+                         ?? item.poster ?? ""),
+                maxPixel: 900) { image in
+                if item.backdrop != nil {
+                    image.resizable().scaledToFill()
+                } else {
+                    ZStack {
+                        image.resizable().scaledToFill()
+                            .blur(radius: 18)
+                            .overlay(Color.black.opacity(0.35))
+                        image.resizable().scaledToFit()
+                    }
+                }
+            } placeholder: { Theme.amberGradient }
+            .frame(width: cardWidth, height: cardHeight)
+            .clipped()
+            LinearGradient(colors: [.clear,
+                                    .black.opacity(0.72)],
+                           startPoint: .center,
+                           endPoint: .bottom)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title)
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                if let rating = item.rating, !rating.isEmpty {
+                    Text("★ \(rating)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.amber)
+                }
+            }
+            .padding(14)
+        }
+        .frame(width: cardWidth, height: cardHeight)
+        .clipShape(RoundedRectangle(cornerRadius: 16,
+                                    style: .continuous))
+        .shadow(color: .black.opacity(0.35),
+                radius: 10, y: 5)
+    }
+}
+
+/// 分类浏览：每类一张卡，海报拼贴垫底 + 类名，
+/// 点哪类就切到哪类（真功能，不是摆设）。
+struct DiscoverCategoryCards: View {
+    let rows: [DiscoverRow]
+    let currentID: String
+    let onSelect: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            CineRowHeader(title: "分类浏览")
+                .padding(.horizontal, PadLayout.isPad ? 34 : 20)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 14) {
+                    ForEach(rows) { row in
+                        Button { onSelect(row.id) } label: {
+                            categoryCard(row)
+                        }
+                        .buttonStyle(.droplet)
+                        .accessibilityLabel("切到\(row.label)")
+                    }
+                }
+                .padding(.horizontal, PadLayout.isPad ? 34 : 20)
+                .padding(.vertical, 4)
+            }
+        }
+        .padding(.vertical, 10)
+    }
+
+    private func categoryCard(_ row: DiscoverRow) -> some View {
+        let width: CGFloat = PadLayout.isPad ? 300 : 220
+        return HStack(spacing: 12) {
+            // 三张小海报叠拼，一眼看出这一类有什么。
+            ZStack {
+                ForEach(Array(row.items.prefix(3).enumerated()),
+                        id: \.offset) { index, item in
+                    CachedPosterImage(
+                        url: URL(string: item.poster ?? ""),
+                        maxPixel: 400) { image in
+                        image.resizable().scaledToFit()
+                    } placeholder: { Theme.amberGradient }
+                    .frame(width: 44, height: 66)
+                    .clipShape(RoundedRectangle(cornerRadius: 7))
+                    .rotationEffect(.degrees(
+                        Double(index - 1) * 9))
+                    .offset(x: CGFloat(index - 1) * 26)
+                }
+            }
+            .frame(width: 104, height: 76)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(row.label)
+                    .font(.headline.weight(.bold))
+                    .lineLimit(1)
+                Text("\(row.items.count) 部")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if row.id == currentID {
+                    Text("正在看")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Theme.amber)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .frame(width: width)
+        .background(.ultraThinMaterial,
+                    in: RoundedRectangle(cornerRadius: 16,
+                                         style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16,
+                             style: .continuous)
+                .strokeBorder(
+                    row.id == currentID
+                        ? Theme.amber.opacity(0.8)
+                        : .white.opacity(0.12),
+                    lineWidth: row.id == currentID ? 2 : 1)
+        }
+    }
+}
+
+/// 高分榜双卡：左卡评分最高、右卡最新上映，
+/// 每卡前五名小图 + 名次列表，点行找片源。
+/// 数据全来自当前分类真实列表，不编造。
+struct DiscoverScoreBoard: View {
+    let items: [DiscoverItem]
+
+    private var topRated: [DiscoverItem] {
+        Array(items.sorted {
+            (Double($0.rating ?? "") ?? 0)
+                > (Double($1.rating ?? "") ?? 0)
+        }.prefix(5))
+    }
+    private var newest: [DiscoverItem] {
+        Array(items.sorted {
+            ($0.year ?? "") > ($1.year ?? "")
+        }.prefix(5))
+    }
+
+    var body: some View {
+        if topRated.count >= 3 {
+            VStack(alignment: .leading, spacing: 12) {
+                CineRowHeader(title: "高分榜")
+                    .padding(.horizontal,
+                             PadLayout.isPad ? 34 : 20)
+                HStack(alignment: .top, spacing: 14) {
+                    boardCard(title: "评分最高",
+                              items: topRated) { item in
+                        item.rating.map { "★ \($0)" } ?? ""
+                    }
+                    if newest.count >= 3 {
+                        boardCard(title: "最新上映",
+                                  items: newest) { item in
+                            item.year ?? ""
+                        }
+                    }
+                }
+                .padding(.horizontal, PadLayout.isPad ? 34 : 20)
+            }
+            .padding(.vertical, 10)
+        }
+    }
+
+    private func boardCard(
+        title: String, items: [DiscoverItem],
+        badge: @escaping (DiscoverItem) -> String
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("《 \(title) 》")
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(.secondary)
+            ForEach(Array(items.enumerated()),
+                    id: \.element.id) { index, item in
+                NavigationLink(value: item.sourceContext) {
+                    HStack(spacing: 10) {
+                        Text("\(index + 1)")
+                            .font(.headline.weight(.black))
+                            .foregroundStyle(
+                                index == 0
+                                    ? Theme.amber : .secondary)
+                            .frame(width: 20)
+                        CachedPosterImage(
+                            url: URL(string: item.poster ?? ""),
+                            maxPixel: 300) { image in
+                            image.resizable().scaledToFit()
+                        } placeholder: { Theme.amberGradient }
+                        .frame(width: 34, height: 50)
+                        .clipShape(RoundedRectangle(
+                            cornerRadius: 6))
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(item.title)
+                                .font(.subheadline.weight(
+                                    .semibold))
+                                .lineLimit(1)
+                            let text = badge(item)
+                            if !text.isEmpty {
+                                Text(text)
+                                    .font(.caption)
+                                    .foregroundStyle(Theme.amber)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.droplet)
+                .accessibilityLabel(
+                    "第 \(index + 1) 名，\(item.title)")
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.ultraThinMaterial,
+                    in: RoundedRectangle(cornerRadius: 18,
+                                         style: .continuous))
+    }
+}
+
+/// 继续观看 3D 海报翻页：手指横滑，中间一张正对
+/// 放大、两边向内倾斜变暗，背景氛围色随中间
+/// 海报走；点中间那张直接续播。
+struct ContinueCoverFlow: View {
+    let entries: [HistoryEntry]
+    let onResume: (HistoryEntry) -> Void
+    @State private var centerID: String?
+    @Environment(\.accessibilityReduceMotion)
+    private var reduceMotion
+
+    private var cardWidth: CGFloat {
+        PadLayout.isPad ? 230 : 168
+    }
+    private var cardHeight: CGFloat { cardWidth * 1.5 }
+
+    private var centerEntry: HistoryEntry? {
+        entries.first { $0.id == centerID } ?? entries.first
+    }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 18) {
+                    ForEach(entries) { entry in
+                        coverCard(entry)
+                            .id(entry.id)
+                            .scrollTransition(
+                                .interactive, axis: .horizontal
+                            ) { content, phase in
+                                content
+                                    .rotation3DEffect(
+                                        .degrees(reduceMotion
+                                            ? 0
+                                            : CinemaPagingPolicy
+                                                .coverRotation(
+                                                    phase:
+                                                        phase.value)),
+                                        axis: (x: 0, y: 1, z: 0),
+                                        perspective: 0.55)
+                                    .scaleEffect(reduceMotion
+                                        ? 1
+                                        : CinemaPagingPolicy
+                                            .coverScale(
+                                                phase: phase.value))
+                                    .opacity(CinemaPagingPolicy
+                                        .coverOpacity(
+                                            phase: phase.value))
+                            }
+                    }
+                }
+                .scrollTargetLayout()
+                .padding(.vertical, 16)
+            }
+            .scrollTargetBehavior(.viewAligned)
+            .scrollPosition(id: $centerID)
+            .contentMargins(.horizontal,
+                            PadLayout.isPad ? 300 : 110,
+                            for: .scrollContent)
+            if let centerEntry {
+                VStack(spacing: 2) {
+                    Text(centerEntry.item.title)
+                        .font(.headline.weight(.bold))
+                        .lineLimit(1)
+                    Text(centerEntry.episodeTitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 20)
+                .animation(.easeInOut(duration: 0.3),
+                           value: centerEntry.id)
+            }
+        }
+        .background {
+            // 背景色随中间海报走，翻页整块换光。
+            LinearGradient(
+                colors: [
+                    PosterRGB.fallback(
+                        forTitle: centerEntry?.item.title ?? "")
+                        .ambience.color.opacity(0.55),
+                    Color.black.opacity(0.25),
+                ],
+                startPoint: .top, endPoint: .bottom)
+            .animation(.easeInOut(duration: 0.55),
+                       value: centerEntry?.id)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 22,
+                                    style: .continuous))
+        .padding(.horizontal, 10)
+    }
+
+    private func coverCard(_ entry: HistoryEntry) -> some View {
+        Button { onResume(entry) } label: {
+            ZStack(alignment: .bottomLeading) {
+                CachedPosterImage(
+                    url: entry.item.pic
+                        .flatMap(URL.init(string:)),
+                    maxPixel: 700) { image in
+                    image.resizable().scaledToFit()
+                } placeholder: { Theme.amberGradient }
+                .frame(width: cardWidth, height: cardHeight)
+                .clipped()
+                if let fraction = entry.progressFraction {
+                    GeometryReader { geo in
+                        VStack {
+                            Spacer()
+                            ZStack(alignment: .leading) {
+                                Capsule()
+                                    .fill(.white.opacity(0.3))
+                                Capsule()
+                                    .fill(Theme.amber)
+                                    .frame(width: geo.size.width
+                                           * fraction)
+                            }
+                            .frame(height: 4)
+                            .padding(10)
+                        }
+                    }
+                }
+            }
+            .frame(width: cardWidth, height: cardHeight)
+            .clipShape(RoundedRectangle(cornerRadius: 16,
+                                        style: .continuous))
+            .shadow(color: .black.opacity(0.45),
+                    radius: 14, y: 8)
+        }
+        .buttonStyle(.droplet)
+        .accessibilityLabel(
+            "继续观看 \(entry.item.title) \(entry.episodeTitle)")
+    }
+}
