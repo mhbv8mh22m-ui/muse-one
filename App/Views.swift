@@ -5608,21 +5608,29 @@ struct SettingsView: View {
                 // 参考视频的设置结构：顶部头卡 + 一列清单式分组，
                 // 每行彩色图标+浅色主字，点行进各自副页；
                 // 头卡用鲸鱼深海底色（与图标/开场同色系）。
-                VStack(alignment: .leading, spacing: 14) {
+                // 整齐版（2026-12-25 用户定版）：全设置统一一套
+                // 规矩——组标题小灰字、卡片圆角 20、行高 56、
+                // 图标 36 方托、主字 17、右侧当前值 + 箭头。
+                // 分组顺序：播放 / 源与插件 / 外观 / 数据 / 助手 / 其他，
+                // 功能一个不少，只统一排版，不推翻已定版的样子。
+                VStack(alignment: .leading, spacing: 22) {
                     brandHeader
+                    playbackGroup
                     sourcesGroup
-                    interfaceGroup
+                    appearanceGroup
                     dataGroup
                     assistantGroup
-                    settingsGroup {
+                    settingsGroup("其他") {
                         settingRow("积分与 Pro", "crown",
-                                   slot: "settings.pro") { proPage }
+                                   slot: "settings.pro",
+                                   value: points.isPro() ? "Pro" : nil) { proPage }
                         settingRow("关于 Muse One", "info.circle",
-                                   slot: "settings.about") { aboutPage }
+                                   slot: "settings.about",
+                                   value: appVersionText) { aboutPage }
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
                 // iPad 设置收成居中一列，不横着摊满整屏。
                 .frame(maxWidth: PadLayout.isPad ? 860 : .infinity)
                 .frame(maxWidth: .infinity)
@@ -5673,18 +5681,6 @@ struct SettingsView: View {
                     colors: [.black.opacity(0.28), .clear,
                              .black.opacity(0.30)],
                     startPoint: .top, endPoint: .bottom)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Muse One")
-                        .font(.title3.weight(.black))
-                        .foregroundStyle(.white)
-                    Label(network.statusText, systemImage: "wifi")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                        .padding(.horizontal, 9).padding(.vertical, 4)
-                        .background(.black.opacity(0.28), in: Capsule())
-                }
-                .padding(16)
             }
             .frame(height: profileBannerHeight)
             .clipShape(RoundedRectangle(cornerRadius: 24))
@@ -5723,7 +5719,7 @@ struct SettingsView: View {
         #else
         // iPad 卡片宽，头图加高让整条鲸鱼显示得大而完整；
         // 手机宽度和原图比例接近，保持原高。
-        return PadLayout.isPad ? 300 : 205
+        return PadLayout.isPad ? 260 : 190
         #endif
     }
 
@@ -5731,7 +5727,7 @@ struct SettingsView: View {
         #if os(tvOS)
         return 140
         #else
-        return 104
+        return 88
         #endif
     }
 
@@ -5918,38 +5914,72 @@ struct SettingsView: View {
         profileAvatarKind = ProfileAvatar.customKind
     }
 
-    /// 清单式分组：一张卡里多行，行间细分隔线（参考视频结构）。
+    /// 整齐版分组：组标题小灰字在卡外，卡内多行等高、
+    /// 行间细分隔线（学参考的结构感觉，原创实现）。
     private func settingsGroup<Content: View>(
+        _ title: String,
         @ViewBuilder content: () -> Content) -> some View {
-        VStack(spacing: 0) { content() }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 6)
-            .glassCard()
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.leading, 4)
+            VStack(spacing: 0) { content() }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 4)
+                .glassCard(cornerRadius: 20)
+        }
     }
 
     private func settingRow<Dest: View>(_ title: String, _ icon: String,
                                         slot: String? = nil,
+                                        value: String? = nil,
                                         @ViewBuilder dest: @escaping () -> Dest) -> some View {
         NavigationLink { LazyDestinationView { dest() } } label: {
             HStack(spacing: 14) {
                 settingIcon(icon, slot: slot)
                 Text(title)
-                    .font(.headline.weight(.semibold))
-                    .foregroundStyle(Color.primary.opacity(0.68))
-                Spacer()
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 12)
+                if let value, !value.isEmpty {
+                    Text(value)
+                        .font(.system(size: 15))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
                 Image(systemName: "chevron.right")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Color.primary.opacity(0.38))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.primary.opacity(0.32))
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 13)
+            .frame(maxWidth: .infinity, minHeight: 56,
+                   alignment: .leading)
             .contentShape(Rectangle())
             .overlay(alignment: .bottom) {
                 Divider().padding(.leading, 50)
             }
         }
         .buttonStyle(.droplet)
-        .accessibilityLabel(title)
+        .accessibilityLabel(value.map { "\(title)，\($0)" } ?? title)
+    }
+
+    /// 右侧当前值文案：只报真实状态，拿不到就不显示、不编造。
+    private var appearanceValueText: String {
+        switch appearance {
+        case "light": return "浅色"
+        case "auto": return "跟随系统"
+        default: return "深色"
+        }
+    }
+
+    private var kernelValueText: String {
+        switch kernel {
+        case "av": return "AVPlayer"
+        case "strong": return "mpv"
+        case "vlc": return "VLC"
+        default: return "自动"
+        }
     }
 
     /// 设置图标：每项自己的颜色 + 同色淡圆托；
@@ -5963,10 +5993,13 @@ struct SettingsView: View {
         } ?? Color.primary.opacity(0.68)
         return ZStack {
             if iconStyle != "droplet" && iconStyle != "badge" {
-                Circle().fill(color.opacity(
-                    Theme.isLight ? 0.12 : 0.20))
+                // 整齐版：统一 36 方托 + 白图标，每项自己的颜色。
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(color)
+                StyledIcon(base: icon, color: .white, size: 18)
+            } else {
+                StyledIcon(base: icon, color: color, size: 20)
             }
-            StyledIcon(base: icon, color: color, size: 20)
         }
         .frame(width: 36, height: 36)
     }
@@ -6008,13 +6041,17 @@ struct SettingsView: View {
     // MARK: 单独导航列表（每项一行、各自副页）
 
     private var sourcesGroup: some View {
-        settingsGroup {
+        settingsGroup("源与插件") {
             settingRow("订阅源", "antenna.radiowaves.left.and.right",
-                       slot: "settings.subscription") {
+                       slot: "settings.subscription",
+                       value: store.subscriptions.isEmpty
+                           ? nil : "\(store.subscriptions.count) 个仓") {
                 subpage("订阅源") { subscriptionCard }
             }
             settingRow("直播源", "tv",
-                       slot: "settings.live") {
+                       slot: "settings.live",
+                       value: store.playlists.isEmpty
+                           ? nil : "\(store.playlists.count) 个") {
                 subpage("直播源") { liveCard }
             }
             settingRow("插件源", "puzzlepiece.extension",
@@ -6026,11 +6063,15 @@ struct SettingsView: View {
                 subpage("源测速") { speedCard }
             }
             settingRow("网盘", "externaldrive",
-                       slot: "settings.drive") {
+                       slot: "settings.drive",
+                       value: store.drives.isEmpty
+                           ? nil : "\(store.drives.count) 个") {
                 subpage("网盘") { driveCard }
             }
             settingRow("媒体库", "server.rack",
-                       slot: "settings.library") { MediaServersView() }
+                       slot: "settings.library",
+                       value: store.mediaServers.isEmpty
+                           ? nil : "\(store.mediaServers.count) 个") { MediaServersView() }
             settingRow("本地文件", "folder",
                        slot: "settings.local") { LocalFilesView() }
             settingRow("发现", "safari",
@@ -6040,43 +6081,56 @@ struct SettingsView: View {
         }
     }
 
-    private var interfaceGroup: some View {
-        settingsGroup {
+    private var playbackGroup: some View {
+        settingsGroup("播放") {
+            settingRow("播放", "play.rectangle",
+                       slot: "settings.playback",
+                       value: kernelValueText) {
+                subpage("播放") { playbackCard }
+            }
+            settingRow("字幕", "captions.bubble",
+                       slot: "settings.subtitle",
+                       value: openSubtitlesKey.isEmpty ? nil : "已保存") {
+                subpage("字幕") { subtitleCard }
+            }
+            settingRow("陪看", "eyes",
+                       slot: "settings.companion",
+                       value: companionMode ? "开" : "关") {
+                subpage("陪看") { companionCard }
+            }
+        }
+    }
+
+    private var appearanceGroup: some View {
+        settingsGroup("外观") {
             settingRow("外观", "paintbrush",
-                       slot: "settings.appearance") {
+                       slot: "settings.appearance",
+                       value: appearanceValueText) {
                 subpage("外观") { appearanceCard }
             }
             settingRow("底部栏", "rectangle.bottomthird.inset.filled",
                        slot: "settings.bottombar") {
                 subpage("底部栏") { bottomBarCard }
             }
-            settingRow("播放", "play.rectangle",
-                       slot: "settings.playback") {
-                subpage("播放") { playbackCard }
-            }
-            settingRow("字幕", "captions.bubble",
-                       slot: "settings.subtitle") {
-                subpage("字幕") { subtitleCard }
-            }
-            settingRow("陪看", "eyes",
-                       slot: "settings.companion") {
-                subpage("陪看") { companionCard }
-            }
         }
     }
 
     private var dataGroup: some View {
-        settingsGroup {
+        settingsGroup("数据") {
             settingRow("iCloud 同步", "icloud",
-                       slot: "settings.icloud") {
+                       slot: "settings.icloud",
+                       value: cloudSync.enabled ? "开" : "关") {
                 subpage("iCloud 同步") { iCloudCard }
             }
             settingRow("播放历史", "clock.arrow.circlepath",
-                       slot: "settings.history") { PlaybackHistoryView() }
+                       slot: "settings.history",
+                       value: store.history.isEmpty
+                           ? nil : "\(store.history.count) 条") { PlaybackHistoryView() }
             settingRow("我的下载", "arrow.down.circle",
                        slot: "settings.downloads") { DownloadsView() }
             settingRow("缓存", "internaldrive",
-                       slot: "settings.cache") {
+                       slot: "settings.cache",
+                       value: cacheSizeText) {
                 subpage("缓存") { cacheCard }
             }
             settingRow("儿童模式", "lock.shield",
@@ -6085,9 +6139,10 @@ struct SettingsView: View {
     }
 
     private var assistantGroup: some View {
-        settingsGroup {
+        settingsGroup("助手") {
             settingRow("助手", "sparkles",
-                       slot: "settings.assistant") {
+                       slot: "settings.assistant",
+                       value: assistantEnabled ? assistantName : "关") {
                 subpage("助手") { aiCard }
             }
             settingRow("语音与唤醒", "waveform",
@@ -6149,16 +6204,16 @@ struct SettingsView: View {
 
     private func card<Content: View>(_ title: String,
                                      @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             Text(title)
-                .font(.title3.weight(.black))
+                .font(.system(size: 20, weight: .bold))
                 .foregroundStyle(.primary)
             content()
         }
         .lineSpacing(3)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(18)
-        .glassCard()
+        .padding(20)
+        .glassCard(cornerRadius: 20)
     }
 
     private func field(_ placeholder: String, text: Binding<String>) -> some View {
