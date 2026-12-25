@@ -982,6 +982,7 @@ struct DiscoverView: View {
         .padding(.horizontal, 6)
         .padding(.vertical, 3)
         .liquidGlassCapsule(onDark: true)
+        .topBarGlassRim(onDark: true)
         .padding(.top, 14)
     }
 

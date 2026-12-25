@@ -1419,6 +1419,7 @@ struct NowView: View {
           .padding(.horizontal, 6)
           .padding(.vertical, 3)
           .liquidGlassCapsule(onDark: true)
+          .topBarGlassRim(onDark: true)
           AssistantCornerButton(onDark: true, prominent: true)
         }
         .padding(.top, 54)

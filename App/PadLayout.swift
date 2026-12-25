@@ -383,6 +383,9 @@ struct PadTopBar: View {
         // 不发灰。之前顶栏走 softEdge 自绘磨砂档，
         // 绕开了系统玻璃，所以比自定义栏灰、没质感。
         .liquidGlassCapsule(onDark: !isLight)
+        // 顶栏玻璃收边：上沿高光 + 下沿折射 + 投影，
+        // 浮在亮海报上边缘也清楚，不压海报颜色。
+        .topBarGlassRim(onDark: !isLight)
         // 玻璃明暗跟外观走：深色按深色渲染压海报，
         // 浅色按浅色渲染配黑字，不再白字压白底。
         .environment(\.colorScheme, isLight ? .light : .dark)
@@ -439,19 +442,31 @@ struct PadTopBar: View {
                 .frame(height: 36)
                 .background {
                     if selected {
+                        // 选中水滴：玻璃小胶囊，上亮下透，
+                        // 红字压在上面亮海报也看得清。
                         Capsule()
-                            .fill(isLight
-                                  ? Color.black.opacity(0.07)
-                                  : Color.white.opacity(0.12))
+                            .fill(LinearGradient(
+                                colors: isLight
+                                    ? [Color.black.opacity(0.10),
+                                       Color.black.opacity(0.05)]
+                                    : [Color.white.opacity(0.30),
+                                       Color.white.opacity(0.13)],
+                                startPoint: .top,
+                                endPoint: .bottom))
                             .overlay {
-                                // 选中胶囊的边同样淡化，
-                                // 靠红字+淡底区分，不勾硬边。
                                 Capsule().strokeBorder(
-                                    isLight
-                                    ? Color.black.opacity(0.06)
-                                    : Color.white.opacity(0.05),
-                                    lineWidth: 0.7)
+                                    LinearGradient(
+                                        colors: [
+                                            .white.opacity(
+                                                isLight ? 0.5 : 0.75),
+                                            .white.opacity(0.15),
+                                        ],
+                                        startPoint: .top,
+                                        endPoint: .bottom),
+                                    lineWidth: 0.9)
                             }
+                            .shadow(color: .black.opacity(0.22),
+                                    radius: 6, y: 2)
                             .matchedGeometryEffect(
                                 id: "padTopDroplet", in: droplet)
                     }

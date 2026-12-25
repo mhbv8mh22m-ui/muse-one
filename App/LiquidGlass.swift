@@ -204,6 +204,39 @@ extension View {
                     softEdge: softEdge)
     }
 
+    /// 顶栏玻璃收边：系统 glassEffect 只给折射，
+    /// 亮海报上顶栏边缘容易糊掉。这一层补上参考
+    /// 视频那种浮动胶囊的质感——上沿镜面高光、
+    /// 两侧渐隐描边、下沿折射亮线、柔和投影；
+    /// 不压底色，海报颜色照样透出来。
+    func topBarGlassRim(onDark: Bool = true) -> some View {
+        overlay {
+            Capsule()
+                .stroke(
+                    LinearGradient(
+                        colors: [
+                            .white.opacity(onDark ? 0.85 : 0.95),
+                            .white.opacity(0.22),
+                            .white.opacity(onDark ? 0.45 : 0.35),
+                        ],
+                        startPoint: .top, endPoint: .bottom),
+                    lineWidth: 1.1)
+                .allowsHitTesting(false)
+        }
+        .overlay {
+            // 顶部内高光：光打在玻璃上沿的薄亮面。
+            Capsule()
+                .fill(LinearGradient(
+                    colors: [.white.opacity(onDark ? 0.20 : 0.42),
+                             .clear],
+                    startPoint: .top,
+                    endPoint: UnitPoint(x: 0.5, y: 0.55)))
+                .allowsHitTesting(false)
+        }
+        .shadow(color: .black.opacity(onDark ? 0.42 : 0.16),
+                radius: 16, y: 7)
+    }
+
     /// 液态玻璃圆钮。
     func liquidGlassCircle(tint: Color? = nil,
                            interactive: Bool = true,
