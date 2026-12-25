@@ -7,10 +7,10 @@ import SwiftUI
 // 现在只留这一份：
 // - fill：有横版剧照或竖屏，整幅铺满、偏上裁切保脸；
 // - posterRight：横屏只有竖海报，整张靠右原比例，
-//   左缘渐隐进同图模糊底。发现页左侧这块区域
-//   不再只是模糊空区，预告片就在这里播放
-//   （2026-12-25 用户圈出定版）；详情页预告仍
-//   整幅盖住。海报不放大、不硬铺满裁字裁脸。
+//   左缘渐隐进同图模糊底（没预告时的打底）。
+//   预告播起来整幅铺满大图区域盖住海报
+//   （2026-12-25 用户定版「把这个区域铺满」）。
+//   海报本身不放大、不硬铺满裁字裁脸。
 
 enum CineHeroLayout {
     /// 竖海报原比例（2:3）靠右占的宽度，只作
@@ -20,17 +20,12 @@ enum CineHeroLayout {
         min(width * 0.46, height * 2 / 3)
     }
 
-    /// 左侧预告区域宽度：海报左边的模糊区整块
-    /// 给预告，再向右探进海报左缘渐隐带一点，
-    /// 右缘淡出接到海报，不留硬缝。iPad 横屏
-    /// 约占屏宽七成，就是用户圈出的那块。
+    /// 预告区域宽度：整幅铺满，就是大图全宽。
+    /// 以前只占左侧约七成、右边留海报，用户看完
+    /// 效果图定版铺满（2026-12-25）。
     static func trailerRegionWidth(width: CGFloat,
                                    height: CGFloat) -> CGFloat {
-        let overlap = min(48, width * 0.04)
-        let region = width
-            - posterWidth(width: width, height: height)
-            + overlap
-        return min(width, max(width * 0.52, region))
+        width
     }
 }
 

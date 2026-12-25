@@ -509,59 +509,28 @@ struct DiscoverView: View {
     }
 
     /// 当前大图自己播预告：海报打底，约 1 秒后静音
-    /// 淡入，查不到保持海报，不飘粒子。横屏只有竖
-    /// 海报时，预告只播在左侧原模糊区域（用户圈出
-    /// 的那块），右侧海报整张保留，预告右缘渐隐
-    /// 接到海报；有横版剧照或竖屏才整幅播。
+    /// 淡入，查不到保持海报，不飘粒子。预告整幅
+    /// 铺满大图区域（2026-12-25 用户定版「把这个
+    /// 区域铺满」），不再只占左侧一块、右边留海报；
+    /// 没预告时仍是原比例海报靠右 + 模糊垫底。
     private func heroTrailerLayer(index: Int,
                                   item: DiscoverItem) -> some View {
-        let fillsFullBleed = DiscoverHeroLayout.heroFillsFullBleed(
-            isPortrait: isPortraitLayout,
-            hasBackdrop: item.backdrop != nil)
-        return GeometryReader { geo in
-            HStack(spacing: 0) {
-                HeroTrailerOverlay(
-                    title: item.title,
-                    year: item.year,
-                    isActive: index == heroIndex,
-                    muted: heroTrailerMuted,
-                    doubanID: item.doubanID,
-                    doubanType: item.doubanType
-                ) { title, playing in
-                    if playing {
-                        heroTrailerTitle = title
-                    } else if heroTrailerTitle == title {
-                        heroTrailerTitle = nil
-                    }
-                }
-                .frame(
-                    width: fillsFullBleed
-                        ? geo.size.width
-                        : CineHeroLayout.trailerRegionWidth(
-                            width: geo.size.width,
-                            height: heroHeight),
-                    height: heroHeight)
-                .clipped()
-                .mask {
-                    if fillsFullBleed {
-                        Rectangle()
-                    } else {
-                        LinearGradient(
-                            stops: [
-                                .init(color: .black, location: 0),
-                                .init(color: .black, location: 0.78),
-                                .init(color: .clear, location: 1),
-                            ],
-                            startPoint: .leading,
-                            endPoint: .trailing)
-                    }
-                }
-                if !fillsFullBleed {
-                    Spacer(minLength: 0)
+        GeometryReader { geo in
+            HeroTrailerOverlay(
+                title: item.title,
+                year: item.year,
+                isActive: index == heroIndex,
+                muted: heroTrailerMuted,
+                doubanID: item.doubanID,
+                doubanType: item.doubanType
+            ) { title, playing in
+                if playing {
+                    heroTrailerTitle = title
+                } else if heroTrailerTitle == title {
+                    heroTrailerTitle = nil
                 }
             }
-            .frame(width: geo.size.width, height: heroHeight,
-                   alignment: .leading)
+            .frame(width: geo.size.width, height: heroHeight)
             .clipped()
         }
         .frame(maxWidth: .infinity)
