@@ -292,18 +292,21 @@ struct SubscriptionRecord: Codable, Identifiable {
     var spider: String?
 
     /// 仓有没有真名字（多仓条目给的「肥猫」「王二小」）。
-    /// 名字等于地址域名（gh-proxy.org）是没拿到名字时的
-    /// 兜底，不算真名字：刷新逐个重拉仓时不能拿域名把
-    /// 真名字覆盖掉，一排仓全变成同一个域名分不清。
+    /// 名字等于地址域名（gh-proxy.org）或等于地址文件名
+    /// （feimao）都是没拿到名字时的兜底，不算真名字：
+    /// 刷新逐个重拉仓时不能拿兜底把真名字覆盖掉。
     var hasRealName: Bool {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return false }
-        return trimmed != URL(string: urlString)?.host
+        if trimmed == URL(string: urlString)?.host { return false }
+        return trimmed.lowercased()
+            != Self.fileStem(for: urlString).lowercased()
     }
 
-    /// 显示用仓名：有真名字用真名字；名字已被域名占了的
-    /// 旧数据，从地址文件名认仓（…/output/feimao.json →
-    /// feimao），至少每个仓不一样；再认不出才用域名。
+    /// 显示用仓名：有真名字用真名字；名字已被域名或拼音
+    /// 文件名占了的旧数据，按系统语言显示中文仓名
+    /// （…/output/feimao.json → 肥猫），不用重新添加多仓；
+    /// 认不出的仓保留文件名，至少每个仓不一样。
     var displayName: String {
         if hasRealName {
             return name.trimmingCharacters(in: .whitespaces)
@@ -311,18 +314,46 @@ struct SubscriptionRecord: Codable, Identifiable {
         return Self.fallbackName(for: urlString)
     }
 
-    /// 没名字时的兜底名：优先地址最后一段文件名（去扩展名），
-    /// 通用名（index/config）没区分度，退回域名。
-    static func fallbackName(for urlString: String) -> String {
-        let url = URL(string: urlString)
-        let stem = url?.deletingPathExtension().lastPathComponent
+    /// 常见仓的拼音文件名 → 中文名（多仓条目里给的名字）。
+    /// 系统是中文界面，仓名就该显示中文，不露拼音文件名。
+    static let knownChineseNames: [String: String] = [
+        "feimao": "肥猫",
+        "wangerxiao": "王二小",
+        "laoliubei": "老刘备",
+        "xiaoma": "小马",
+        "fantaiying": "饭太硬",
+        "xiaohezi": "小盒子单仓",
+        "xh2_t3": "小盒子多仓",
+        "citong": "刺桐娱乐",
+        "gao_js": "高天流云",
+        "shiguang": "拾光多仓",
+        "tinghao": "挺好多仓",
+        "fish": "小鱼",
+        "tvbox443": "极简单仓",
+        "hccx": "何诚茶锈",
+    ]
+
+    /// 地址最后一段文件名（去扩展名）。
+    static func fileStem(for urlString: String) -> String {
+        URL(string: urlString)?.deletingPathExtension()
+            .lastPathComponent
             .removingPercentEncoding?
             .trimmingCharacters(in: .whitespaces) ?? ""
+    }
+
+    /// 没名字时的兜底名：已知仓先给中文名；其余用地址
+    /// 最后一段文件名（去扩展名），通用名（index/config）
+    /// 没区分度，退回域名。
+    static func fallbackName(for urlString: String) -> String {
+        let stem = fileStem(for: urlString)
+        if let chinese = knownChineseNames[stem.lowercased()] {
+            return chinese
+        }
         let generic: Set<String> = ["", "index", "config", "api"]
         if !generic.contains(stem.lowercased()) {
             return stem
         }
-        return url?.host ?? "订阅"
+        return URL(string: urlString)?.host ?? "订阅"
     }
 }
 

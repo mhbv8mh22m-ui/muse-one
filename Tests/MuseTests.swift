@@ -2085,19 +2085,29 @@ extension MuseTests {
             sites: [], lives: [], spider: nil)
         XCTAssertTrue(named.hasRealName)
         XCTAssertEqual(named.displayName, "肥猫")
-        // 名字被域名占了的旧数据：从文件名认仓，不再一排
-        // 全是 gh-proxy.org 分不清。
+        // 名字被域名占了的旧数据：从文件名认仓并显示中文名，
+        // 不再一排全是 gh-proxy.org 或拼音分不清。
         let clobbered = SubscriptionRecord(
             name: "gh-proxy.org",
             urlString: "https://gh-proxy.org/https://raw.githubusercontent.com/x/output/wangerxiao.json",
             sites: [], lives: [], spider: nil)
         XCTAssertFalse(clobbered.hasRealName)
-        XCTAssertEqual(clobbered.displayName, "wangerxiao")
-        // 通用文件名退回域名；空名同样走兜底。
+        XCTAssertEqual(clobbered.displayName, "王二小")
+        // 名字已被拼音文件名占了的旧数据同样认中文名，
+        // 不用重新添加多仓，刷新时也不算真名字。
+        let pinyin = SubscriptionRecord(
+            name: "feimao",
+            urlString: "https://gh-proxy.org/https://raw.githubusercontent.com/x/output/feimao.json",
+            sites: [], lives: [], spider: nil)
+        XCTAssertFalse(pinyin.hasRealName)
+        XCTAssertEqual(pinyin.displayName, "肥猫")
+        XCTAssertEqual(SubscriptionRecord.fallbackName(
+            for: "https://example.com/gao_js.json"), "高天流云")
+        // 通用文件名退回域名；不认识的仓保留文件名。
         XCTAssertEqual(SubscriptionRecord.fallbackName(
             for: "https://example.com/index.json"), "example.com")
         XCTAssertEqual(SubscriptionRecord.fallbackName(
-            for: "https://example.com/tinghao.json"), "tinghao")
+            for: "https://example.com/svip.json"), "svip")
     }
 
     func testVideoAspectModeCycle() {
