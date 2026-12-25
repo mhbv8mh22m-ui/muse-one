@@ -4205,19 +4205,27 @@ extension MuseTests {
             startFocus: 0, translationHeight: 540, count: 20), 0)
         XCTAssertEqual(EpisodeArcLogic.focusAfterDrag(
             startFocus: 19, translationHeight: -540, count: 20), 19)
-        // 弧线：后面的集往右上角，前面的集往右下角，
-        // 中间一张最往左探出。
+        // 弧线从上往下集数递增（2026-12-25 真机指出
+        // 旧版反了）：前面的集往右上角，后面的集往
+        // 右下角，中间一张最往左探出；倾斜跟着位置走，
+        // 上半顺时针、下半逆时针。
         let size = CGSize(width: 844, height: 390)
         let middle = EpisodeArcLogic.center(offset: 0,
                                             container: size)
-        let top = EpisodeArcLogic.center(offset: 3,
+        let top = EpisodeArcLogic.center(offset: -3,
                                          container: size)
-        let bottom = EpisodeArcLogic.center(offset: -3,
+        let bottom = EpisodeArcLogic.center(offset: 3,
                                             container: size)
         XCTAssertLessThan(top.y, middle.y)
         XCTAssertGreaterThan(bottom.y, middle.y)
         XCTAssertLessThan(middle.x, top.x)
         XCTAssertLessThan(middle.x, bottom.x)
+        XCTAssertGreaterThan(
+            EpisodeArcLogic.rotationDegrees(offset: -3), 0)
+        XCTAssertLessThan(
+            EpisodeArcLogic.rotationDegrees(offset: 3), 0)
+        XCTAssertEqual(
+            EpisodeArcLogic.rotationDegrees(offset: 0), 0)
         // 选集加大（2026-12-25 确认效果图）：iPad 横屏
         // 中间卡 232pt、集名 19 号，两角仍明显更小；
         // 整列不压右下「剧集」键和进度条。
@@ -4232,13 +4240,13 @@ extension MuseTests {
             EpisodeArcLogic.titleFontSize(distance: 3))
         let pad = CGSize(width: 1180, height: 820)
         let padBottom = EpisodeArcLogic.center(
-            offset: -3, container: pad)
+            offset: 3, container: pad)
         let padBottomHeight = EpisodeArcLogic.cardWidth(
             distance: 3, containerHeight: pad.height) * 9 / 16
         XCTAssertLessThan(
             padBottom.y + padBottomHeight / 2, pad.height - 70)
         let padTop = EpisodeArcLogic.center(
-            offset: 3, container: pad)
+            offset: -3, container: pad)
         XCTAssertGreaterThan(
             padTop.y - padBottomHeight / 2, 50)
         XCTAssertEqual(EpisodeArcLogic.autoHideSeconds, 2)

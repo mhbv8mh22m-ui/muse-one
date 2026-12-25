@@ -275,8 +275,9 @@ enum EpisodeArcLogic {
         }
     }
 
-    /// 卡片中心点：offset>0 是后面的集，往右上角走；
-    /// offset<0 是前面的集，往右下角（呼出键）走。
+    /// 卡片中心点：从上往下集数递增（用户 2026-12-25
+    /// 真机指出旧版反了）——offset<0 是前面的集，往
+    /// 右上角走；offset>0 是后面的集，往右下角走。
     /// 中间一张最往左探出，两角贴右边，成一条弧线。
     /// 整列略往上提，给右下「剧集」键和进度条留位。
     static func center(offset: Int, container: CGSize) -> CGPoint {
@@ -288,13 +289,14 @@ enum EpisodeArcLogic {
         let spacing = min(100, max(50,
             (container.height - 150) / 6))
         let y = container.height * 0.485
-            - CGFloat(offset) * spacing
+            + CGFloat(offset) * spacing
         return CGPoint(x: x, y: y)
     }
 
-    /// 扇形倾斜：越靠角倾斜越大，中间不斜。
+    /// 扇形倾斜跟着屏幕位置走：上半顺时针倾、
+    /// 下半逆时针倾，越靠角倾斜越大，中间不斜。
     static func rotationDegrees(offset: Int) -> Double {
-        Double(offset) * 4
+        Double(-offset) * 4
     }
 
     static func opacity(distance: Int) -> Double {
