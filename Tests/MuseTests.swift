@@ -2135,6 +2135,18 @@ extension MuseTests {
         XCTAssertGreaterThan(
             TrailerRevealPolicy.fallbackRevealMilliseconds,
             TrailerRevealPolicy.revealDelayMilliseconds)
+        // 详情上滑浮层：上滑过阈值展开、下滑收起，
+        // 浮层占下半截六成（上滑效果图）。
+        XCTAssertTrue(DetailSheetPolicy
+            .shouldExpand(translationHeight: -80))
+        XCTAssertFalse(DetailSheetPolicy
+            .shouldExpand(translationHeight: -30))
+        XCTAssertTrue(DetailSheetPolicy
+            .shouldCollapse(translationHeight: 80))
+        XCTAssertFalse(DetailSheetPolicy
+            .shouldCollapse(translationHeight: 30))
+        XCTAssertEqual(DetailSheetPolicy.expandedFraction,
+                       0.60, accuracy: 0.001)
         // 从播放页返回：小头像同一个形象复用播放器接着播，
         // 不重建（重建会先黑屏、大图盖住现在播放页）；
         // 换形象才新建。

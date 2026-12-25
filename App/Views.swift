@@ -2922,14 +2922,150 @@ struct EpisodeChip: View {
 
 // MARK: - Detail & episodes
 
+
+// MARK: - 详情上滑浮层（按上滑效果图定版）
+// 上半海报/预告收小，片名留在浮层上方；下半深炭紫
+// 浮层盖上来：把手、简介、按钮排、选集、相关推荐。
+// 发现详情（找片源页）与源详情共用同一套，不再一处
+// 改了另一处还是旧样子（真机反馈：详情没改）。
+
+enum DetailSheetPolicy {
+    /// 浮层占屏高比例（效果图约下半截六成）。
+    static let expandedFraction: CGFloat = 0.60
+    /// 上滑/下滑过这个距离才展开/收起，不误触。
+    static let dragThreshold: CGFloat = 60
+    static func shouldExpand(translationHeight: CGFloat) -> Bool {
+        translationHeight < -dragThreshold
+    }
+    static func shouldCollapse(translationHeight: CGFloat) -> Bool {
+        translationHeight > dragThreshold
+    }
+    /// 浮层底色：深炭紫，和货架面同一家。
+    static let panelColor = Color(
+        red: 0.07, green: 0.06, blue: 0.11)
+}
+
+struct DetailSheetPanel<Content: View>: View {
+    let height: CGFloat
+    let dragOffset: CGFloat
+    var onHandleDrag: (CGFloat) -> Void
+    var onHandleDragEnd: (CGFloat) -> Void
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Capsule()
+                .fill(.white.opacity(0.35))
+                .frame(width: 56, height: 5)
+                .padding(.top, 10)
+                .padding(.bottom, 6)
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 8)
+                        .onChanged {
+                            onHandleDrag($0.translation.height)
+                        }
+                        .onEnded {
+                            onHandleDragEnd($0.translation.height)
+                        })
+                .accessibilityLabel("下滑收起详情")
+            ScrollView {
+                content()
+                    .padding(.horizontal, PadLayout.isPad
+                             ? MuseDesign.pagePaddingPad
+                             : MuseDesign.pagePaddingPhone)
+                    .padding(.bottom, 28)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: height)
+        .background(
+            DetailSheetPolicy.panelColor,
+            in: UnevenRoundedRectangle(
+                topLeadingRadius: 28, topTrailingRadius: 28,
+                style: .continuous))
+        .shadow(color: .black.opacity(0.5), radius: 24, y: -8)
+        .offset(y: dragOffset)
+        .environment(\.colorScheme, .dark)
+        .foregroundStyle(.white)
+    }
+}
+
+/// 选集小格：当前集白底黑字，其余深色玻璃格，
+/// 看过的集名带一点金（效果图 1 白、2-7 深、… 展开）。
+struct DetailEpisodeChip: View {
+    let label: String
+    let selected: Bool
+    var watched: Bool = false
+
+    var body: some View {
+        Text(label)
+            .font(.headline.weight(.semibold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .foregroundStyle(selected ? .black
+                             : watched ? Theme.amber : .white)
+            .frame(minWidth: 56)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 13)
+            .background(
+                selected ? Color.white
+                    : Color.white.opacity(0.10),
+                in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(.white.opacity(0.18), lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+/// 详情按钮排：白色主按钮 + 玻璃次按钮（效果图同款）。
+struct DetailGlassButton: View {
+    let title: String
+    var systemImage: String? = nil
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                }
+                Text(title).fontWeight(.semibold)
+            }
+            .font(.headline)
+            .foregroundStyle(.white)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 13)
+            .background(Color.white.opacity(0.10),
+                        in: Capsule())
+            .overlay(Capsule().strokeBorder(
+                .white.opacity(0.22), lineWidth: 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.droplet)
+    }
+}
+
 struct DetailView: View {
     @EnvironmentObject private var store: Store
+    @Environment(\.dismiss) private var dismiss
     @State var item: VodItem
     @State private var loadingDetail = false
     @State private var reversed = false
+    /// 上滑浮层（按上滑效果图）：展开后简介/按钮/
+    /// 选集在下半截深色浮层里，片名留在浮层上方。
+    @State private var sheetExpanded = false
+    @State private var sheetDrag: CGFloat = 0
+    @State private var showAllEpisodes = false
+    @State private var trailerMuted = true
+    @State private var trailerPlaying = false
 
     /// 上次看到的那集（有则「继续播放」续它，不跳回第一集）。
     private var resume: Episode? { store.resumeEpisode(for: item) }
+    private var playEpisode: Episode? {
+        resume ?? item.episodeGroups.first?.episodes.first
+    }
 
     var body: some View {
         #if os(tvOS)
@@ -2942,154 +3078,395 @@ struct DetailView: View {
     }
 
     private var phoneBody: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                // 详情头图：海报打底，约 1 秒后自动播放预告
-                // （静音循环，右下喇叭开声），照电视详情页的感觉。
-                TrailerHeroView(item: item)
-                HStack(alignment: .top, spacing: 16) {
-                    CachedPosterImage(url: item.pic.flatMap(URL.init(string:))) { image in
-                        OriginalPosterImage(image: image)
-                    } placeholder: {
-                        Color.secondary.opacity(0.15)
-                            .aspectRatio(2 / 3, contentMode: .fill)
+        GeometryReader { geo in
+            let panelHeight = geo.size.height
+                * DetailSheetPolicy.expandedFraction
+            ZStack(alignment: .bottom) {
+                detailBackground(size: geo.size)
+                detailBottomInfo(panelHeight: panelHeight)
+                DetailSheetPanel(
+                    height: panelHeight,
+                    dragOffset: sheetExpanded
+                        ? max(0, sheetDrag)
+                        : panelHeight + min(0, sheetDrag),
+                    onHandleDrag: { sheetDrag = max(0, $0) },
+                    onHandleDragEnd: { height in
+                        if DetailSheetPolicy
+                            .shouldCollapse(
+                                translationHeight: height) {
+                            sheetExpanded = false
+                        }
+                        sheetDrag = 0
                     }
-                    .frame(width: 112)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .shadow(color: .black.opacity(0.6), radius: 10, y: 6)
+                ) {
+                    detailSheetContent
+                }
+                detailTopBar
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
+            .animation(.spring(response: 0.42,
+                               dampingFraction: 0.86),
+                       value: sheetExpanded)
+            // 整页上滑展开浮层；展开后只认把手下滑收起，
+            // 浮层里照常滚动，不和选集滚动打架。
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 24)
+                    .onChanged { value in
+                        guard !sheetExpanded else { return }
+                        sheetDrag = min(
+                            0, value.translation.height)
+                    }
+                    .onEnded { value in
+                        guard !sheetExpanded else { return }
+                        if DetailSheetPolicy.shouldExpand(
+                            translationHeight:
+                                value.translation.height) {
+                            sheetExpanded = true
+                        }
+                        sheetDrag = 0
+                    })
+        }
+        .ignoresSafeArea()
+        .hidesPadShell()
+        #if os(iOS)
+        .toolbar(.hidden, for: .navigationBar)
+        .navigationBarBackButtonHidden(true)
+        #endif
+        .task { await loadDetailIfNeeded() }
+    }
 
-                    VStack(alignment: .leading, spacing: 7) {
-                        // 干净片名 + 收小一档：长 SEO 标题
-                        // 原样大字显示又大又乱（真机反馈）。
-                        Text(item.displayTitle)
-                            .font(.title3.weight(.bold))
+    /// 整屏背景：海报铺满打底，预告在上面接着播，
+    /// 和发现详情同一套，不再是旧的头图+小海报排版。
+    private func detailBackground(size: CGSize) -> some View {
+        ZStack {
+            Color.black
+            CachedPosterImage(
+                url: item.pic.flatMap(URL.init(string:)),
+                maxPixel: PosterImageLoader.heroMaxPixel
+            ) { image in
+                CineHeroImage(
+                    image: image,
+                    width: size.width, height: size.height,
+                    mode: PadLayout.isPad
+                        && size.width > size.height
+                        ? .posterRight : .fill)
+            } placeholder: {
+                MusePosterPlaceholder()
+                    .frame(width: size.width,
+                           height: size.height)
+            }
+            HeroTrailerOverlay(
+                title: item.displayTitle,
+                year: item.year,
+                isActive: true,
+                muted: trailerMuted
+            ) { _, playing in
+                trailerPlaying = playing
+            }
+            .frame(width: size.width, height: size.height)
+            .clipped()
+            LinearGradient(
+                colors: [.black.opacity(0.45), .clear],
+                startPoint: .top, endPoint: .center)
+            LinearGradient(
+                colors: [.clear, .black.opacity(0.55)],
+                startPoint: .center, endPoint: .bottom)
+        }
+        .frame(width: size.width, height: size.height)
+        .clipped()
+        .allowsHitTesting(false)
+    }
+
+    private var detailTopBar: some View {
+        VStack {
+            HStack {
+                Button { dismiss() } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .background(Color.black.opacity(0.38),
+                                    in: Circle())
+                        .overlay(Circle().strokeBorder(
+                            .white.opacity(0.28), lineWidth: 1))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.droplet)
+                .accessibilityLabel("返回")
+                Spacer()
+                if trailerPlaying {
+                    HeroTrailerMuteButton(
+                        muted: $trailerMuted)
+                }
+            }
+            .padding(.horizontal, PadLayout.isPad
+                     ? MuseDesign.pagePaddingPad
+                     : MuseDesign.pagePaddingPhone)
+            .padding(.top, 54)
+            Spacer()
+        }
+    }
+
+    /// 左下片名/年份评分；没展开时右下白色播放键，
+    /// 顶部小把手提示上滑。展开后片名升到浮层上方。
+    private func detailBottomInfo(
+        panelHeight: CGFloat
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Spacer(minLength: 0)
+            if !sheetExpanded {
+                Button {
+                    sheetExpanded = true
+                } label: {
+                    VStack(spacing: 2) {
+                        Capsule()
+                            .fill(.white.opacity(0.45))
+                            .frame(width: 48, height: 5)
+                        Text("上滑查看详情")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(
+                                .white.opacity(0.75))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.droplet)
+                .padding(.bottom, 14)
+                .accessibilityLabel("上滑查看详情")
+            }
+            HStack(alignment: .bottom, spacing: 14) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(item.displayTitle)
+                        .font(.system(
+                            size: PadLayout.isPad
+                                ? MuseDesign.detailTitlePad
+                                : MuseDesign.detailTitlePhone,
+                            weight: .bold, design: .serif))
+                        .lineLimit(2)
+                    if !item.metaLine.isEmpty {
+                        Text(item.metaLine)
+                            .font(.subheadline)
+                            .foregroundStyle(
+                                .white.opacity(0.85))
+                            .lineLimit(1)
+                    }
+                    if !sheetExpanded,
+                       let content = item.content?
+                        .strippedHTML, !content.isEmpty {
+                        Text(content)
+                            .font(.subheadline)
+                            .foregroundStyle(
+                                .white.opacity(0.8))
                             .lineLimit(2)
-                        if !item.metaLine.isEmpty {
-                            Text(item.metaLine)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(2)
-                        }
-                        if let director = item.director, !director.isEmpty {
-                            Text("导演：\(director)")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        if let actor = item.actor, !actor.isEmpty {
-                            Text("主演：\(actor)")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(2)
-                        }
-                        Button {
-                            store.toggleFavorite(item)
-                        } label: {
-                            Label(
-                                store.isFavorite(item) ? "已收藏" : "收藏",
-                                systemImage: store.isFavorite(item) ? "heart.fill" : "heart"
-                            )
-                        }
-                        .buttonStyle(.droplet)
                     }
-                    Spacer()
                 }
-                .padding(.horizontal, 12)
+                Spacer(minLength: 0)
+                if !sheetExpanded, let playEpisode {
+                    NavigationLink {
+                        ResolvePlayView(
+                            item: item, episode: playEpisode)
+                    } label: {
+                        HStack(spacing: 7) {
+                            Image(systemName: "play.fill")
+                            Text(resume == nil
+                                 ? "立即播放" : "继续播放")
+                                .fontWeight(.bold)
+                        }
+                        .font(.headline)
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 22)
+                        .padding(.vertical, 13)
+                        .background(.white, in: Capsule())
+                    }
+                    .buttonStyle(.droplet)
+                }
+            }
+            .foregroundStyle(.white)
+            .shadow(color: .black.opacity(0.45),
+                    radius: 8, y: 2)
+            .padding(.horizontal, PadLayout.isPad
+                     ? MuseDesign.pagePaddingPad
+                     : MuseDesign.pagePaddingPhone)
+            .padding(.bottom, sheetExpanded
+                     ? panelHeight + 18 : 26)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity,
+               alignment: .bottom)
+    }
 
-                if let content = item.content?.strippedHTML, !content.isEmpty {
+    /// 浮层内容：简介、按钮排、选集（效果图顺序）。
+    private var detailSheetContent: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            if let content = item.content?.strippedHTML,
+               !content.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("简介")
+                        .font(.title3.weight(.bold))
                     Text(content)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineSpacing(3)
-                        .padding(.horizontal, 12)
-                }
-
-                if loadingDetail {
-                    PosterWallSkeleton(label: "正在获取剧集…", compact: true)
-                } else if item.episodeGroups.isEmpty {
-                    EmptyHint(title: "没有可播放的剧集", message: "这个来源没有返回播放地址。")
-                } else {
-
-                    // 看过就续上次那集并写明集名，没看过才第一集。
-                    if let playEpisode = resume
-                        ?? item.episodeGroups.first?.episodes.first {
-                        NavigationLink {
-                            ResolvePlayView(item: item, episode: playEpisode)
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "play.fill")
-                                Text(resume.map {
-                                    "继续播放 · \($0.title)"
-                                } ?? "立即播放")
-                                    .fontWeight(.bold)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.8)
-                            }
-                            .font(.title3)
-                            .foregroundStyle(Theme.onAmber)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 17)
-                            .background(Theme.amberGradient,
-                                        in: RoundedRectangle(cornerRadius: 18))
-                            .shadow(color: Theme.amber.opacity(0.45), radius: 14)
-                        }
-                        .buttonStyle(.droplet)
-                        .padding(.horizontal, 12)
+                        .font(.body)
+                        .foregroundStyle(.white.opacity(0.85))
+                        .lineSpacing(4)
+                    if let director = item.director,
+                       !director.isEmpty {
+                        Text("导演：\(director)")
+                            .font(.subheadline)
+                            .foregroundStyle(
+                                .white.opacity(0.65))
                     }
-
-                    ForEach(item.episodeGroups, id: \.source) { group in
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack {
-                                Text(group.source).font(.headline.weight(.bold))
-                                Spacer()
-                                Button(reversed ? "正序" : "倒序") {
-                                    reversed.toggle()
-                                }
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(Theme.amber)
-                                .buttonStyle(.droplet)
-                            }
-                            LazyVGrid(
-                                columns: [GridItem(.adaptive(
-                                        minimum: {
-                                            #if os(tvOS)
-                                            return 150
-                                            #else
-                                            return 96
-                                            #endif
-                                        }()), spacing: 10)],
-                                spacing: 10
-                            ) {
-                                ForEach(reversed ? group.episodes.reversed() : group.episodes) { episode in
-                                    NavigationLink {
-                                        ResolvePlayView(item: item, episode: episode)
-                                    } label: {
-                                        EpisodeChip(
-                                            title: episode.title,
-                                            watched: store.savedPosition(
-                                                itemTitle: item.title,
-                                                episode: episode) > 5)
-                                    }
-                                    .buttonStyle(.droplet)
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 12)
+                    if let actor = item.actor, !actor.isEmpty {
+                        Text("主演：\(actor)")
+                            .font(.subheadline)
+                            .foregroundStyle(
+                                .white.opacity(0.65))
+                            .lineLimit(2)
                     }
                 }
             }
-            .padding(.bottom, 18)
+            HStack(spacing: 12) {
+                if let playEpisode {
+                    NavigationLink {
+                        ResolvePlayView(
+                            item: item, episode: playEpisode)
+                    } label: {
+                        HStack(spacing: 7) {
+                            Image(systemName: "play.fill")
+                            Text(resume.map {
+                                "继续播放 · \($0.title)"
+                            } ?? "立即播放")
+                                .fontWeight(.bold)
+                                .lineLimit(1)
+                        }
+                        .font(.headline)
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 22)
+                        .padding(.vertical, 13)
+                        .background(.white, in: Capsule())
+                    }
+                    .buttonStyle(.droplet)
+                }
+                DetailGlassButton(
+                    title: store.isFavorite(item)
+                        ? "已收藏" : "收藏",
+                    systemImage: store.isFavorite(item)
+                        ? "heart.fill" : "heart"
+                ) {
+                    store.toggleFavorite(item)
+                }
+                ShareLink(item: item.displayTitle) {
+                    Text("分享")
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 22)
+                        .padding(.vertical, 13)
+                        .background(Color.white.opacity(0.10),
+                                    in: Capsule())
+                        .overlay(Capsule().strokeBorder(
+                            .white.opacity(0.22),
+                            lineWidth: 1))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.droplet)
+                Spacer(minLength: 0)
+            }
+            if loadingDetail {
+                PosterWallSkeleton(
+                    label: "正在获取剧集…", compact: true)
+            } else if item.episodeGroups.isEmpty {
+                Text("这个来源没有返回播放地址。")
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.7))
+            } else {
+                ForEach(Array(item.episodeGroups.enumerated()),
+                        id: \.element.source) { index, group in
+                    detailEpisodeSection(
+                        group: group, isFirst: index == 0)
+                }
+            }
         }
-        .cinemaBackground()
-        .hidesPadShell()
-        #if os(iOS)
-        .ignoresSafeArea(.container, edges: .leading)
-        #endif
-        .navigationTitle(item.displayTitle)
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
-        .task { await loadDetailIfNeeded() }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 6)
+    }
+
+    private func detailEpisodeSection(
+        group: (source: String, episodes: [Episode]),
+        isFirst: Bool
+    ) -> some View {
+        let episodes = reversed
+            ? Array(group.episodes.reversed())
+            : group.episodes
+        let visible = showAllEpisodes
+            ? episodes : Array(episodes.prefix(7))
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(isFirst ? "选集" : group.source)
+                    .font(.title3.weight(.bold))
+                Spacer()
+                if isFirst {
+                    Text(group.source)
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.7))
+                        .lineLimit(1)
+                }
+                Button(reversed ? "正序" : "倒序") {
+                    reversed.toggle()
+                }
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Theme.amber)
+                .buttonStyle(.droplet)
+            }
+            if showAllEpisodes {
+                LazyVGrid(
+                    columns: [GridItem(
+                        .adaptive(minimum: 64), spacing: 10)],
+                    spacing: 10
+                ) {
+                    ForEach(visible) { episode in
+                        detailEpisodeLink(episode)
+                    }
+                }
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(visible) { episode in
+                            detailEpisodeLink(episode)
+                        }
+                        if episodes.count > visible.count {
+                            Button {
+                                showAllEpisodes = true
+                            } label: {
+                                DetailEpisodeChip(
+                                    label: "…", selected: false)
+                            }
+                            .buttonStyle(.droplet)
+                            .accessibilityLabel("展开全部选集")
+                        }
+                    }
+                }
+                .scrollClipDisabled()
+            }
+        }
+    }
+
+    private func detailEpisodeLink(
+        _ episode: Episode
+    ) -> some View {
+        let label = PortraitPlayerLogic
+            .episodeNumber(fromTitle: episode.title)
+            .map(String.init) ?? episode.title
+        let selected = episode.title
+            == (resume?.title ?? playEpisode?.title)
+        return NavigationLink {
+            ResolvePlayView(item: item, episode: episode)
+        } label: {
+            DetailEpisodeChip(
+                label: label, selected: selected,
+                watched: store.savedPosition(
+                    itemTitle: item.title,
+                    episode: episode) > 5)
+        }
+        .buttonStyle(.droplet)
+        .accessibilityLabel(episode.title)
     }
 
     /// Search results sometimes lack play URLs; fetch the full detail.
@@ -3184,6 +3561,13 @@ struct SearchView: View {
     /// 找源、展开列表都不碰它，预告照播。
     @State private var trailerMuted = true
     @State private var trailerPlaying = false
+    /// 上滑浮层（按上滑效果图）：简介/按钮/选集/
+    /// 相关推荐在下半截深色浮层里。
+    @State private var sheetExpanded = false
+    @State private var sheetDrag: CGFloat = 0
+    @State private var sheetDetailItem: VodItem?
+    @State private var fetchingSheetDetail = false
+    @State private var showAllSheetEpisodes = false
 
     /// 从发现页带片名进来且没改关键词：只认同名精确结果。
     /// 自己改了关键词就回到普通搜索，不再过滤。
@@ -3549,82 +3933,448 @@ struct SearchView: View {
     /// 列表；列表按速度快、画质好排前面，一次
     /// 显示五个，往下滑看后面。点哪行播哪行。
     private var detailSourceContent: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Spacer(minLength: 0)
-            if showSourceList {
-                sourceListCard
-                    .transition(.move(edge: .bottom)
-                        .combined(with: .opacity))
-            } else {
-                HStack(alignment: .bottom, spacing: 14) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(initialKeyword)
-                            .font(.system(size: PadLayout.isPad
-                                              ? MuseDesign.detailTitlePad
-                                              : MuseDesign.detailTitlePhone,
-                                          weight: .bold,
-                                          design: .serif))
-                            .lineLimit(2)
-                        if let meta = detailMetaLine {
-                            Text(meta)
-                                .font(.subheadline)
-                                .foregroundStyle(
-                                    .white.opacity(0.85))
-                                .lineLimit(1)
-                        }
-                        if let overview = context?.overview,
-                           !overview.isEmpty {
-                            Text(overview)
-                                .font(.subheadline)
-                                .foregroundStyle(
-                                    .white.opacity(0.8))
-                                .lineLimit(2)
-                        }
-                    }
+        GeometryReader { geo in
+            let panelHeight = geo.size.height
+                * DetailSheetPolicy.expandedFraction
+            ZStack(alignment: .bottom) {
+                VStack(alignment: .leading, spacing: 0) {
                     Spacer(minLength: 0)
-                    Button {
-                        withAnimation(
-                            .easeInOut(duration: 0.25)) {
-                            showSourceList = true
-                        }
-                    } label: {
-                        HStack(spacing: 7) {
-                            if searching {
-                                ProgressView()
-                                    .controlSize(.small)
-                                    .tint(.black)
-                            } else {
-                                Image(systemName: "play.fill")
+                    if showSourceList {
+                        sourceListCard
+                            .transition(.move(edge: .bottom)
+                                .combined(with: .opacity))
+                    } else {
+                        if !sheetExpanded {
+                            Button {
+                                sheetExpanded = true
+                            } label: {
+                                VStack(spacing: 2) {
+                                    Capsule()
+                                        .fill(.white.opacity(0.45))
+                                        .frame(width: 48,
+                                               height: 5)
+                                    Text("上滑查看详情")
+                                        .font(.caption
+                                            .weight(.semibold))
+                                        .foregroundStyle(
+                                            .white.opacity(0.75))
+                                }
+                                .frame(maxWidth: .infinity)
+                                .contentShape(Rectangle())
                             }
-                            Text("找片源播放")
-                                .fontWeight(.bold)
+                            .buttonStyle(.droplet)
+                            .padding(.bottom, 14)
+                            .accessibilityLabel("上滑查看详情")
                         }
-                        .font(.headline)
-                        .foregroundStyle(.black)
-                        .padding(.horizontal, 22)
-                        .padding(.vertical, 13)
-                        .background(.white, in: Capsule())
+                        HStack(alignment: .bottom,
+                               spacing: 14) {
+                            VStack(alignment: .leading,
+                                   spacing: 6) {
+                                Text(initialKeyword)
+                                    .font(.system(
+                                        size: PadLayout.isPad
+                                            ? MuseDesign
+                                                .detailTitlePad
+                                            : MuseDesign
+                                                .detailTitlePhone,
+                                        weight: .bold,
+                                        design: .serif))
+                                    .lineLimit(2)
+                                if let meta = detailMetaLine {
+                                    Text(meta)
+                                        .font(.subheadline)
+                                        .foregroundStyle(
+                                            .white.opacity(0.85))
+                                        .lineLimit(1)
+                                }
+                                if !sheetExpanded,
+                                   let overview =
+                                    context?.overview,
+                                   !overview.isEmpty {
+                                    Text(overview)
+                                        .font(.subheadline)
+                                        .foregroundStyle(
+                                            .white.opacity(0.8))
+                                        .lineLimit(2)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                            if !sheetExpanded {
+                                findSourceButton
+                            }
+                        }
+                        .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.45),
+                                radius: 8, y: 2)
+                        .transition(.opacity)
                     }
-                    .buttonStyle(.droplet)
-                    .accessibilityLabel("找片源播放")
                 }
-                .foregroundStyle(.white)
-                .shadow(color: .black.opacity(0.45),
-                        radius: 8, y: 2)
-                .transition(.opacity)
+                .padding(.horizontal, PadLayout.isPad
+                         ? MuseDesign.pagePaddingPad
+                         : MuseDesign.pagePaddingPhone)
+                .padding(.bottom, sheetExpanded
+                         ? panelHeight + 18 : 24)
+                .frame(maxWidth: .infinity,
+                       maxHeight: .infinity,
+                       alignment: .bottom)
+                if !showSourceList {
+                    DetailSheetPanel(
+                        height: panelHeight,
+                        dragOffset: sheetExpanded
+                            ? max(0, sheetDrag)
+                            : panelHeight + min(0, sheetDrag),
+                        onHandleDrag: {
+                            sheetDrag = max(0, $0)
+                        },
+                        onHandleDragEnd: { height in
+                            if DetailSheetPolicy
+                                .shouldCollapse(
+                                    translationHeight: height) {
+                                sheetExpanded = false
+                            }
+                            sheetDrag = 0
+                        }
+                    ) {
+                        searchDetailSheetContent
+                    }
+                }
+            }
+            .frame(width: geo.size.width,
+                   height: geo.size.height)
+            .animation(.spring(response: 0.42,
+                               dampingFraction: 0.86),
+                       value: sheetExpanded)
+            // 整页上滑展开浮层（按上滑效果图）；展开后
+            // 只认把手下滑收起，浮层里照常滚动选集。
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 24)
+                    .onChanged { value in
+                        guard !sheetExpanded,
+                              !showSourceList else { return }
+                        sheetDrag = min(
+                            0, value.translation.height)
+                    }
+                    .onEnded { value in
+                        guard !sheetExpanded,
+                              !showSourceList else { return }
+                        if DetailSheetPolicy.shouldExpand(
+                            translationHeight:
+                                value.translation.height) {
+                            sheetExpanded = true
+                        }
+                        sheetDrag = 0
+                    })
+            .task(id: sheetExpanded) {
+                if sheetExpanded {
+                    await fetchSheetDetailIfNeeded()
+                }
             }
         }
-        .padding(.horizontal, PadLayout.isPad
-                     ? MuseDesign.pagePaddingPad
-                     : MuseDesign.pagePaddingPhone)
-        .padding(.bottom, 24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity,
-               alignment: .bottom)
         #if os(iOS)
         .ignoresSafeArea(.container, edges: .leading)
         #endif
         .animation(.easeInOut(duration: 0.25),
                    value: showSourceList)
+    }
+
+    private var findSourceButton: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.25)) {
+                sheetExpanded = false
+                showSourceList = true
+            }
+        } label: {
+            HStack(spacing: 7) {
+                if searching {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(.black)
+                } else {
+                    Image(systemName: "play.fill")
+                }
+                Text("找片源播放")
+                    .fontWeight(.bold)
+            }
+            .font(.headline)
+            .foregroundStyle(.black)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 13)
+            .background(.white, in: Capsule())
+        }
+        .buttonStyle(.droplet)
+        .accessibilityLabel("找片源播放")
+    }
+
+    /// 上滑浮层内容（效果图顺序）：简介、按钮排、
+    /// 选集、相关推荐。简介/选集来自最优源详情，
+    /// 相关推荐来自同名搜索的相关结果，没有就不显示，
+    /// 不编造。
+    private var searchDetailSheetContent: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            if let synopsis = sheetSynopsis {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("简介")
+                        .font(.title3.weight(.bold))
+                    Text(synopsis)
+                        .font(.body)
+                        .foregroundStyle(.white.opacity(0.85))
+                        .lineSpacing(4)
+                    if let director = sheetDetailItem?
+                        .director, !director.isEmpty {
+                        Text("导演：\(director)")
+                            .font(.subheadline)
+                            .foregroundStyle(
+                                .white.opacity(0.65))
+                    }
+                    if let actor = sheetDetailItem?.actor,
+                       !actor.isEmpty {
+                        Text("主演：\(actor)")
+                            .font(.subheadline)
+                            .foregroundStyle(
+                                .white.opacity(0.65))
+                            .lineLimit(2)
+                    }
+                }
+            } else if fetchingSheetDetail {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(.white)
+                    Text("正在获取简介…")
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.7))
+                }
+            }
+            HStack(spacing: 12) {
+                findSourceButton
+                if let favoriteItem = sheetDetailItem
+                    ?? rankedSources.first {
+                    DetailGlassButton(
+                        title: store.isFavorite(favoriteItem)
+                            ? "已收藏" : "收藏",
+                        systemImage: store
+                            .isFavorite(favoriteItem)
+                            ? "heart.fill" : "heart"
+                    ) {
+                        store.toggleFavorite(favoriteItem)
+                    }
+                }
+                ShareLink(item: initialKeyword) {
+                    Text("分享")
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 22)
+                        .padding(.vertical, 13)
+                        .background(Color.white.opacity(0.10),
+                                    in: Capsule())
+                        .overlay(Capsule().strokeBorder(
+                            .white.opacity(0.22),
+                            lineWidth: 1))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.droplet)
+                Spacer(minLength: 0)
+            }
+            sheetEpisodeSection
+            sheetRelatedSection
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 6)
+    }
+
+    private var sheetSynopsis: String? {
+        if let content = sheetDetailItem?.content?
+            .strippedHTML, !content.isEmpty {
+            return content
+        }
+        if let overview = context?.overview,
+           !overview.isEmpty {
+            return overview
+        }
+        return nil
+    }
+
+    @ViewBuilder
+    private var sheetEpisodeSection: some View {
+        if let item = sheetDetailItem,
+           let group = item.episodeGroups.first {
+            let episodes = group.episodes
+            let visible = showAllSheetEpisodes
+                ? episodes : Array(episodes.prefix(7))
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("选集")
+                        .font(.title3.weight(.bold))
+                    Spacer()
+                    Text(group.source)
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.7))
+                        .lineLimit(1)
+                    if let resolution = AutoSourcePicker
+                        .resolutionLabel(item) {
+                        Text("· \(resolution)")
+                            .font(.subheadline)
+                            .foregroundStyle(
+                                .white.opacity(0.7))
+                    }
+                }
+                if showAllSheetEpisodes {
+                    LazyVGrid(
+                        columns: [GridItem(
+                            .adaptive(minimum: 64),
+                            spacing: 10)],
+                        spacing: 10
+                    ) {
+                        ForEach(visible) { episode in
+                            sheetEpisodeLink(
+                                item: item, episode: episode)
+                        }
+                    }
+                } else {
+                    ScrollView(.horizontal,
+                               showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            ForEach(visible) { episode in
+                                sheetEpisodeLink(
+                                    item: item,
+                                    episode: episode)
+                            }
+                            if episodes.count > visible.count {
+                                Button {
+                                    showAllSheetEpisodes = true
+                                } label: {
+                                    DetailEpisodeChip(
+                                        label: "…",
+                                        selected: false)
+                                }
+                                .buttonStyle(.droplet)
+                                .accessibilityLabel(
+                                    "展开全部选集")
+                            }
+                        }
+                    }
+                    .scrollClipDisabled()
+                }
+            }
+        }
+    }
+
+    private func sheetEpisodeLink(
+        item: VodItem, episode: Episode
+    ) -> some View {
+        let label = PortraitPlayerLogic
+            .episodeNumber(fromTitle: episode.title)
+            .map(String.init) ?? episode.title
+        let selected = episode.id
+            == item.episodeGroups.first?
+            .episodes.first?.id
+        return NavigationLink {
+            ResolvePlayView(item: item, episode: episode)
+        } label: {
+            DetailEpisodeChip(
+                label: label, selected: selected,
+                watched: store.savedPosition(
+                    itemTitle: item.title,
+                    episode: episode) > 5)
+        }
+        .buttonStyle(.droplet)
+        .accessibilityLabel(episode.title)
+    }
+
+    @ViewBuilder
+    private var sheetRelatedSection: some View {
+        let related = Array(relatedResults.prefix(12))
+        if !related.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("相关推荐")
+                    .font(.title3.weight(.bold))
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 14) {
+                        ForEach(related) { item in
+                            NavigationLink {
+                                DetailView(item: item)
+                            } label: {
+                                VStack(alignment: .leading,
+                                       spacing: 7) {
+                                    ZStack(alignment: .topTrailing) {
+                                        CachedPosterImage(
+                                            url: item.pic
+                                                .flatMap(
+                                                    URL.init(
+                                                        string:)),
+                                            maxPixel:
+                                                PosterImageLoader
+                                                .wallMaxPixel
+                                        ) { image in
+                                            image.resizable()
+                                                .scaledToFill()
+                                                .frame(width: 168,
+                                                       height: 95)
+                                                .clipped()
+                                        } placeholder: {
+                                            MusePosterPlaceholder()
+                                                .frame(width: 168,
+                                                       height: 95)
+                                        }
+                                        if let score = item.score,
+                                           let value =
+                                            Double(score),
+                                           value > 0 {
+                                            Text("★ \(score)")
+                                                .font(.caption
+                                                    .weight(.bold))
+                                                .foregroundStyle(
+                                                    Theme.amber)
+                                                .padding(
+                                                    .horizontal, 8)
+                                                .padding(
+                                                    .vertical, 4)
+                                                .background(
+                                                    .black.opacity(
+                                                        0.55),
+                                                    in: Capsule())
+                                                .padding(7)
+                                        }
+                                    }
+                                    .frame(width: 168, height: 95)
+                                    .clipShape(RoundedRectangle(
+                                        cornerRadius: 12))
+                                    Text(item.displayTitle)
+                                        .font(.subheadline
+                                            .weight(.semibold))
+                                        .foregroundStyle(.white)
+                                        .lineLimit(1)
+                                        .frame(width: 168,
+                                               alignment: .leading)
+                                }
+                            }
+                            .buttonStyle(.droplet)
+                        }
+                    }
+                }
+                .scrollClipDisabled()
+            }
+        }
+    }
+
+    /// 展开浮层时拉最优源详情补简介/选集；拉不到
+    /// 就只用发现页带来的简介，不挡找片源播放。
+    private func fetchSheetDetailIfNeeded() async {
+        guard sheetDetailItem == nil,
+              !fetchingSheetDetail,
+              let best = rankedSources.first,
+              let site = store.site(forKey: best.siteKey)
+        else { return }
+        fetchingSheetDetail = true
+        defer { fetchingSheetDetail = false }
+        if best.episodeGroups.isEmpty {
+            if let full = try? await APIClient.detail(
+                site: site, vodId: best.vodId) {
+                sheetDetailItem = full
+            }
+        } else {
+            sheetDetailItem = best
+        }
     }
 
     /// 年份 · 类型 · 评分，有什么写什么，不编造。
