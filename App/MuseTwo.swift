@@ -509,8 +509,8 @@ enum SmartKernel {
             return .init(
                 choice: .system, formatLabel: format,
                 reason: unsupported
-                    ? "试用只留 AVPlayer，\(format) 它播不了；线路已锁死，请手动换 HLS / MP4 线路。"
-                    : "试用只留 AVPlayer：省电、画中画、AirPlay；线路已锁死，不自动切换。",
+                    ? "试用只留 AVPlayer，\(format) 它播不了；会自动换 HLS / MP4 线路。"
+                    : "试用只留 AVPlayer：省电、画中画、AirPlay；不出画面自动换线。",
                 isLive: isLive || isLiveProtocol)
         }
 

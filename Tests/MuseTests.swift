@@ -1311,22 +1311,22 @@ extension MuseTests {
             ["user-agent": "X"])["user-agent"], "X")
         XCTAssertEqual(PlaybackHeaders.vlcOptionName(
             forHeader: "Referer"), "http-referrer")
-        // 锁死线路试用：起播不出画、解析失败都不
-        // 自动换线，只同线重试/收尾提示手动换线。
-        XCTAssertTrue(PlaybackLineLock.locked)
-        XCTAssertFalse(PlaybackLineLock.allowsAutoSwitch)
-        XCTAssertFalse(StartupLineFallback.shouldSwitchLine(
+        // 已解锁：起播不出画、解析失败都自动换线；
+        // 已出画面不换，试满 maxLines 条收尾。
+        XCTAssertFalse(PlaybackLineLock.locked)
+        XCTAssertTrue(PlaybackLineLock.allowsAutoSwitch)
+        XCTAssertTrue(StartupLineFallback.shouldSwitchLine(
             hasStartedPlayback: false, triedKernelCount: 0,
             lineAttempt: 0))
-        XCTAssertFalse(StartupLineFallback.shouldSwitchLine(
+        XCTAssertTrue(StartupLineFallback.shouldSwitchLine(
             hasStartedPlayback: false, triedKernelCount: 1,
             lineAttempt: 2))
         XCTAssertFalse(StartupLineFallback.shouldSwitchLine(
             hasStartedPlayback: true, triedKernelCount: 2,
             lineAttempt: 0))
-        XCTAssertFalse(ResolveDeadline
+        XCTAssertTrue(ResolveDeadline
             .shouldSwitchLineOnFailure(triedLineCount: 0))
-        XCTAssertFalse(ResolveDeadline
+        XCTAssertTrue(ResolveDeadline
             .shouldSwitchLineOnFailure(triedLineCount: 3))
         XCTAssertFalse(ResolveDeadline
             .shouldSwitchLineOnFailure(triedLineCount: 4))
@@ -2024,17 +2024,16 @@ extension MuseTests {
         ])
         let controller = LivePlaybackController(entries: entries,
                                                 startIndex: 0)
-        // 锁死线路：直播卡顿/失败都不自动换源，
-        // 返回 false 走同线自救，线路纹丝不动；
-        // 手动换线仍然可用。
-        XCTAssertFalse(controller.handleStall(
+        // 已解锁：刚切入的起播宽限内卡顿不换线；
+        // 播放失败自动切到下一条线，手动换线照常。
+        XCTAssertTrue(controller.handleStall(
             generation: controller.generation))
         XCTAssertEqual(controller.lineIndex, 0)
-        XCTAssertFalse(controller.handleFailure(
+        XCTAssertTrue(controller.handleFailure(
             generation: controller.generation))
-        XCTAssertEqual(controller.lineIndex, 0)
-        controller.switchLineManually(1)
         XCTAssertEqual(controller.lineIndex, 1)
+        controller.switchLineManually(0)
+        XCTAssertEqual(controller.lineIndex, 0)
     }
 }
 

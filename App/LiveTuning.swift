@@ -289,8 +289,7 @@ final class LivePlaybackController: ObservableObject {
     /// 卡顿回调。返回 true 表示已处理（自动换线或换线冷却中），
     /// 播放器不用再走降码率自救；单线路返回 false 走原有逻辑。
     func handleStall(generation: String) -> Bool {
-        // 锁死线路：直播卡顿也不自动换源，返回 false
-        // 走播放器原有降码率自救，手动换线照常可用。
+        // 已解锁：直播卡顿恢复自动换源（起播宽限内除外）。
         guard PlaybackLineLock.allowsAutoSwitch else {
             return false
         }
@@ -325,8 +324,7 @@ final class LivePlaybackController: ObservableObject {
     /// 播放失败回调。返回 true 表示已自动换线，
     /// 播放器不用再走重连/换核；无线路可换时返回 false 交回原逻辑。
     func handleFailure(generation: String) -> Bool {
-        // 锁死线路：直播失败不自动换源，返回 false
-        // 交回播放器同线重连，手动换线照常可用。
+        // 已解锁：直播失败恢复自动换源。
         guard PlaybackLineLock.allowsAutoSwitch else {
             return false
         }
