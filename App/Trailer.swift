@@ -1,14 +1,17 @@
 import SwiftUI
+import AVFoundation
 #if canImport(WebKit)
 import WebKit
 #endif
 
 /// 详情页自动预告（照电视详情页的感觉）：
 /// 点开详情，头图先显示海报，约 1 秒后预告自动静音播放、
-/// 循环，点右下喇叭开声。预告来自 TMDB（用用户自己的密钥）
-/// 按片名+年份匹配，再取官方预告片（YouTube 嵌入播放）。
-/// 没填密钥 / 没匹配到 / 没预告时安静保持海报，不报错打扰。
-/// tvOS 没有 WKWebView，电视版保持海报背景（见 TVHome）。
+/// 循环，点右下喇叭开声。预告优先走豆瓣：豆瓣源片目
+/// 带条目 id 直接取豆瓣预告片直链（中文预告、不用密钥、
+/// 原生播放器播，不走网页嵌入）；没有豆瓣 id 的按片名
+/// 在豆瓣搜条目再取。豆瓣查不到再退 TMDB（用户自己的
+/// 密钥）官方预告片 YouTube 嵌入。都查不到安静保持海报。
+/// tvOS 没有 WKWebView，但豆瓣直链原生可播，电视版也有预告。
 enum TrailerLookup {
     struct Video: Decodable {
         let key: String
@@ -144,6 +147,140 @@ enum TrailerLookup {
             return picked.key
         }
         return nil
+    }
+
+    // MARK: 豆瓣预告
+
+    /// 豆瓣条目里的预告片（rexxar 接口 trailers 数组）。
+    struct DoubanTrailer: Decodable {
+        let videoURL: String?
+        let type: String?
+        let typeName: String?
+        let title: String?
+
+        enum CodingKeys: String, CodingKey {
+            case type, title
+            case videoURL = "video_url"
+            case typeName = "type_name"
+        }
+    }
+
+    private struct DoubanSubjectResponse: Decodable {
+        let trailers: [DoubanTrailer]?
+    }
+
+    private struct DoubanSuggestItem: Decodable {
+        let id: String
+        let title: String
+        let year: String?
+        let type: String?
+        let episode: String?
+    }
+
+    /// 选豆瓣预告：预告片优先，其次先行/花絮；
+    /// 没有直链的不算。
+    static func pickDoubanTrailer(
+        _ trailers: [DoubanTrailer]) -> DoubanTrailer? {
+        let playable = trailers.filter {
+            !($0.videoURL ?? "").isEmpty
+        }
+        func score(_ trailer: DoubanTrailer) -> Int {
+            var value = 0
+            if trailer.typeName == "预告片"
+                || trailer.type == "A" { value += 4 }
+            if (trailer.title ?? "").contains("预告") {
+                value += 2
+            }
+            if trailer.typeName == "花絮" { value -= 1 }
+            return value
+        }
+        return playable.max { score($0) < score($1) }
+    }
+
+    /// 豆瓣预告直链：有条目 id 直接取；没有按片名
+    /// 在豆瓣搜（同名优先、年份对得上优先）。
+    /// 直链带时效，不缓存地址，每次现取。
+    static func doubanTrailerURL(
+        title: String, year: String?,
+        subjectID: String?, subjectType: String?) async -> URL? {
+        var resolvedID = subjectID
+        var resolvedType = subjectType
+        if resolvedID == nil || resolvedID?.isEmpty == true {
+            let found = await doubanSuggest(
+                title: title, year: year)
+            resolvedID = found?.id
+            // suggest 的 type 不可靠（剧集也写 movie），
+            // 有集数按剧集先试，另一个类型兜底再试。
+            if let episode = found?.episode,
+               !episode.isEmpty {
+                resolvedType = "tv"
+            } else {
+                resolvedType = found?.type
+            }
+        }
+        guard let id = resolvedID, !id.isEmpty,
+              id.allSatisfy({ $0.isNumber }) else { return nil }
+        var types: [String] = []
+        if let resolvedType,
+           resolvedType == "movie" || resolvedType == "tv" {
+            types.append(resolvedType)
+        }
+        for fallback in ["movie", "tv"]
+        where !types.contains(fallback) {
+            types.append(fallback)
+        }
+        for type in types {
+            let url = "https://m.douban.com/rexxar/api/v2/"
+                + "\(type)/\(id)"
+            guard let text = try? await APIClient.fetchText(
+                url, headers: [
+                    "Referer": "https://m.douban.com/",
+                ]),
+                  let data = text.data(using: .utf8),
+                  let subject = try? JSONDecoder().decode(
+                    DoubanSubjectResponse.self, from: data),
+                  let picked = pickDoubanTrailer(
+                    subject.trailers ?? []),
+                  let video = picked.videoURL,
+                  let videoURL = URL(string: video)
+            else { continue }
+            return videoURL
+        }
+        return nil
+    }
+
+    private static func doubanSuggest(
+        title: String, year: String?) async -> DoubanSuggestItem? {
+        let query = title.trimmingCharacters(in: .whitespaces)
+        guard !query.isEmpty else { return nil }
+        let encoded = query.addingPercentEncoding(
+            withAllowedCharacters: .urlQueryAllowed) ?? query
+        let url = "https://movie.douban.com/j/subject_suggest"
+            + "?q=\(encoded)"
+        guard let text = try? await APIClient.fetchText(
+            url, headers: [
+                "Referer": "https://movie.douban.com/",
+            ]),
+              let data = text.data(using: .utf8),
+              let items = try? JSONDecoder().decode(
+                [DoubanSuggestItem].self, from: data)
+        else { return nil }
+        let wanted = normalized(query)
+        return items.max { lhs, rhs in
+            func score(_ item: DoubanSuggestItem) -> Int {
+                var value = 0
+                if normalized(item.title) == wanted {
+                    value += 8
+                } else if normalized(item.title).contains(wanted)
+                    || wanted.contains(normalized(item.title)) {
+                    value += 3
+                }
+                if let year, !year.isEmpty,
+                   item.year == year { value += 4 }
+                return value
+            }
+            return score(lhs) < score(rhs)
+        }
     }
 }
 
@@ -420,14 +557,214 @@ extension TrailerWebRepresentable: NSViewRepresentable {
 #endif
 #endif
 
-/// 详情头图：海报打底，预告查到后延迟淡入自动播放。
+/// 豆瓣预告原生播放层：直链 mp4 用 AVPlayer 播，
+/// 铺满裁切、静音循环、无控件无字。比网页嵌入稳，
+/// tvOS 也能播。播不起来回调 onFailure，父层退回
+/// TMDB 预告或海报。
+struct DoubanTrailerPlayerView: View {
+    let url: URL
+    let muted: Bool
+    let onReady: () -> Void
+    let onFailure: () -> Void
+
+    var body: some View {
+        DoubanTrailerRepresentable(
+            url: url, muted: muted,
+            onReady: onReady, onFailure: onFailure)
+            .allowsHitTesting(false)
+    }
+}
+
+private final class DoubanTrailerPlayerCore {
+    let player = AVPlayer()
+    private var statusObservation: NSKeyValueObservation?
+    private var endObserver: NSObjectProtocol?
+    private var reportedReady = false
+    private var reportedFailure = false
+    var onReady: (() -> Void)?
+    var onFailure: (() -> Void)?
+
+    func start(url: URL, muted: Bool) {
+        let asset = AVURLAsset(url: url, options: [
+            "AVURLAssetHTTPHeaderFieldsKey": [
+                "Referer": "https://movie.douban.com/",
+                "User-Agent": "Mozilla/5.0 (iPhone; CPU "
+                    + "iPhone OS 17_0 like Mac OS X) "
+                    + "AppleWebKit/605.1.15",
+            ],
+        ])
+        let item = AVPlayerItem(asset: asset)
+        player.replaceCurrentItem(with: item)
+        player.isMuted = muted
+        player.actionAtItemEnd = .none
+        statusObservation = item.observe(
+            \.status, options: [.initial, .new]
+        ) { [weak self] item, _ in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                switch item.status {
+                case .readyToPlay:
+                    if !self.reportedReady {
+                        self.reportedReady = true
+                        self.onReady?()
+                    }
+                case .failed:
+                    if !self.reportedFailure {
+                        self.reportedFailure = true
+                        self.onFailure?()
+                    }
+                default:
+                    break
+                }
+            }
+        }
+        if let endObserver {
+            NotificationCenter.default.removeObserver(endObserver)
+        }
+        endObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime,
+            object: item, queue: .main
+        ) { [weak self] _ in
+            self?.player.seek(to: .zero)
+            self?.player.play()
+        }
+        applyAudio(muted: muted)
+        player.play()
+    }
+
+    func setMuted(_ muted: Bool) {
+        player.isMuted = muted
+        applyAudio(muted: muted)
+        if player.timeControlStatus != .playing {
+            player.play()
+        }
+    }
+
+    private func applyAudio(muted: Bool) {
+        #if os(iOS) || os(tvOS)
+        if !muted {
+            try? AVAudioSession.sharedInstance().setCategory(
+                .playback, mode: .moviePlayback)
+            try? AVAudioSession.sharedInstance().setActive(true)
+        }
+        #endif
+    }
+
+    func stop() {
+        player.pause()
+        statusObservation?.invalidate()
+        statusObservation = nil
+        if let endObserver {
+            NotificationCenter.default.removeObserver(endObserver)
+            self.endObserver = nil
+        }
+        player.replaceCurrentItem(with: nil)
+    }
+}
+
+#if os(macOS)
+private final class DoubanTrailerLayerView: NSView {
+    let core = DoubanTrailerPlayerCore()
+    private let playerLayer = AVPlayerLayer()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        playerLayer.player = core.player
+        playerLayer.videoGravity = .resizeAspectFill
+        playerLayer.backgroundColor = NSColor.black.cgColor
+        layer?.addSublayer(playerLayer)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layout() {
+        super.layout()
+        playerLayer.frame = bounds
+    }
+}
+
+private struct DoubanTrailerRepresentable: NSViewRepresentable {
+    let url: URL
+    let muted: Bool
+    let onReady: () -> Void
+    let onFailure: () -> Void
+
+    func makeNSView(context: Context) -> DoubanTrailerLayerView {
+        let view = DoubanTrailerLayerView()
+        view.core.onReady = onReady
+        view.core.onFailure = onFailure
+        view.core.start(url: url, muted: muted)
+        return view
+    }
+
+    func updateNSView(_ view: DoubanTrailerLayerView,
+                      context: Context) {
+        view.core.onReady = onReady
+        view.core.onFailure = onFailure
+        view.core.setMuted(muted)
+    }
+
+    static func dismantleNSView(
+        _ view: DoubanTrailerLayerView, coordinator: ()) {
+        view.core.stop()
+    }
+}
+#else
+private final class DoubanTrailerLayerView: UIView {
+    let core = DoubanTrailerPlayerCore()
+    private let playerLayer = AVPlayerLayer()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .black
+        playerLayer.player = core.player
+        playerLayer.videoGravity = .resizeAspectFill
+        layer.addSublayer(playerLayer)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        playerLayer.frame = bounds
+    }
+}
+
+private struct DoubanTrailerRepresentable: UIViewRepresentable {
+    let url: URL
+    let muted: Bool
+    let onReady: () -> Void
+    let onFailure: () -> Void
+
+    func makeUIView(context: Context) -> DoubanTrailerLayerView {
+        let view = DoubanTrailerLayerView()
+        view.core.onReady = onReady
+        view.core.onFailure = onFailure
+        view.core.start(url: url, muted: muted)
+        return view
+    }
+
+    func updateUIView(_ view: DoubanTrailerLayerView,
+                      context: Context) {
+        view.core.onReady = onReady
+        view.core.onFailure = onFailure
+        view.core.setMuted(muted)
+    }
+
+    static func dismantleUIView(
+        _ view: DoubanTrailerLayerView, coordinator: ()) {
+        view.core.stop()
+    }
+}
+#endif
+
+/// 详情头图：海报打底，预告查到后延迟淡入自动播放
+/// （豆瓣优先、TMDB 兜底，见 HeroTrailerOverlay）。
 /// 点喇叭开/关声；查不到预告就一直是海报。
 struct TrailerHeroView: View {
     let item: VodItem
-    @AppStorage("tmdbKey") private var tmdbKey = ""
-    @AppStorage("trailerAutoplay") private var trailerAutoplay = true
-    @State private var youtubeKey: String?
-    @State private var showTrailer = false
+    @State private var trailerPlaying = false
     @State private var muted = true
 
     var body: some View {
@@ -439,12 +776,15 @@ struct TrailerHeroView: View {
             } placeholder: {
                 Theme.amberGradient.aspectRatio(16 / 9, contentMode: .fill)
             }
-            #if canImport(WebKit)
-            if showTrailer, let youtubeKey {
-                TrailerWebView(youtubeKey: youtubeKey, muted: muted)
-                    .transition(.opacity)
+            HeroTrailerOverlay(
+                title: item.title,
+                year: item.year,
+                isActive: true,
+                muted: muted,
+                posterDelayMilliseconds: 1000
+            ) { _, playing in
+                trailerPlaying = playing
             }
-            #endif
         }
         .frame(maxWidth: .infinity)
         .aspectRatio(16 / 9, contentMode: .fit)
@@ -455,7 +795,7 @@ struct TrailerHeroView: View {
         // 头图上不再压片名：导航栏和海报旁已有标题，
         // 再压一遍大字又大又乱（真机反馈），画面干净。
         .overlay(alignment: .bottomTrailing) {
-            if showTrailer {
+            if trailerPlaying {
                 Button {
                     muted.toggle()
                 } label: {
@@ -472,22 +812,6 @@ struct TrailerHeroView: View {
             }
         }
         .posterReveal(seed: item.title)
-        .task(id: item.id) {
-            #if canImport(WebKit)
-            guard trailerAutoplay else { return }
-            // 先看海报约 1 秒再进预告，和电视详情页一个节奏；
-            // 查预告与等待并行，慢了就等查到再淡入。
-            async let lookup = TrailerLookup.youtubeKey(
-                title: item.title, year: item.year, apiKey: tmdbKey)
-            try? await Task.sleep(for: .milliseconds(1000))
-            guard !Task.isCancelled else { return }
-            youtubeKey = await lookup
-            guard youtubeKey != nil, !Task.isCancelled else { return }
-            withAnimation(.easeInOut(duration: 0.6)) {
-                showTrailer = true
-            }
-            #endif
-        }
     }
 }
 
@@ -510,14 +834,19 @@ enum HeroTrailerPolicy {
 
 /// 顶部大海报自动预告层：压在海报图上、标题按钮之下，
 /// 当前轮播到的那张才查、才播；滑走/滚走/切后台立刻停。
-/// 静音自动播放（喇叭键在父视图，避开整图点按链接），
-/// 查不到预告 / 没填 TMDB 密钥就安静保持海报。
-/// tvOS 没有 WKWebView，保持海报。
+/// 静音自动播放（喇叭键在父视图，避开整图点按链接）。
+/// 预告优先豆瓣直链原生播（不用 TMDB 密钥、中文预告），
+/// 豆瓣查不到/播不起来再退 TMDB YouTube 嵌入；
+/// 都没有就安静保持海报。
 struct HeroTrailerOverlay: View {
     let title: String
     let year: String?
     let isActive: Bool
     let muted: Bool
+    /// 豆瓣条目 id/类型（豆瓣源片目自带，取预告最准；
+    /// 没有就按片名在豆瓣搜）。
+    var doubanID: String? = nil
+    var doubanType: String? = nil
     /// 海报先露多久再淡入预告。顶部大海报用默认
     /// 1.2 秒看清海报；找片源页是从大海报点进来的，
     /// 预告要接着播，只等一瞬就淡入，不重新等。
@@ -531,23 +860,46 @@ struct HeroTrailerOverlay: View {
     @AppStorage("trailerAutoplay") private var trailerAutoplay = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @State private var doubanURL: URL?
+    @State private var doubanReady = false
     @State private var youtubeKey: String?
     @State private var isShowing = false
+    @State private var notifiedPlaying = false
 
     private var taskID: String {
-        [title, year ?? "", isActive ? "active" : "idle",
+        [title, year ?? "", doubanID ?? "",
+         isActive ? "active" : "idle",
          scenePhase == .active ? "foreground" : "background",
          trailerAutoplay ? "on" : "off"].joined(separator: "|")
     }
 
     var body: some View {
         ZStack {
-            #if canImport(WebKit)
-            if isShowing, let youtubeKey {
-                TrailerWebView(youtubeKey: youtubeKey, muted: muted)
-                    .transition(.opacity)
+            if let doubanURL {
+                DoubanTrailerPlayerView(
+                    url: doubanURL, muted: muted,
+                    onReady: {
+                        withAnimation(.easeInOut(duration: 0.6)) {
+                            doubanReady = true
+                        }
+                        notifyPlaying(true)
+                    },
+                    onFailure: {
+                        // 豆瓣直链播不起来，退 TMDB 预告。
+                        self.doubanURL = nil
+                        doubanReady = false
+                        Task { await loadYouTube() }
+                    })
+                    .opacity(doubanReady ? 1 : 0)
+            } else {
+                #if canImport(WebKit)
+                if isShowing, let youtubeKey {
+                    TrailerWebView(
+                        youtubeKey: youtubeKey, muted: muted)
+                        .transition(.opacity)
+                }
+                #endif
             }
-            #endif
         }
         .allowsHitTesting(false)
         .task(id: taskID) { await run() }
@@ -555,7 +907,6 @@ struct HeroTrailerOverlay: View {
     }
 
     private func run() async {
-        #if canImport(WebKit)
         guard HeroTrailerPolicy.shouldAutoplay(
             enabled: trailerAutoplay, reduceMotion: reduceMotion,
             isActive: isActive,
@@ -563,26 +914,47 @@ struct HeroTrailerOverlay: View {
             stop()
             return
         }
-        // 查预告与看海报的等待并行，慢了等查到再淡入。
-        async let lookup = TrailerLookup.youtubeKey(
-            title: title, year: year, apiKey: tmdbKey)
+        // 查豆瓣预告与看海报的等待并行，
+        // 慢了等查到再淡入。
+        async let lookup = TrailerLookup.doubanTrailerURL(
+            title: title, year: year,
+            subjectID: doubanID, subjectType: doubanType)
         try? await Task.sleep(
             for: .milliseconds(posterDelayMilliseconds))
         guard !Task.isCancelled else { return }
-        let key = await lookup
-        guard let key, !Task.isCancelled else { return }
+        if let url = await lookup, !Task.isCancelled {
+            doubanReady = false
+            doubanURL = url
+            return
+        }
+        guard !Task.isCancelled else { return }
+        await loadYouTube()
+    }
+
+    private func loadYouTube() async {
+        #if canImport(WebKit)
+        guard let key = await TrailerLookup.youtubeKey(
+            title: title, year: year, apiKey: tmdbKey),
+              !Task.isCancelled else { return }
         youtubeKey = key
         withAnimation(.easeInOut(duration: 0.6)) {
             isShowing = true
         }
-        onPlayingChange(title, true)
+        notifyPlaying(true)
         #endif
     }
 
+    private func notifyPlaying(_ playing: Bool) {
+        guard notifiedPlaying != playing else { return }
+        notifiedPlaying = playing
+        onPlayingChange(title, playing)
+    }
+
     private func stop() {
-        guard isShowing else { return }
+        doubanURL = nil
+        doubanReady = false
         isShowing = false
-        onPlayingChange(title, false)
+        notifyPlaying(false)
     }
 }
 

@@ -2085,7 +2085,41 @@ extension MuseTests {
             width: 393, isPad: false, layout: .large), 2)
         XCTAssertEqual(
             DiscoverCategoryLayout.allCases.map(\.label),
-            ["竖海报", "横海报", "大海报"])
+            ["横竖混合", "竖海报", "横海报", "大海报"])
+        // 横竖混合默认版式：列数自适应，卡片朝向
+        // 与高宽比六张一轮，有横有竖、有大有小。
+        XCTAssertEqual(DiscoverCategoryLayout.columns(
+            width: 1180, isPad: true, layout: .mixed), 5)
+        XCTAssertEqual(DiscoverCategoryLayout.columns(
+            width: 820, isPad: true, layout: .mixed), 4)
+        XCTAssertEqual(DiscoverCategoryLayout.columns(
+            width: 393, isPad: false, layout: .mixed), 2)
+        let mixedSpecs = (0..<6).map {
+            DiscoverCategoryLayout.mixedCardSpec(index: $0)
+        }
+        XCTAssertTrue(mixedSpecs.contains { $0.isLandscape })
+        XCTAssertTrue(mixedSpecs.contains { !$0.isLandscape })
+        XCTAssertGreaterThan(
+            Set(mixedSpecs.map(\.heightRatio)).count, 3)
+        // 货架节奏轮换：六种样式里横竖都有，
+        // 尺寸有大有小，混合排同一排横竖交替。
+        let styles = (0..<6).map { DiscoverShelfStyle.at($0) }
+        XCTAssertEqual(Set(styles.map { "\($0)" }).count, 6)
+        let shelfSpecs = styles.map {
+            $0.cardSpec(isPad: true, itemIndex: 0)
+        }
+        XCTAssertTrue(shelfSpecs.contains { $0.isLandscape })
+        XCTAssertTrue(shelfSpecs.contains { !$0.isLandscape })
+        XCTAssertGreaterThan(
+            Set(shelfSpecs.map(\.size.width)).count, 3)
+        let mixedRow = (0..<5).map {
+            DiscoverShelfStyle.mixed.cardSpec(
+                isPad: true, itemIndex: $0)
+        }
+        XCTAssertTrue(mixedRow.contains { $0.isLandscape })
+        XCTAssertTrue(mixedRow.contains { !$0.isLandscape })
+        XCTAssertGreaterThan(
+            Set(mixedRow.map(\.size.height)).count, 3)
         // 路由带数据源：同 id 不同源不串页。
         XCTAssertNotEqual(
             DiscoverCategoryRoute(
@@ -2140,6 +2174,24 @@ extension MuseTests {
         ]
         XCTAssertEqual(TrailerLookup.pickVideo(videos)?.key, "official")
         XCTAssertNil(TrailerLookup.pickVideo([]))
+        // 豆瓣预告优先：预告片 > 花絮，没直链的不算，
+        // 不用 TMDB 密钥也能播中文预告。
+        let douban = [
+            TrailerLookup.DoubanTrailer(
+                videoURL: "https://vt1.doubanio.com/a.mp4",
+                type: "B", typeName: "花絮", title: "拍摄花絮"),
+            TrailerLookup.DoubanTrailer(
+                videoURL: nil,
+                type: "A", typeName: "预告片", title: "预告片"),
+            TrailerLookup.DoubanTrailer(
+                videoURL: "https://vt1.doubanio.com/b.mp4",
+                type: "A", typeName: "预告片",
+                title: "中国大陆预告片"),
+        ]
+        XCTAssertEqual(
+            TrailerLookup.pickDoubanTrailer(douban)?.videoURL,
+            "https://vt1.doubanio.com/b.mp4")
+        XCTAssertNil(TrailerLookup.pickDoubanTrailer([]))
         XCTAssertEqual(TrailerLookup.normalized("Dune: Part Two"),
                        "duneparttwo")
         // 顶部大海报预告：当前页、前台、没开减动效才自动播；

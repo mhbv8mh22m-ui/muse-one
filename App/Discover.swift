@@ -29,6 +29,10 @@ struct DiscoverItem: Identifiable {
     var backdrop: String? = nil
     /// 类型（TMDB genre_ids 映射，豆瓣没有就不显示）。
     var genres: [String] = []
+    /// 豆瓣条目 id/类型（豆瓣源片目自带）：大图与
+    /// 详情预告优先取豆瓣预告片，不用 TMDB 密钥。
+    var doubanID: String? = nil
+    var doubanType: String? = nil
 
     /// 点开找片源时带过去：找片源页拿海报 / 剧照
     /// 做整屏背景、预告接着播，小卡浮在上面。
@@ -36,7 +40,9 @@ struct DiscoverItem: Identifiable {
         SourceSearchContext(title: title, poster: poster,
                             backdrop: backdrop, year: year,
                             rating: rating, overview: overview,
-                            genres: genres)
+                            genres: genres,
+                            doubanID: doubanID,
+                            doubanType: doubanType)
     }
 }
 
@@ -104,6 +110,73 @@ struct DiscoverRow: Identifiable {
     var id: String
     var label: String
     var items: [DiscoverItem]
+}
+
+/// 货架排版节奏：布局要有横有竖、有大有小，
+/// 不能每排都一个模子。分类排按顺序轮换六种：
+/// 中竖 → 中横 → 大竖 → 横竖混合 → 小竖 → 大横，
+/// 往下滑大小错落；混合排同一排里大竖、横、
+/// 小竖、大横、中竖交替，底边对齐。
+enum DiscoverShelfStyle: CaseIterable {
+    case portrait
+    case landscape
+    case portraitLarge
+    case mixed
+    case portraitCompact
+    case landscapeLarge
+
+    static func at(_ index: Int) -> DiscoverShelfStyle {
+        let all = allCases
+        return all[((index % all.count) + all.count) % all.count]
+    }
+
+    /// 这一排第 itemIndex 张卡的朝向与尺寸。
+    func cardSpec(isPad: Bool, itemIndex: Int)
+        -> (isLandscape: Bool, size: CGSize) {
+        switch self {
+        case .portrait:
+            return (false, isPad
+                ? CGSize(width: 148, height: 222)
+                : CGSize(width: 116, height: 174))
+        case .landscape:
+            return (true, ReferenceBrowsePolicy
+                .landscapeCardSize(isPad: isPad))
+        case .portraitLarge:
+            return (false, isPad
+                ? CGSize(width: 188, height: 282)
+                : CGSize(width: 144, height: 216))
+        case .portraitCompact:
+            return (false, isPad
+                ? CGSize(width: 112, height: 168)
+                : CGSize(width: 88, height: 132))
+        case .landscapeLarge:
+            return (true, isPad
+                ? CGSize(width: 360, height: 202)
+                : CGSize(width: 288, height: 162))
+        case .mixed:
+            switch ((itemIndex % 5) + 5) % 5 {
+            case 0: // 大竖
+                return (false, isPad
+                    ? CGSize(width: 176, height: 264)
+                    : CGSize(width: 136, height: 204))
+            case 1: // 中横
+                return (true, ReferenceBrowsePolicy
+                    .landscapeCardSize(isPad: isPad))
+            case 2: // 小竖
+                return (false, isPad
+                    ? CGSize(width: 118, height: 177)
+                    : CGSize(width: 92, height: 138))
+            case 3: // 大横
+                return (true, isPad
+                    ? CGSize(width: 340, height: 191)
+                    : CGSize(width: 272, height: 153))
+            default: // 中竖
+                return (false, isPad
+                    ? CGSize(width: 148, height: 222)
+                    : CGSize(width: 116, height: 174))
+            }
+        }
+    }
 }
 
 /// 分类海报墙页路由：点分类浏览卡（或分类排标题）
@@ -449,7 +522,9 @@ struct DiscoverView: View {
                         title: item.title,
                         year: item.year,
                         isActive: index == heroIndex,
-                        muted: heroTrailerMuted
+                        muted: heroTrailerMuted,
+                        doubanID: item.doubanID,
+                        doubanType: item.doubanType
                     ) { title, playing in
                         if playing {
                             heroTrailerTitle = title
@@ -801,6 +876,7 @@ struct DiscoverView: View {
                 .padding(.horizontal, contentPadding)
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(
+                        alignment: .bottom,
                         spacing: ReferenceBrowsePolicy.cardSpacing) {
                         ForEach(Array(today.enumerated()),
                                 id: \.element.id) { index, item in
@@ -811,8 +887,17 @@ struct DiscoverView: View {
                                     year: item.year,
                                     posterURL: posterURL(item),
                                     backdropURL: backdropURL(item),
-                                    size: ReferenceBrowsePolicy
-                                        .landscapeCardSize(isPad: isPad),
+                                    // 第一名大横卡、其余中横，
+                                    // 大小错落不一排等大。
+                                    size: index == 0
+                                        ? (isPad
+                                            ? CGSize(width: 360,
+                                                     height: 202)
+                                            : CGSize(width: 288,
+                                                     height: 162))
+                                        : ReferenceBrowsePolicy
+                                            .landscapeCardSize(
+                                                isPad: isPad),
                                     rank: index + 1)
                             }
                             .buttonStyle(.droplet)
@@ -831,8 +916,9 @@ struct DiscoverView: View {
     /// 已在今日热播/竖屏网格里，不重复）。以前只露
     /// 一排「推荐」，其余十几个分类的海报全藏着，
     /// 往下滑几下就到底——现在全部排出来，滑到底
-    /// 才是分类浏览与高分榜。每四排一排横卡换节奏，
-    /// 其余竖海报整张露出。
+    /// 才是分类浏览与高分榜。排版按 DiscoverShelfStyle
+    /// 轮换：中竖、中横、大竖、横竖混合、小竖、大横，
+    /// 有横有竖、有大有小，不每排一个模子。
     @ViewBuilder
     private var categoryPosterShelves: some View {
         let others = rows.filter {
@@ -840,12 +926,13 @@ struct DiscoverView: View {
         }
         ForEach(Array(others.enumerated()),
                 id: \.element.id) { index, row in
-            categoryPosterShelf(row, landscape: index % 4 == 3)
+            categoryPosterShelf(
+                row, style: DiscoverShelfStyle.at(index))
         }
     }
 
     private func categoryPosterShelf(_ row: DiscoverRow,
-                                     landscape: Bool)
+                                     style: DiscoverShelfStyle)
         -> some View {
         VStack(alignment: .leading, spacing: 12) {
             NavigationLink(value: categoryRoute(
@@ -860,26 +947,28 @@ struct DiscoverView: View {
             .padding(.horizontal, contentPadding)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(
+                    alignment: .bottom,
                     spacing: ReferenceBrowsePolicy.cardSpacing) {
-                    ForEach(row.items) { item in
+                    ForEach(Array(row.items.enumerated()),
+                            id: \.element.id) { index, item in
+                        let spec = style.cardSpec(
+                            isPad: isPad, itemIndex: index)
                         NavigationLink(value: item.sourceContext) {
-                            if landscape {
+                            if spec.isLandscape {
                                 ReferenceLandscapeCard(
                                     title: item.title,
                                     rating: item.rating,
                                     year: item.year,
                                     posterURL: posterURL(item),
                                     backdropURL: backdropURL(item),
-                                    size: ReferenceBrowsePolicy
-                                        .landscapeCardSize(isPad: isPad))
+                                    size: spec.size)
                             } else {
                                 ReferencePortraitCard(
                                     title: item.title,
                                     rating: item.rating,
                                     year: item.year,
                                     posterURL: posterURL(item),
-                                    size: ReferenceBrowsePolicy
-                                        .portraitCardSize(isPad: isPad))
+                                    size: spec.size)
                             }
                         }
                         .buttonStyle(.droplet)
@@ -918,8 +1007,10 @@ struct DiscoverView: View {
                     .padding(.horizontal, contentPadding)
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(
+                        alignment: .bottom,
                         spacing: ReferenceBrowsePolicy.cardSpacing) {
-                        ForEach(picks) { item in
+                        ForEach(Array(picks.enumerated()),
+                                id: \.element.id) { index, item in
                             NavigationLink(
                                 value: item.sourceContext) {
                                 ReferenceLandscapeCard(
@@ -928,11 +1019,19 @@ struct DiscoverView: View {
                                     year: item.year,
                                     posterURL: posterURL(item),
                                     backdropURL: backdropURL(item),
-                                    size: isPad
-                                        ? CGSize(width: 340,
-                                                 height: 191)
-                                        : CGSize(width: 272,
-                                                 height: 153))
+                                    // 大横与中横交替，
+                                    // 不一排等大。
+                                    size: index % 2 == 0
+                                        ? (isPad
+                                            ? CGSize(width: 380,
+                                                     height: 214)
+                                            : CGSize(width: 300,
+                                                     height: 169))
+                                        : (isPad
+                                            ? CGSize(width: 300,
+                                                     height: 169)
+                                            : CGSize(width: 240,
+                                                     height: 135)))
                             }
                             .buttonStyle(.droplet)
                             .accessibilityLabel(
@@ -957,8 +1056,13 @@ struct DiscoverView: View {
                     title: "热门演员", subtitle: "TMDB")
                     .padding(.horizontal, contentPadding)
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 16) {
-                        ForEach(actors) { actor in
+                    LazyHStack(alignment: .bottom, spacing: 16) {
+                        ForEach(Array(actors.enumerated()),
+                                id: \.element.id) { index, actor in
+                            // 头像大小错落：大、中、小轮换。
+                            let avatar: CGFloat = isPad
+                                ? [96, 72, 84][index % 3]
+                                : [78, 58, 68][index % 3]
                             NavigationLink(value: categoryRoute(
                                 id: "cast:\(actor.id)",
                                 label: actor.name)) {
@@ -973,9 +1077,8 @@ struct DiscoverView: View {
                                     } placeholder: {
                                         MusePosterPlaceholder()
                                     }
-                                    .frame(
-                                        width: isPad ? 84 : 68,
-                                        height: isPad ? 84 : 68)
+                                    .frame(width: avatar,
+                                           height: avatar)
                                     .clipShape(Circle())
                                     .overlay {
                                         Circle().strokeBorder(
@@ -1032,9 +1135,11 @@ struct DiscoverView: View {
                 .padding(.horizontal, contentPadding)
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(
+                        alignment: .bottom,
                         spacing: ReferenceBrowsePolicy.cardSpacing) {
-                        ForEach(rows) { row in
-                            categoryCard(row)
+                        ForEach(Array(rows.enumerated()),
+                                id: \.element.id) { index, row in
+                            categoryCard(row, index: index)
                         }
                     }
                     .padding(.horizontal, contentPadding)
@@ -1044,8 +1149,17 @@ struct DiscoverView: View {
         }
     }
 
-    private func categoryCard(_ row: DiscoverRow) -> some View {
+    private func categoryCard(_ row: DiscoverRow,
+                              index: Int) -> some View {
         let isCurrent = row.id == currentCategoryID
+        // 分类大版卡大小错落：大、中、小轮换。
+        let size: CGSize = isPad
+            ? [CGSize(width: 340, height: 191),
+               CGSize(width: 264, height: 148),
+               CGSize(width: 220, height: 124)][index % 3]
+            : [CGSize(width: 272, height: 153),
+               CGSize(width: 208, height: 117),
+               CGSize(width: 176, height: 99)][index % 3]
         return NavigationLink(value: categoryRoute(
             id: row.id, label: row.label)) {
             ReferenceCategoryCard(
@@ -1056,8 +1170,7 @@ struct DiscoverView: View {
                 posterURLs: row.items.prefix(3).map {
                     posterURL($0)
                 },
-                size: ReferenceBrowsePolicy
-                    .landscapeCardSize(isPad: isPad))
+                size: size)
                 .overlay {
                     RoundedRectangle(
                         cornerRadius: ReferenceBrowsePolicy
@@ -1230,9 +1343,35 @@ struct DiscoverView: View {
                 .accessibilityLabel(
                     "查看\(categoryLabel(currentCategoryID))全部海报")
                 .padding(.horizontal, contentPadding)
+                // 竖屏也横竖大小错落：第一名整宽大横卡
+                // 压阵，下面小竖海报网格。
+                if let first = sortedItems.first {
+                    let wideWidth = max(
+                        280, viewportSize.width
+                            - contentPadding * 2)
+                    NavigationLink(value: first.sourceContext) {
+                        ReferenceLandscapeCard(
+                            title: first.title,
+                            rating: first.rating,
+                            year: first.year,
+                            posterURL: posterURL(first),
+                            backdropURL: backdropURL(first),
+                            size: CGSize(
+                                width: wideWidth,
+                                height: min(
+                                    330, wideWidth * 9 / 16)),
+                            rank: 1)
+                    }
+                    .buttonStyle(.droplet)
+                    .accessibilityLabel(
+                        "第 1 名，\(first.title)，点开搜索片源")
+                    .padding(.horizontal, contentPadding)
+                }
                 LazyVGrid(columns: gridColumns, spacing: 16) {
-                    ForEach(Array(sortedItems.enumerated()),
-                            id: \.element.id) { index, item in
+                    ForEach(Array(sortedItems.dropFirst()
+                                .enumerated()),
+                            id: \.element.id) { offset, item in
+                        let index = offset + 1
                         NavigationLink(value: item.sourceContext) {
                             ReferencePortraitCard(
                                 title: item.title,
@@ -1830,10 +1969,11 @@ struct DiscoverCategoryView: View {
     let fetchPage: (Int) async throws -> [DiscoverItem]
 
     @Environment(\.dismiss) private var dismiss
-    /// 版式编辑：竖海报 / 横海报 / 大海报，
+    /// 版式编辑：横竖混合 / 竖海报 / 横海报 / 大海报，
+    /// 默认横竖混合（有横有竖、有大有小），
     /// 记住选择，下次进分类页还是这个版式。
     @AppStorage("discoverCategoryLayout")
-    private var layoutRaw = DiscoverCategoryLayout.portrait.rawValue
+    private var layoutRaw = DiscoverCategoryLayout.mixed.rawValue
     @State private var items: [DiscoverItem]
     @State private var page = 1
     @State private var loadingMore = false
@@ -1868,7 +2008,7 @@ struct DiscoverCategoryView: View {
     }
 
     private var layout: DiscoverCategoryLayout {
-        DiscoverCategoryLayout(rawValue: layoutRaw) ?? .portrait
+        DiscoverCategoryLayout(rawValue: layoutRaw) ?? .mixed
     }
 
     private var columnCount: Int {
@@ -1969,7 +2109,7 @@ struct DiscoverCategoryView: View {
         }
     }
 
-    /// 版式编辑菜单：竖海报 / 横海报 / 大海报。
+    /// 版式编辑菜单：横竖混合 / 竖海报 / 横海报 / 大海报。
     private var layoutMenu: some View {
         Menu {
             ForEach(DiscoverCategoryLayout.allCases,
@@ -2023,7 +2163,78 @@ struct DiscoverCategoryView: View {
             : "\(sourceName) · 已加载 \(items.count) 部"
     }
 
+    @ViewBuilder
     private var posterGrid: some View {
+        if layout == .mixed {
+            mixedPosterGrid
+        } else {
+            uniformPosterGrid
+        }
+    }
+
+    /// 横竖混合：瀑布流列，同一页里大竖、横、
+    /// 小竖、方、大横交替，高度错落不齐排。
+    /// 按列轮流分片，下滑续载照常追加。
+    private var mixedPosterGrid: some View {
+        let spacing = ReferenceBrowsePolicy.cardSpacing
+        let usable = viewportSize.width
+            - contentPadding * 2
+            - spacing * CGFloat(columnCount - 1)
+        let columnWidth = viewportSize.width > 0
+            ? max(110, usable / CGFloat(columnCount))
+            : ReferenceBrowsePolicy
+                .portraitCardSize(isPad: isPad).width
+        let indexed = Array(items.enumerated())
+        return HStack(alignment: .top, spacing: spacing) {
+            ForEach(0..<columnCount, id: \.self) { column in
+                LazyVStack(spacing: 16) {
+                    ForEach(indexed.filter {
+                        $0.offset % columnCount == column
+                    }, id: \.element.id) { index, item in
+                        let spec = DiscoverCategoryLayout
+                            .mixedCardSpec(index: index)
+                        let size = CGSize(
+                            width: columnWidth,
+                            height: columnWidth
+                                * spec.heightRatio)
+                        NavigationLink(
+                            value: item.sourceContext) {
+                            if spec.isLandscape {
+                                ReferenceLandscapeCard(
+                                    title: item.title,
+                                    rating: item.rating,
+                                    year: item.year,
+                                    posterURL: item.poster
+                                        .flatMap { URL(string: $0) },
+                                    backdropURL: item.backdrop
+                                        .flatMap { URL(string: $0) },
+                                    size: size)
+                            } else {
+                                ReferencePortraitCard(
+                                    title: item.title,
+                                    rating: item.rating,
+                                    year: item.year,
+                                    posterURL: item.poster
+                                        .flatMap { URL(string: $0) },
+                                    size: size)
+                            }
+                        }
+                        .buttonStyle(.droplet)
+                        .accessibilityLabel(
+                            "\(route.label)，\(item.title)，点开搜索片源")
+                        .onAppear {
+                            if index >= items.count - 8 {
+                                Task { await loadMore() }
+                            }
+                        }
+                    }
+                }
+                .frame(width: columnWidth)
+            }
+        }
+    }
+
+    private var uniformPosterGrid: some View {
         let spacing = ReferenceBrowsePolicy.cardSpacing
         let usable = viewportSize.width
             - contentPadding * 2
@@ -2162,15 +2373,18 @@ struct DiscoverCategoryView: View {
     }
 }
 
-/// 分类页版式：竖海报 / 横海报 / 大海报，
+/// 分类页版式：横竖混合（默认，有横有竖、
+/// 有大有小）/ 竖海报 / 横海报 / 大海报，
 /// 列数按版式与窗口自适应。
 enum DiscoverCategoryLayout: String, CaseIterable {
+    case mixed
     case portrait
     case landscape
     case large
 
     var label: String {
         switch self {
+        case .mixed: return "横竖混合"
         case .portrait: return "竖海报"
         case .landscape: return "横海报"
         case .large: return "大海报"
@@ -2179,9 +2393,24 @@ enum DiscoverCategoryLayout: String, CaseIterable {
 
     var symbol: String {
         switch self {
+        case .mixed: return "square.grid.2x2.fill"
         case .portrait: return "rectangle.portrait"
         case .landscape: return "rectangle"
         case .large: return "rectangle.portrait.fill"
+        }
+    }
+
+    /// 混合版式每张卡的朝向与高宽比，六张一轮：
+    /// 大竖、横、中竖、方、小横、大竖。
+    static func mixedCardSpec(index: Int)
+        -> (isLandscape: Bool, heightRatio: CGFloat) {
+        switch ((index % 6) + 6) % 6 {
+        case 0: return (false, 1.5)
+        case 1: return (true, 9.0 / 16.0)
+        case 2: return (false, 1.25)
+        case 3: return (false, 1.0)
+        case 4: return (true, 0.75)
+        default: return (false, 1.5)
         }
     }
 
@@ -2196,6 +2425,7 @@ enum DiscoverCategoryLayout: String, CaseIterable {
         -> Int {
         guard width > 0 else {
             switch layout {
+            case .mixed: return isPad ? 5 : 2
             case .portrait: return isPad ? 5 : 3
             case .landscape: return isPad ? 2 : 1
             case .large: return isPad ? 3 : 2
@@ -2207,6 +2437,9 @@ enum DiscoverCategoryLayout: String, CaseIterable {
         let target: CGFloat
         let cap: Int
         switch layout {
+        case .mixed:
+            target = isPad ? 180 : 150
+            cap = 6
         case .portrait:
             target = isPad ? 132 : 108
             cap = 8
@@ -2432,7 +2665,8 @@ enum DiscoverFeed {
                 .replacingOccurrences(of: "m_ratio_poster",
                                       with: "l_ratio_poster")
             return DiscoverItem(id: $0.id, title: $0.title, poster: cover,
-                                rating: ($0.rate?.isEmpty == false) ? $0.rate : nil)
+                                rating: ($0.rate?.isEmpty == false) ? $0.rate : nil,
+                                doubanID: $0.id, doubanType: type)
         }
     }
 }

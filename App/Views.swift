@@ -3498,6 +3498,9 @@ struct SourceSearchContext: Hashable {
     var overview: String? = nil
     /// 类型（TMDB 给的，没有就不显示）。
     var genres: [String] = []
+    /// 豆瓣条目 id/类型：详情背景预告优先豆瓣。
+    var doubanID: String? = nil
+    var doubanType: String? = nil
 
     /// 背景优先横版剧照，没有用竖版海报铺满。
     var backgroundURLString: String? { backdrop ?? poster }
@@ -3876,6 +3879,8 @@ struct SearchView: View {
                     year: context?.year,
                     isActive: true,
                     muted: trailerMuted,
+                    doubanID: context?.doubanID,
+                    doubanType: context?.doubanType,
                     posterDelayMilliseconds:
                         AutoSourceCardLayout
                             .trailerResumeDelayMilliseconds
