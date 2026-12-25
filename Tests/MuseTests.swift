@@ -4284,7 +4284,7 @@ extension MuseTests {
         }
         XCTAssertEqual(EpisodeArcLogic.autoHideSeconds, 2)
         // 扇面打开（用户 2026-12-25）：跟手进度 140pt
-        // 全打开，选择区仍在右下最大，其余往左上沿弧线
+        // 全打开，选择区仍在右下最大，其余往右上沿弧线
         // 展开、逐张倾斜、大小错落，集名都露出来；
         // 扇面不压顶栏和进度条。
         XCTAssertEqual(EpisodeArcLogic.spreadProgress(
@@ -4314,22 +4314,22 @@ extension MuseTests {
             EpisodeArcLogic.cardWidth(
                 slot: -3, containerHeight: pad.height,
                 spreadProgress: 1))
-        // 扇面弧线：越靠后越往左上，选择区留在原位；
-        // 倾斜每深一层多 5 度，牌堆时不倾斜。
+        // 扇面弧线：越靠后越往右上延伸，选择区留在
+        // 原位；倾斜每深一层往右多 5 度，牌堆时不倾斜。
         XCTAssertEqual(spreadFront.x, front.x, accuracy: 0.001)
         XCTAssertEqual(spreadFront.y, front.y, accuracy: 0.001)
-        XCTAssertLessThan(spreadMid.x, spreadFront.x)
-        XCTAssertLessThan(spreadBack.x, spreadMid.x)
+        XCTAssertGreaterThan(spreadMid.x, spreadFront.x)
+        XCTAssertGreaterThan(spreadBack.x, spreadMid.x)
         XCTAssertEqual(
-            spreadFront.x - spreadBack.x, 96, accuracy: 0.001)
+            spreadBack.x - spreadFront.x, 72, accuracy: 0.001)
         XCTAssertEqual(EpisodeArcLogic.rotationDegrees(
             slot: 3, spreadProgress: 1), 0)
         XCTAssertEqual(EpisodeArcLogic.rotationDegrees(
-            slot: 0, spreadProgress: 1), -15)
+            slot: 0, spreadProgress: 1), 15)
         XCTAssertEqual(EpisodeArcLogic.rotationDegrees(
-            slot: -3, spreadProgress: 1), -30)
+            slot: -3, spreadProgress: 1), 30)
         XCTAssertEqual(EpisodeArcLogic.rotationDegrees(
-            slot: -3, spreadProgress: 0.5), -15)
+            slot: -3, spreadProgress: 0.5), 15)
         XCTAssertEqual(EpisodeArcLogic.rotationDegrees(
             slot: -3), 0)
         // 扇面每张都不出屏（按倾斜后的外接框估）。
@@ -4369,6 +4369,7 @@ extension MuseTests {
         // 手机横屏扇面同样不出屏、不压进度条。
         let phoneSpreadBack = EpisodeArcLogic.center(
             slot: -3, container: phone, spreadProgress: 1)
+        XCTAssertGreaterThan(phoneSpreadBack.x, phoneFront.x)
         XCTAssertGreaterThan(phoneSpreadBack.y, 30)
         XCTAssertLessThan(phoneSpreadBack.x
             + EpisodeArcLogic.cardWidth(

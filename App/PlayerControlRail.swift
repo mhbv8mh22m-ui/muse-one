@@ -219,7 +219,7 @@ enum TouchAdjustLogic {
 /// 时才全部排出来。
 /// 焦点集在最前面完整露出；手指一滑动，牌堆像
 /// 扇面一样打开（用户 2026-12-25）：选择区仍在
-/// 右下最大，其余集往左上展开、逐张倾斜、大小
+/// 右下最大，其余集往右上展开、逐张倾斜、大小
 /// 错落，每张集名都露出来；松手定住扇面可点任意集。
 /// 点卡播那一集（真选集，不是花架子），无操作 2 秒收回。
 enum EpisodeArcLogic {
@@ -370,11 +370,12 @@ enum EpisodeArcLogic {
     }
 
     /// 扇面打开后的中心点（用户 2026-12-25「扇面
-    /// 打开」）：选择区留在右下原位最大，其余集沿
-    /// 一条往左上弯的弧线展开——越靠后越往上、
-    /// 越往左，配合逐张倾斜（见 rotationDegrees）
-    /// 像扇子打开；大小错落，每张集名都露出来，
-    /// 选择区下沿仍给「剧集」键和进度条留位。
+    /// 打开」，后纠正方向）：选择区留在右下原位
+    /// 最大，其余集沿一条往右上弯的弧线展开——
+    /// 越靠后越往上、越往右，贴着右边缘延伸，
+    /// 配合逐张倾斜（见 rotationDegrees）像扇子
+    /// 打开；大小错落，每张集名都露出来，选择区
+    /// 下沿仍给「剧集」键和进度条留位。
     static func spreadCenter(slot: Int,
                              container: CGSize) -> CGPoint {
         let front = deckCenter(slot: selectionSlot,
@@ -383,21 +384,23 @@ enum EpisodeArcLogic {
         let topY = max(120, container.height * 0.18)
         let spacing = (front.y - topY)
             / CGFloat(visibleRadius * 2)
-        // 弧线左偏：iPad 每深一层往左 16pt，
-        // 手机横屏 9pt，扇面打开但不散出画面。
-        let lean: CGFloat = container.height >= 600 ? 16 : 9
-        let x = front.x - depth * lean
+        // 弧线右偏：iPad 每深一层往右 12pt、
+        // 手机横屏 7pt，向右上延伸；后面的卡更窄，
+        // 加上倾斜外接框仍不出右屏边。
+        let lean: CGFloat = container.height >= 600 ? 12 : 7
+        let x = front.x + depth * lean
         let y = front.y - depth * spacing
         return CGPoint(x: x, y: y)
     }
 
     /// 倾斜：牌堆时是直的（整齐一摞）；扇面打开时
-    /// 越靠后越往左倾，每深一层多倾 5 度、最靠后
-    /// 倾 30 度，跟展开进度走，滑一点倾一点。
+    /// 越靠后越往右倾（顺时针），每深一层多倾
+    /// 5 度、最靠后倾 30 度，跟展开进度走，
+    /// 滑一点倾一点，扇面朝右上打开。
     static func rotationDegrees(
         slot: Int, spreadProgress: CGFloat = 0) -> Double {
         let progress = min(max(spreadProgress, 0), 1)
-        return -Double(depth(slot: slot)) * 5
+        return Double(depth(slot: slot)) * 5
             * Double(progress)
     }
 
