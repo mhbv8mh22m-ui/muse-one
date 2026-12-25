@@ -1867,12 +1867,17 @@ struct AllSubscriptionsCard: View {
 /// （手机两列、iPad 四列左右），背景是打包的真实照片
 /// （建筑/风景/美食/人物等，按仓名稳定选一张，同一个仓
 /// 每次同一张），仓名白字压左下。置顶的排最前，
-/// 右上图钉置顶，长按置顶/删除。自建分组同款图片卡
-/// 收在下面，不占源页界面。
+/// 右上图钉置顶，长按置顶/源测试/刷新/删除。自建分组
+/// 同款图片卡收在下面，不占源页界面。
 struct AllSubscriptionsView: View {
     @EnvironmentObject private var store: Store
     @State private var showingAddSubscription = false
     @State private var warehouseToDelete: SubscriptionRecord?
+    @State private var warehouseToTest: SubscriptionRecord?
+    /// 正在刷新的仓（订阅地址）：菜单里禁用重复刷新，
+    /// 卡上压「刷新中…」当场给反馈，不等结果才说话。
+    @State private var refreshingWarehouseURLs: Set<String> = []
+    @State private var warehouseStatus: [String: String] = [:]
 
     /// 仓卡网格列：手机严格两列，iPad/TV 按宽度多列，
     /// 和仓内源背景图卡同一套列宽。
@@ -1930,6 +1935,16 @@ struct AllSubscriptionsView: View {
         }
         .sheet(isPresented: $showingAddSubscription) {
             AddSubscriptionView()
+        }
+        .sheet(item: $warehouseToTest) { record in
+            NavigationStack {
+                DetectSitesView(
+                    scopeTitle: "源测试 · \(record.displayName)",
+                    scopedSites: store.sites(inWarehouse: record),
+                    scopedWarehouseName: record.displayName,
+                    autoStart: true,
+                    showsCloseButton: true)
+            }
         }
         .confirmationDialog("删除这个仓？",
                             isPresented: Binding(
@@ -2019,17 +2034,84 @@ struct AllSubscriptionsView: View {
             .padding(8)
             .accessibilityLabel(pinned ? "取消置顶" : "置顶")
         }
-        .contextMenu {
-            Button {
-                store.togglePin(warehouse: record)
-            } label: {
-                Label(pinned ? "取消置顶" : "置顶",
-                      systemImage: pinned ? "pin.slash" : "pin")
+        .overlay(alignment: .topLeading) {
+            if let status = warehouseStatus[record.urlString] {
+                HStack(spacing: 5) {
+                    if refreshingWarehouseURLs
+                        .contains(record.urlString) {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(.white)
+                    }
+                    Text(status)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(.black.opacity(0.45), in: Capsule())
+                .padding(8)
             }
-            Button(role: .destructive) {
-                warehouseToDelete = record
-            } label: {
-                Label("删除", systemImage: "trash")
+        }
+        .contextMenu {
+            ForEach(WarehouseSourceMenuAction.allCases,
+                    id: \.self) { action in
+                Button(role: action == .delete
+                       ? .destructive : nil) {
+                    handleWarehouseMenu(action, record: record)
+                } label: {
+                    Label(action.title(
+                        pinned: pinned,
+                        refreshing: refreshingWarehouseURLs
+                            .contains(record.urlString)),
+                          systemImage: action
+                            .systemImage(pinned: pinned))
+                }
+                .disabled(action == .refresh
+                          && refreshingWarehouseURLs
+                            .contains(record.urlString))
+            }
+        }
+    }
+
+    private func handleWarehouseMenu(
+        _ action: WarehouseSourceMenuAction,
+        record: SubscriptionRecord
+    ) {
+        switch action {
+        case .pin:
+            store.togglePin(warehouse: record)
+        case .test:
+            warehouseToTest = record
+        case .refresh:
+            refreshWarehouse(record)
+        case .delete:
+            warehouseToDelete = record
+        }
+    }
+
+    /// 长按仓「刷新」：只刷这一个仓，点了立刻在卡上
+    /// 显示刷新中，好了/失败了都在卡上说清，停几秒消失。
+    private func refreshWarehouse(_ record: SubscriptionRecord) {
+        guard !refreshingWarehouseURLs.contains(record.urlString)
+        else { return }
+        refreshingWarehouseURLs.insert(record.urlString)
+        warehouseStatus[record.urlString] = "刷新中…"
+        Task {
+            do {
+                let updated = try await store
+                    .refreshWarehouse(record)
+                warehouseStatus[record.urlString] =
+                    "已刷新 · \(updated.sites.count) 个源"
+            } catch {
+                warehouseStatus[record.urlString] =
+                    "刷新失败，保留旧数据"
+            }
+            refreshingWarehouseURLs.remove(record.urlString)
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            if !refreshingWarehouseURLs.contains(record.urlString) {
+                warehouseStatus[record.urlString] = nil
             }
         }
     }
@@ -2123,6 +2205,11 @@ private final class PinnedPosterCache {
     func store(_ items: [VodItem], forSiteKey key: String) {
         entries[key] = (Date(), items)
     }
+
+    /// 长按源「刷新」后清掉旧海报，强制重拉首页片单。
+    func remove(forSiteKey key: String) {
+        entries[key] = nil
+    }
 }
 
 /// 置顶源卡片：源名 + 横滑海报墙，让人一眼知道这个源里
@@ -2136,6 +2223,10 @@ struct PinnedSitePosterWall: View {
     @State private var loading = false
     @State private var error: String?
     @State private var reloadToken = 0
+    @State private var showingTest = false
+    @State private var confirmingDelete = false
+    @State private var refreshing = false
+    @State private var status: String?
 
     private var posterWidth: CGFloat {
         #if os(tvOS)
@@ -2162,8 +2253,79 @@ struct PinnedSitePosterWall: View {
         }
         .padding(14)
         .glassCard(cornerRadius: 16)
+        .contextMenu {
+            ForEach(WarehouseSourceMenuAction.allCases,
+                    id: \.self) { action in
+                Button(role: action == .delete
+                       ? .destructive : nil) {
+                    handleMenu(action)
+                } label: {
+                    Label(action.title(
+                        pinned: store.isPinned(site: site),
+                        refreshing: refreshing),
+                          systemImage: action.systemImage(
+                            pinned: store.isPinned(site: site)))
+                }
+                .disabled(action == .refresh && refreshing)
+            }
+        }
+        .sheet(isPresented: $showingTest) {
+            NavigationStack {
+                DetectSitesView(
+                    scopeTitle: "源测试 · \(site.name)",
+                    scopedSites: [site],
+                    scopedWarehouseName: warehouseName
+                        ?? store.warehouseName(forSiteKey: site.key),
+                    autoStart: true,
+                    showsCloseButton: true)
+            }
+        }
+        .confirmationDialog("删除这个源？",
+                            isPresented: $confirmingDelete,
+                            titleVisibility: .visible) {
+            Button("删除", role: .destructive) {
+                store.deleteSite(site)
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("会从点播源和搜索里移除，仓刷新也不会加回来；之后可在管理 → 隐藏或显示源里恢复。")
+        }
         .task(id: "\(site.key)-\(reloadToken)") {
             await load(force: reloadToken > 0)
+        }
+    }
+
+    private func handleMenu(_ action: WarehouseSourceMenuAction) {
+        switch action {
+        case .pin:
+            store.togglePin(site: site)
+        case .test:
+            showingTest = true
+        case .refresh:
+            refreshSite()
+        case .delete:
+            confirmingDelete = true
+        }
+    }
+
+    /// 长按源「刷新」：重拉所在仓 + 清海报缓存重拉片单，
+    /// 状态写在副标题里当场可见。
+    private func refreshSite() {
+        guard !refreshing else { return }
+        refreshing = true
+        status = "刷新中…"
+        Task {
+            do {
+                _ = try await store.refreshSite(site)
+                PinnedPosterCache.shared.remove(forSiteKey: site.key)
+                reloadToken += 1
+                status = "已刷新"
+            } catch {
+                status = "刷新失败，保留旧数据"
+            }
+            refreshing = false
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            if !refreshing { status = nil }
         }
     }
 
@@ -2194,7 +2356,7 @@ struct PinnedSitePosterWall: View {
     }
 
     private var subtitle: String {
-        [warehouseName, site.kind.label]
+        [status, warehouseName, site.kind.label]
             .compactMap { $0 }
             .filter { !$0.isEmpty }
             .joined(separator: " · ")
@@ -2401,6 +2563,11 @@ struct SourceBackgroundCard: View {
     @EnvironmentObject private var store: Store
     let site: Site
     @State private var coverURL: URL?
+    @State private var showingTest = false
+    @State private var confirmingDelete = false
+    @State private var refreshing = false
+    @State private var status: String?
+    @State private var coverToken = 0
     #if os(tvOS)
     @Environment(\.isFocused) private var isFocused
     #endif
@@ -2413,21 +2580,103 @@ struct SourceBackgroundCard: View {
         }
         .buttonStyle(.droplet)
         .overlay(alignment: .topTrailing) { pinOverlay }
-        .contextMenu {
-            Button {
-                store.togglePin(site: site)
-            } label: {
-                Label(store.isPinned(site: site) ? "取消置顶" : "置顶",
-                      systemImage: store.isPinned(site: site)
-                      ? "pin.slash" : "pin")
+        .overlay(alignment: .topLeading) {
+            if let status {
+                HStack(spacing: 5) {
+                    if refreshing {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(.white)
+                    }
+                    Text(status)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(.black.opacity(0.45), in: Capsule())
+                .padding(8)
             }
         }
-        .task(id: site.key) {
+        .contextMenu {
+            ForEach(WarehouseSourceMenuAction.allCases,
+                    id: \.self) { action in
+                Button(role: action == .delete
+                       ? .destructive : nil) {
+                    handleMenu(action)
+                } label: {
+                    Label(action.title(
+                        pinned: store.isPinned(site: site),
+                        refreshing: refreshing),
+                          systemImage: action.systemImage(
+                            pinned: store.isPinned(site: site)))
+                }
+                .disabled(action == .refresh && refreshing)
+            }
+        }
+        .sheet(isPresented: $showingTest) {
+            NavigationStack {
+                DetectSitesView(
+                    scopeTitle: "源测试 · \(site.name)",
+                    scopedSites: [site],
+                    scopedWarehouseName: store
+                        .warehouseName(forSiteKey: site.key),
+                    autoStart: true,
+                    showsCloseButton: true)
+            }
+        }
+        .confirmationDialog("删除这个源？",
+                            isPresented: $confirmingDelete,
+                            titleVisibility: .visible) {
+            Button("删除", role: .destructive) {
+                store.deleteSite(site)
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("会从点播源和搜索里移除，仓刷新也不会加回来；之后可在管理 → 隐藏或显示源里恢复。")
+        }
+        .task(id: "\(site.key)-\(coverToken)") {
             // 稍等一下再拉：快速滑动时划过的卡不白拉。
             try? await Task.sleep(nanoseconds: 200_000_000)
             guard !Task.isCancelled else { return }
             coverURL = await SourceCoverLoader.shared
                 .coverURL(for: site)
+        }
+    }
+
+    private func handleMenu(_ action: WarehouseSourceMenuAction) {
+        switch action {
+        case .pin:
+            store.togglePin(site: site)
+        case .test:
+            showingTest = true
+        case .refresh:
+            refreshSite()
+        case .delete:
+            confirmingDelete = true
+        }
+    }
+
+    /// 长按源「刷新」：重拉所在仓拿到源最新定义，
+    /// 清海报缓存让卡面背景跟着重拉；状态压在卡上。
+    private func refreshSite() {
+        guard !refreshing else { return }
+        refreshing = true
+        status = "刷新中…"
+        Task {
+            do {
+                _ = try await store.refreshSite(site)
+                PinnedPosterCache.shared.remove(forSiteKey: site.key)
+                coverURL = nil
+                coverToken += 1
+                status = "已刷新"
+            } catch {
+                status = "刷新失败，保留旧数据"
+            }
+            refreshing = false
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            if !refreshing { status = nil }
         }
     }
 
@@ -2534,36 +2783,52 @@ struct WarehouseSourcesView: View {
     @EnvironmentObject private var store: Store
     let record: SubscriptionRecord
 
+    /// 仓的最新记录：长按源/仓「刷新」后 store 里的仓
+    /// 已换新（id 也变，按订阅地址认），本页不能还拿着
+    /// 进页时的旧快照，不然刷新了界面没变化。
+    private var currentRecord: SubscriptionRecord {
+        store.subscriptions.first {
+            $0.urlString == record.urlString
+        } ?? record
+    }
+
     /// 本仓的置顶源（取 store 里的版本，带仓的默认 JAR）。
     private var pinnedSites: [Site] {
-        let keys = Set(record.sites.map(\.key))
+        let keys = Set(currentRecord.sites.map(\.key))
         return store.pinnedSites.filter { keys.contains($0.key) }
     }
 
     private var otherSites: [Site] {
         // 必须带仓的默认 JAR：直接用 record.sites 时 csp_ 源
         // jar 为空，点进去网关回「站点没有 jar 地址」502。
-        store.sites(inWarehouse: record)
-            .filter { !store.isPinned(site: $0) }
+        // 长按删除（隐藏）的源仓内也不再出现。
+        store.sites(inWarehouse: currentRecord)
+            .filter { !store.isPinned(site: $0)
+                && !store.isHidden(site: $0) }
+    }
+
+    private var visibleCount: Int {
+        pinnedSites.count + otherSites.count
     }
 
     var body: some View {
         Group {
-            if record.sites.isEmpty {
+            if visibleCount == 0 {
                 EmptyHint(title: "这个仓没有点播源",
-                          message: record.lives.isEmpty
+                          message: currentRecord.lives.isEmpty
                               ? "换个仓看看。"
                               : "这个仓只有直播，去「直播」页看。")
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
-                        Text("包含 \(record.sites.count) 个源，点源看海报墙")
+                        Text("包含 \(visibleCount) 个源，点源看海报墙")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 4)
                         ForEach(pinnedSites) { site in
                             PinnedSitePosterWall(
-                                site: site, warehouseName: record.displayName)
+                                site: site,
+                                warehouseName: currentRecord.displayName)
                         }
                         LazyVGrid(columns: sourceCardColumns,
                                   spacing: 10) {
@@ -2577,7 +2842,7 @@ struct WarehouseSourcesView: View {
             }
         }
         .cinemaBackground()
-        .navigationTitle(record.displayName)
+        .navigationTitle(currentRecord.displayName)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif

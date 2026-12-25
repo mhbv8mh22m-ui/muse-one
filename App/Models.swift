@@ -357,6 +357,34 @@ struct SubscriptionRecord: Codable, Identifiable {
     }
 }
 
+/// 仓卡 / 源卡长按菜单：每个仓、每个源都同一套四项，
+/// 顺序固定（置顶、源测试、刷新、删除），界面按
+/// allCases 逐项生成，单测锁住不许漏项或乱序。
+enum WarehouseSourceMenuAction: String, CaseIterable {
+    case pin
+    case test
+    case refresh
+    case delete
+
+    func title(pinned: Bool, refreshing: Bool = false) -> String {
+        switch self {
+        case .pin: return pinned ? "取消置顶" : "置顶"
+        case .test: return "源测试"
+        case .refresh: return refreshing ? "刷新中…" : "刷新"
+        case .delete: return "删除"
+        }
+    }
+
+    func systemImage(pinned: Bool) -> String {
+        switch self {
+        case .pin: return pinned ? "pin.slash" : "pin"
+        case .test: return "checkmark.circle"
+        case .refresh: return "arrow.clockwise"
+        case .delete: return "trash"
+        }
+    }
+}
+
 /// 用户自建的源分组（源管理 → 新建分组）：只存源 key，
 /// 源本身仍在各自的仓里，刷新订阅不丢分组。
 struct SiteGroup: Codable, Identifiable {

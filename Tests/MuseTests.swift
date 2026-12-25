@@ -1843,6 +1843,70 @@ extension MuseTests {
         store.subscriptions = []
     }
 
+    @MainActor
+    func testWarehouseSourceLongPressMenu() async {
+        // 每个仓、每个源长按都是同一套四项，顺序固定：
+        // 置顶、源测试、刷新、删除，不许漏项或乱序。
+        XCTAssertEqual(WarehouseSourceMenuAction.allCases,
+                       [.pin, .test, .refresh, .delete])
+        XCTAssertEqual(
+            WarehouseSourceMenuAction.allCases.map {
+                $0.title(pinned: false)
+            },
+            ["置顶", "源测试", "刷新", "删除"])
+        XCTAssertEqual(
+            WarehouseSourceMenuAction.pin.title(pinned: true),
+            "取消置顶")
+        XCTAssertEqual(
+            WarehouseSourceMenuAction.refresh.title(
+                pinned: false, refreshing: true),
+            "刷新中…")
+        let store = Store()
+        let a = Site(key: "menu-a", name: "甲", type: 1,
+                     api: "https://a.example.com/")
+        let b = Site(key: "menu-b", name: "乙", type: 1,
+                     api: "https://b.example.com/")
+        let w1 = SubscriptionRecord(
+            name: "仓一", urlString: "https://w1.example.com/x.json",
+            sites: [a], lives: [])
+        let w2 = SubscriptionRecord(
+            name: "仓二", urlString: "https://w2.example.com/x.json",
+            sites: [a, b], lives: [])
+        store.hiddenSiteKeys = []
+        store.pinnedSiteKeys = []
+        store.subscriptions = [w1, w2]
+        // 源刷新认靠前的仓（和搜索去重一致）。
+        XCTAssertEqual(
+            store.warehouse(containingSiteKey: "menu-a")?.name,
+            "仓一")
+        XCTAssertEqual(
+            store.warehouse(containingSiteKey: "menu-b")?.name,
+            "仓二")
+        // 长按源删除 = 隐藏 + 取消置顶，allSites 不再出现，
+        // rawAllSites 还在（管理里可恢复）。
+        store.togglePin(site: a)
+        store.deleteSite(a)
+        XCTAssertFalse(store.isPinned(site: a))
+        XCTAssertTrue(store.isHidden(site: a))
+        XCTAssertEqual(store.allSites.map(\.key), ["menu-b"])
+        XCTAssertEqual(store.rawAllSites.map(\.key),
+                       ["menu-a", "menu-b"])
+        // 没订阅地址的仓刷新直接报错，不假装刷好了。
+        let local = SubscriptionRecord(
+            name: "本地", urlString: "muse://sample",
+            sites: [b], lives: [])
+        do {
+            _ = try await store.refreshWarehouse(local)
+            XCTFail("无地址仓刷新应抛错")
+        } catch {
+            XCTAssertTrue(error.localizedDescription
+                .contains("没有可刷新的订阅地址"))
+        }
+        store.subscriptions = []
+        store.hiddenSiteKeys = []
+        store.pinnedSiteKeys = []
+    }
+
     func testSourceManagement() {
         let store = Store()
         let a = Site(key: "mg-a", name: "甲", type: 1, api: "https://a.example.com/")

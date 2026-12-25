@@ -404,6 +404,16 @@ struct HideSitesView: View {
 
 struct DetectSitesView: View {
     @EnvironmentObject private var store: Store
+    @Environment(\.dismiss) private var dismiss
+    /// 长按仓/源「源测试」时限定范围：只测这个仓的源
+    /// 或只测这一个源，进页自动开测；管理页进来的
+    /// 不传 = 全部源、手动点开始。
+    var scopeTitle: String?
+    var scopedSites: [Site]?
+    var scopedWarehouseName: String?
+    var autoStart = false
+    var showsCloseButton = false
+    @State private var autoStarted = false
     @State private var results: [String: SiteProbe.Result] = [:]
     @State private var checking = false
     @State private var done = 0
@@ -441,6 +451,13 @@ struct DetectSitesView: View {
                     }
                 }
                 .disabled(sites.isEmpty)
+                if loaded, sites.isEmpty {
+                    Text(scopedSites == nil
+                         ? "还没有可检测的源，先导入订阅。"
+                         : "没有可测试的源（暂不支持的源测不了）。")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
                 if checking {
                     ProgressView(
                         value: Double(done),
@@ -497,23 +514,43 @@ struct DetectSitesView: View {
                 }
             }
         }
-        .navigationTitle("检测源")
+        .navigationTitle(scopeTitle ?? "检测源")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        .toolbar {
+            if showsCloseButton {
+                Button("关闭") { dismiss() }
+            }
+        }
         .onAppear {
             if !loaded { loadSnapshot() }
+            // 长按「源测试」进来直接开测，不用再点一次；
+            // 只自动开一次，测完停在结果上。
+            if autoStart, !autoStarted, !sites.isEmpty {
+                autoStarted = true
+                detectTask = Task { await detect() }
+            }
         }
         .onDisappear { stopDetect() }
     }
 
     private func loadSnapshot() {
         loaded = true
-        sites = store.rawAllSites.filter(\.isSupported)
+        // 限定范围时只测传入的源（仓内全部/单个源），
+        // 仓名用传入的；不限定测全部可用源。
+        sites = (scopedSites ?? store.rawAllSites)
+            .filter(\.isSupported)
         var names: [String: String] = [:]
-        for record in store.subscriptions {
-            for site in record.sites where names[site.key] == nil {
-                names[site.key] = record.displayName
+        if let scopedWarehouseName {
+            for site in sites {
+                names[site.key] = scopedWarehouseName
+            }
+        } else {
+            for record in store.subscriptions {
+                for site in record.sites where names[site.key] == nil {
+                    names[site.key] = record.displayName
+                }
             }
         }
         warehouseNames = names

@@ -498,9 +498,25 @@ final class Store: ObservableObject {
 
     /// 源所在的仓名（置顶源海报墙副标题用，知道源从哪个仓来）。
     func warehouseName(forSiteKey key: String) -> String? {
+        warehouse(containingSiteKey: key)?.displayName
+    }
+
+    /// 源所在的仓（同源多仓都有时取靠前的仓，和搜索去重
+    /// 保留先出现的一致）：长按源「刷新」只重拉这个仓。
+    func warehouse(containingSiteKey key: String)
+        -> SubscriptionRecord? {
         subscriptions.first {
             $0.sites.contains { $0.key == key }
-        }?.displayName
+        }
+    }
+
+    /// 长按源「删除」：源来自仓的订阅、本身删不掉，
+    /// 刷新仓还会回来，所以删除 = 隐藏 + 取消置顶，
+    /// 点播源/搜索/仓内都不再出现；管理 → 隐藏或显示源
+    /// 里可恢复，仓刷新也不会把它加回来。
+    func deleteSite(_ site: Site) {
+        pinnedSiteKeys.removeAll { $0 == site.key }
+        setHidden(true, site: site)
     }
 
     func isPinned(warehouse record: SubscriptionRecord) -> Bool {
@@ -629,6 +645,42 @@ final class Store: ObservableObject {
         }
         UserDefaults.standard.set(Date(), forKey: "lastSubscriptionUpdate")
         return updated
+    }
+
+    /// 长按仓「刷新」：只重新拉取这一个仓，不动其他仓；
+    /// 失败抛错、旧数据保留（importSubscription 的保证）。
+    /// 返回刷新后的仓记录（id 会变，按订阅地址认）。
+    @discardableResult
+    func refreshWarehouse(_ record: SubscriptionRecord)
+        async throws -> SubscriptionRecord {
+        guard record.urlString.hasPrefix("http") else {
+            throw PlayerError.message("这个仓没有可刷新的订阅地址")
+        }
+        try await importSubscription(urlString: record.urlString)
+        guard let updated = subscriptions.first(
+            where: { $0.urlString == record.urlString })
+        else {
+            throw PlayerError.message("刷新后没找到这个仓")
+        }
+        return updated
+    }
+
+    /// 长按源「刷新」：重拉源所在仓，拿到源的最新定义
+    /// （地址/ext/jar 变了立刻生效）；刷新后源不在仓里
+    /// 了就抛错说明，不假装刷好了。
+    @discardableResult
+    func refreshSite(_ site: Site) async throws -> Site {
+        guard let record = warehouse(containingSiteKey: site.key)
+        else {
+            throw PlayerError.message("没找到这个源所在的仓")
+        }
+        let updated = try await refreshWarehouse(record)
+        guard let refreshed = sites(inWarehouse: updated)
+            .first(where: { $0.key == site.key })
+        else {
+            throw PlayerError.message("刷新后这个源不在仓里了")
+        }
+        return refreshed
     }
 
     /// 启动时调用：开了自动更新且到间隔了才刷新。
