@@ -99,6 +99,11 @@ enum PlaybackKernelDefault {
     static let key = "playbackKernel"
     static let migrationKey = "playbackKernelDefaultAVMigrated"
     static let vlcResetKey = "playbackKernelVLCResetToAV"
+    /// 第二次拉回：1531 真机仍走 VLC——第一次迁移
+    /// 时本机不是 VLC 就把标记写死，之后 iCloud 把
+    /// 另一台的旧 VLC 盖回来再也不迁。内核已改每台
+    /// 设备各存各的（见 CloudSync），再拉回一次。
+    static let vlcResetKeyV2 = "playbackKernelVLCResetToAV2"
     static let defaultValue = "av"
 
     @discardableResult
@@ -118,6 +123,13 @@ enum PlaybackKernelDefault {
                 defaults.set(defaultValue, forKey: key)
             }
             defaults.set(true, forKey: vlcResetKey)
+            changed = true
+        }
+        if !defaults.bool(forKey: vlcResetKeyV2) {
+            if defaults.string(forKey: key) == "vlc" {
+                defaults.set(defaultValue, forKey: key)
+            }
+            defaults.set(true, forKey: vlcResetKeyV2)
             changed = true
         }
         return changed
@@ -420,10 +432,12 @@ enum KernelFallbackPlanner {
         tried: Set<PlaybackKernelChoice>)
         -> PlaybackKernelChoice? {
         let ext = SmartKernel.pathExtension(of: urlString)
+        // 只要不是 AV 明确播不了的格式（含无扩展名、
+        // 未知扩展名直链）就先救回 AV 试：旧判定只认
+        // 空/系统格式，域名后缀被误认成格式时救不回。
         if current != .system,
            !tried.contains(.system),
-           ext.isEmpty
-            || SmartKernel.systemExtensions.contains(ext) {
+           !SmartKernel.vlcExtensions.contains(ext) {
             return .system
         }
         guard PlaybackKernelDefault.allowsAutoSwitch(

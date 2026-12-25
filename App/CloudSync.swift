@@ -29,7 +29,10 @@ final class CloudSyncManager: ObservableObject {
         "accentChoice", "accentCustomHex", "backgroundChoice",
         "backgroundCustomHex", "ambientIntensity",
         "iconColorOverrides",
-        "visibleTabs", "playbackRate", "playbackKernel",
+        "visibleTabs", "playbackRate",
+        // playbackKernel 不再同步：内核是每台设备的事，
+        // 一台旧手动 VLC 经 iCloud 盖回另一台，会把
+        // 默认 AV 迁移冲掉（1531 真机仍走 VLC）。
         "skipIntroSeconds", "skipOutroSeconds",
         "companionMode", "companionWhisper", "aiVoiceReply",
         "aiMemory", "assistantName", "searchHistory",

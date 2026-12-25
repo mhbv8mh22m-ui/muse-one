@@ -382,7 +382,9 @@ enum PlayerOrientation {
         }
     }
 
-    private static func request(_ orientations: UIInterfaceOrientationMask) {
+    private static func request(
+        _ orientations: UIInterfaceOrientationMask,
+        isRetry: Bool = false) {
         DispatchQueue.main.async {
             let scenes = UIApplication.shared.connectedScenes
                 .compactMap { $0 as? UIWindowScene }
@@ -390,7 +392,17 @@ enum PlayerOrientation {
                 $0.activationState == .foregroundActive
             }) ?? scenes.first else { return }
             scene.requestGeometryUpdate(
-                .iOS(interfaceOrientations: orientations)) { _ in }
+                .iOS(interfaceOrientations: orientations)) { error in
+                // 转屏请求会被系统拒（iPad 多任务/方向
+                // 锁定），旧版把错误吞掉、点了像没反应。
+                // 隔一拍重试一次；还不行由播放页在当前
+                // 窗口落信息页兜底（见 PlayerView）。
+                guard error != nil, !isRetry else { return }
+                DispatchQueue.main.asyncAfter(
+                    deadline: .now() + 0.35) {
+                    request(orientations, isRetry: true)
+                }
+            }
         }
     }
 }

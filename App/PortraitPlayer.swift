@@ -225,6 +225,32 @@ enum PortraitPlayerLogic {
         return nil
     }
 
+    /// 点「回竖屏」后等窗口转过来的宽限（秒）：系统
+    /// 转屏请求可能被拒（iPad 多任务/方向锁定），
+    /// 错误旧版被吞掉、界面纹丝不动像键坏了
+    /// （2026-12-26 真机「回竖屏不转」）。宽限内没
+    /// 转过来就直接在当前窗口落竖屏信息页兜底，
+    /// 点了必须有反应；真转过来后照常落页。
+    static let returnPortraitGraceSeconds: Double = 1.1
+
+    static func shouldForcePortraitLayout(
+        returnToPortraitPending: Bool,
+        windowLandscape: Bool,
+        elapsedSeconds: Double) -> Bool {
+        returnToPortraitPending && windowLandscape
+            && elapsedSeconds >= returnPortraitGraceSeconds
+    }
+
+    /// 竖屏信息页视频框高度上限：横向窗口兜底落页时
+    /// 宽×9/16 会超过屏高、把信息区挤没；封到窗口
+    /// 高的 52%，下方介绍选集照常露。竖向窗口不受影响。
+    static func portraitVideoBoxHeight(
+        windowWidth: Double, windowHeight: Double) -> Double {
+        let natural = videoBoxHeight(width: windowWidth)
+        guard windowHeight > 0 else { return natural }
+        return min(natural, windowHeight * 0.52)
+    }
+
     /// 换源时在新线路里找同一集：先按集名，再按位置兜底。
     static func matchingEpisode(in episodes: [Episode],
                                 currentTitle: String,

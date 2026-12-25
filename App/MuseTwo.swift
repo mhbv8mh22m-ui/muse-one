@@ -424,6 +424,13 @@ enum SmartKernel {
     static func pathExtension(of urlString: String) -> String {
         let lower = urlString.lowercased()
         let path = lower.split(separator: "?").first.map(String.init) ?? lower
+        // 只认最后一段路径的扩展名：无扩展名直链
+        // （https://cdn.example.com/play/12345）旧写法
+        // 把域名后缀 com 当格式，徽章露「VLC 核 · COM」，
+        // 手动 VLC 不出画面时救回判定也不认它、救不回
+        // AV（2026-12-26 构建 1531 真机仍卡）。
+        let lastComponent = path.split(separator: "/")
+            .last.map(String.init) ?? path
         func ext(of text: String) -> String {
             guard let dot = text.lastIndex(of: ".") else { return "" }
             let tail = String(text[text.index(after: dot)...])
@@ -431,7 +438,7 @@ enum SmartKernel {
                 .first.map(String.init) ?? ""
             return tail.count <= 5 ? tail : ""
         }
-        let pathExt = ext(of: path)
+        let pathExt = ext(of: lastComponent)
         if systemExtensions.contains(pathExt)
             || vlcExtensions.contains(pathExt) {
             return pathExt

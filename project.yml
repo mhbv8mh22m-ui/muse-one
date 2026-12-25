@@ -46,6 +46,10 @@ targets:
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
+        # 全屏独占：iPad 多任务下系统可拒绝转屏请求，
+        # 点「横屏/回竖屏」纹丝不动（2026-12-26 真机）。
+        # 播放器要真转屏，放弃分屏/侧拉换方向可控。
+        UIRequiresFullScreen: true
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationPortraitUpsideDown

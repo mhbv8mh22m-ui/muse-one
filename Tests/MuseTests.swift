@@ -1308,6 +1308,58 @@ extension MuseTests {
                 current: .vlc, preference: "av",
                 urlString: "https://x.test/a.m3u8",
                 tried: [.system]), .strong)
+        // 无扩展名直链：域名后缀不能当格式（1531 真机
+        // 徽章「VLC 核 · COM」且救不回 AV）。
+        XCTAssertEqual(SmartKernel.pathExtension(
+            of: "https://cdn.example.com/play/12345"), "")
+        XCTAssertEqual(SmartKernel.decide(
+            urlString: "https://cdn.example.com/play/12345",
+            preference: "av").choice, .system)
+        XCTAssertEqual(KernelFallbackPlanner
+            .noFrameRescueKernel(
+                current: .vlc, preference: "vlc",
+                urlString: "https://cdn.example.com/play/12345",
+                tried: []), .system)
+        // 第一次迁移标记已写死、之后 iCloud 盖回旧
+        // VLC：第二次拉回仍要生效，之后手动保留。
+        defaults.removePersistentDomain(forName: suite)
+        defaults.set(true, forKey:
+            PlaybackKernelDefault.migrationKey)
+        defaults.set(true, forKey:
+            PlaybackKernelDefault.vlcResetKey)
+        defaults.set("vlc", forKey: PlaybackKernelDefault.key)
+        XCTAssertTrue(PlaybackKernelDefault.applyMigration(
+            defaults: defaults))
+        XCTAssertEqual(defaults.string(
+            forKey: PlaybackKernelDefault.key), "av")
+        defaults.set("vlc", forKey: PlaybackKernelDefault.key)
+        XCTAssertFalse(PlaybackKernelDefault.applyMigration(
+            defaults: defaults))
+        XCTAssertEqual(defaults.string(
+            forKey: PlaybackKernelDefault.key), "vlc")
+        defaults.removePersistentDomain(forName: suite)
+        // 回竖屏不转兜底：宽限内等转屏，超时落信息页；
+        // 横向窗口视频框封高不挤没信息区。
+        XCTAssertFalse(PortraitPlayerLogic
+            .shouldForcePortraitLayout(
+                returnToPortraitPending: true,
+                windowLandscape: true, elapsedSeconds: 0.5))
+        XCTAssertTrue(PortraitPlayerLogic
+            .shouldForcePortraitLayout(
+                returnToPortraitPending: true,
+                windowLandscape: true, elapsedSeconds: 1.2))
+        XCTAssertFalse(PortraitPlayerLogic
+            .shouldForcePortraitLayout(
+                returnToPortraitPending: true,
+                windowLandscape: false, elapsedSeconds: 2))
+        XCTAssertEqual(PortraitPlayerLogic
+            .portraitVideoBoxHeight(windowWidth: 1180,
+                                    windowHeight: 820),
+                       820 * 0.52, accuracy: 0.001)
+        XCTAssertEqual(PortraitPlayerLogic
+            .portraitVideoBoxHeight(windowWidth: 390,
+                                    windowHeight: 844),
+                       390 * 9 / 16, accuracy: 0.001)
         // VLC 起播缓存封顶 2 秒，不先攒 10 秒缓存。
         XCTAssertLessThanOrEqual(
             PlaybackBufferPolicy.policy(

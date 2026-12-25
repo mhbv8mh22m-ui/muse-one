@@ -100,6 +100,11 @@ struct PlayerView: View {
     /// 横屏逻辑不许把全屏切回来跟用户打架，
     /// 转到竖向落信息页后清掉。
     @State private var returnToPortraitPending = false
+    /// 点「回竖屏」但窗口没转过来（系统拒转屏/方向
+    /// 锁定）：在当前横向窗口直接落竖屏信息页兜底，
+    /// 点了必须有反应（2026-12-26 真机不转）。
+    @State private var portraitLayoutForced = false
+    @State private var returnPortraitTask: Task<Void, Never>?
     /// 最近一次自救发生时的进度：顺播过它 20 秒
     /// 才清重连计数（见 PlaybackWatchdog）。
     @State private var recoveryPosition: Double = 0
@@ -359,6 +364,9 @@ struct PlayerView: View {
     /// 设备转横向立刻切全屏画面，转回来再回信息页。
     private var effectivePortrait: Bool {
         #if os(iOS)
+        if portraitLayoutForced {
+            return portraitMode && portraitEligible
+        }
         return portraitMode && PortraitPlayerLogic
             .shouldUsePortrait(
                 startsInPortrait: startsInPortrait
@@ -487,6 +495,8 @@ struct PlayerView: View {
             // 点「回竖屏」后窗口转到竖向：落信息页，
             // 等待结束，之后转横仍自动全屏。
             returnToPortraitPending = false
+            portraitLayoutForced = false
+            returnPortraitTask?.cancel()
         }
         pokeControls()
         #endif
@@ -691,8 +701,10 @@ struct PlayerView: View {
         .frame(maxWidth: .infinity)
         // 正常 16:9 空间：高度 = 宽 × 9/16，随屏宽自适应，
         // 不加高、不裁切；下方信息区紧跟视频下沿。
-        .frame(height: CGFloat(PortraitPlayerLogic.videoBoxHeight(
-            width: Double(windowSize.width))))
+        .frame(height: CGFloat(PortraitPlayerLogic
+            .portraitVideoBoxHeight(
+                windowWidth: Double(windowSize.width),
+                windowHeight: Double(windowSize.height))))
         .clipped()
     }
 
@@ -1383,6 +1395,8 @@ struct PlayerView: View {
             // 大黑边（2026-12-25 真机反馈）。
             portraitMode = false
             returnToPortraitPending = false
+            portraitLayoutForced = false
+            returnPortraitTask?.cancel()
             showAssistantBar = false
             assistantBarTask?.cancel()
             assistantInputFocused = false
@@ -1412,6 +1426,35 @@ struct PlayerView: View {
                     .isWindowLandscape(
                         width: Double(windowSize.width),
                         height: Double(windowSize.height))
+                if returnToPortraitPending {
+                    // 宽限内窗口没转过来（系统拒转屏/
+                    // 方向锁定）就当前窗口落信息页，
+                    // 不让回竖屏键像坏了一样没反应。
+                    returnPortraitTask?.cancel()
+                    let tappedAt = Date()
+                    returnPortraitTask = Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(
+                            PortraitPlayerLogic
+                                .returnPortraitGraceSeconds))
+                        guard !Task.isCancelled,
+                              PortraitPlayerLogic
+                                .shouldForcePortraitLayout(
+                                    returnToPortraitPending:
+                                        returnToPortraitPending,
+                                    windowLandscape:
+                                        PortraitPlayerLogic
+                                            .isWindowLandscape(
+                                                width: Double(
+                                                    windowSize.width),
+                                                height: Double(
+                                                    windowSize.height)),
+                                    elapsedSeconds: Date()
+                                        .timeIntervalSince(tappedAt))
+                        else { return }
+                        portraitLayoutForced = true
+                        pokeControls()
+                    }
+                }
             }
             requestedLandscape = false
             PlayerOrientation.perform(
