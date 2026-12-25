@@ -1,9 +1,9 @@
 # Muse One 播放内核说明与第三核评估
 
-> 现行（2026-12-26 AV-only 试用）：只留 AVPlayer，VLC / 强核 mpv
-> 暂时不用，project.yml 不再链接 VLCKit / MPVKit；失败线路锁死、不自动换线、不重试、
-> 断线重连、卡顿分级自救。外核源码与下文评估保留作恢复入口，
-> 恢复方法见 App/PlaybackEngine.swift 的 PlaybackKernelAvailability。
+> 现行（2026-12-26 恢复三核）：AVPlayer 优先，VLC / 强核 mpv 兜底，
+> project.yml 链接 VLCKit / MPVKit（iOS + tvOS）；失败先原地自救、
+> 同核退避重连、自动换核，耗尽后自动换线，全部试完才停下明说。
+> 开关见 App/PlaybackEngine.swift 的 PlaybackKernelAvailability。
 > 本文不构成法律意见；正式分发前许可证结论需再核。
 
 ## 双核分工与格式覆盖

@@ -51,8 +51,6 @@ struct PlayerView: View {
     var onEnded: (() -> Void)?
     /// 上一集（助手「上一集」指令用）；无选集上下文时为 nil。
     var onPrevious: (() -> Void)?
-    // 线路锁死：直播卡顿/失败不自动换线、不重试，
-    // 手动换线/换台在直播页亲手操作。
     /// 直播时遥控上下键直接换台（少按几下，不用开数字键盘）。
     var onLiveChannelStep: ((Int) -> Void)?
     /// 竖屏播放页入口（点播详情选集进来）：设备竖向时上面
@@ -66,8 +64,12 @@ struct PlayerView: View {
     /// 全屏/竖屏模式变化回调：换集重建播放页时保持当前模式，
     /// 全屏连播不掉回竖屏页。
     var onFullscreenChange: ((Bool) -> Void)?
-    // 线路锁死：起播不出画面不自动换线、不重试，
-    // 手动选集/选线交回 ResolvePlayView 解析新地址。
+    /// 本核自救（原地自救/重连/换核）耗尽时问父级：
+    /// 父级能自动换到另一条线路返回 true，播放页就
+    /// 不停下常驻报错；换不了返回 false 才收尾明说。
+    /// 点播接 ResolvePlayView 同集换线，直播接
+    /// LivePlaybackController 换线。
+    var onRecoveryExhausted: (() -> Bool)?
 
     /// 实际请求头：插件头 + 默认浏览器 UA（见
     /// PlaybackHeaders），三核共用同一套。
@@ -1246,8 +1248,14 @@ struct PlayerView: View {
         .onPlayPauseCommand { togglePlayPauseTV() }
         #endif
         #else
+        // Mac 未链接外核：不干等提示页，先问父级
+        // 自动换一条能播的线路，换不了才停下明说。
         EmptyHint(title: "此格式 AVPlayer 播不了",
-                  message: "请手动换一条 HLS / MP4 线路。")
+                  message: "正在自动换一条能播的线路…")
+            .onAppear {
+                giveUpRecovery(
+                    message: "此格式 AVPlayer 播不了 · 换一条 HLS / MP4 线路试试")
+            }
         #endif
     }
 
@@ -1542,7 +1550,7 @@ struct PlayerView: View {
 
     /// 播放提示小牌（C · 极简）：半透明小牌 + 短句 +
     /// 底部绿色进度光，自动消失、不用点「知道了」。
-    /// AV-only 试用：提示牌只报状态，不再给换核键；
+    /// 提示牌只报自救状态（重连/换核/换线），
     /// 整牌不挡画面点按。
     @ViewBuilder
     private var stallBannerView: some View {
@@ -1566,7 +1574,8 @@ struct PlayerView: View {
             recoveryExhausted: recoveryExhausted) {
             setBuffering(true)
         }
-        // 直播不自动换源：卡顿只在当前线路降档自救。
+        // 卡顿先在当前线路降档自救；真失败/看门狗超时
+        // 走统一入口重连、换核，耗尽再自动换线。
         let now = Date()
         // 同一次卡顿连发通知只记一次，免得一次卡顿
         // 就误判反复卡顿、清晰度直接降到底。
@@ -1632,8 +1641,9 @@ struct PlayerView: View {
         recoveryGeneration += 1
     }
 
-    /// 播放失败统一入口：线路锁死，不自动换线、
-    /// 不重试，停下请用户亲手换线（见 planner）。
+    /// 播放失败统一入口：原地自救之外都走这里——
+    /// 同核退避重连、自动换核，耗尽后问父级自动
+    /// 换线，全部试完才停下明说（见 planner）。
     private func handleFailure(_ kind: PlaybackFailureKind) {
         guard PlaybackWatchdog.shouldAct(
             failureHandled: failureHandled,
@@ -1641,8 +1651,6 @@ struct PlayerView: View {
             userPaused: false) else { return }
         failureHandled = true
         recoveryPosition = nowSeconds
-        // 点播/直播都锁死当前线路：planner 直接
-        // 收尾，手动换线随时可用。
         let current = kernelDecision.choice
         // kernelOverride 是自动换核留下的当前核，不等于用户
         // 手动选核；自动模式必须继续按 auto 判定，否则换过
@@ -1708,16 +1716,32 @@ struct PlayerView: View {
                 : "这条线不出画面 · 已换\(decided.rawValue)试试")
             kernelOverride = decided.preferenceValue
         case .giveUp(let message):
-            // 线路锁死：所有失败都走到这里停下，
-            // 不重试，由用户亲手换线。
+            // 本核自救耗尽：giveUpRecovery 先问父级
+            // 自动换线，换不了才停下常驻提示。
             giveUpRecovery(message: message)
         }
     }
 
-    /// 自救收尾终态：撤缓冲层、提示常驻、真停播放器，
+    /// 自救收尾：先问父级自动换线（点播同集其它
+    /// 线路 / 直播其它线路），换成功就停掉本核、
+    /// 报一句正在换线，不进常驻终态；父级也换不
+    /// 了才进终态：撤缓冲层、提示常驻、真停播放器，
     /// 点播放键能重新自救。重连计数不归零：归零会让
     /// 下一次失败又从重连第一轮开始，无限假装连接。
     private func giveUpRecovery(message: String) {
+        if onRecoveryExhausted?() == true {
+            setBuffering(false, markStarted: false)
+            failureHandled = false
+            player?.pause()
+            if useExternalKernel {
+                PlayerCommandCenter.shared.send(.pause)
+            }
+            vlcPlaying = false
+            isPlaying = false
+            userPaused = false
+            showBanner("这条线不行 · 正在自动换下一条…")
+            return
+        }
         setBuffering(false, markStarted: false)
         recoveryExhausted = true
         failureHandled = false
@@ -2121,9 +2145,9 @@ struct PlayerView: View {
         lastWatchdogTick = now
     }
 
-    /// 看门狗超时：线路锁死，不自动换线、不重试、
-    /// 不原地自救，停下常驻提示。手动换线/换台
-    /// 随时可用。
+    /// 看门狗超时：没出画面先救回/换核，播到一半
+    /// 冻住先原地自救，还不行走统一失败入口重连、
+    /// 换核、自动换线。
     private func handleWatchdogTimeout() {
         guard PlaybackWatchdog.shouldAct(
             failureHandled: failureHandled,
@@ -2155,8 +2179,8 @@ struct PlayerView: View {
                     return
                 }
             }
-            // 还不出画面：落到统一失败入口停下，
-            // 不重试、不自动换线。
+            // 还不出画面：落到统一失败入口重连/换核，
+            // 耗尽后自动换线。
         }
         if PlaybackWatchdog.shouldRecoverInPlace(
             hasStartedPlayback: hasStartedPlayback,
@@ -2654,8 +2678,9 @@ struct PlayerView: View {
 
     private func start() {
         guard !useExternalKernel, player == nil else { return }
-        // AV-only：MKV / RTSP 等明确播不了的不黑屏干等，
-        // 直接走失败入口停下明说，请用户手动换线。
+        // 外核关闭时 MKV / RTSP 等明确播不了的不黑屏
+        // 干等，直接走失败入口（现行三核开启，选核层
+        // 已把这类格式路由到 VLC，不会走到这里）。
         if PlaybackKernelAvailability.avOnlyTrial,
            SmartKernel.isKnownUnsupportedByAV(urlString) {
             handleFailure(.unsupported)
@@ -2663,12 +2688,10 @@ struct PlayerView: View {
         }
         guard let url = PlaybackURLNormalizer.url(
             from: urlString) else {
-            // 地址清洗后仍无效：线路锁死不重试，
-            // 明说请用户亲手换，不静默无限缓冲。
-            recoveryExhausted = true
-            setBuffering(false, markStarted: false)
-            showBanner("这条线地址不对 · 请手动换一条线路",
-                       persistent: true)
+            // 地址清洗后仍无效：先问父级自动换线，
+            // 换不了才明说停下，不静默无限缓冲。
+            giveUpRecovery(
+                message: "这条线地址不对 · 换一条线路试试")
             return
         }
         AudioRoute.activatePlayback()
@@ -5892,8 +5915,9 @@ extension PlayerView {
     private func kernelCompactRow(
         _ option: (value: String, name: String, summary: String)
     ) -> some View {
-        let selected = kernelDecision.choice.preferenceValue
-            == option.value
+        // 选中态按用户偏好报：自动就是自动，不拿
+        // 当前实际落到的核冒充偏好。
+        let selected = kernel == option.value
         return Button {
             kernel = option.value
             kernelOverride = nil
@@ -5948,6 +5972,11 @@ extension PlayerView {
 
     private var kernelOptions:
         [(value: String, name: String, summary: String)] {
-        [("av", "AVPlayer", "试用只留 AV，线路锁死、不重试")]
+        [
+            ("auto", "自动", "按格式选核，失败自动换核/换线"),
+            ("av", "AVPlayer", "优先系统核，播不了自动换核"),
+            ("vlc", "VLC 核", "MKV / TS / 直播协议兼容广"),
+            ("strong", "强核 mpv", "ASS 字幕 / 杜比视界 / 兜底"),
+        ]
     }
 }

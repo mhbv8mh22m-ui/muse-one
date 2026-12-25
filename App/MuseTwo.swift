@@ -470,9 +470,8 @@ enum SmartKernel {
     }
 
     /// AV 明确播不了的容器/协议（MKV、RTSP 等）：
-    /// AV-only 起播前直接判不支持并停下明说，不黑屏
-    /// 等看门狗。VP9/AV1 不在此列，新机型可能硬解，
-    /// 让 AV 先试。
+    /// 选核时直接路由 VLC，不黑屏等看门狗。
+    /// VP9/AV1 不在此列时由编码提示判定。
     static func isKnownUnsupportedByAV(
         _ urlString: String) -> Bool {
         let lower = urlString.lowercased()
@@ -498,10 +497,8 @@ enum SmartKernel {
             || lower.hasPrefix("rtp")
         let format = isLiveProtocol ? "直播协议"
             : ext.isEmpty ? "流媒体" : ext.uppercased()
-        // AV-only 试用（2026-12-26 用户定）：旧手动
-        // VLC / 强核 / 自动一律忽略，只走 AVPlayer；
-        // AV 明确播不了的格式也如实说明并请手动换线，
-        // 不再路由到已摘掉的外核。
+        // 外核被关掉时（现行三核开启、不会走到这里）
+        // 只走 AVPlayer 并如实说明，不路由到没链接的核。
         if PlaybackKernelAvailability.avOnlyTrial {
             let unsupported = vlcExtensions.contains(ext)
                 || hasUnsupportedSystemCodecHint(urlString)
@@ -509,8 +506,8 @@ enum SmartKernel {
             return .init(
                 choice: .system, formatLabel: format,
                 reason: unsupported
-                    ? "试用只留 AVPlayer，\(format) 它播不了；请手动换 HLS / MP4 线路。"
-                    : "试用只留 AVPlayer：省电、画中画、AirPlay；线路锁死、不重试。",
+                    ? "当前只用 AVPlayer，\(format) 它播不了；换一条 HLS / MP4 线路试试。"
+                    : "当前只用 AVPlayer：省电、画中画、AirPlay。",
                 isLive: isLive || isLiveProtocol)
         }
 

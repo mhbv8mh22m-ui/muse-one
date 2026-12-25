@@ -584,26 +584,39 @@ extension MuseTests {
     // MARK: 2.0 开发版
 
     func testTwoSmartKernel() {
-        // AV-only 试用：任何格式/旧手动偏好都只走 AVPlayer；
-        // MKV / RTSP 如实说明播不了，请手动换线。
-        XCTAssertTrue(PlaybackKernelAvailability.avOnlyTrial)
+        // 三核恢复：AV 优先，MKV / RTSP 自动走 VLC，
+        // 手动偏好照常生效（Mac 强核回退自动选核）。
+        XCTAssertFalse(PlaybackKernelAvailability.avOnlyTrial)
+        XCTAssertTrue(PlaybackKernelAvailability
+            .externalKernelsEnabled)
         XCTAssertEqual(SmartKernel.decide(
-            urlString: "https://x.test/a.mkv").choice, .system)
-        XCTAssertTrue(SmartKernel.decide(
-            urlString: "https://x.test/a.mkv").reason.contains("播不了"))
+            urlString: "https://x.test/a.mkv").choice, .vlc)
         XCTAssertEqual(SmartKernel.decide(
             urlString: "https://x.test/live.m3u8",
             isLiveHint: true).choice, .system)
         XCTAssertEqual(SmartKernel.decide(
-            urlString: "rtsp://x.test/stream").choice, .system)
+            urlString: "rtsp://x.test/stream").choice, .vlc)
         XCTAssertEqual(SmartKernel.decide(
             urlString: "https://x.test/a.mp4").choice, .system)
-        for preference in ["auto", "av", "vlc", "strong"] {
-            XCTAssertEqual(SmartKernel.decide(
-                urlString: "https://x.test/a.mp4",
-                preference: preference).choice, .system)
-        }
-        XCTAssertFalse(PlaybackKernel.needsVLC(
+        XCTAssertEqual(SmartKernel.decide(
+            urlString: "https://x.test/a.mp4",
+            preference: "auto").choice, .system)
+        XCTAssertEqual(SmartKernel.decide(
+            urlString: "https://x.test/a.mp4",
+            preference: "av").choice, .system)
+        XCTAssertEqual(SmartKernel.decide(
+            urlString: "https://x.test/a.mp4",
+            preference: "vlc").choice, .vlc)
+        #if os(macOS)
+        XCTAssertEqual(SmartKernel.decide(
+            urlString: "https://x.test/a.mp4",
+            preference: "strong").choice, .system)
+        #else
+        XCTAssertEqual(SmartKernel.decide(
+            urlString: "https://x.test/a.mp4",
+            preference: "strong").choice, .strong)
+        #endif
+        XCTAssertTrue(PlaybackKernel.needsVLC(
             urlString: "https://x.test/a.avi"))
         XCTAssertFalse(PlaybackKernel.needsVLC(
             urlString: "https://x.test/a.m3u8"))
@@ -1188,35 +1201,64 @@ extension MuseTests {
     // MARK: 内核升级（自动换核/重连/卡顿分级/轨道/第三核预留）
 
     func testKernelFallbackPlanner() {
-        // AV-only 试用 + 线路锁死：永不换核、永不
-        // 自动换线、永不重试。格式不支持、没出画面、
-        // 已出画面中途失败、直播失败都直接收尾
-        // 常驻提示请手动换。
+        // 三核自救：格式不支持立刻换核，网络失败先
+        // 重连/换核，全部耗尽才收尾（父级再自动换线）。
+        XCTAssertEqual(KernelFallbackPlanner.nextKernel(
+            current: .system, tried: []), .vlc)
+        XCTAssertEqual(KernelFallbackPlanner.nextKernel(
+            current: .vlc, tried: [.system]), .strong)
         XCTAssertNil(KernelFallbackPlanner.nextKernel(
-            current: .system, tried: []))
-        XCTAssertFalse(KernelFallbackPlanner.otherKernelCanPlay(
+            current: .strong, tried: [.system, .vlc]))
+        XCTAssertTrue(KernelFallbackPlanner.otherKernelCanPlay(
             urlString: "https://x.test/a.mkv", current: .system))
-        for preference in ["auto", "av", "vlc", "strong"] {
+        // 默认 AV / 自动：格式不支持直接换核；
+        // 手动 VLC / 强核不擅自换，收尾提示。
+        for preference in ["auto", "av"] {
+            if case .switchKernel(let to, _) =
+                KernelFallbackPlanner.nextAction(
+                    current: .system, preference: preference,
+                    failure: .unsupported, attempt: 0,
+                    isLive: false, otherKernelCanPlay: true) {
+                XCTAssertEqual(to, .vlc)
+            } else { XCTFail("格式不支持应自动换核") }
+        }
+        for preference in ["vlc", "strong"] {
             if case .giveUp = KernelFallbackPlanner.nextAction(
                 current: .system, preference: preference,
                 failure: .unsupported, attempt: 0, isLive: false,
                 otherKernelCanPlay: true) {
-            } else { XCTFail("AV-only 格式不支持应收尾请手动换") }
+            } else { XCTFail("手动核不擅自换，应收尾提示") }
         }
-        for (attempt, isLive, started) in [
-            (0, false, false), (9, false, false),
-            (0, false, true), (9, true, false),
-        ] {
-            if case .giveUp(let message) =
-                KernelFallbackPlanner.nextAction(
-                    current: .system, preference: "av",
-                    failure: .network, attempt: attempt,
-                    isLive: isLive,
-                    otherKernelCanPlay: false,
-                    hasStartedPlayback: started) {
-                XCTAssertTrue(message.contains("线路已锁死"))
-            } else { XCTFail("锁死不重试应直接收尾") }
-        }
+        // 没出画面：第一次失败就换核，不同核干等。
+        if case .switchKernel = KernelFallbackPlanner.nextAction(
+            current: .system, preference: "av",
+            failure: .network, attempt: 0, isLive: false,
+            otherKernelCanPlay: true,
+            hasStartedPlayback: false) {
+        } else { XCTFail("没出画面应先换核") }
+        // 已出画面中途断线：先同核退避重连。
+        if case .reconnect = KernelFallbackPlanner.nextAction(
+            current: .system, preference: "av",
+            failure: .network, attempt: 0, isLive: false,
+            otherKernelCanPlay: true,
+            hasStartedPlayback: true) {
+        } else { XCTFail("中途断线应先重连") }
+        // 直播失败：先重连（换线由父级在耗尽后接手）。
+        if case .reconnect = KernelFallbackPlanner.nextAction(
+            current: .system, preference: "av",
+            failure: .network, attempt: 0, isLive: true,
+            otherKernelCanPlay: false,
+            hasStartedPlayback: false) {
+        } else { XCTFail("直播失败应先重连") }
+        // 重连用尽且没核可换：收尾，文案不许再说锁死。
+        if case .giveUp(let message) =
+            KernelFallbackPlanner.nextAction(
+                current: .system, preference: "av",
+                failure: .network, attempt: 9,
+                isLive: false, otherKernelCanPlay: false,
+                hasStartedPlayback: true) {
+            XCTAssertFalse(message.contains("锁死"))
+        } else { XCTFail("自救耗尽应收尾") }
         XCTAssertEqual(ReconnectPolicy.delay(attempt: 0), 0.5)
         XCTAssertEqual(ReconnectPolicy.delay(attempt: 1), 2)
         XCTAssertEqual(ReconnectPolicy.delay(attempt: 3), 8)
@@ -1254,22 +1296,24 @@ extension MuseTests {
         XCTAssertEqual(defaults.string(
             forKey: PlaybackKernelDefault.key), "vlc")
         defaults.removePersistentDomain(forName: suite)
-        // AV-only：没有救回/换核一说，一律 nil。
-        XCTAssertNil(KernelFallbackPlanner
+        // 首帧救回：手动 VLC 播 HLS 不出画面救回 AV；
+        // MKV 救不回 AV 且手动核不擅自换，nil；
+        // AV 已试过则逐级往强核走。
+        XCTAssertEqual(KernelFallbackPlanner
             .noFrameRescueKernel(
                 current: .vlc, preference: "vlc",
                 urlString: "https://x.test/a.m3u8",
-                tried: []))
+                tried: []), .system)
         XCTAssertNil(KernelFallbackPlanner
             .noFrameRescueKernel(
                 current: .vlc, preference: "vlc",
                 urlString: "https://x.test/a.mkv",
                 tried: []))
-        XCTAssertNil(KernelFallbackPlanner
+        XCTAssertEqual(KernelFallbackPlanner
             .noFrameRescueKernel(
                 current: .vlc, preference: "av",
                 urlString: "https://x.test/a.m3u8",
-                tried: [.system]))
+                tried: [.system]), .strong)
         // 无扩展名直链：域名后缀不能当格式（1531 真机
         // 徽章「VLC 核 · COM」且救不回 AV）。
         XCTAssertEqual(SmartKernel.pathExtension(
@@ -1277,11 +1321,11 @@ extension MuseTests {
         XCTAssertEqual(SmartKernel.decide(
             urlString: "https://cdn.example.com/play/12345",
             preference: "av").choice, .system)
-        XCTAssertNil(KernelFallbackPlanner
+        XCTAssertEqual(KernelFallbackPlanner
             .noFrameRescueKernel(
                 current: .vlc, preference: "vlc",
                 urlString: "https://cdn.example.com/play/12345",
-                tried: []))
+                tried: []), .system)
         // 起播地址清洗：空格/中文/引号不再静默卡死。
         XCTAssertEqual(PlaybackURLNormalizer.normalized(
             "  https://x.test/a b.m3u8 "),
@@ -1299,25 +1343,40 @@ extension MuseTests {
             ["user-agent": "X"])["user-agent"], "X")
         XCTAssertEqual(PlaybackHeaders.vlcOptionName(
             forHeader: "Referer"), "http-referrer")
-        // 线路锁死：起播不出画、解析失败都不换线、
-        // 不重试，停下请手动换。
-        XCTAssertTrue(PlaybackLineLockPolicy.locked)
-        XCTAssertFalse(PlaybackLineLockPolicy.allowsAutoSwitch)
-        XCTAssertFalse(PlaybackLineLockPolicy.allowsAutoRetry)
-        XCTAssertFalse(PlaybackLineLockPolicy.shouldRetrySameLine(
+        // 自动重试/换线：不锁死，网络/未知同线重试，
+        // 格式不支持不死磕同线；自动换线有上限。
+        XCTAssertFalse(PlaybackLineLockPolicy.locked)
+        XCTAssertTrue(PlaybackLineLockPolicy.allowsAutoSwitch)
+        XCTAssertTrue(PlaybackLineLockPolicy.allowsAutoRetry)
+        XCTAssertTrue(PlaybackLineLockPolicy.shouldRetrySameLine(
             failure: .network))
-        XCTAssertFalse(PlaybackLineLockPolicy.shouldRetrySameLine(
+        XCTAssertTrue(PlaybackLineLockPolicy.shouldRetrySameLine(
             failure: .unknown))
         XCTAssertFalse(PlaybackLineLockPolicy.shouldRetrySameLine(
             failure: .unsupported))
-        XCTAssertFalse(StartupLineFallback.shouldSwitchLine(
+        XCTAssertTrue(StartupLineFallback.shouldSwitchLine(
             hasStartedPlayback: false, triedKernelCount: 0,
             lineAttempt: 0))
-        XCTAssertFalse(StartupLineFallback.shouldRetrySameLine(
+        XCTAssertFalse(StartupLineFallback.shouldSwitchLine(
+            hasStartedPlayback: false, triedKernelCount: 0,
+            lineAttempt:
+                PlaybackLineLockPolicy.maxAutoTriedLines))
+        XCTAssertFalse(StartupLineFallback.shouldSwitchLine(
+            hasStartedPlayback: true, triedKernelCount: 0,
+            lineAttempt: 0))
+        XCTAssertTrue(StartupLineFallback.shouldRetrySameLine(
             hasStartedPlayback: false))
-        XCTAssertFalse(ResolveDeadline
+        XCTAssertTrue(ResolveDeadline
             .shouldSwitchLineOnFailure(triedLineCount: 0))
+        XCTAssertTrue(ResolveDeadline
+            .shouldSwitchLineOnFailure(
+                triedLineCount:
+                    PlaybackLineLockPolicy.maxAutoTriedLines - 1))
         XCTAssertFalse(ResolveDeadline
+            .shouldSwitchLineOnFailure(
+                triedLineCount:
+                    PlaybackLineLockPolicy.maxAutoTriedLines))
+        XCTAssertTrue(ResolveDeadline
             .shouldRetrySameLineOnFailure())
         // 真出画：续播落点本身不算，真播过锚点才算。
         XCTAssertFalse(PlaybackStartedLogic.isRealStart(
@@ -1346,7 +1405,7 @@ extension MuseTests {
             .otherKernelCanPlay(
                 urlString: "https://x.test/a.mkv",
                 current: .strong, tried: [.vlc]))
-        XCTAssertFalse(KernelFallbackPlanner
+        XCTAssertTrue(KernelFallbackPlanner
             .otherKernelCanPlay(
                 urlString: "https://x.test/a.m3u8",
                 current: .strong, tried: [.vlc]))
@@ -1395,17 +1454,19 @@ extension MuseTests {
             PlaybackBufferPolicy.policy(
                 isLive: false, stallLevel: 0)
                 .vlcCacheMillis, 2000)
-        XCTAssertFalse(PlaybackKernelDefault.allowsAutoSwitch(
+        XCTAssertTrue(PlaybackKernelDefault.allowsAutoSwitch(
             preference: "av"))
+        XCTAssertTrue(PlaybackKernelDefault.allowsAutoSwitch(
+            preference: "auto"))
         XCTAssertFalse(PlaybackKernelDefault.allowsAutoSwitch(
             preference: "vlc"))
-        // AV-only：MKV 也只走 AV 并说明播不了、请手动换线。
+        // 默认 AV 优先：HLS 走 AV，MKV 直接走 VLC 不干等。
         XCTAssertEqual(SmartKernel.decide(
             urlString: "https://x.test/a.m3u8",
             preference: "av").choice, .system)
         XCTAssertEqual(SmartKernel.decide(
             urlString: "https://x.test/a.mkv",
-            preference: "av").choice, .system)
+            preference: "av").choice, .vlc)
         // 缓冲/没出画面点中心键算重试，不算暂停。
         XCTAssertTrue(PlaybackResumeLogic.tapIsRetry(
             hasStartedPlayback: false, isBuffering: true,
@@ -1661,8 +1722,9 @@ extension MuseTests {
             .bufferingOverlayAllowed(recoveryExhausted: false))
         XCTAssertFalse(PlaybackWatchdog
             .bufferingOverlayAllowed(recoveryExhausted: true))
-        // 线路锁死不重试：计数多少 planner 都直接
-        // 放弃，不会归零后又重新重连打转。
+        // 三核都试过且重连计数用尽：planner 收尾，
+        // 交父级自动换线；计数归零（新线路）则重新
+        // 从重连开始，不把旧线失败带到新线。
         let exhausted = KernelFallbackPlanner.nextAction(
             current: .strong, preference: "auto",
             failure: .network,
@@ -1677,8 +1739,8 @@ extension MuseTests {
             failure: .network, attempt: 0,
             isLive: false, otherKernelCanPlay: true,
             tried: [.system, .vlc])
-        if case .giveUp = restarted {} else {
-            XCTFail("锁死不重试计数归零也应放弃，实际 \(restarted)")
+        if case .reconnect = restarted {} else {
+            XCTFail("新线路计数归零应重新重连，实际 \(restarted)")
         }
     }
 
@@ -1728,27 +1790,48 @@ extension MuseTests {
     }
 
     func testSmartKernelFormatsAndStrongSlot() {
-        // AV-only 试用：怪格式/ASS/杜比视界/手动强核
-        // 全只走 AVPlayer，注册表只剩 AV 一项。
+        // 三核格式路由：怪格式走 VLC，ASS/杜比视界
+        // 走强核（Mac 未链接强核时回退 VLC），
+        // 注册表三核齐全、覆盖表如实报 VLC/强核。
         for url in ["https://x.test/a.webm",
                     "https://x.test/a.m2ts",
-                    "https://x.test/play?file=a.mkv",
-                    "https://x.test/a.mkv?sub=b.ass",
-                    "https://x.test/Movie.Dolby.Vision.mkv"] {
+                    "https://x.test/play?file=a.mkv"] {
             XCTAssertEqual(SmartKernel.decide(
-                urlString: url).choice, .system)
+                urlString: url).choice, .vlc, url)
         }
+        for url in ["https://x.test/a.mkv?sub=b.ass",
+                    "https://x.test/Movie.Dolby.Vision.mkv"] {
+            #if os(macOS)
+            XCTAssertEqual(SmartKernel.decide(
+                urlString: url).choice, .vlc, url)
+            #else
+            XCTAssertEqual(SmartKernel.decide(
+                urlString: url).choice, .strong, url)
+            #endif
+        }
+        #if os(macOS)
         XCTAssertEqual(SmartKernel.decide(
             urlString: "https://x.test/a.mkv",
-            preference: "strong").choice, .system)
+            preference: "strong").choice, .vlc)
+        #else
+        XCTAssertEqual(SmartKernel.decide(
+            urlString: "https://x.test/a.mkv",
+            preference: "strong").choice, .strong)
+        #endif
         XCTAssertEqual(SmartKernel.decide(
             urlString: "https://x.test/live.m3u8",
             isLiveHint: true).isLive, true)
-        XCTAssertEqual(PlaybackKernelRegistry.all.map(\.id), ["av"])
-        XCTAssertNil(PlaybackKernelRegistry.descriptor(id: "strong"))
-        XCTAssertNil(PlaybackKernelRegistry.descriptor(id: "vlc"))
+        XCTAssertEqual(PlaybackKernelRegistry.all.map(\.id),
+                       ["av", "vlc", "strong"])
+        XCTAssertNotNil(PlaybackKernelRegistry
+            .descriptor(id: "strong"))
+        XCTAssertNotNil(PlaybackKernelRegistry
+            .descriptor(id: "vlc"))
         XCTAssertTrue(FormatCoverageTable.summaryText.contains("MKV"))
-        XCTAssertTrue(FormatCoverageTable.summaryText.contains("暂不支持"))
+        XCTAssertTrue(FormatCoverageTable.summaryText
+            .contains("VLC / 强核"))
+        XCTAssertFalse(FormatCoverageTable.summaryText
+            .contains("暂不支持"))
     }
 
     func testSubtitleOffsetLookup() {
@@ -1919,12 +2002,14 @@ extension MuseTests {
         XCTAssertTrue(over.isReadyToTune(channelCount: 15))
     }
 
-    func testLiveNoAutoSwitchPolicy() {
-        // 直播线路锁死：策略层恒不允许自动切换、
-        // 不重试，手动换线见控制器测试。
-        XCTAssertFalse(PlaybackLineLockPolicy.allowsAutoSwitch)
-        XCTAssertFalse(PlaybackLineLockPolicy.shouldRetrySameLine(
+    func testLiveAutoSwitchPolicy() {
+        // 直播自动换线：策略层允许自动切换与同线
+        // 重试（格式不支持除外），控制器已试集合防循环。
+        XCTAssertTrue(PlaybackLineLockPolicy.allowsAutoSwitch)
+        XCTAssertTrue(PlaybackLineLockPolicy.shouldRetrySameLine(
             failure: .network))
+        XCTAssertFalse(PlaybackLineLockPolicy.shouldRetrySameLine(
+            failure: .unsupported))
     }
 }
 
@@ -1962,7 +2047,7 @@ extension MuseTests {
     }
 
     @MainActor
-    func testLiveManualLineSwitchOnly() {
+    func testLiveManualAndAutoLineSwitch() {
         let entries = LiveLineup.entries(from: [
             LiveChannel(name: "CCTV-1", group: "央视",
                         urlString: "https://a.example/1.m3u8", logo: nil),
@@ -1971,13 +2056,25 @@ extension MuseTests {
         ])
         let controller = LivePlaybackController(entries: entries,
                                                 startIndex: 0)
-        // 不自动换源：控制器没有自动切换入口，
-        // 起播停在当前线；只有亲手换线才切过去。
+        // 起播停在第一条线；亲手换线照常可用。
         XCTAssertEqual(controller.lineIndex, 0)
         controller.switchLineManually(1)
         XCTAssertEqual(controller.lineIndex, 1)
         controller.switchLineManually(0)
         XCTAssertEqual(controller.lineIndex, 0)
+        // 自动换线：切到没试过的线路，试完返回 false
+        // 不打转；亲手换线/换台重置已试集合后能再自动换。
+        XCTAssertTrue(controller.autoSwitchLine())
+        XCTAssertEqual(controller.lineIndex, 1)
+        XCTAssertFalse(controller.autoSwitchLine())
+        XCTAssertEqual(controller.lineIndex, 1)
+        controller.switchLineManually(0)
+        XCTAssertTrue(controller.autoSwitchLine())
+        XCTAssertEqual(controller.lineIndex, 1)
+        XCTAssertTrue(controller.tune(number: 1))
+        XCTAssertEqual(controller.lineIndex, 0)
+        XCTAssertTrue(controller.autoSwitchLine())
+        XCTAssertEqual(controller.lineIndex, 1)
     }
 }
 
@@ -4532,24 +4629,33 @@ extension MuseTests {
             .network)
         XCTAssertEqual(PlaybackFailureClassifier.kind(
             error: nil), .unknown)
-        // 没出画面就失败：AV-only 线路锁死不重试，
-        // 不自动换线；已出画面、直播同样直接收尾。
-        for (preference, attempt, isLive, started) in [
-            ("auto", 0, false, false),
-            ("auto", 1, false, false),
-            ("auto", 1, false, true),
-            ("av", 1, false, false),
-            ("auto", 1, true, false),
-        ] {
-            if case .giveUp = KernelFallbackPlanner.nextAction(
-                current: .system, preference: preference,
-                failure: .network, attempt: attempt,
-                isLive: isLive, otherKernelCanPlay: true,
-                hasStartedPlayback: started) {
-            } else { XCTFail("锁死不重试应直接收尾") }
-        }
-        // 原地自救也算重试，锁死期间关掉。
-        XCTAssertFalse(PlaybackWatchdog.shouldRecoverInPlace(
+        // 没出画面就失败：默认/自动立刻换核；已出
+        // 画面或直播先重连；原地自救恢复允许。
+        if case .switchKernel = KernelFallbackPlanner.nextAction(
+            current: .system, preference: "auto",
+            failure: .network, attempt: 0, isLive: false,
+            otherKernelCanPlay: true,
+            hasStartedPlayback: false) {
+        } else { XCTFail("没出画面应换核") }
+        if case .switchKernel = KernelFallbackPlanner.nextAction(
+            current: .system, preference: "av",
+            failure: .network, attempt: 1, isLive: false,
+            otherKernelCanPlay: true,
+            hasStartedPlayback: false) {
+        } else { XCTFail("没出画面应换核") }
+        if case .reconnect = KernelFallbackPlanner.nextAction(
+            current: .system, preference: "auto",
+            failure: .network, attempt: 1, isLive: false,
+            otherKernelCanPlay: true,
+            hasStartedPlayback: true) {
+        } else { XCTFail("已出画面断线应重连") }
+        if case .reconnect = KernelFallbackPlanner.nextAction(
+            current: .system, preference: "auto",
+            failure: .network, attempt: 1, isLive: true,
+            otherKernelCanPlay: true,
+            hasStartedPlayback: false) {
+        } else { XCTFail("直播失败应先重连") }
+        XCTAssertTrue(PlaybackWatchdog.shouldRecoverInPlace(
             hasStartedPlayback: true, isLive: false,
             recoveryAttempt: 0, isExternalKernel: false))
         // 卡顿通知去重：3 秒内同一次卡顿只记一次。

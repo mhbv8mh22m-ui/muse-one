@@ -1,36 +1,38 @@
 import AVFoundation
 import Foundation
 
-// MARK: - 播放内核（AV-only 试用）
+// MARK: - 播放内核（三核：AV 优先、外核兜底）
 //
-// 2026-12-26 真机多轮仍卡死，用户定：先只留 AVPlayer，
-// VLC / 强核 mpv 暂时不用。试用期选核、失败自救、设置与
-// 播放面板都只认 AV；project.yml 也不再链接 VLCKit /
-// MPVKit，包里不带两个外核。外核源码保留作恢复入口，
-// 恢复时把 externalKernelsEnabled 改回 true、project.yml
-// 加回两个包依赖，并恢复设置/面板选项。失败处理只在
-// 线路锁死：不换核、不自动换线、失败不重试，
-// 只等用户亲手换线/选集。
+// 2026-12-26 恢复三核：只留 AV 且不自救的试用后真机
+// 反而更卡（一条线死了就停下、格式播不了也没核兜底），
+// 改回 AVPlayer 优先、VLC / 强核 mpv 兜底。project.yml
+// 重新链接 VLCKit / MPVKit（iOS + tvOS，macOS 不加）。
+// 失败自救顺序：原地自救 → 同核退避重连 → 自动换核 →
+// 父级自动换线（点播同集其它线路 / 直播其它线路），
+// 全部试完才停下明说，不无限重试、不无限换线。
 enum PlaybackKernelAvailability {
-    static let externalKernelsEnabled = false
+    static let externalKernelsEnabled = true
     static var avOnlyTrial: Bool { !externalKernelsEnabled }
 }
 
-// MARK: - 线路锁死，不重试
+// MARK: - 自动重试 / 自动换线策略
 //
-// 2026-12-26 用户定：不要重试，一直锁死当前这一条
-// 线路。点播起播/解析失败、直播卡顿/失败都不自动
-// 换线、不重连、不重新解析、不预解析下一条候选线；
-// 失败就停下常驻提示，由用户亲手换线/选集/换台。
-// 手动点播放、手动选集/选线/换台照常可用。
+// 不锁死线路：网络/未知失败同线退避重试，格式不支持
+// 不在同线死磕、直接换核；换核耗尽后由父级自动换线。
+// 通用判定给自动换线设上限（已试满 maxAutoTriedLines
+// 条就停），父级换线另用已试集合防循环、试完即停。
 enum PlaybackLineLockPolicy {
-    static let locked = true
-    static let allowsAutoSwitch = false
-    static let allowsAutoRetry = false
+    static let locked = false
+    static let allowsAutoSwitch = true
+    static let allowsAutoRetry = true
+    /// 通用自动换线上限：已试满这么多条线路就不再自动换。
+    static let maxAutoTriedLines = 3
 
     static func shouldRetrySameLine(
         failure: PlaybackFailureKind) -> Bool {
-        false
+        // 格式不支持同线重试没意义，交给换核/换线；
+        // 网络抖动与未知失败值得退避重试。
+        failure != .unsupported
     }
 }
 
@@ -45,12 +47,18 @@ struct PlaybackKernelDescriptor: Equatable, Identifiable {
 }
 
 enum PlaybackKernelRegistry {
-    /// AV-only 试用：注册表也只露 AVPlayer，不给用户
-    /// 一个点了没用的外核入口。
+    /// 三核都在：AV 优先省电，VLC 兼容广，强核兜底
+    /// ASS 特效字幕 / 杜比视界 / 怪格式。
     static let all: [PlaybackKernelDescriptor] = [
         .init(id: "av", name: "AVPlayer", isAvailable: true,
-              summary: "只用 AVPlayer，HLS / MP4 / MOV",
+              summary: "优先用，HLS / MP4 / MOV",
               strengths: ["画中画", "AirPlay", "自适应清晰度", "HDR"]),
+        .init(id: "vlc", name: "VLC 核", isAvailable: true,
+              summary: "MKV / TS / RTSP 等兼容兜底",
+              strengths: ["格式广", "直播协议", "内嵌字幕/音轨"]),
+        .init(id: "strong", name: "强核 mpv", isAvailable: true,
+              summary: "ASS 特效字幕 / 杜比视界 / 终极兜底",
+              strengths: ["特效字幕", "色调映射", "多音轨", "超分"]),
     ]
 
     static func descriptor(id: String) -> PlaybackKernelDescriptor? {
@@ -58,8 +66,8 @@ enum PlaybackKernelRegistry {
     }
 
     static let strongKernelNote =
-        "试用只留 AVPlayer，线路锁死、不自动换线、不重试；"
-        + "MKV / RTSP 等格式请手动换 HLS / MP4 线路。"
+        "AVPlayer 优先，播不了自动换 VLC / 强核 mpv；"
+        + "三核都救不回时自动换一条线路接着播。"
 }
 
 // MARK: 格式覆盖说明
@@ -75,31 +83,35 @@ struct FormatCoverage: Equatable, Identifiable {
 
 enum FormatCoverageTable {
     static let rows: [FormatCoverage] = [
-        .init(format: "HLS (.m3u8)", system: true, vlc: false,
-              strong: false, note: "AVPlayer 延迟低、画中画"),
-        .init(format: "MP4 / MOV / M4V", system: true, vlc: false,
-              strong: false, note: "AVPlayer 主场，画中画/AirPlay"),
-        .init(format: "MKV", system: false, vlc: false,
-              strong: false, note: "AV 播不了，请手动换 HLS / MP4 线路"),
+        .init(format: "HLS (.m3u8)", system: true, vlc: true,
+              strong: true, note: "AVPlayer 优先，延迟低、画中画"),
+        .init(format: "MP4 / MOV / M4V", system: true, vlc: true,
+              strong: true, note: "AVPlayer 主场，画中画/AirPlay"),
+        .init(format: "MKV", system: false, vlc: true,
+              strong: true, note: "自动走 VLC，ASS/杜比视界走强核"),
         .init(format: "AVI / FLV / WMV / RMVB", system: false,
-              vlc: false, strong: false,
-              note: "AV 播不了，请手动换 HLS / MP4 线路"),
+              vlc: true, strong: true,
+              note: "自动走 VLC / 强核"),
         .init(format: "WebM / OGV / ASF / ISO", system: false,
-              vlc: false, strong: false,
-              note: "AV 播不了，请手动换 HLS / MP4 线路"),
+              vlc: true, strong: true,
+              note: "自动走 VLC / 强核"),
         .init(format: "TS / M2TS 直播流", system: false,
-              vlc: false, strong: false,
-              note: "裸 TS 流 AV 播不了，请手动换 HLS 线路"),
+              vlc: true, strong: true,
+              note: "裸 TS 流自动走 VLC"),
         .init(format: "RTSP / RTMP / UDP", system: false,
-              vlc: false, strong: false,
-              note: "AV 不支持，请手动换 HLS 线路"),
-        .init(format: "无扩展名直链", system: true, vlc: false,
-              strong: false, note: "AVPlayer 试播，不出画面停下请手动换线"),
+              vlc: true, strong: true,
+              note: "直播协议自动走 VLC"),
+        .init(format: "无扩展名直链", system: true, vlc: true,
+              strong: true,
+              note: "AVPlayer 先试，不出画面自动换核/换线"),
     ]
 
     static var summaryText: String {
         rows.map { row in
-            let who = row.system ? "AVPlayer" : "暂不支持"
+            let who = row.system
+                ? "AVPlayer 优先"
+                : (row.vlc && row.strong
+                    ? "VLC / 强核" : "暂不支持")
             return "\(row.format)：\(who)（\(row.note)）"
         }.joined(separator: "\n")
     }
@@ -111,8 +123,8 @@ enum FormatCoverageTable {
 /// 默认 AV；旧设备存的是「自动」时一次性迁到 AV。后来
 /// 真机点播/找片源都卡在手动 VLC（缓冲 0% 已加载
 /// 5.1MB 不出画面），再一次性把旧手动 VLC 拉回 AV；
-/// AV-only 试用期旧存档一律按 AV 处理（选核层忽略
-/// 旧手动值，不覆盖存档，恢复外核时原选择还在）。
+/// 旧手动值保留：恢复三核后手动 VLC / 强核照常生效，
+/// 默认与自动模式 AV 优先、失败自动换核。
 enum PlaybackKernelDefault {
     static let key = "playbackKernel"
     static let migrationKey = "playbackKernelDefaultAVMigrated"
@@ -153,14 +165,15 @@ enum PlaybackKernelDefault {
         return changed
     }
 
-    /// AV-only 试用：不允许自动换核，失败不重试。
+    /// 自动换核只给默认 AV / 自动模式；手动 VLC / 强核
+    /// 不擅自换（首帧救回 AV 的例外见 planner）。
     static func allowsAutoSwitch(preference: String) -> Bool {
         PlaybackKernelAvailability.externalKernelsEnabled
             && (preference == "auto" || preference == defaultValue)
     }
 }
 
-// MARK: 起播地址清洗 / 默认请求头 / 线路锁死
+// MARK: 起播地址清洗 / 默认请求头 / 自动换线
 
 /// 起播地址清洗：源返回的直链常带空格、中文、引号，
 /// URL(string:) 直接失败时旧写法 start() 静默返回，
@@ -219,15 +232,19 @@ enum PlaybackHeaders {
     }
 }
 
-/// 起播失败线路锁死（见 PlaybackLineLockPolicy）：
-/// 一直用用户选的这一条，不换线、不重试，停下
-/// 请用户亲手换线。
+/// 起播失败自动换线判定（见 PlaybackLineLockPolicy）：
+/// 还没出过画面、且自动换线次数没到上限时，换核
+/// 耗尽后可以自动换下一条线路；已出画面中途断线
+/// 先同线重连/换核，不轻易整线放弃。
 enum StartupLineFallback {
     static func shouldSwitchLine(
         hasStartedPlayback: Bool,
         triedKernelCount: Int,
         lineAttempt: Int = 0) -> Bool {
         PlaybackLineLockPolicy.allowsAutoSwitch
+            && !hasStartedPlayback
+            && lineAttempt
+                < PlaybackLineLockPolicy.maxAutoTriedLines
     }
 
     static func shouldRetrySameLine(
@@ -239,14 +256,15 @@ enum StartupLineFallback {
 /// 解析播放地址总截止：插件 play() 本地 JS 给 30 秒、
 /// 网关给 90 秒、嗅探再给 20 秒，串起来最坏等两分
 /// 多钟骨架屏，看着就是卡死（1541 真机仍卡）。
-/// 整段解析封顶 25 秒，到点判解析失败：线路
-/// 锁死，不重新解析、不自动换线，停下请用户
-/// 返回亲手换线。
+/// 整段解析封顶 25 秒，到点判解析失败并自动换
+/// 下一条线路解析；已试满上限条数才停下明说。
 enum ResolveDeadline {
     static let seconds: Double = 25
     static func shouldSwitchLineOnFailure(
         triedLineCount: Int) -> Bool {
         PlaybackLineLockPolicy.allowsAutoSwitch
+            && triedLineCount
+                < PlaybackLineLockPolicy.maxAutoTriedLines
     }
 
     static func shouldRetrySameLineOnFailure() -> Bool {
@@ -458,11 +476,6 @@ enum PlaybackWatchdog {
         hasStartedPlayback: Bool, isLive: Bool,
         recoveryAttempt: Int,
         isExternalKernel: Bool) -> Bool {
-        // 线路锁死不重试：原地退 2 秒续播也算重试，
-        // 一并关掉，冻住就停下请用户亲手处理。
-        guard !PlaybackLineLockPolicy.locked else {
-            return false
-        }
         return hasStartedPlayback && !isLive
             && recoveryAttempt == 0 && !isExternalKernel
     }
@@ -549,7 +562,6 @@ enum KernelFallbackPlanner {
     static func nextKernel(current: PlaybackKernelChoice,
                            tried: Set<PlaybackKernelChoice>)
         -> PlaybackKernelChoice? {
-        // AV-only 试用：没有下一核。
         guard PlaybackKernelAvailability.externalKernelsEnabled
         else { return nil }
         let ordered: [PlaybackKernelChoice]
@@ -617,21 +629,6 @@ enum KernelFallbackPlanner {
                            tried: Set<PlaybackKernelChoice> = [],
                            hasStartedPlayback: Bool = true)
         -> KernelRecoveryAction {
-        // AV-only 试用 + 线路锁死：任何失败都不换核、
-        // 不自动换线、不重试，直接停下常驻提示，
-        // 由用户亲手换线/选集/换台。
-        if PlaybackKernelAvailability.avOnlyTrial {
-            if failure == .unsupported {
-                return .giveUp(
-                    message: "这个格式 AVPlayer 播不了 · 线路已锁死，请手动换一条 HLS / MP4 线路")
-            }
-            return .giveUp(
-                message: isLive
-                    ? "这条直播线播不了 · 线路已锁死，请手动换线或换台"
-                    : hasStartedPlayback
-                        ? "这条线断了 · 线路已锁死，请手动换线"
-                        : "这条线不出画面 · 线路已锁死，请手动换线")
-        }
         let other = nextKernel(current: current,
                                tried: tried.union([current]))
             ?? current

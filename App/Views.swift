@@ -4767,7 +4767,7 @@ struct AutoPlayBestView: View {
 // MARK: - Live TV
 //
 // 频道带编号（同名多线路合并成一个编号），列表/播放页都能
-// 数字换台；播放页线路锁死不重试，手动换线保留。
+// 数字换台；播放页失败自动重连/换核/换线，手动换线保留。
 
 struct LiveView: View {
     @EnvironmentObject private var store: Store
@@ -5513,6 +5513,7 @@ struct SettingsView: View {
     @State private var expandedAppearance: String?
     @AppStorage("tmdbKey") private var tmdbKey = ""
     @AppStorage("trailerAutoplay") private var trailerAutoplay = true
+    @AppStorage("playbackKernel") private var playbackKernel = "av"
     @AppStorage("visibleTabs") private var visibleTabs = AppTab.defaultTabs
     @ObservedObject private var network = NetworkMonitor.shared
     @AppStorage(CacheSettings.wifiOnlyKey)
@@ -5948,8 +5949,14 @@ struct SettingsView: View {
     }
 
     private var kernelValueText: String {
-        // AV-only 试用：旧存档不管存的是什么都只走 AV。
-        "AVPlayer"
+        // 按真实偏好报：默认 AV 优先、失败自动换核，
+        // 不是写死只用 AVPlayer。
+        switch playbackKernel {
+        case "auto": return "自动 · 三核"
+        case "vlc": return "VLC 核"
+        case "strong": return "强核 mpv"
+        default: return "AVPlayer 优先 · 自动换核"
+        }
     }
 
     /// 设置图标：每项自己的颜色 + 同色淡圆托；
@@ -7435,7 +7442,7 @@ struct SettingsView: View {
             HStack {
                 Text("播放内核")
                 Spacer()
-                Text("AVPlayer")
+                Text(kernelValueText)
                     .foregroundStyle(.secondary)
             }
             // 格式覆盖只留主字：谁播什么，一眼看清。
@@ -7511,7 +7518,7 @@ struct SettingsView: View {
             HStack {
                 Text("失败自救")
                 Spacer()
-                Text("线路锁死 · 不重试")
+                Text("自动重试 · 换核 · 换线")
                     .foregroundStyle(.secondary)
             }
             Divider().opacity(0.3)
@@ -8601,7 +8608,7 @@ struct SettingsView: View {
             HStack {
                 Label("播放内核", systemImage: "cpu")
                 Spacer()
-                Text("AVPlayer")
+                Text(kernelValueText)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -8905,9 +8912,13 @@ struct ResolvePlayView: View {
     var startsFullscreen = false
 
     @State private var resolved: APIClient.PlayResult?
-    /// 解析状态文案；线路锁死，不自动换线、
-    /// 不重新解析、不预解析下一条候选线。
+    /// 解析状态文案；解析失败自动换同集下一条线路
+    /// 重新解析，全部试完才停下明说。
     @State private var resolveStatus = "正在解析播放地址…"
+    /// 本集已试过的线路地址（原始集地址）：自动换线
+    /// 只切没试过的，防循环；用户亲手选集/选线、
+    /// 上下集时重置，重新从那条线算起。
+    @State private var triedEpisodeURLs: Set<String> = []
     /// 用户切到全屏后换集/连播保持全屏，不掉回竖屏页。
     @State private var preferFullscreen: Bool
 
@@ -8950,12 +8961,23 @@ struct ResolvePlayView: View {
                     // 自动全屏画面。程序不强制横屏。
                     startsInPortrait: !preferFullscreen,
                     onSelectEpisode: { selected in
-                        // 用户亲手选集/选线照常可用；
-                        // 程序不自动换线。
+                        // 用户亲手选集/选线：重置已试集合，
+                        // 自动换线从他选的这条重新算。
+                        triedEpisodeURLs = []
+                        // 地址没变时 .task 不重跑，不能先清
+                        // resolved，否则骨架屏永远等不到解析。
+                        if selected.urlString != episode.urlString {
+                            resolved = nil
+                        }
                         episode = selected
                     },
                     onFullscreenChange: { fullscreen in
                         preferFullscreen = fullscreen
+                    },
+                    onRecoveryExhausted: {
+                        // 本线重连/换核都救不回：自动切
+                        // 同集另一条没试过的线路接着播。
+                        autoSwitchLine()
                     }
                 )
                 .id(episode.urlString)
@@ -8967,7 +8989,10 @@ struct ResolvePlayView: View {
         }
         .task(id: episode.urlString) {
             resolved = nil
-            resolveStatus = "正在解析播放地址…"
+            triedEpisodeURLs.insert(episode.urlString)
+            resolveStatus = triedEpisodeURLs.count > 1
+                ? "这条线不行，正在自动换下一条…"
+                : "正在解析播放地址…"
             if let initialResolvedURL,
                episode.urlString == initialResolvedURL
                 || episode.id == initialEpisodeID {
@@ -8989,15 +9014,16 @@ struct ResolvePlayView: View {
                     needsSniffing: false)
                 return
             }
-            // 解析只试一次：线路锁死，失败/超时不
-            // 重新解析、不自动换线，停下明说请用户
-            // 返回亲手换线。
+            // 解析失败/超时：自动换同集下一条没试过的
+            // 线路重新解析（换线改 episode，.task 随之
+            // 重跑）；全部线路试完才停下明说。
             do {
                 resolved = try await resolveCurrent()
             } catch {
                 guard !Task.isCancelled else { return }
+                if autoSwitchLine() { return }
                 resolveStatus =
-                    "这条线解析失败 · 线路已锁死，请返回手动换线"
+                    "这条线解析失败 · 其它线路也试过了，请返回换个源"
             }
         }
     }
@@ -9011,7 +9037,7 @@ struct ResolvePlayView: View {
 
     /// 解析一集并封总截止：插件/网关/嗅探各自超时
     /// 串起来最坏两分多钟，整段 25 秒到点判解析
-    /// 失败，线路锁死不重试（见 ResolveDeadline）。
+    /// 失败并自动换线（见 ResolveDeadline）。
     /// 被取消的解析后台自己收尾，不堵界面。
     private func resolveEpisode(_ target: Episode) async throws
         -> APIClient.PlayResult {
@@ -9038,7 +9064,7 @@ struct ResolvePlayView: View {
                 try await Task.sleep(for: .seconds(
                     ResolveDeadline.seconds))
                 throw PlayerError.message(
-                    "这条线解析太久 · 线路已锁死")
+                    "这条线解析太久 · 正在换下一条试试")
             }
             guard let first = try await group.next() else {
                 throw PlayerError.emptyResponse
@@ -9070,10 +9096,38 @@ struct ResolvePlayView: View {
         return nil
     }
 
+    /// 自动换线：切到同集名、没试过的另一条线路
+    /// （按选集里的线路顺序），改 episode 后 .task
+    /// 自动重新解析新集；全部试完返回 false 停下
+    /// 明说。已试集合保证不来回打转，线路数就是
+    /// 上限。initialResolvedURL 只对首集生效
+    /// （靠集 id/地址对上），换线后不会误用旧直链。
+    @discardableResult
+    private func autoSwitchLine() -> Bool {
+        triedEpisodeURLs.insert(episode.urlString)
+        let candidate = item.episodeGroups
+            .flatMap(\.episodes)
+            .first {
+                $0.title == episode.title
+                    && $0.urlString != episode.urlString
+                    && !triedEpisodeURLs.contains($0.urlString)
+            }
+        guard let candidate else { return false }
+        resolveStatus = "这条线不行，正在自动换下一条…"
+        resolved = nil
+        episode = candidate
+        return true
+    }
+
     /// 助手「上一集」：同线路往前一集。
     private func playPrevious() {
         guard let (group, index) = currentPosition, index > 0
         else { return }
+        triedEpisodeURLs = []
+        if group.episodes[index - 1].urlString
+            != episode.urlString {
+            resolved = nil
+        }
         episode = group.episodes[index - 1]
     }
 
@@ -9087,6 +9141,10 @@ struct ResolvePlayView: View {
     /// Auto-play the next episode in the same source group.
     private func playNext() {
         guard let next = nextEpisode else { return }
+        triedEpisodeURLs = []
+        if next.urlString != episode.urlString {
+            resolved = nil
+        }
         episode = next
     }
 

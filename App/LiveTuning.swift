@@ -6,8 +6,9 @@ import SwiftUI
 // 多个地址）合并成一个频道、编号只占一个，线路按出现顺序排好。
 // 编号顺序与直播列表一致：先按分组名排序，组内按导入顺序，1 起。
 //
-// 线路锁死：当前线路卡顿/失败不自动换源、不重试；
-// 手动换线/换台随时可用，由用户亲手操作。
+// 当前线路失败先重连/换核，耗尽后自动切到同台
+// 未试过的线路（已试集合防循环，试完停下明说）；
+// 手动换线/换台随时可用，并重置已试集合。
 
 /// 合并后的一个频道：一个编号、多条线路。
 struct LiveChannelEntry: Identifiable, Hashable {
@@ -157,6 +158,9 @@ final class LivePlaybackController: ObservableObject {
     /// 正在回放的一段；nil = 看直播。回放时直播播放器
     /// 被换掉（不双开声音），点「回到直播」切回来。
     @Published private(set) var replay: LiveReplayPlayback?
+    /// 本台已试过的线路下标：自动换线只切没试过的，
+    /// 试完返回 false 停下明说，不来回打转。
+    private var triedLineIndexes: Set<Int> = [0]
 
 
     init(entries: [LiveChannelEntry], startIndex: Int) {
@@ -187,6 +191,8 @@ final class LivePlaybackController: ObservableObject {
     func stopReplay() {
         guard replay != nil else { return }
         replay = nil
+        // 亲手回直播：已试集合从当前线重新算。
+        triedLineIndexes = [lineIndex]
         banner = current.map { "\($0.number) · \($0.name)" } ?? ""
     }
 
@@ -196,6 +202,7 @@ final class LivePlaybackController: ObservableObject {
         else { return false }
         channelIndex = entry.number - 1
         lineIndex = 0
+        triedLineIndexes = [0]
         replay = nil
         banner = "\(entry.number) · \(entry.name)"
         return true
@@ -207,18 +214,36 @@ final class LivePlaybackController: ObservableObject {
         tune(number: entries[next].number)
     }
 
-    /// 手动换线：永远可用；不自动换源，卡顿/失败不重试。
+    /// 手动换线：永远可用，并重置已试集合，
+    /// 之后自动换线从这条线重新算。
     func switchLineManually(_ index: Int) {
         guard let current, current.lines.indices.contains(index),
               index != lineIndex else { return }
         lineIndex = index
+        triedLineIndexes = [index]
         replay = nil
         banner = "已切到线路 \(index + 1)"
     }
 
+    /// 自动换线：本线重连/换核都救不回时，切到同台
+    /// 第一条没试过的线路；全部试完返回 false，
+    /// 播放页停下明说，不无限打转。
+    @discardableResult
+    func autoSwitchLine() -> Bool {
+        guard let current, replay == nil else { return false }
+        triedLineIndexes.insert(lineIndex)
+        guard let next = current.lines.indices.first(where: {
+            !triedLineIndexes.contains($0)
+        }) else { return false }
+        lineIndex = next
+        triedLineIndexes.insert(next)
+        banner = "这条线不行 · 已自动切到线路 \(next + 1)"
+        return true
+    }
+
 }
 
-// MARK: - 直播播放页（数字换台 + 手动换线）
+// MARK: - 直播播放页（数字换台 + 自动/手动换线）
 
 struct LivePlayerView: View {
     @Environment(\.dismiss) private var dismiss
@@ -337,7 +362,8 @@ struct LivePlayerView: View {
             title: "\(entry.number) · \(entry.name)",
             urlString: controller.currentURLString,
             isLive: true,
-            onLiveChannelStep: { controller.stepChannel($0) }
+            onLiveChannelStep: { controller.stepChannel($0) },
+            onRecoveryExhausted: { controller.autoSwitchLine() }
         )
         .id(generation)
     }

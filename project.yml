@@ -14,13 +14,11 @@ settings:
     DEVELOPMENT_TEAM: "" # Fill in your Apple Developer team ID in Xcode
     CODE_SIGN_STYLE: Automatic
 
-# AV-only 试用（2026-12-26）：不链接 VLCKit / MPVKit，
-# 包里只留 AVPlayer。恢复外核时加回：
-# packages:
-#   VLCKit: {url: https://code.videolan.org/videolan/VLCKit.git, branch: master}
-#   MPVKit: {url: https://github.com/mpvkit/MPVKit.git, exactVersion: 1.1.1}
-# 并给 Muse-iOS / Muse-tvOS dependencies 加回两个 package，
-# 同时把 PlaybackKernelAvailability.externalKernelsEnabled 改 true。
+# 三核（2026-12-26 恢复）：AVPlayer 优先，VLCKit / MPVKit
+# 兜底，只链接 iOS + tvOS，macOS 不加（占位实现回退自动选核）。
+packages:
+  VLCKit: {url: https://code.videolan.org/videolan/VLCKit.git, branch: master}
+  MPVKit: {url: https://github.com/mpvkit/MPVKit.git, exactVersion: 1.1.1}
 
 targets:
   Muse-iOS:
@@ -72,6 +70,8 @@ targets:
     dependencies:
       - target: MuseWidget
         embed: true
+      - package: VLCKit
+      - package: MPVKit
 
   Muse-macOS:
     type: application
@@ -132,6 +132,9 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.liujie.muse.player
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "3"
+    dependencies:
+      - package: VLCKit
+      - package: MPVKit
 
   MuseTests:
     type: bundle.unit-test
