@@ -4251,16 +4251,31 @@ extension MuseTests {
             slot: 3), 19)
         XCTAssertEqual(EpisodeArcLogic.titleFontSize(
             slot: 0), 13)
+        // 堆积效果：层级越靠下越靠前，选择区在最前面，
+        // 上面的卡更透、被下面压住。
         XCTAssertGreaterThan(EpisodeArcLogic.zIndex(slot: 3),
-                             EpisodeArcLogic.zIndex(slot: 0))
-        // 整列不压顶栏；选择区放大后下沿仍在进度条上方。
+                             EpisodeArcLogic.zIndex(slot: 2))
+        XCTAssertGreaterThan(EpisodeArcLogic.zIndex(slot: 0),
+                             EpisodeArcLogic.zIndex(slot: -3))
+        XCTAssertEqual(EpisodeArcLogic.opacity(slot: 3), 1)
+        XCTAssertLessThan(EpisodeArcLogic.opacity(slot: -3),
+                          EpisodeArcLogic.opacity(slot: 2))
+        // 整摞不压顶栏；选择区放大后下沿仍在进度条上方。
         let pad = CGSize(width: 1180, height: 820)
         let padBottom = EpisodeArcLogic.center(
             slot: 3, container: pad)
         let padBottomHeight = EpisodeArcLogic.cardWidth(
             slot: 3, containerHeight: pad.height) * 9 / 16
         XCTAssertLessThan(
-            padBottom.y + padBottomHeight / 2, pad.height - 50)
+            padBottom.y + padBottomHeight / 2, pad.height - 70)
+        // 堆积重叠：相邻槽位中心距小于选择区卡高，
+        // 上下卡互相压住，不是散开的一列。
+        let padSlot2 = EpisodeArcLogic.center(
+            slot: 2, container: pad)
+        XCTAssertLessThan(padBottom.y - padSlot2.y,
+                          padBottomHeight)
+        // 越靠下的卡越往左探，选择区左沿最靠左。
+        XCTAssertLessThan(padBottom.x, padSlot2.x)
         let padTop = EpisodeArcLogic.center(
             slot: -3, container: pad)
         let padTopHeight = EpisodeArcLogic.cardWidth(

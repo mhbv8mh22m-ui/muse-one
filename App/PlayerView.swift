@@ -3841,6 +3841,7 @@ extension PlayerView {
     /// 弧形选集：卡片从右下角「剧集」键一颗颗冒出来，
     /// 沿右边弧线延伸到右上角。选择区在右下角（原第 11 集
     /// 的位置）放大，中间槽恢复正常小卡，其余大小不变；
+    /// 七张卡重叠成一摞堆积效果，选择区在最前面。
     /// 背景透明只留海报本身，上滑下一集进入选择区，
     /// 点哪张立刻播哪张。左侧和中间画面不遮挡。
     private func episodePanel(container: CGSize) -> some View {
@@ -4034,7 +4035,9 @@ extension PlayerView {
             }
             pokeControls()
         } label: {
-            ZStack(alignment: .bottomLeading) {
+            // 堆积时下面一张压住上面一张的下沿，
+            // 集名放左上露出条上才不会被压没。
+            ZStack(alignment: .topLeading) {
                 CachedPosterImage(
                     url: imageURL,
                     maxPixel: PosterImageLoader.wallMaxPixel) {
@@ -4052,8 +4055,8 @@ extension PlayerView {
                                 .foregroundStyle(.white.opacity(0.6)))
                 }
                 LinearGradient(
-                    colors: [.clear, .black.opacity(0.62)],
-                    startPoint: .center, endPoint: .bottom)
+                    colors: [.black.opacity(0.62), .clear],
+                    startPoint: .top, endPoint: .center)
                 // 三角：透明底白三角，当前集蓝色。
                 Image(systemName: "play.fill")
                     .font(.system(size: isSelection ? 22 : 16,
@@ -4103,8 +4106,10 @@ extension PlayerView {
                                 isSelection ? 0.75 : 0.4),
                         lineWidth: isCurrent ? 2.5
                             : (isSelection ? 1.6 : 1)))
-            .shadow(color: .black.opacity(0.45),
-                    radius: isSelection ? 14 : 8, y: 4)
+            // 堆积阴影：前面的卡在后面的卡上投下影子，
+            // 一摞牌的层次才看得出来。
+            .shadow(color: .black.opacity(0.5),
+                    radius: isSelection ? 16 : 10, y: 6)
             .contentShape(RoundedRectangle(
                 cornerRadius: 14, style: .continuous))
         }

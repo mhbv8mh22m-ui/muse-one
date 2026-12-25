@@ -215,7 +215,9 @@ enum TouchAdjustLogic {
 /// 右下角「剧集」键呼出，卡片从右下角沿右边弧线延伸到
 /// 右上角。选择区在右下角（效果图里第 11 集的位置）：
 /// 焦点集落在这里放大，中间槽恢复正常小卡，其余槽位
-/// 大小不变；背景透明不遮视频，沿弧线上下滑动换焦点，
+/// 大小不变；七张卡收紧重叠成一摞堆积效果，越靠下
+/// 越靠前，选择区压在最前面。背景透明不遮视频，
+/// 沿弧线上下滑动换焦点，
 /// 点哪张播哪张（真选集，不是花架子），无操作 2 秒收回。
 enum EpisodeArcLogic {
     /// 一次露出的张数：选择区上方 6 张 + 选择区 1 张。
@@ -293,18 +295,18 @@ enum EpisodeArcLogic {
 
     /// 卡片中心点：槽位从上往下集数递增（用户 2026-12-25
     /// 真机指出旧版反了），焦点集在最下面的选择区。
-    /// 槽位位置不变，只换大小：选择区放大、中间槽变小，
-    /// 其余槽位中心和大小都不动，仍成一条弧线。
-    /// 整列略往上提，给右下「剧集」键和进度条留位。
+    /// 堆积效果：槽位间距收紧到卡高以内，上下卡互相
+    /// 重叠压住；越靠下的卡越往左探、层级越靠前，
+    /// 像一摞牌扇在右边，选择区在最前面。
+    /// 整摞居中偏上，给右下「剧集」键和进度条留位。
     static func center(slot: Int, container: CGSize) -> CGPoint {
-        let t = CGFloat(slot) / CGFloat(visibleRadius)
         let width = cardWidth(slot: slot,
                               containerHeight: container.height)
-        let bulge = (1 - t * t) * 44
-        let x = container.width - width / 2 - 18 - bulge
-        let spacing = min(100, max(50,
-            (container.height - 150) / 6))
-        let y = container.height * 0.485
+        let inset = 18 + CGFloat(selectionSlot - slot) * 9
+        let x = container.width - width / 2 - inset
+        let spacing = min(76, max(42,
+            (container.height - 150) / 9))
+        let y = container.height * 0.47
             + CGFloat(slot) * spacing
         return CGPoint(x: x, y: y)
     }
@@ -315,21 +317,15 @@ enum EpisodeArcLogic {
         Double(-slot) * 4
     }
 
+    /// 堆积层级：越靠下越靠前、越实，选择区最实；
+    /// 上面的卡被下面压住，只露出上沿和集名。
     static func opacity(slot: Int) -> Double {
         if isSelectionSlot(slot) { return 1 }
-        switch abs(slot) {
-        case 1: return 0.95
-        case 2: return 0.85
-        default: return 0.72
-        }
+        return 0.80 + Double(slot + visibleRadius) * 0.03
     }
 
-    /// 选择区卡压在最上层，中间正常小卡退到它下面，
-    /// 其余槽位层级不变。
     static func zIndex(slot: Int) -> Double {
-        if isSelectionSlot(slot) { return 10 }
-        if slot == 0 { return 7 }
-        return Double(10 - abs(slot))
+        Double(10 + slot)
     }
 }
 
