@@ -916,7 +916,18 @@ struct PlayerView: View {
             .onChange(of: commandCenter.last) { _, envelope in
                 if let envelope { execute(envelope.command) }
             }
-            .onChange(of: urlString) { _, _ in
+            .onChange(of: urlString) { oldURL, newURL in
+                // 同页换源/换线：身份不变只换地址，系统核
+                // 必须拆旧起新并从当前进度续播；只清状态
+                // 不重启会让旧流占着播放器、新地址不起播。
+                // 外核视图自己认地址变化，这里只管系统核。
+                if PlaybackRestartLogic.shouldRestart(
+                    oldURL: oldURL, newURL: newURL,
+                    oldHeaders: headers, newHeaders: headers),
+                   !useExternalKernel {
+                    resumePosition = isLive ? 0 : nowSeconds
+                    teardownSystemPlayer()
+                }
                 hasStartedPlayback = false
                 userPaused = false
                 // 换集/换线/直播换台：上一条的自救状态
@@ -932,6 +943,27 @@ struct PlayerView: View {
                 setBuffering(true)
                 pinchScale = 1
                 pinchBaseScale = nil
+                // 换核判定若同时变化会走下面的 onChange；
+                // 同核换地址靠这里把新地址真正起起来。
+                if !useExternalKernel, player == nil {
+                    start()
+                }
+            }
+            .onChange(of: headers) { oldHeaders, newHeaders in
+                // 同地址换请求头（插件重解析出新 Referer）：
+                // 旧资产没头会 403，同样拆旧起新续播。
+                guard PlaybackRestartLogic.shouldRestart(
+                    oldURL: urlString, newURL: urlString,
+                    oldHeaders: oldHeaders,
+                    newHeaders: newHeaders),
+                      !useExternalKernel, player != nil
+                else { return }
+                resumePosition = isLive ? 0 : nowSeconds
+                teardownSystemPlayer()
+                hasStartedPlayback = false
+                resetWatchdogTimers()
+                setBuffering(true)
+                start()
             }
             .onChange(of: kernelDecision.choice) { _, choice in
                 // 换核（手动/自动/卡顿自救）：停旧核、起新核，
@@ -2878,15 +2910,23 @@ struct PlayerView: View {
         let url = danmakuURL.trimmingCharacters(in: .whitespaces)
         guard !url.isEmpty,
               let data = try? await APIClient.fetchData(url) else { return }
-        let xml = DanmakuParser.parseXML(data)
-        danmaku = xml.isEmpty ? DanmakuParser.parseJSON(data) : xml
+        // 解析放后台：大弹幕 XML 在主线程解析会冻住
+        // 画面与控件（整 App 卡死那一类）。
+        danmaku = await Task.detached(priority: .utility) {
+            let xml = DanmakuParser.parseXML(data)
+            return xml.isEmpty
+                ? DanmakuParser.parseJSON(data) : xml
+        }.value
     }
 
     private func loadSubtitles() async {
         let url = subtitleURL.trimmingCharacters(in: .whitespaces)
         guard !url.isEmpty,
               let text = try? await APIClient.fetchText(url) else { return }
-        cues = SubtitleParser.parse(text)
+        cues = await Task.detached(priority: .utility) {
+            SubtitleParser.parse(text)
+                .sorted { $0.start < $1.start }
+        }.value
         translatedCues = []
         if subtitleTranslate { translateSubtitles() }
     }
@@ -3927,8 +3967,13 @@ struct PlayerView: View {
             NotificationCenter.default.removeObserver(endObserver)
         }
         endObserver = nil
+        // 真释放：取消在途 seek、摘掉当前 item 让旧流
+        // 停下载，不留两个播放器叠加抢带宽/解码。
+        player?.currentItem?.cancelPendingSeeks()
         player?.pause()
+        player?.replaceCurrentItem(with: nil)
         player = nil
+        preloadedAsset = nil
     }
 
     private func stop() {

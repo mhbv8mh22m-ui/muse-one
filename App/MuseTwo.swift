@@ -446,6 +446,22 @@ enum SmartKernel {
         return pathExt
     }
 
+    /// 文件名明说 VP9/AV1：系统核在多数 iPhone 上
+    /// 解不了（AV1 只有新机型硬件解），先试 AV 只会
+    /// 黑屏等失败再换核。认带分隔符的标记，防随机
+    /// 哈希串里碰巧含 av1 误判。H.265/HEVC 系统核
+    /// 硬件解，不在此列。
+    static func hasUnsupportedSystemCodecHint(
+        _ urlString: String) -> Bool {
+        let lower = urlString.lowercased()
+        let markers = ["vp9", "av1"]
+        let separators = [".", "_", "-", "[", "(", " ", "%20"]
+        return markers.contains { marker in
+            separators.contains { lower.contains($0 + marker) }
+                || lower.hasPrefix(marker)
+        }
+    }
+
     static func isDirectMediaURL(_ urlString: String) -> Bool {
         let ext = pathExtension(of: urlString)
         return systemExtensions.contains(ext) || vlcExtensions.contains(ext)
@@ -482,6 +498,7 @@ enum SmartKernel {
             // 默认 AVPlayer 先播；AV 明确播不了的格式/协议
             // 不白试一轮，直接 VLC，免得起播先卡几秒再换。
             if vlcExtensions.contains(ext)
+                || hasUnsupportedSystemCodecHint(urlString)
                 || lower.hasPrefix("rtmp")
                 || lower.hasPrefix("rtsp")
                 || lower.hasPrefix("udp")
@@ -509,6 +526,11 @@ enum SmartKernel {
             return .init(choice: .vlc, formatLabel: "直播协议",
                          reason: "这类直播协议系统核不支持，自动用 VLC 核接。",
                          isLive: true)
+        }
+        if hasUnsupportedSystemCodecHint(urlString) {
+            return .init(choice: .vlc, formatLabel: format,
+                         reason: "这条是 VP9/AV1 编码，系统核多半解不了，自动用 VLC 核，不让你黑屏干等。",
+                         isLive: isLive)
         }
         if ["ac3", "eac3", "dts", "truehd"].contains(where: lower.contains) {
             return .init(choice: .vlc, formatLabel: format,

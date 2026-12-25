@@ -4998,6 +4998,51 @@ extension MuseTests {
         XCTAssertGreaterThan(hero, 500)
     }
 
+    func testPlaybackChecklistLogic() {
+        // 同页换源/换请求头必须重启系统核，同值不重启。
+        XCTAssertTrue(PlaybackRestartLogic.shouldRestart(
+            oldURL: "https://a/1.m3u8", newURL: "https://a/2.m3u8",
+            oldHeaders: [:], newHeaders: [:]))
+        XCTAssertTrue(PlaybackRestartLogic.shouldRestart(
+            oldURL: "https://a/1.m3u8", newURL: "https://a/1.m3u8",
+            oldHeaders: [:], newHeaders: ["Referer": "https://a"]))
+        XCTAssertFalse(PlaybackRestartLogic.shouldRestart(
+            oldURL: "https://a/1.m3u8", newURL: "https://a/1.m3u8",
+            oldHeaders: [:], newHeaders: [:]))
+        // VP9/AV1 明示走 VLC，HEVC 与随机串不误判。
+        XCTAssertTrue(SmartKernel.hasUnsupportedSystemCodecHint(
+            "https://a/movie.vp9.mp4"))
+        XCTAssertTrue(SmartKernel.hasUnsupportedSystemCodecHint(
+            "https://a/movie_av1.mkv"))
+        XCTAssertFalse(SmartKernel.hasUnsupportedSystemCodecHint(
+            "https://a/movie.hevc.mp4"))
+        XCTAssertFalse(SmartKernel.hasUnsupportedSystemCodecHint(
+            "https://a/xav1y.mp4"))
+        XCTAssertEqual(SmartKernel.decide(
+            urlString: "https://a/movie.vp9.mp4",
+            preference: "av").choice, .vlc)
+        // 弹幕窗口二分 + 同屏上限。
+        let items = (0..<1000).map {
+            DanmakuItem(time: Double($0), text: "d\($0)")
+        }
+        let active = DanmakuWindow.active(items: items, now: 500)
+        XCTAssertEqual(active.first?.time, 493)
+        XCTAssertEqual(active.last?.time, 500)
+        let dense = (0..<500).map {
+            DanmakuItem(time: 100, text: "x\($0)")
+        }
+        XCTAssertEqual(DanmakuWindow.active(
+            items: dense, now: 100).count, 60)
+        // iPad 全屏点阵封顶，手机尺寸不变。
+        let pad = BufferingDotGrid.size(
+            width: 1366, height: 1024, compact: false)
+        XCTAssertLessThanOrEqual(pad.columns * pad.rows, 2400)
+        let phone = BufferingDotGrid.size(
+            width: 390, height: 844, compact: false)
+        XCTAssertEqual(phone.columns, 26)
+        XCTAssertEqual(phone.rows, 56)
+    }
+
     func testCineHeroTrailerRegion() {
         // 海报打底不放大：原比例靠右。
         let poster = CineHeroLayout.posterWidth(width: 1180,

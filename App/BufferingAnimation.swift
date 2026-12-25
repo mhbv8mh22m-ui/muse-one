@@ -303,6 +303,29 @@ enum BufferingAnimationStyle: String, CaseIterable, Identifiable {
     }
 }
 
+/// 点阵网格上限：iPad 全屏按 15pt 间距有六千多点，
+/// 30fps 逐点算光晕会抢主线程，缓冲时越画越卡。
+/// 大屏自动放大间距封顶，样子不变、点数可控。
+enum BufferingDotGrid {
+    /// 总点数上限：手机全屏约 1456 点不变，
+    /// iPad 全屏六千多点按比例缩到上限内。
+    static let maxDots = 2400
+
+    static func size(width: Double, height: Double,
+                     compact: Bool) -> (columns: Int, rows: Int) {
+        let spacing = compact ? 7.0 : 15.0
+        var columns = max(8, Int(width / spacing))
+        var rows = max(5, Int(height / spacing))
+        if columns * rows > maxDots {
+            let scale = (Double(maxDots)
+                / Double(columns * rows)).squareRoot()
+            columns = max(8, Int(Double(columns) * scale))
+            rows = max(5, Int(Double(rows) * scale))
+        }
+        return (columns, rows)
+    }
+}
+
 /// 点阵画布：设置预览与播放缓冲共用同一套绘制。
 struct BufferingDotMatrix: View {
     var style: BufferingAnimationStyle
@@ -327,9 +350,11 @@ struct BufferingDotMatrix: View {
     private func draw(in canvas: inout GraphicsContext,
                       size: CGSize, time: Double) {
         guard size.width > 1, size.height > 1 else { return }
-        let spacing: CGFloat = compact ? 7 : 15
-        let columns = max(8, Int(size.width / spacing))
-        let rows = max(5, Int(size.height / spacing))
+        let grid = BufferingDotGrid.size(
+            width: Double(size.width),
+            height: Double(size.height), compact: compact)
+        let columns = grid.columns
+        let rows = grid.rows
         let stepX = size.width / CGFloat(columns)
         let stepY = size.height / CGFloat(rows)
         let baseRadius = min(stepX, stepY) * (compact ? 0.16 : 0.13)

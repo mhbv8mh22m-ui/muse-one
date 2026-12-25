@@ -468,6 +468,38 @@ enum DanmakuParser {
     }
 }
 
+/// 弹幕窗口：条目已按时间排序，二分定位当前窗口，
+/// 不每秒全表扫描几万条；同屏上限防 Text 视图爆炸
+/// 抢主线程（画面冻住、声音还在那一类）。
+enum DanmakuWindow {
+    static let lifetimeSeconds = 8.0
+    static let maxOnScreen = 60
+
+    static func active(items: [DanmakuItem], now: Double,
+                       limit: Int = maxOnScreen) -> [DanmakuItem] {
+        guard !items.isEmpty, limit > 0 else { return [] }
+        let earliest = now - lifetimeSeconds
+        var low = 0, high = items.count
+        while low < high {
+            let mid = (low + high) / 2
+            if items[mid].time <= earliest {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        var result: [DanmakuItem] = []
+        result.reserveCapacity(min(limit, items.count - low))
+        var index = low
+        while index < items.count, items[index].time <= now,
+              result.count < limit {
+            result.append(items[index])
+            index += 1
+        }
+        return result
+    }
+}
+
 /// Scrolling danmaku overlay: shows items whose time is near `now`.
 struct DanmakuOverlay: View {
     let items: [DanmakuItem]
@@ -475,7 +507,7 @@ struct DanmakuOverlay: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let active = items.filter { now - $0.time >= 0 && now - $0.time < 8 }
+            let active = DanmakuWindow.active(items: items, now: now)
             ZStack(alignment: .topLeading) {
                 ForEach(Array(active.enumerated()), id: \.element.id) { index, item in
                     let progress = (now - item.time) / 8

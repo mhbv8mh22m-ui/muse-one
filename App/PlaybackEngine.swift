@@ -194,6 +194,18 @@ enum PlaybackBufferingWriteLogic {
     }
 }
 
+/// 地址/请求头变化判定：同一播放页换源、换线时
+/// SwiftUI 身份不变，只改 urlString；旧写法只清自救
+/// 状态、不重启系统核，旧流还占着播放器，新地址
+/// 永远不起播，看着就是卡死。变了就必须拆旧起新。
+enum PlaybackRestartLogic {
+    static func shouldRestart(oldURL: String, newURL: String,
+                              oldHeaders: [String: String],
+                              newHeaders: [String: String]) -> Bool {
+        oldURL != newURL || oldHeaders != newHeaders
+    }
+}
+
 enum KernelRecoveryAction: Equatable {
     case reconnect(delaySeconds: Double, message: String)
     case switchKernel(to: PlaybackKernelChoice, message: String)
