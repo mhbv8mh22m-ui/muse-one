@@ -3149,19 +3149,35 @@ struct DetailGlassButton: View {
     }
 }
 
+/// 详情 A 版（2026-12-26 用户选定）：上大海报/预告，
+/// 下边剧集+介绍（和手机竖版信息区同一套），整页上下滑，
+/// 不再整屏海报 + 上滑浮层。纯逻辑，单测覆盖。
+enum DetailLayoutPolicy {
+    /// iPad 横屏大海报占屏高比例（效果图约四成二，
+    /// 下边标题/评分/圆键/选集进页就能看到）。
+    static let padLandscapeHeroFraction: CGFloat = 0.42
+    /// 手机/iPad 竖屏大海报占屏高比例。
+    static let portraitHeroFraction: CGFloat = 0.38
+    static func heroHeight(width: CGFloat, height: CGFloat,
+                           isPad: Bool) -> CGFloat {
+        let fraction = (isPad && width > height)
+            ? padLandscapeHeroFraction
+            : portraitHeroFraction
+        return height * fraction
+    }
+}
+
 struct DetailView: View {
     @EnvironmentObject private var store: Store
     @Environment(\.dismiss) private var dismiss
     @State var item: VodItem
     @State private var loadingDetail = false
-    @State private var reversed = false
-    /// 上滑浮层（按上滑效果图）：展开后简介/按钮/
-    /// 选集在下半截深色浮层里，片名留在浮层上方。
-    @State private var sheetExpanded = false
-    @State private var sheetDrag: CGFloat = 0
-    @State private var showAllEpisodes = false
     @State private var trailerMuted = true
     @State private var trailerPlaying = false
+    /// 下边选集点哪集播哪集（导航到解析播放页）。
+    @State private var selectedEpisode: Episode?
+    @State private var showAssistant = false
+    @State private var detailToast: String?
 
     /// 上次看到的那集（有则「继续播放」续它，不跳回第一集）。
     private var resume: Episode? { store.resumeEpisode(for: item) }
@@ -3179,55 +3195,36 @@ struct DetailView: View {
         #endif
     }
 
+    /// A 版：整页上下滑，上大海报/预告，下边直接是
+    /// 手机竖版那套信息区（片名/评分/缓存收藏换源助手/
+    /// 匹配豆瓣/简介/选集横排大卡，线路选线/全部在
+    /// 选集行右边），进页不用上滑就能看到剧集。
     private var phoneBody: some View {
         GeometryReader { geo in
-            let panelHeight = geo.size.height
-                * DetailSheetPolicy.expandedFraction
-            ZStack(alignment: .bottom) {
-                detailBackground(size: geo.size)
-                detailBottomInfo(panelHeight: panelHeight)
-                DetailSheetPanel(
-                    height: panelHeight,
-                    dragOffset: sheetExpanded
-                        ? max(0, sheetDrag)
-                        : panelHeight + min(0, sheetDrag),
-                    onHandleDrag: { sheetDrag = max(0, $0) },
-                    onHandleDragEnd: { height in
-                        if DetailSheetPolicy
-                            .shouldCollapse(
-                                translationHeight: height) {
-                            sheetExpanded = false
-                        }
-                        sheetDrag = 0
-                    }
-                ) {
-                    detailSheetContent
+            ScrollView {
+                VStack(spacing: 0) {
+                    detailHero(size: geo.size)
+                    detailInfoSection
                 }
-                detailTopBar
+                .background(Color(red: 0.03, green: 0.13,
+                                  blue: 0.15))
             }
-            .frame(width: geo.size.width, height: geo.size.height)
-            .clipped()
-            .animation(.spring(response: 0.42,
-                               dampingFraction: 0.86),
-                       value: sheetExpanded)
-            // 整页上滑展开浮层；展开后只认把手下滑收起，
-            // 浮层里照常滚动，不和选集滚动打架。
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 24)
-                    .onChanged { value in
-                        guard !sheetExpanded else { return }
-                        sheetDrag = min(
-                            0, value.translation.height)
-                    }
-                    .onEnded { value in
-                        guard !sheetExpanded else { return }
-                        if DetailSheetPolicy.shouldExpand(
-                            translationHeight:
-                                value.translation.height) {
-                            sheetExpanded = true
-                        }
-                        sheetDrag = 0
-                    })
+            .overlay(alignment: .top) { detailTopBar }
+            .overlay(alignment: .bottom) {
+                if let detailToast {
+                    Text(detailToast)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 11)
+                        .background(Color.black.opacity(0.72),
+                                    in: Capsule())
+                        .padding(.bottom, 28)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeInOut(duration: 0.25),
+                       value: detailToast)
         }
         .ignoresSafeArea()
         .hidesPadShell()
@@ -3235,7 +3232,118 @@ struct DetailView: View {
         .toolbar(.hidden, for: .navigationBar)
         .navigationBarBackButtonHidden(true)
         #endif
+        .navigationDestination(item: $selectedEpisode) { episode in
+            ResolvePlayView(item: item, episode: episode)
+        }
+        .sheet(isPresented: $showAssistant) {
+            AIChatView().environmentObject(store)
+        }
         .task { await loadDetailIfNeeded() }
+    }
+
+    private func detailHero(size: CGSize) -> some View {
+        ZStack(alignment: .bottomTrailing) {
+            detailBackground(size: CGSize(
+                width: size.width,
+                height: DetailLayoutPolicy.heroHeight(
+                    width: size.width, height: size.height,
+                    isPad: PadLayout.isPad)))
+            if let playEpisode {
+                Button {
+                    selectedEpisode = playEpisode
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "play.fill")
+                        Text(resume == nil
+                             ? "立即播放" : "继续播放")
+                            .fontWeight(.bold)
+                    }
+                    .font(.headline)
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 13)
+                    .background(.white, in: Capsule())
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.droplet)
+                .padding(.trailing, PadLayout.isPad
+                         ? MuseDesign.pagePaddingPad
+                         : MuseDesign.pagePaddingPhone)
+                .padding(.bottom, 18)
+                .accessibilityLabel(resume == nil
+                                    ? "立即播放" : "继续播放")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var detailInfoSection: some View {
+        if loadingDetail {
+            PosterWallSkeleton(
+                label: "正在获取剧集…", compact: true)
+                .padding(.vertical, 18)
+                .frame(maxWidth: .infinity)
+                .background(Color(red: 0.05, green: 0.20,
+                                  blue: 0.23))
+        }
+        PortraitPlayerInfo(
+            item: item,
+            currentEpisode: resume ?? playEpisode,
+            isFavorite: store.isFavorite(item),
+            onSelectEpisode: { episode in
+                selectedEpisode = episode
+            },
+            onDownload: { downloadPlayEpisode() },
+            onToggleFavorite: {
+                store.toggleFavorite(item)
+            },
+            onAssistant: { showAssistant = true })
+    }
+
+    /// 缓存键：先解析当前集直链再下载，HLS/解析失败
+    /// 当场提示，不假装开始下载。
+    private func downloadPlayEpisode() {
+        guard let playEpisode else {
+            showDetailToast("这个来源没有返回播放地址")
+            return
+        }
+        guard CacheSettings.canCacheNow else {
+            showDetailToast("已开启仅 Wi-Fi 缓存，连 Wi-Fi 后再下载")
+            return
+        }
+        showDetailToast("正在解析缓存地址…")
+        Task { @MainActor in
+            do {
+                var result = try await APIClient.resolvePlay(
+                    site: store.site(forKey: item.siteKey),
+                    flag: playEpisode.sourceName,
+                    episodeURL: playEpisode.urlString)
+                if result.needsSniffing {
+                    result.url = try await Sniffer.sniff(
+                        pageURL: result.url,
+                        headers: result.headers)
+                }
+                if result.url.lowercased().contains(".m3u8") {
+                    showDetailToast("HLS 流不能直接下载，换直链源再试")
+                    return
+                }
+                DownloadManager.shared.download(
+                    title: "\(item.title) · \(playEpisode.title)",
+                    urlString: result.url,
+                    headers: result.headers)
+                showDetailToast("开始下载，进度在下载列表里看")
+            } catch {
+                showDetailToast("缓存地址解析失败，换一条线路再试")
+            }
+        }
+    }
+
+    private func showDetailToast(_ text: String) {
+        detailToast = text
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_600_000_000)
+            if detailToast == text { detailToast = nil }
+        }
     }
 
     /// 整屏背景：海报铺满打底，预告在上面接着播，
@@ -3308,267 +3416,6 @@ struct DetailView: View {
             .padding(.top, 54)
             Spacer()
         }
-    }
-
-    /// 左下片名/年份评分；没展开时右下白色播放键，
-    /// 顶部小把手提示上滑。展开后片名升到浮层上方。
-    private func detailBottomInfo(
-        panelHeight: CGFloat
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Spacer(minLength: 0)
-            if !sheetExpanded {
-                Button {
-                    sheetExpanded = true
-                } label: {
-                    VStack(spacing: 2) {
-                        Capsule()
-                            .fill(.white.opacity(0.45))
-                            .frame(width: 48, height: 5)
-                        Text("上滑查看详情")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(
-                                .white.opacity(0.75))
-                    }
-                    .frame(maxWidth: .infinity)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.droplet)
-                .padding(.bottom, 14)
-                .accessibilityLabel("上滑查看详情")
-            }
-            HStack(alignment: .bottom, spacing: 14) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(item.displayTitle)
-                        .font(.system(
-                            size: PadLayout.isPad
-                                ? MuseDesign.detailTitlePad
-                                : MuseDesign.detailTitlePhone,
-                            weight: .bold, design: .serif))
-                        .lineLimit(2)
-                    if !item.metaLine.isEmpty {
-                        Text(item.metaLine)
-                            .font(.subheadline)
-                            .foregroundStyle(
-                                .white.opacity(0.85))
-                            .lineLimit(1)
-                    }
-                    if !sheetExpanded,
-                       let content = item.content?
-                        .strippedHTML, !content.isEmpty {
-                        Text(content)
-                            .font(.subheadline)
-                            .foregroundStyle(
-                                .white.opacity(0.8))
-                            .lineLimit(2)
-                    }
-                }
-                Spacer(minLength: 0)
-                if !sheetExpanded, let playEpisode {
-                    NavigationLink {
-                        ResolvePlayView(
-                            item: item, episode: playEpisode)
-                    } label: {
-                        HStack(spacing: 7) {
-                            Image(systemName: "play.fill")
-                            Text(resume == nil
-                                 ? "立即播放" : "继续播放")
-                                .fontWeight(.bold)
-                        }
-                        .font(.headline)
-                        .foregroundStyle(.black)
-                        .padding(.horizontal, 22)
-                        .padding(.vertical, 13)
-                        .background(.white, in: Capsule())
-                    }
-                    .buttonStyle(.droplet)
-                }
-            }
-            .foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.45),
-                    radius: 8, y: 2)
-            .padding(.horizontal, PadLayout.isPad
-                     ? MuseDesign.pagePaddingPad
-                     : MuseDesign.pagePaddingPhone)
-            .padding(.bottom, sheetExpanded
-                     ? panelHeight + 18 : 26)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity,
-               alignment: .bottom)
-    }
-
-    /// 浮层内容：简介、按钮排、选集（效果图顺序）。
-    private var detailSheetContent: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            if let content = item.content?.strippedHTML,
-               !content.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("简介")
-                        .font(.title3.weight(.bold))
-                    Text(content)
-                        .font(.body)
-                        .foregroundStyle(.white.opacity(0.85))
-                        .lineSpacing(4)
-                    if let director = item.director,
-                       !director.isEmpty {
-                        Text("导演：\(director)")
-                            .font(.subheadline)
-                            .foregroundStyle(
-                                .white.opacity(0.65))
-                    }
-                    if let actor = item.actor, !actor.isEmpty {
-                        Text("主演：\(actor)")
-                            .font(.subheadline)
-                            .foregroundStyle(
-                                .white.opacity(0.65))
-                            .lineLimit(2)
-                    }
-                }
-            }
-            HStack(spacing: 12) {
-                if let playEpisode {
-                    NavigationLink {
-                        ResolvePlayView(
-                            item: item, episode: playEpisode)
-                    } label: {
-                        HStack(spacing: 7) {
-                            Image(systemName: "play.fill")
-                            Text(resume.map {
-                                "继续播放 · \($0.title)"
-                            } ?? "立即播放")
-                                .fontWeight(.bold)
-                                .lineLimit(1)
-                        }
-                        .font(.headline)
-                        .foregroundStyle(.black)
-                        .padding(.horizontal, 22)
-                        .padding(.vertical, 13)
-                        .background(.white, in: Capsule())
-                    }
-                    .buttonStyle(.droplet)
-                }
-                DetailGlassButton(
-                    title: store.isFavorite(item)
-                        ? "已收藏" : "收藏",
-                    systemImage: store.isFavorite(item)
-                        ? "heart.fill" : "heart"
-                ) {
-                    store.toggleFavorite(item)
-                }
-                ShareLink(item: item.displayTitle) {
-                    Text("分享")
-                        .font(.headline.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 22)
-                        .padding(.vertical, 13)
-                        .background(Color.white.opacity(0.10),
-                                    in: Capsule())
-                        .overlay(Capsule().strokeBorder(
-                            .white.opacity(0.22),
-                            lineWidth: 1))
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.droplet)
-                Spacer(minLength: 0)
-            }
-            if loadingDetail {
-                PosterWallSkeleton(
-                    label: "正在获取剧集…", compact: true)
-            } else if item.episodeGroups.isEmpty {
-                Text("这个来源没有返回播放地址。")
-                    .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.7))
-            } else {
-                ForEach(Array(item.episodeGroups.enumerated()),
-                        id: \.element.source) { index, group in
-                    detailEpisodeSection(
-                        group: group, isFirst: index == 0)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, 6)
-    }
-
-    private func detailEpisodeSection(
-        group: (source: String, episodes: [Episode]),
-        isFirst: Bool
-    ) -> some View {
-        let episodes = reversed
-            ? Array(group.episodes.reversed())
-            : group.episodes
-        let visible = showAllEpisodes
-            ? episodes : Array(episodes.prefix(7))
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(isFirst ? "选集" : group.source)
-                    .font(.title3.weight(.bold))
-                Spacer()
-                if isFirst {
-                    Text(group.source)
-                        .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.7))
-                        .lineLimit(1)
-                }
-                Button(reversed ? "正序" : "倒序") {
-                    reversed.toggle()
-                }
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(Theme.amber)
-                .buttonStyle(.droplet)
-            }
-            if showAllEpisodes {
-                LazyVGrid(
-                    columns: [GridItem(
-                        .adaptive(minimum: 64), spacing: 10)],
-                    spacing: 10
-                ) {
-                    ForEach(visible) { episode in
-                        detailEpisodeLink(episode)
-                    }
-                }
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
-                        ForEach(visible) { episode in
-                            detailEpisodeLink(episode)
-                        }
-                        if episodes.count > visible.count {
-                            Button {
-                                showAllEpisodes = true
-                            } label: {
-                                DetailEpisodeChip(
-                                    label: "…", selected: false)
-                            }
-                            .buttonStyle(.droplet)
-                            .accessibilityLabel("展开全部选集")
-                        }
-                    }
-                }
-                .scrollClipDisabled()
-            }
-        }
-    }
-
-    private func detailEpisodeLink(
-        _ episode: Episode
-    ) -> some View {
-        let label = PortraitPlayerLogic
-            .episodeNumber(fromTitle: episode.title)
-            .map(String.init) ?? episode.title
-        let selected = episode.title
-            == (resume?.title ?? playEpisode?.title)
-        return NavigationLink {
-            ResolvePlayView(item: item, episode: episode)
-        } label: {
-            DetailEpisodeChip(
-                label: label, selected: selected,
-                watched: store.savedPosition(
-                    itemTitle: item.title,
-                    episode: episode) > 5)
-        }
-        .buttonStyle(.droplet)
-        .accessibilityLabel(episode.title)
     }
 
     /// Search results sometimes lack play URLs; fetch the full detail.

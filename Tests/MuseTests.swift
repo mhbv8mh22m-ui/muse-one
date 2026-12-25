@@ -2870,6 +2870,20 @@ extension MuseTests {
             .shouldCollapse(translationHeight: 30))
         XCTAssertEqual(DetailSheetPolicy.expandedFraction,
                        0.60, accuracy: 0.001)
+        // 详情 A 版：上大海报占四成上下，下边剧集介绍
+        // 进页可见，不再整屏海报等上滑。
+        XCTAssertEqual(
+            DetailLayoutPolicy.heroHeight(
+                width: 1180, height: 820, isPad: true),
+            820 * 0.42, accuracy: 0.001)
+        XCTAssertEqual(
+            DetailLayoutPolicy.heroHeight(
+                width: 393, height: 852, isPad: false),
+            852 * 0.38, accuracy: 0.001)
+        XCTAssertEqual(
+            DetailLayoutPolicy.heroHeight(
+                width: 820, height: 1180, isPad: true),
+            1180 * 0.38, accuracy: 0.001)
         // 从播放页返回：小头像同一个形象复用播放器接着播，
         // 不重建（重建会先黑屏、大图盖住现在播放页）；
         // 换形象才新建。
