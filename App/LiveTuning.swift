@@ -249,7 +249,7 @@ final class LivePlaybackController: ObservableObject {
 
     func startReplay(title: String, urlString: String) {
         replay = LiveReplayPlayback(title: title, urlString: urlString)
-        banner = "回放中，点「回到直播」看实时画面"
+        banner = "回放中 · 点「回到直播」看实时"
     }
 
     func stopReplay() {
@@ -306,12 +306,12 @@ final class LivePlaybackController: ObservableObject {
         case .switchTo(let next):
             let from = lineIndex
             applyAutoSwitch(to: next)
-            banner = "线路 \(from + 1) 有点卡，已自动切到线路 \(next + 1)"
+            banner = "线路 \(from + 1) 有点卡 · 已切到线路 \(next + 1)"
             return true
         case .exhausted:
             if !exhaustedBannerShown {
                 exhaustedBannerShown = true
-                banner = "所有线路都试过了，先在这条线上继续"
+                banner = "线路都试过了 · 先在这条线继续"
             }
             return false
         }
@@ -331,12 +331,12 @@ final class LivePlaybackController: ObservableObject {
         case .switchTo(let next):
             let from = lineIndex
             applyAutoSwitch(to: next)
-            banner = "线路 \(from + 1) 连不上，已自动切到线路 \(next + 1)"
+            banner = "线路 \(from + 1) 连不上 · 已切到线路 \(next + 1)"
             return true
         case .exhausted:
             if !exhaustedBannerShown {
                 exhaustedBannerShown = true
-                banner = "所有线路都试过了，正在按原线路重试"
+                banner = "线路都试过了 · 按原线路重试中…"
             }
             return false
         case .stay:
@@ -501,19 +501,15 @@ struct LivePlayerView: View {
             .padding(12)
     }
 
+    /// 直播提示与播放页同一块小牌（C · 极简）：
+    /// 半透明、短句、底部绿色进度光，自动消失。
     @ViewBuilder
     private var bannerView: some View {
         if !controller.banner.isEmpty {
-            Text(controller.banner)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 16).padding(.vertical, 10)
-                .background(Color.black.opacity(0.72),
-                            in: RoundedRectangle(cornerRadius: 14))
-                .overlay(RoundedRectangle(cornerRadius: 14)
-                    .strokeBorder(Theme.amber.opacity(0.6)))
+            PlaybackNoticeBanner(message: controller.banner)
                 .padding(.top, 108).padding(.horizontal)
-                .transition(.move(edge: .top).combined(with: .opacity))
+                .transition(.move(edge: .top)
+                    .combined(with: .opacity))
         }
     }
 

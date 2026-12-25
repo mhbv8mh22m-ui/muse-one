@@ -558,3 +558,104 @@ enum PlaybackBufferingLogic {
         return bufferEmpty && !likelyToKeepUp
     }
 }
+
+// MARK: 播放提示小牌（C · 极简，2026-12-26 定版）
+
+/// 播放提示统一版式：顶部居中半透明小牌、白字短句、
+/// 底部一条绿色进度光。取代橙框长句 +「知道了」——
+/// 提示自动消失，不用点；只有真能点的动作（换核）
+/// 才在牌里留一个绿色文字键。
+enum PlaybackNoticeBannerLayout {
+    static let cornerRadius: Double = 14
+    static let horizontalPadding: Double = 18
+    static let verticalPadding: Double = 10
+    static let progressHeight: Double = 2.5
+    static let maxWidth: Double = 520
+    /// 普通提示停留秒数：够看清一句短话就收起，
+    /// 不像旧版挂 8 秒压画面。常驻失败提示不走这个。
+    static let autoDismissSeconds: Double = 4.5
+
+    /// 底部进度光亮段占比：随时间在 0.18…0.82 间
+    /// 平滑往返，像一条在走的光，不冒充真实进度。
+    static func progressFraction(at date: Date) -> Double {
+        let phase = date.timeIntervalSinceReferenceDate
+            .truncatingRemainder(dividingBy: 2.4) / 2.4
+        let wave = 0.5 - 0.5 * cos(phase * 2 * Double.pi)
+        return 0.18 + 0.64 * wave
+    }
+}
+
+struct PlaybackNoticeBanner: View {
+    var message: String
+    var actionTitle: String? = nil
+    var action: (() -> Void)? = nil
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(message)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+            if let actionTitle, let action {
+                Button(actionTitle, action: action)
+                    .font(.subheadline.bold())
+                    .foregroundStyle(Color(red: 0.25, green: 0.95,
+                                           blue: 0.62))
+                    .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal,
+                 PlaybackNoticeBannerLayout.horizontalPadding)
+        .padding(.vertical,
+                 PlaybackNoticeBannerLayout.verticalPadding)
+        .frame(maxWidth: PlaybackNoticeBannerLayout.maxWidth)
+        .background {
+            RoundedRectangle(
+                cornerRadius: PlaybackNoticeBannerLayout
+                    .cornerRadius)
+                .fill(.ultraThinMaterial)
+                .overlay(RoundedRectangle(
+                    cornerRadius: PlaybackNoticeBannerLayout
+                        .cornerRadius)
+                    .fill(Color.black.opacity(0.38)))
+                .overlay(RoundedRectangle(
+                    cornerRadius: PlaybackNoticeBannerLayout
+                        .cornerRadius)
+                    .strokeBorder(Color.white.opacity(0.22),
+                                  lineWidth: 1))
+        }
+        .overlay(alignment: .bottom) { progressLight }
+        .clipShape(RoundedRectangle(
+            cornerRadius: PlaybackNoticeBannerLayout.cornerRadius))
+        .shadow(color: .black.opacity(0.35), radius: 14, y: 4)
+    }
+
+    /// 底部绿色进度光：轨道淡淡的，亮段来回走，
+    /// 只表示「正在处理」，不编造百分比。
+    private var progressLight: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) {
+            context in
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.16))
+                    Rectangle()
+                        .fill(LinearGradient(
+                            colors: [Color(red: 0.10, green: 0.85,
+                                           blue: 0.55),
+                                     Color(red: 0.35, green: 1.0,
+                                           blue: 0.72)],
+                            startPoint: .leading,
+                            endPoint: .trailing))
+                        .frame(width: geo.size.width
+                            * PlaybackNoticeBannerLayout
+                                .progressFraction(at: context.date))
+                }
+            }
+            .frame(height: PlaybackNoticeBannerLayout
+                .progressHeight)
+        }
+        .allowsHitTesting(false)
+    }
+}

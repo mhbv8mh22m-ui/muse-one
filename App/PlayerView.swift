@@ -1466,37 +1466,29 @@ struct PlayerView: View {
         .accessibilityLabel("播放核：\(kernelDecision.explanation)，点开可换核")
     }
 
+    /// 播放提示小牌（C · 极简）：半透明小牌 + 短句 +
+    /// 底部绿色进度光，自动消失、不用点「知道了」。
+    /// 反复卡时牌里留一个「换个核试试」绿色文字键；
+    /// 没动作时整牌不挡画面点按。
     @ViewBuilder
     private var stallBannerView: some View {
         if !stallBanner.isEmpty {
-            HStack(spacing: 8) {
-                Image(systemName: "wifi.exclamationmark")
-                Text(stallBanner).font(.subheadline.weight(.medium))
-                if stallLevel >= 2 {
-                    Button("换个核试试") {
-                        stallBanner = ""
-                        if let next = KernelFallbackPlanner.nextKernel(
-                            current: kernelDecision.choice,
-                            tried: triedKernels) {
-                            triedKernels.insert(kernelDecision.choice)
-                            kernelOverride = next.preferenceValue
-                        }
+            PlaybackNoticeBanner(
+                message: stallBanner,
+                actionTitle: stallLevel >= 2 ? "换个核试试" : nil,
+                action: stallLevel >= 2 ? {
+                    stallBanner = ""
+                    if let next = KernelFallbackPlanner.nextKernel(
+                        current: kernelDecision.choice,
+                        tried: triedKernels) {
+                        triedKernels.insert(kernelDecision.choice)
+                        kernelOverride = next.preferenceValue
                     }
-                    .font(.subheadline.bold())
-                    .foregroundStyle(Theme.amber)
-                }
-                Button("知道了") { stallBanner = "" }
-                    .font(.subheadline.bold())
-                    .foregroundStyle(Theme.amber)
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 14).padding(.vertical, 9)
-            .background(.black.opacity(0.72),
-                        in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14)
-                .strokeBorder(Theme.amber.opacity(0.6)))
-            .padding(.top, 52).padding(.horizontal)
-            .transition(.move(edge: .top).combined(with: .opacity))
+                } : nil)
+                .padding(.top, 52).padding(.horizontal)
+                .allowsHitTesting(stallLevel >= 2)
+                .transition(.move(edge: .top)
+                    .combined(with: .opacity))
         }
     }
 
@@ -1552,10 +1544,12 @@ struct PlayerView: View {
                             persistent: Bool = false) {
         withAnimation { stallBanner = message }
         // 常驻提示（自救放弃）不自动消失，直到用户重试/
-        // 换集/真播起来；普通提示 8 秒后收起，且只清
-        // 自己那条，不把后来常驻的那条提前清掉。
+        // 换集/真播起来；普通提示看清一句短话就收起，
+        // 且只清自己那条，不把后来常驻的那条提前清掉。
         guard !persistent else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+        DispatchQueue.main.asyncAfter(
+            deadline: .now()
+                + PlaybackNoticeBannerLayout.autoDismissSeconds) {
             if stallBanner == message {
                 withAnimation { stallBanner = "" }
             }
@@ -1653,7 +1647,7 @@ struct PlayerView: View {
             vlcPlaying = false
             isPlaying = false
             userPaused = false
-            showBanner(message + "点播放键可再试一次。",
+            showBanner(message + " · 点播放键再试",
                        persistent: true)
         }
     }
@@ -2070,7 +2064,7 @@ struct PlayerView: View {
                 triedKernels.insert(current)
                 recoveryAttempt = 0
                 setBuffering(true)
-                showBanner("这条线一直不出画面，已自动换\(next.rawValue)试试。")
+                showBanner("这条线不出画面 · 已换\(next.rawValue)试试")
                 kernelOverride = next.preferenceValue
                 return
             }
@@ -2116,7 +2110,7 @@ struct PlayerView: View {
                         toleranceAfter: tolerance)
             player.playImmediately(atRate: Float(rate))
             setBuffering(true)
-            showBanner("有点卡，我先降一档清晰度接着播，不重新连接。")
+            showBanner("网络有点慢 · 已自动降一档接着播")
             return
         }
         handleFailure(.network)
@@ -2246,7 +2240,7 @@ struct PlayerView: View {
                 if player.isExternalPlaybackActive {
                     if !externalPlaybackNotified {
                         externalPlaybackNotified = true
-                        showBanner("画面已投到外部设备，本机只显示控制；点投屏键可切回本机。")
+                        showBanner("画面在外部设备 · 点投屏键切回本机")
                     }
                 } else {
                     externalPlaybackNotified = false

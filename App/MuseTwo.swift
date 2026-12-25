@@ -613,11 +613,11 @@ enum StallAdvisor {
         switch advice {
         case .none: return nil
         case .lowerBitrate:
-            return "有点卡，我先把清晰度降一档保流畅，顺了再升回去。"
+            return "网络有点慢 · 已自动降一档接着播"
         case .suggestSwitch:
             return isLive
-                ? "这条直播线不太稳，换个频道线路或稍等片刻会更顺。"
-                : "这条线反复卡顿，建议回选集换一条线路，或点左上角换个播放核试试。"
+                ? "这条直播线不太稳 · 换条线路更顺"
+                : "这条线反复卡 · 换个核或换条线路"
         }
     }
 }

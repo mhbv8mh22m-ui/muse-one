@@ -1186,7 +1186,7 @@ extension MuseTests {
                 otherKernelCanPlay: true),
             .switchKernel(
                 to: .vlc,
-                message: "系统核播不了这个格式，已自动换VLC 核接着播。"))
+                message: "这个格式系统核播不了 · 已换VLC 核接着播"))
         // 默认 AV 不是锁死：播不了照样自动换 VLC。
         if case .switchKernel(let to, _) =
             KernelFallbackPlanner.nextAction(
@@ -4317,6 +4317,18 @@ extension MuseTests {
             .overlayBottomPadding(isCompact: true), 52)
         XCTAssertEqual(PlaybackBufferingLogic
             .overlayBottomPadding(isCompact: false), 118)
+        // 播放提示小牌（C · 极简）：圆角/内边距/进度光
+        // 尺寸锁死，普通提示 4.5 秒自动收起不用点；
+        // 进度光占比始终在轨道内往返，不冒充真实进度。
+        XCTAssertEqual(PlaybackNoticeBannerLayout.cornerRadius, 14)
+        XCTAssertEqual(PlaybackNoticeBannerLayout.progressHeight, 2.5)
+        XCTAssertEqual(PlaybackNoticeBannerLayout
+            .autoDismissSeconds, 4.5)
+        for t in [0.0, 0.6, 1.2, 1.8, 2.4, 7.7] {
+            let f = PlaybackNoticeBannerLayout.progressFraction(
+                at: Date(timeIntervalSinceReferenceDate: t))
+            XCTAssertTrue((0.18...0.82).contains(f), "\(t): \(f)")
+        }
         // AVPlayer 判定：没 ready / 在等数据都算缓冲；
         // buffer 空但能顺播不算，免得闪一下。
         XCTAssertTrue(PlaybackBufferingLogic.avPlayerIsBuffering(

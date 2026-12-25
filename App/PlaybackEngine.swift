@@ -454,14 +454,14 @@ enum KernelFallbackPlanner {
             if canSwitch && !manual {
                 return .switchKernel(
                     to: other,
-                    message: "\(current.rawValue)播不了这个格式，已自动换\(other.rawValue)接着播。")
+                    message: "这个格式\(current.rawValue)播不了 · 已换\(other.rawValue)接着播")
             }
             if canSwitch && manual {
                 return .giveUp(
-                    message: "你手动选的\(current.rawValue)播不了这个格式，点左上角换\(other.rawValue)试试。")
+                    message: "手动选的\(current.rawValue)播不了 · 点左上角换\(other.rawValue)")
             }
             return .giveUp(
-                message: "这个格式现有内核都播不了，换一条线路或换个源试试。")
+                message: "这个格式都播不了 · 换一条线路试试")
         }
         // 还没出过画面就失败：同核重连同一条挂死线路
         // 最浪费时间（真机：重连横幅挂着、缓冲 0% 不动）。
@@ -472,11 +472,11 @@ enum KernelFallbackPlanner {
             if canSwitch, !manual {
                 return .switchKernel(
                     to: other,
-                    message: "这条线一直不出画面，已自动换\(other.rawValue)试试。")
+                    message: "这条线不出画面 · 已换\(other.rawValue)试试")
             }
             if manual, attempt >= 1 {
                 return .giveUp(
-                    message: "你手动选的\(current.rawValue)一直不出画面，换一条线路或换个核试试。")
+                    message: "手动选的\(current.rawValue)不出画面 · 换线路或换个核")
             }
         }
         if attempt < ReconnectPolicy.maxAttempts(isLive: isLive) {
@@ -484,18 +484,18 @@ enum KernelFallbackPlanner {
             return .reconnect(
                 delaySeconds: delay,
                 message: isLive
-                    ? "直播断线了，正在自动重连…"
-                    : "播放卡住了，正在重新连接并接着刚才的进度…")
+                    ? "直播有点卡 · 正在重新连接…"
+                    : "有点卡 · 正在重新连接，接着刚才的进度…")
         }
         if canSwitch && !manual {
             return .switchKernel(
                 to: other,
-                message: "重连几次没通，已自动换\(other.rawValue)试试。")
+                message: "重连没通 · 已换\(other.rawValue)试试")
         }
         return .giveUp(
             message: isLive
-                ? "这条直播线连不上，换个频道或稍后再试。"
-                : "这条线连不上，回选集换一条线路试试。")
+                ? "这条直播线连不上 · 换个频道试试"
+                : "这条线连不上 · 回选集换一条线路")
     }
 
     /// 另一核能不能播这个地址（换核前先问，避免换过去也播不了）。
@@ -537,15 +537,15 @@ enum StallEscalation {
             return Plan(level: 0, bitrateCap: 0, message: nil)
         case 2...3:
             return Plan(level: 1, bitrateCap: bitrateCaps[1],
-                        message: "有点卡，我先把清晰度降一档保流畅，顺了再升回去。")
+                        message: "网络有点慢 · 已自动降一档接着播")
         case 4...5:
             return Plan(level: 1, bitrateCap: bitrateCaps[2],
-                        message: "还是卡，再降一档清晰度保流畅。")
+                        message: "还是有点慢 · 再降一档接着播")
         default:
             return Plan(level: 2, bitrateCap: bitrateCaps[2],
                         message: isLive
-                            ? "这条直播线不太稳，换个频道线路会更顺。"
-                            : "这条线反复卡顿，可以一键换个播放核，或回选集换线路。")
+                            ? "这条直播线不太稳 · 换条线路更顺"
+                            : "这条线反复卡 · 换个核或换条线路")
         }
     }
 
