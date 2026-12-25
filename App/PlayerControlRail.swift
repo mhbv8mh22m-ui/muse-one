@@ -10,7 +10,7 @@ import UIKit
 // 用户 2026-12-24 看了参考视频后定版：画面中间全空，
 // 没有中央圆钮、没有右侧控件；底部进度条（已播 +
 // 剩余时间）下方一排小圆形毛玻璃键，键上没有字——
-// 上一集/暂停/下一集/字幕/音轨/倍速/画中画/投屏/
+// 上一集/暂停/下一集/字幕/音轨/倍速/分辨率/线路信息/画中画/投屏/
 // 收藏/锁定/更多，暂停键白色实心、其余半透明。
 // 点字幕/音轨/倍速在键上方弹毛玻璃菜单，菜单里才
 // 有字；画面/内核/助手/全屏收进「…」更多。
@@ -24,6 +24,8 @@ enum PlayerProgressControl: String, CaseIterable, Identifiable {
     case next
     case subtitles
     case speed
+    case resolution
+    case lineInfo
     case pictureInPicture
     case airPlay
     case fullscreen
@@ -40,14 +42,16 @@ enum PlayerProgressControl: String, CaseIterable, Identifiable {
 
 enum PlayerProgressControlLogic {
     /// 圆形键一排直接露的（效果图定版顺序）：
-    /// 上一集/暂停/下一集/字幕/音轨/倍速/画中画/
-    /// 投屏/收藏/锁定/更多。没上下集、没影片信息
+    /// 上一集/暂停/下一集/字幕/音轨/倍速/分辨率/
+    /// 线路信息/画中画/投屏/收藏/锁定/更多。
+    /// 没上下集、没影片信息
     /// （直播）就不占位。
     static func primaryItems(hasPrevious: Bool, hasNext: Bool,
                              hasFavorite: Bool)
         -> [PlayerProgressControl] {
         [.previous, .playPause, .next, .subtitles,
-         .audioTrack, .speed, .pictureInPicture, .airPlay,
+         .audioTrack, .speed, .resolution, .lineInfo,
+         .pictureInPicture, .airPlay,
          .favorite, .lock, .more]
             .filter { item in
                 switch item {
@@ -74,6 +78,8 @@ enum PlayerProgressControlLogic {
         case .previous: return isLive ? "上一台" : "上一集"
         case .next: return isLive ? "下一台" : "下一集"
         case .speed: return "倍速"
+        case .resolution: return "分辨率"
+        case .lineInfo: return "线路信息"
         case .subtitles: return "字幕"
         case .audioTrack: return "音轨"
         case .aspect: return "画面"
@@ -98,6 +104,8 @@ enum PlayerProgressControlLogic {
         case .previous: return "backward.end.fill"
         case .next: return "forward.end.fill"
         case .speed: return "gauge.with.dots.needle.50percent"
+        case .resolution: return "4k.tv"
+        case .lineInfo: return "info.circle"
         case .subtitles: return "captions.bubble.fill"
         case .audioTrack: return "waveform"
         case .aspect: return "aspectratio"
@@ -115,7 +123,7 @@ enum PlayerProgressControlLogic {
         }
     }
 
-    /// 圆形键直径：横屏/iPad 一排 11 个正好放下用
+    /// 圆形键直径：横屏/iPad 一排 13 个正好放下用
     /// 48，窄屏（竖屏全屏）缩到 40 并允许横滑看全，
     /// 不挤成一团、点按区不小于 40。
     static func circleDiameter(containerWidth: CGFloat)
@@ -136,6 +144,206 @@ enum PlayerProgressControlLogic {
         let gap = circleSpacing(containerWidth: containerWidth)
         return CGFloat(itemCount) * d
             + CGFloat(itemCount - 1) * gap
+    }
+}
+
+/// 分辨率选择（用户 2026-12-25 要求控件里加
+/// 分辨率选择键）：档位是「上限」，不是把低清
+/// 源变高清。自适应流（HLS 多码率）三核都按
+/// 上限选档：系统核 preferredMaximumResolution
+/// + 码率上限，强核 hls-bitrate，VLC adaptive
+/// 上限；单码率源只有一条流，选哪档都保持
+/// 原画，菜单里明说当前真实分辨率，不假装
+/// 能升档。选择记住，下次播放继续用。
+enum PlaybackResolution: String, CaseIterable, Identifiable {
+    case auto
+    case p2160
+    case p1440
+    case p1080
+    case p720
+    case p480
+    case p360
+
+    static let storageKey = "playbackResolution"
+
+    var id: String { rawValue }
+
+    static func resolved(_ rawValue: String)
+        -> PlaybackResolution {
+        PlaybackResolution(rawValue: rawValue) ?? .auto
+    }
+
+    var label: String {
+        switch self {
+        case .auto: return "自动"
+        case .p2160: return "4K"
+        case .p1440: return "2K"
+        case .p1080: return "1080P"
+        case .p720: return "720P"
+        case .p480: return "480P"
+        case .p360: return "360P"
+        }
+    }
+
+    /// 短边上限（竖屏片 1080×1920 也算 1080P，
+    /// 与缓冲层清晰度同一认法）；自动为 0 不限。
+    var shortSide: Int {
+        switch self {
+        case .auto: return 0
+        case .p2160: return 2160
+        case .p1440: return 1440
+        case .p1080: return 1080
+        case .p720: return 720
+        case .p480: return 480
+        case .p360: return 360
+        }
+    }
+
+    /// 16:9 长边上限；自动为 0 不限。
+    var longSide: Int {
+        switch self {
+        case .auto: return 0
+        case .p2160: return 3840
+        case .p1440: return 2560
+        case .p1080: return 1920
+        case .p720: return 1280
+        case .p480: return 854
+        case .p360: return 640
+        }
+    }
+
+    /// 码率上限（bps）：和尺寸上限一起给，
+    /// 自适应流两个条件都满足才选那一档，
+    /// 免得同分辨率高码率档把网速吃满又卡。
+    /// 自动为 0 不限。
+    var peakBitRate: Double {
+        switch self {
+        case .auto: return 0
+        case .p2160: return 25_000_000
+        case .p1440: return 16_000_000
+        case .p1080: return 10_000_000
+        case .p720: return 5_000_000
+        case .p480: return 2_000_000
+        case .p360: return 1_000_000
+        }
+    }
+
+    /// 系统核尺寸上限：按当前画面方向给，
+    /// 竖屏片宽高互换，免得 1080P 上限把
+    /// 1080×1920 的高边误杀降档。还没出
+    /// 画面（尺寸未知）先按横屏给，尺寸就绪
+    /// 后播放页会再应用一次。自动返回 .zero。
+    func maximumResolution(videoWidth: Double,
+                           videoHeight: Double) -> CGSize {
+        guard shortSide > 0 else { return .zero }
+        if videoHeight > videoWidth, videoWidth >= 16 {
+            return CGSize(width: shortSide, height: longSide)
+        }
+        return CGSize(width: longSide, height: shortSide)
+    }
+
+    /// 生效码率上限：用户档位与卡顿自救降档
+    /// 谁更低听谁的；任一为 0（不限）听另一个，
+    /// 两个都不限才是 0。自救恢复时只撤自救
+    /// 那份，用户选的档位不被冲掉。
+    static func effectivePeakBitRate(userCap: Double,
+                                     stallCap: Double) -> Double {
+        switch (userCap > 0, stallCap > 0) {
+        case (true, true): return min(userCap, stallCap)
+        case (true, false): return userCap
+        case (false, true): return stallCap
+        case (false, false): return 0
+        }
+    }
+
+    /// 强核 hls-bitrate 选项值：自动取最高档，
+    /// 选了档位按码率上限选 HLS 变体。
+    var mpvHLSBitrate: String {
+        peakBitRate > 0 ? String(Int(peakBitRate)) : "max"
+    }
+}
+
+/// 线路信息一行（用户 2026-12-25 要求）：
+/// 控件里点开一眼看清现在播的是哪条线。
+struct PlaybackLineInfoRow: Equatable, Identifiable {
+    var label: String
+    var value: String
+    var icon: String
+    var id: String { label }
+}
+
+/// 线路信息组装（纯逻辑，单测覆盖）：有什么
+/// 显示什么，拿不到的不编造；服务器只露域名，
+/// 不露完整地址（里面可能带令牌参数）。
+enum PlaybackLineInfoLogic {
+    static func rows(siteName: String?,
+                     lineName: String?,
+                     lineIndex: Int?,
+                     lineCount: Int,
+                     episodeTitle: String?,
+                     isLive: Bool,
+                     host: String?,
+                     selectedResolution: PlaybackResolution,
+                     currentClarity: String?,
+                     kernelBadge: String,
+                     speedLine: String?,
+                     stateText: String)
+        -> [PlaybackLineInfoRow] {
+        var rows: [PlaybackLineInfoRow] = []
+        let cleanLine = lineName?
+            .trimmingCharacters(in: .whitespaces)
+        if let cleanLine, !cleanLine.isEmpty {
+            var value = cleanLine
+            if let lineIndex, lineCount > 1 {
+                value += "（第 \(lineIndex + 1)/\(lineCount) 条）"
+            }
+            rows.append(.init(label: "线路", value: value,
+                              icon: "point.3.connected.trianglepath.dotted"))
+        } else {
+            rows.append(.init(
+                label: "线路",
+                value: isLive ? "直播线路" : "当前线路",
+                icon: "point.3.connected.trianglepath.dotted"))
+        }
+        if let siteName,
+           !siteName.trimmingCharacters(
+               in: .whitespaces).isEmpty {
+            rows.append(.init(label: "片源", value: siteName,
+                              icon: "server.rack"))
+        }
+        if let episodeTitle,
+           !episodeTitle.trimmingCharacters(
+               in: .whitespaces).isEmpty {
+            rows.append(.init(
+                label: isLive ? "频道" : "集数",
+                value: episodeTitle,
+                icon: "rectangle.stack"))
+        }
+        if let host, !host.isEmpty {
+            rows.append(.init(label: "服务器", value: host,
+                              icon: "globe"))
+        }
+        rows.append(.init(
+            label: "分辨率",
+            value: currentClarity
+                ?? "加载中（已选 \(selectedResolution.label)）",
+            icon: "4k.tv"))
+        if currentClarity != nil,
+           selectedResolution != .auto {
+            rows.append(.init(
+                label: "已选档位",
+                value: selectedResolution.label,
+                icon: "slider.horizontal.3"))
+        }
+        rows.append(.init(label: "内核", value: kernelBadge,
+                          icon: "cpu"))
+        if let speedLine, !speedLine.isEmpty {
+            rows.append(.init(label: "网速", value: speedLine,
+                              icon: "speedometer"))
+        }
+        rows.append(.init(label: "状态", value: stateText,
+                          icon: "play.circle"))
+        return rows
     }
 }
 

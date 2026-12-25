@@ -125,6 +125,13 @@ struct PlayerView: View {
     private var aspectMode: VideoAspectMode {
         VideoAspectMode(rawValue: aspectModeRaw) ?? .fit
     }
+    /// 分辨率选择（自动/4K/2K/1080P/720P/480P/
+    /// 360P），控件圆形一排里点开选，记住选择。
+    @AppStorage(PlaybackResolution.storageKey)
+    private var resolutionRaw = PlaybackResolution.auto.rawValue
+    private var resolution: PlaybackResolution {
+        PlaybackResolution.resolved(resolutionRaw)
+    }
     /// 实际生效的画面模式：竖屏信息页是正常 16:9 空间，
     /// 不强制放大铺满、不裁切；四分类都按用户
     /// 选的走，竖横屏一致（2026-12-25 用户定版）。
@@ -859,7 +866,9 @@ struct PlayerView: View {
                        lastStall: lastStallAt) {
                     bitrateCapped = false
                     stallLevel = 0
-                    player?.currentItem?.preferredPeakBitRate = 0
+                    // 自救降档撤掉，用户选的分辨率档位保留。
+                    applyResolutionToSystemItem(
+                        player?.currentItem)
                 }
                 syncPresence()
             }
@@ -1019,6 +1028,7 @@ struct PlayerView: View {
                     isLive: isLive,
                     stallLevel: stallLevel,
                     superResolution: superResolution,
+                    resolution: resolution,
                     aspectMode: effectiveAspectMode,
                     startPositionSeconds: resumePosition,
                     restartToken: vlcRestartToken,
@@ -1056,6 +1066,7 @@ struct PlayerView: View {
                     AVPlaybackPreferences.preferredAudioLanguage,
                 isLive: isLive,
                 stallLevel: stallLevel,
+                resolution: resolution,
                 aspectMode: effectiveAspectMode,
                 startPositionSeconds: resumePosition,
                 restartToken: vlcRestartToken,
@@ -1371,7 +1382,12 @@ struct PlayerView: View {
         stallLevel = plan.level
         if plan.bitrateCap > 0 {
             bitrateCapped = true
-            player?.currentItem?.preferredPeakBitRate = plan.bitrateCap
+            // 自救降档与用户分辨率档位取更低的那个，
+            // 不把用户选的低档冲回高码率。
+            player?.currentItem?.preferredPeakBitRate =
+                PlaybackResolution.effectivePeakBitRate(
+                    userCap: resolution.peakBitRate,
+                    stallCap: plan.bitrateCap)
         }
         if let message = plan.message {
             showBanner(message)
@@ -2006,6 +2022,17 @@ struct PlayerView: View {
                        player.rate > 0 {
                         hasStartedPlayback = true
                     }
+                    // 竖屏片尺寸就绪后把分辨率上限宽高
+                    // 换过来，免得起播时按横屏给的上限
+                    // 把竖屏高边误杀降档；只在方向对不上
+                    // 时应用一次，不反复重置选档。
+                    if resolution != .auto,
+                       frameSize.height > frameSize.width,
+                       frameSize.width >= 16,
+                       item.preferredMaximumResolution.width
+                           > item.preferredMaximumResolution.height {
+                        applyResolutionToSystemItem(item)
+                    }
                     let waiting = player.timeControlStatus
                         == .waitingToPlayAtSpecifiedRate
                     let buffering = PlaybackBufferingLogic
@@ -2309,9 +2336,9 @@ struct PlayerView: View {
         // 卡顿后加大预缓冲（stallLevel）。
         let bufferPolicy = PlaybackBufferPolicy.policy(
             isLive: isLive, stallLevel: stallLevel)
-        if bitrateCapped {
-            item.preferredPeakBitRate = StallEscalation.bitrateCaps[1]
-        }
+        // 分辨率档位 + 卡顿自救降档一起应用，
+        // 起播就按用户选的上限选自适应档。
+        applyResolutionToSystemItem(item)
         item.preferredForwardBufferDuration =
             bufferPolicy.forwardBufferSeconds
         item.canUseNetworkResourcesForLiveStreamingWhilePaused = isLive
@@ -2444,6 +2471,75 @@ struct PlayerView: View {
         pinchScale = 1
         pinchBaseScale = nil
         showPlayerToast(mode.toastText)
+    }
+
+    /// 当前画面真实尺寸：系统核看 presentationSize，
+    /// 外核看上报的尺寸；没就绪返回 nil 不编造。
+    private var currentVideoSize: CGSize? {
+        if useExternalKernel {
+            guard let w = externalBufferStats.videoWidth,
+                  let h = externalBufferStats.videoHeight,
+                  w >= 16, h >= 16 else { return nil }
+            return CGSize(width: w, height: h)
+        }
+        guard let size = player?.currentItem?.presentationSize,
+              size.width >= 16, size.height >= 16 else {
+            return nil
+        }
+        return size
+    }
+
+    /// 分辨率菜单顶部一行：当前真实分辨率 +
+    /// 单码率源说明，选档前先看清在播哪档。
+    private var resolutionMenuHeader: String {
+        guard let size = currentVideoSize else {
+            return "当前分辨率加载中"
+        }
+        var stats = BufferingStats()
+        stats.videoWidth = Double(size.width)
+        stats.videoHeight = Double(size.height)
+        return "当前 \(stats.clarityLine ?? "")"
+    }
+
+    /// 把分辨率档位应用到系统核：尺寸上限 +
+    /// 码率上限（与卡顿自救降档取更低的那个）。
+    /// 自适应流当场切档，单码率源保持原画。
+    private func applyResolutionToSystemItem(
+        _ item: AVPlayerItem?) {
+        guard let item else { return }
+        let size = currentVideoSize
+        item.preferredMaximumResolution =
+            resolution.maximumResolution(
+                videoWidth: Double(size?.width ?? 0),
+                videoHeight: Double(size?.height ?? 0))
+        item.preferredPeakBitRate =
+            PlaybackResolution.effectivePeakBitRate(
+                userCap: resolution.peakBitRate,
+                stallCap: bitrateCapped
+                    ? StallEscalation.bitrateCaps[1] : 0)
+    }
+
+    /// 点选分辨率档位：记住选择并当场生效。
+    /// 系统核直接切档不断播；VLC/强核的自适应
+    /// 上限是起播选项，按新档重连并从当前进度
+    /// 续播（直播回直播边缘），缓冲层如实露出、
+    /// 看门狗重新计时，不装作没中断。
+    private func setResolution(_ value: PlaybackResolution) {
+        guard value != resolution else { return }
+        resolutionRaw = value.rawValue
+        if useExternalKernel {
+            resumePosition = isLive ? 0 : nowSeconds
+            hasStartedPlayback = false
+            failureHandled = false
+            recoveryExhausted = false
+            resetWatchdogTimers()
+            setBuffering(true)
+            vlcRestartToken += 1
+        } else {
+            applyResolutionToSystemItem(player?.currentItem)
+        }
+        showPlayerToast(value == .auto
+            ? "分辨率 自动" : "分辨率 \(value.label)")
     }
 
     /// TV 控制条点按循环：放大 → 拉伸 → 自适应 → 原画。
@@ -3635,8 +3731,8 @@ extension PlayerView {
     }
 
     /// 圆形无字一排（效果图定版顺序）：上一集/暂停/
-    /// 下一集/字幕/音轨/倍速/画中画/投屏/收藏/锁定/
-    /// 更多，居中排在进度条下方；窄屏横滑看全。
+    /// 下一集/字幕/音轨/倍速/分辨率/画中画/投屏/收藏/
+    /// 锁定/更多，居中排在进度条下方；窄屏横滑看全。
     /// 右下剧集键在进度条上方，不和这一排叠。
     private var progressPrimaryItems: [PlayerProgressControl] {
         PlayerProgressControlLogic.primaryItems(
@@ -3675,6 +3771,8 @@ extension PlayerView {
         diameter: CGFloat) -> some View {
         switch item {
         case .speed: speedProgressItem(diameter: diameter)
+        case .resolution: resolutionProgressItem(diameter: diameter)
+        case .lineInfo: lineInfoProgressItem(diameter: diameter)
         case .airPlay: airPlayProgressItem(diameter: diameter)
         case .more: moreProgressItem(diameter: diameter)
         default: progressControlButton(item, diameter: diameter)
@@ -3795,8 +3893,8 @@ extension PlayerView {
         case .next:
             if isLive { onLiveChannelStep?(1) }
             else { onEnded?() }
-        case .speed, .airPlay, .more:
-            break // 倍速/投屏/更多走菜单，单独渲染。
+        case .speed, .resolution, .lineInfo, .airPlay, .more:
+            break // 倍速/分辨率/线路信息/投屏/更多走菜单。
         case .subtitles:
             showSubtitleSheet = true
         case .audioTrack:
@@ -3847,6 +3945,97 @@ extension PlayerView {
                 diameter: diameter)
         }
         .accessibilityLabel("倍速，当前 \(String(format: "%g", rate)) 倍")
+    }
+
+    /// 分辨率键：圆形无字图标，点开菜单选档
+    /// （自动/4K/2K/1080P/720P/480P/360P），
+    /// 当前档带对勾，顶部明说当前真实分辨率；
+    /// 单码率源只有一条流、保持原画，不假装升档。
+    private func resolutionProgressItem(
+        diameter: CGFloat) -> some View {
+        Menu {
+            Section(resolutionMenuHeader) {
+                ForEach(PlaybackResolution.allCases) { value in
+                    Button {
+                        setResolution(value)
+                        pokeControls()
+                    } label: {
+                        if value == resolution {
+                            Label(value.label,
+                                  systemImage: "checkmark")
+                        } else {
+                            Text(value.label)
+                        }
+                    }
+                }
+            }
+            Section {
+                Text("自适应源按档位切换，单码率源保持原画")
+            }
+        } label: {
+            progressCircleLabel(
+                icon: PlayerProgressControlLogic.icon(
+                    for: .resolution, isFullscreen: isFullscreen,
+                    isFavorite: progressFavoriteOn),
+                diameter: diameter)
+        }
+        .accessibilityLabel("分辨率，当前 \(resolution.label)")
+    }
+
+    /// 线路信息行：当前线路/片源/集数/服务器/
+    /// 真实分辨率/内核/网速/状态，实时组装，
+    /// 拿不到的不显示、不编造。
+    private var lineInfoRows: [PlaybackLineInfoRow] {
+        let groups = episodeItem?.episodeGroups ?? []
+        let lineIndex = episode.flatMap { current in
+            groups.firstIndex { $0.source == current.sourceName }
+        }
+        var stats = BufferingStats()
+        if let size = currentVideoSize {
+            stats.videoWidth = Double(size.width)
+            stats.videoHeight = Double(size.height)
+        }
+        let stateText = userPaused ? "已暂停"
+            : (isBuffering || !hasStartedPlayback)
+                ? "缓冲中" : "播放中"
+        return PlaybackLineInfoLogic.rows(
+            siteName: vodItem?.siteName,
+            lineName: episode?.sourceName,
+            lineIndex: lineIndex,
+            lineCount: groups.count,
+            episodeTitle: episode?.title ?? (isLive ? title : nil),
+            isLive: isLive,
+            host: URL(string: urlString)?.host,
+            selectedResolution: resolution,
+            currentClarity: stats.clarityLine?
+                .replacingOccurrences(of: "清晰度 ", with: ""),
+            kernelBadge: kernelDecision.badgeText,
+            speedLine: trafficSpeed.map {
+                NetworkSpeed.format(bytesPerSecond: $0)
+            },
+            stateText: stateText)
+    }
+
+    /// 线路信息键：圆形无字图标，点开菜单看
+    /// 现在播的是哪条线（只看不改，换线走
+    /// 剧集面板/竖屏页换源）。
+    private func lineInfoProgressItem(
+        diameter: CGFloat) -> some View {
+        Menu {
+            Section("线路信息") {
+                ForEach(lineInfoRows) { row in
+                    Label("\(row.label) \(row.value)",
+                          systemImage: row.icon)
+                }
+            }
+        } label: {
+            progressCircleLabel(
+                icon: PlayerProgressControlLogic.icon(
+                    for: .lineInfo, isFullscreen: isFullscreen,
+                    isFavorite: progressFavoriteOn),
+                diameter: diameter)
+        }
+        .accessibilityLabel("线路信息")
     }
 
     /// 投屏键：系统 AirPlay 选择器，压在圆形毛玻璃

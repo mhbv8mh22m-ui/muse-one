@@ -3846,22 +3846,24 @@ extension MuseTests {
 
     func testPlayerProgressControlsAndDeviceStatus() {
         // 圆形无字定版：进度条下方一排上一集/暂停/下一集/
-        // 字幕/音轨/倍速/画中画/投屏/收藏/锁定/更多，
-        // 画面/内核/助手/全屏收进「…」菜单。
+        // 字幕/音轨/倍速/分辨率/线路信息/画中画/投屏/收藏/
+        // 锁定/更多，画面/内核/助手/全屏收进「…」菜单。
         XCTAssertEqual(PlayerProgressControlLogic.primaryItems(
             hasPrevious: true, hasNext: true, hasFavorite: true),
             [.previous, .playPause, .next, .subtitles,
-             .audioTrack, .speed, .pictureInPicture, .airPlay,
+             .audioTrack, .speed, .resolution, .lineInfo,
+             .pictureInPicture, .airPlay,
              .favorite, .lock, .more])
         // 没上下集、直播没收藏就不占位，暂停键常驻。
         XCTAssertEqual(PlayerProgressControlLogic.primaryItems(
             hasPrevious: false, hasNext: false,
             hasFavorite: false),
             [.playPause, .subtitles, .audioTrack, .speed,
+             .resolution, .lineInfo,
              .pictureInPicture, .airPlay, .lock, .more])
         XCTAssertEqual(PlayerProgressControlLogic.menuItems(),
             [.aspect, .kernel, .assistant, .fullscreen])
-        // 圆形键尺寸：横屏 48、窄屏 40，一排 11 个
+        // 圆形键尺寸：横屏 48、窄屏 40，一排 13 个
         // 横屏正好放下，窄屏横滑看全不挤。
         XCTAssertEqual(PlayerProgressControlLogic
             .circleDiameter(containerWidth: 844), 48)
@@ -3924,6 +3926,84 @@ extension MuseTests {
             .batteryTextIsDark(percent: 50))
         XCTAssertFalse(PlayerDeviceStatusLogic
             .batteryTextIsDark(percent: 29))
+    }
+
+    func testPlaybackResolutionAndLineInfo() {
+        // 档位齐全、顺序自动→4K→…→360P，未知值回自动。
+        XCTAssertEqual(PlaybackResolution.allCases.map(\.label),
+                       ["自动", "4K", "2K", "1080P",
+                        "720P", "480P", "360P"])
+        XCTAssertEqual(PlaybackResolution.resolved("p720"), .p720)
+        XCTAssertEqual(PlaybackResolution.resolved("不存在"), .auto)
+        // 尺寸上限：横屏长×短，竖屏片宽高互换，
+        // 自动不限（zero）。
+        XCTAssertEqual(PlaybackResolution.p1080
+            .maximumResolution(videoWidth: 1920,
+                               videoHeight: 1080),
+            CGSize(width: 1920, height: 1080))
+        XCTAssertEqual(PlaybackResolution.p1080
+            .maximumResolution(videoWidth: 1080,
+                               videoHeight: 1920),
+            CGSize(width: 1080, height: 1920))
+        XCTAssertEqual(PlaybackResolution.auto
+            .maximumResolution(videoWidth: 1920,
+                               videoHeight: 1080), .zero)
+        // 码率上限随档位递减；用户档与自救降档取更低，
+        // 任一不限听另一个，都不限才是 0。
+        XCTAssertGreaterThan(PlaybackResolution.p2160.peakBitRate,
+                             PlaybackResolution.p1080.peakBitRate)
+        XCTAssertGreaterThan(PlaybackResolution.p1080.peakBitRate,
+                             PlaybackResolution.p360.peakBitRate)
+        XCTAssertEqual(PlaybackResolution
+            .effectivePeakBitRate(userCap: 5_000_000,
+                                  stallCap: 2_500_000),
+            2_500_000)
+        XCTAssertEqual(PlaybackResolution
+            .effectivePeakBitRate(userCap: 1_000_000,
+                                  stallCap: 2_500_000),
+            1_000_000)
+        XCTAssertEqual(PlaybackResolution
+            .effectivePeakBitRate(userCap: 5_000_000,
+                                  stallCap: 0), 5_000_000)
+        XCTAssertEqual(PlaybackResolution
+            .effectivePeakBitRate(userCap: 0,
+                                  stallCap: 2_500_000),
+            2_500_000)
+        XCTAssertEqual(PlaybackResolution
+            .effectivePeakBitRate(userCap: 0, stallCap: 0), 0)
+        XCTAssertEqual(PlaybackResolution.auto.mpvHLSBitrate,
+                       "max")
+        XCTAssertEqual(PlaybackResolution.p720.mpvHLSBitrate,
+                       "5000000")
+        // 线路信息：有什么显示什么，线路带第几条，
+        // 服务器只露域名由调用方保证，这里锁组装。
+        let rows = PlaybackLineInfoLogic.rows(
+            siteName: "独播库", lineName: "线路一",
+            lineIndex: 0, lineCount: 3,
+            episodeTitle: "第8集", isLive: false,
+            host: "cdn.example.com",
+            selectedResolution: .p720,
+            currentClarity: "720P（1280×720）",
+            kernelBadge: "系统核 · HLS",
+            speedLine: "3.2 MB/s", stateText: "播放中")
+        XCTAssertEqual(rows.map(\.label),
+                       ["线路", "片源", "集数", "服务器",
+                        "分辨率", "已选档位", "内核",
+                        "网速", "状态"])
+        XCTAssertEqual(rows[0].value, "线路一（第 1/3 条）")
+        XCTAssertEqual(rows[4].value, "720P（1280×720）")
+        // 数据缺失不编造：没片源/集数/服务器/网速就不露，
+        // 分辨率没就绪明说加载中 + 已选档。
+        let sparse = PlaybackLineInfoLogic.rows(
+            siteName: nil, lineName: nil, lineIndex: nil,
+            lineCount: 0, episodeTitle: nil, isLive: true,
+            host: nil, selectedResolution: .auto,
+            currentClarity: nil, kernelBadge: "VLC 核 · TS",
+            speedLine: nil, stateText: "缓冲中")
+        XCTAssertEqual(sparse.map(\.label),
+                       ["线路", "分辨率", "内核", "状态"])
+        XCTAssertEqual(sparse[0].value, "直播线路")
+        XCTAssertEqual(sparse[1].value, "加载中（已选 自动）")
     }
 
     func testBufferingAnimationStylesAndLogic() {

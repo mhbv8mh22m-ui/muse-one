@@ -16,6 +16,8 @@ struct VLCPlayerView: UIViewRepresentable {
     var isLive: Bool = false
     /// 卡顿等级（0 正常）：越高网络缓存越大，抗抖动。
     var stallLevel: Int = 0
+    /// 分辨率档位：HLS 自适应按尺寸/码率上限选变体。
+    var resolution: PlaybackResolution = .auto
     /// 画面四分类：放大/拉伸/自适应/原画（见 VideoAspectMode）。
     var aspectMode: VideoAspectMode = .fit
     /// 换核/重连时从这里接着播（秒）；0 = 从头/直播边缘。
@@ -114,6 +116,7 @@ struct VLCPlayerView: UIViewRepresentable {
                               .policy(isLive: isLive,
                                       stallLevel: stallLevel)
                               .vlcCacheMillis,
+                          resolution: resolution,
                           startPositionSeconds: startPositionSeconds)
         coordinator.applyAspectMode(aspectMode)
     }
@@ -217,7 +220,9 @@ struct VLCPlayerView: UIViewRepresentable {
 
         func begin(urlString: String, headers: [String: String],
                    rate: Double, audioLanguageCodes: String?,
-                   cacheMillis: Int, startPositionSeconds: Double) {
+                   cacheMillis: Int,
+                   resolution: PlaybackResolution = .auto,
+                   startPositionSeconds: Double) {
             player?.stop()
             appliedAspect = nil
             hasPlayed = false
@@ -236,6 +241,16 @@ struct VLCPlayerView: UIViewRepresentable {
                 // 卡顿后 stallLevel 抬高缓存（见 PlaybackEngine）。
                 media.addOption(":network-caching=\(cacheMillis)")
                 media.addOption(":http-reconnect=true")
+                // 分辨率档位：adaptive 上限选 HLS 变体；
+                // 自动不设上限，单码率源保持原画。
+                if resolution != .auto {
+                    media.addOption(
+                        ":adaptive-maxwidth=\(resolution.longSide)")
+                    media.addOption(
+                        ":adaptive-maxheight=\(resolution.shortSide)")
+                    media.addOption(
+                        ":adaptive-max-bw=\(Int(resolution.peakBitRate))")
+                }
                 if let codes = audioLanguageCodes {
                     media.addOption(":audio-language=\(codes)")
                 }
@@ -398,6 +413,7 @@ struct VLCPlayerView: View {
     var preferredAudioLanguage: String = "default"
     var isLive: Bool = false
     var stallLevel: Int = 0
+    var resolution: PlaybackResolution = .auto
     var aspectMode: VideoAspectMode = .fit
     var startPositionSeconds: Double = 0
     var restartToken: Int = 0

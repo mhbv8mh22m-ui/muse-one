@@ -18,6 +18,8 @@ struct MPVPlayerView: UIViewRepresentable {
     var isLive: Bool = false
     var stallLevel: Int = 0
     var superResolution: String = "standard"
+    /// 分辨率档位：HLS 自适应按码率上限选变体。
+    var resolution: PlaybackResolution = .auto
     /// 画面四分类：放大/拉伸/自适应/原画（见 VideoAspectMode）。
     var aspectMode: VideoAspectMode = .fit
     var startPositionSeconds: Double = 0
@@ -51,6 +53,7 @@ struct MPVPlayerView: UIViewRepresentable {
             urlString: urlString, headers: headers, rate: rate,
             audioLanguage: preferredAudioLanguage, isLive: isLive,
             stallLevel: stallLevel, superResolution: superResolution,
+            resolution: resolution,
             aspectMode: aspectMode,
             startPositionSeconds: startPositionSeconds)
         return view
@@ -61,6 +64,7 @@ struct MPVPlayerView: UIViewRepresentable {
         coordinator.syncCallbacks(from: self)
         coordinator.setRate(rate)
         coordinator.setSuperResolution(superResolution)
+        coordinator.setResolution(resolution)
         coordinator.setAspectMode(aspectMode)
         if coordinator.restartToken != restartToken {
             coordinator.restartToken = restartToken
@@ -68,6 +72,7 @@ struct MPVPlayerView: UIViewRepresentable {
                 urlString: urlString, headers: headers, rate: rate,
                 audioLanguage: preferredAudioLanguage, isLive: isLive,
                 stallLevel: stallLevel, superResolution: superResolution,
+                resolution: resolution,
                 aspectMode: aspectMode,
                 startPositionSeconds: startPositionSeconds)
         }
@@ -132,6 +137,7 @@ struct MPVPlayerView: UIViewRepresentable {
         private var lastStallReport = Date.distantPast
         private var observersInstalled = false
         private var superResolution = "standard"
+        private var resolution: PlaybackResolution = .auto
         private var aspectMode: VideoAspectMode = .fit
         private var videoWidth: Double = 0
 
@@ -159,9 +165,11 @@ struct MPVPlayerView: UIViewRepresentable {
         func begin(urlString: String, headers: [String: String],
                    rate: Double, audioLanguage: String, isLive: Bool,
                    stallLevel: Int, superResolution: String,
+                   resolution: PlaybackResolution = .auto,
                    aspectMode: VideoAspectMode = .fit,
                    startPositionSeconds: Double) {
             self.superResolution = superResolution
+            self.resolution = resolution
             self.aspectMode = aspectMode
             videoWidth = 0
             teardownPlayer()
@@ -185,6 +193,9 @@ struct MPVPlayerView: UIViewRepresentable {
             applyAspectModeOptions()
             setOption("target-colorspace-hint", "yes") // HDR 直通提示
             applySuperResolutionOptions()
+            // 分辨率档位：HLS 多码率按上限选变体，
+            // 自动取最高；单码率源不受影响保持原画。
+            setOption("hls-bitrate", resolution.mpvHLSBitrate)
             setOption("subs-match-os-language", "yes")
             setOption("subs-fallback", "yes")
             setOption("keep-open", "no")
@@ -269,6 +280,16 @@ struct MPVPlayerView: UIViewRepresentable {
             guard level != superResolution else { return }
             superResolution = level
             applySuperResolutionOptions()
+        }
+
+        /// 分辨率档位变化：写 property 备下次
+        /// loadfile 用；播放页换档时会重连起播，
+        /// 新档在 begin 的 option 里真正生效。
+        func setResolution(_ value: PlaybackResolution) {
+            guard value != resolution else { return }
+            resolution = value
+            setPropertyString("hls-bitrate",
+                              value.mpvHLSBitrate)
         }
 
         private func applySuperResolutionOptions() {
@@ -654,6 +675,7 @@ struct MPVPlayerView: View {
     var isLive: Bool = false
     var stallLevel: Int = 0
     var superResolution: String = "standard"
+    var resolution: PlaybackResolution = .auto
     /// 画面四分类：放大/拉伸/自适应/原画（见 VideoAspectMode）。
     var aspectMode: VideoAspectMode = .fit
     var startPositionSeconds: Double = 0
