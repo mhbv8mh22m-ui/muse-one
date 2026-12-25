@@ -5491,8 +5491,6 @@ struct SettingsView: View {
     @State private var assistantNameStatus: String?
     @State private var confirmingRemoveKey = false
     @FocusState private var aiFieldFocused: Bool
-    @AppStorage("playbackKernel") private var kernel = "av"
-    @AppStorage("mpvSuperResolution") private var superResolution = "standard"
     @AppStorage(AppearanceCustom.appearanceKey)
     private var appearance = AppearanceCustom.defaultAppearance
     @AppStorage(AppearanceCustom.accentKey)
@@ -5950,12 +5948,8 @@ struct SettingsView: View {
     }
 
     private var kernelValueText: String {
-        switch kernel {
-        case "av": return "AV（默认）"
-        case "strong": return "mpv"
-        case "vlc": return "VLC"
-        default: return "自动"
-        }
+        // AV-only 试用：旧存档不管存的是什么都只走 AV。
+        "AVPlayer"
     }
 
     /// 设置图标：每项自己的颜色 + 同色淡圆托；
@@ -7439,16 +7433,10 @@ struct SettingsView: View {
     private var playbackCard: some View {
         card("播放") {
             HStack {
-                Text("内核选择")
+                Text("播放内核")
                 Spacer()
-                Picker("", selection: $kernel) {
-                    Text("AVPlayer（默认）").tag("av")
-                    Text("自动").tag("auto")
-                    Text("mpv").tag("strong")
-                    Text("VLC").tag("vlc")
-                }
-                .pickerStyle(.menu)
-                .tint(Theme.amber)
+                Text("AVPlayer")
+                    .foregroundStyle(.secondary)
             }
             // 格式覆盖只留主字：谁播什么，一眼看清。
             ForEach(PlaybackKernelRegistry.all) { kernelInfo in
@@ -7458,17 +7446,6 @@ struct SettingsView: View {
                     Text(kernelInfo.summary)
                         .foregroundStyle(.secondary)
                 }
-            }
-            HStack {
-                Text("SR 超分")
-                Spacer()
-                Picker("", selection: $superResolution) {
-                    Text("关闭").tag("off")
-                    Text("标准").tag("standard")
-                    Text("强力").tag("strong")
-                }
-                .pickerStyle(.menu)
-                .tint(Theme.amber)
             }
             Toggle(isOn: $trailerAutoplay) {
                 Text("自动预告")
@@ -7534,7 +7511,7 @@ struct SettingsView: View {
             HStack {
                 Text("失败自救")
                 Spacer()
-                Text("断线重连 · 自动换核")
+                Text("断线重连 · 自动换线")
                     .foregroundStyle(.secondary)
             }
             Divider().opacity(0.3)
@@ -8622,9 +8599,9 @@ struct SettingsView: View {
             }
                 .foregroundStyle(.secondary)
             HStack {
-                Label("开源内核", systemImage: "cpu")
+                Label("播放内核", systemImage: "cpu")
                 Spacer()
-                Text("VLCKit (LGPL)")
+                Text("AVPlayer")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }

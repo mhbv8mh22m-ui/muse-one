@@ -1260,8 +1260,8 @@ struct PlayerView: View {
         .onPlayPauseCommand { togglePlayPauseTV() }
         #endif
         #else
-        EmptyHint(title: "此格式需要 VLC / 强核",
-                  message: "Mac 版暂不支持，请在 iPhone 或 Apple TV 上播放。")
+        EmptyHint(title: "此格式 AVPlayer 播不了",
+                  message: "请换一条 HLS / MP4 线路。")
         #endif
     }
 
@@ -1551,30 +1551,22 @@ struct PlayerView: View {
         #else
         .padding(.top, 12)
         #endif
-        .accessibilityLabel("播放核：\(kernelDecision.explanation)，点开可换核")
+        .accessibilityLabel("播放核：\(kernelDecision.explanation)，点开看说明")
     }
 
     /// 播放提示小牌（C · 极简）：半透明小牌 + 短句 +
     /// 底部绿色进度光，自动消失、不用点「知道了」。
-    /// 反复卡时牌里留一个「换个核试试」绿色文字键；
-    /// 没动作时整牌不挡画面点按。
+    /// AV-only 试用：提示牌只报状态，不再给换核键；
+    /// 整牌不挡画面点按。
     @ViewBuilder
     private var stallBannerView: some View {
         if !stallBanner.isEmpty {
             PlaybackNoticeBanner(
                 message: stallBanner,
-                actionTitle: stallLevel >= 2 ? "换个核试试" : nil,
-                action: stallLevel >= 2 ? {
-                    stallBanner = ""
-                    if let next = KernelFallbackPlanner.nextKernel(
-                        current: kernelDecision.choice,
-                        tried: triedKernels) {
-                        triedKernels.insert(kernelDecision.choice)
-                        kernelOverride = next.preferenceValue
-                    }
-                } : nil)
+                actionTitle: nil,
+                action: nil)
                 .padding(.top, 52).padding(.horizontal)
-                .allowsHitTesting(stallLevel >= 2)
+                .allowsHitTesting(false)
                 .transition(.move(edge: .top)
                     .combined(with: .opacity))
         }
@@ -1672,6 +1664,18 @@ struct PlayerView: View {
             failureHandled = false
             return
         }
+        // AV-only：点播没出画面先换同集另一条线路，
+        // 不在死线上重连；没线路可换才落到 planner
+        // 给同线一次快重试。
+        var triedStartupLineSwitch = false
+        if !hasStartedPlayback, !isLive,
+           let onStartupFailure {
+            triedStartupLineSwitch = true
+            if onStartupFailure() {
+                failureHandled = false
+                return
+            }
+        }
         let current = kernelDecision.choice
         // kernelOverride 是自动换核留下的当前核，不等于用户
         // 手动选核；自动模式必须继续按 auto 判定，否则换过
@@ -1742,9 +1746,9 @@ struct PlayerView: View {
                 : "这条线不出画面 · 已换\(decided.rawValue)试试")
             kernelOverride = decided.preferenceValue
         case .giveUp(let message):
-            // 收尾前先自动换线：同集还有别的线路就
-            // 直接切过去起播，不让用户自己回去挑。
-            if !hasStartedPlayback, !isLive,
+            // 收尾前先自动换线（入口已试过就不重复试）。
+            if !triedStartupLineSwitch,
+               !hasStartedPlayback, !isLive,
                let onStartupFailure, onStartupFailure() {
                 failureHandled = false
                 return
@@ -1824,9 +1828,8 @@ struct PlayerView: View {
         // 当前集正在卡/已降档时不预热，不跟正片抢带宽；
         // 下一集若走 VLC/强核，预热系统资产也用不上。
         guard !isBuffering, stallLevel == 0,
-              SmartKernel.decide(urlString: next,
-                                 preference: kernel)
-                .choice == .system else { return }
+              !SmartKernel.isKnownUnsupportedByAV(next)
+        else { return }
         nextPreloaded = true
         // 带上插件请求头：没头的资产下一集可能 403，
         // 预热了也白预热。
@@ -2711,6 +2714,13 @@ struct PlayerView: View {
 
     private func start() {
         guard !useExternalKernel, player == nil else { return }
+        // AV-only：MKV / RTSP 等明确播不了的不黑屏干等，
+        // 直接走失败入口自动换线；没线明说换 HLS / MP4。
+        if PlaybackKernelAvailability.avOnlyTrial,
+           SmartKernel.isKnownUnsupportedByAV(urlString) {
+            handleFailure(.unsupported)
+            return
+        }
         guard let url = PlaybackURLNormalizer.url(
             from: urlString) else {
             // 地址清洗后仍无效：先自动换线，没有线可换
@@ -3065,7 +3075,7 @@ struct PlayerView: View {
     private func startPictureInPicture() {
         #if os(iOS)
         if useExternalKernel {
-            showPlayerToast("画中画需系统核，点内核切换")
+            showPlayerToast("画中画暂不可用")
         } else if !PiPStarter.start() {
             showPlayerToast("画中画暂不可用")
         }
@@ -5921,40 +5931,10 @@ extension PlayerView {
                 ForEach(kernelOptions, id: \.value) { option in
                     kernelCompactRow(option)
                 }
-                HStack(spacing: 8) {
-                    Text("SR 超分")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(.white.opacity(0.72))
-                    Spacer()
-                    ForEach(srOptions, id: \.value) { option in
-                        Button {
-                            superResolution = option.value
-                        } label: {
-                            Text(option.name)
-                                .font(.caption.weight(.semibold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(
-                                    superResolution == option.value
-                                        ? Color(red: 0.10, green: 0.50,
-                                                blue: 0.95)
-                                            .opacity(0.65)
-                                        : Color.white.opacity(0.10),
-                                    in: Capsule())
-                                .overlay(Capsule().strokeBorder(
-                                    .white.opacity(0.22),
-                                    lineWidth: 1))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(
-                            "SR 超分\(option.name)：\(option.summary)")
-                    }
-                }
-                .padding(.top, 2)
                 Text(kernelDecision.explanation)
                     .font(.caption)
                     .foregroundStyle(.white.opacity(0.66))
-                    .lineLimit(1)
+                    .lineLimit(3)
             }
             .padding(12)
         }
@@ -5974,7 +5954,8 @@ extension PlayerView {
     private func kernelCompactRow(
         _ option: (value: String, name: String, summary: String)
     ) -> some View {
-        let selected = (kernelOverride ?? kernel) == option.value
+        let selected = kernelDecision.choice.preferenceValue
+            == option.value
         return Button {
             kernel = option.value
             kernelOverride = nil
@@ -6027,18 +6008,8 @@ extension PlayerView {
         .buttonStyle(.droplet)
     }
 
-    private var srOptions:
-        [(value: String, name: String, summary: String)] {
-        [("off", "关闭", "原始画质，最省电"),
-         ("standard", "标准", "EWA 超分 + 去色带，清晰度和功耗均衡"),
-         ("strong", "强力", "更锐的 EWA 超分，低清片源效果最明显")]
-    }
-
     private var kernelOptions:
         [(value: String, name: String, summary: String)] {
-        [("av", "AVPlayer", "默认先播，播不了自动换"),
-         ("auto", "自动", "智能选核，失败自动换"),
-         ("strong", "mpv", "ASS 字幕 / 杜比视界"),
-         ("vlc", "VLC", "MKV 等格式兜底")]
+        [("av", "AVPlayer", "试用只留 AV，不出画面自动换线")]
     }
 }

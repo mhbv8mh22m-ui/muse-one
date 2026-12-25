@@ -469,6 +469,18 @@ enum SmartKernel {
         }
     }
 
+    /// AV 明确播不了的容器/协议（MKV、RTSP 等）：
+    /// AV-only 起播前直接判不支持并自动换线，不黑屏
+    /// 等看门狗。VP9/AV1 不在此列，新机型可能硬解，
+    /// 让 AV 先试。
+    static func isKnownUnsupportedByAV(
+        _ urlString: String) -> Bool {
+        let lower = urlString.lowercased()
+        return vlcExtensions.contains(pathExtension(of: urlString))
+            || lower.hasPrefix("rtmp") || lower.hasPrefix("rtsp")
+            || lower.hasPrefix("udp") || lower.hasPrefix("rtp")
+    }
+
     static func isDirectMediaURL(_ urlString: String) -> Bool {
         let ext = pathExtension(of: urlString)
         return systemExtensions.contains(ext) || vlcExtensions.contains(ext)
@@ -481,7 +493,26 @@ enum SmartKernel {
         let lower = urlString.lowercased()
         let ext = pathExtension(of: urlString)
         let isLive = isLiveHint
-        let format = ext.isEmpty ? "流媒体" : ext.uppercased()
+        let isLiveProtocol = lower.hasPrefix("rtmp")
+            || lower.hasPrefix("rtsp") || lower.hasPrefix("udp")
+            || lower.hasPrefix("rtp")
+        let format = isLiveProtocol ? "直播协议"
+            : ext.isEmpty ? "流媒体" : ext.uppercased()
+        // AV-only 试用（2026-12-26 用户定）：旧手动
+        // VLC / 强核 / 自动一律忽略，只走 AVPlayer；
+        // AV 明确播不了的格式也如实说明并靠自动换线，
+        // 不再路由到已摘掉的外核。
+        if PlaybackKernelAvailability.avOnlyTrial {
+            let unsupported = vlcExtensions.contains(ext)
+                || hasUnsupportedSystemCodecHint(urlString)
+                || isLiveProtocol
+            return .init(
+                choice: .system, formatLabel: format,
+                reason: unsupported
+                    ? "试用只留 AVPlayer，\(format) 它播不了，会自动换线路；没有别的线请换 HLS / MP4 源。"
+                    : "试用只留 AVPlayer：省电、画中画、AirPlay；不出画面自动换线路。",
+                isLive: isLive || isLiveProtocol)
+        }
 
         if preference == "strong" {
             #if os(macOS)
@@ -624,7 +655,7 @@ enum StallAdvisor {
         case .suggestSwitch:
             return isLive
                 ? "这条直播线不太稳 · 换条线路更顺"
-                : "这条线反复卡 · 换个核或换条线路"
+                : "这条线反复卡 · 换条线路更顺"
         }
     }
 }

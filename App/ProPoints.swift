@@ -610,7 +610,7 @@ struct ProPointsView: View {
 
     private var benefitsCard: some View {
         section("Pro 权益", "crown", tint: .orange) {
-            Text("播放、强核、订阅源、助手基础能力一直免费，"
+            Text("播放、订阅源、助手基础能力一直免费，"
                  + "Pro 只加增益和个性，不锁已有功能。")
                 .font(.subheadline).foregroundStyle(.secondary)
             benefitRow("crown.fill", tint: .orange, "Pro 标识与专属光效",
@@ -623,7 +623,7 @@ struct ProPointsView: View {
                        "反馈自动带 Pro 优先标记，问题先看、先修",
                        available: true)
             benefitRow("sparkles", tint: .purple, "画质预设包",
-                       "SR 超分、HDR 场景预设一键套用，不用逐项调",
+                       "HDR 场景预设一键套用，不用逐项调",
                        available: false)
             benefitRow("face.smiling", tint: .pink, "助手情绪与音色包",
                        "陪看情绪更丰富，自然语音更多声线可选",
