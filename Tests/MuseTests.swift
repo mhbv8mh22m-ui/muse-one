@@ -4312,7 +4312,7 @@ extension MuseTests {
         XCTAssertEqual(EpisodeArcLogic.autoHideSeconds, 2)
         // 扇面打开（用户 2026-12-25）：跟手进度 140pt
         // 全打开，选择区仍在右下最大，其余往右上沿弧线
-        // 展开、逐张倾斜、大小错落，集名都露出来；
+        // 展开、逐张倾斜、第二张开始逐张递减，集名都露出来；
         // 扇面不压顶栏和进度条。
         XCTAssertEqual(EpisodeArcLogic.spreadProgress(
             translationHeight: 0), 0)
@@ -4329,18 +4329,21 @@ extension MuseTests {
         XCTAssertEqual(EpisodeArcLogic.cardWidth(
             slot: 3, containerHeight: pad.height,
             spreadProgress: 1), 232)
-        XCTAssertLessThan(EpisodeArcLogic.cardWidth(
-            slot: 2, containerHeight: pad.height,
-            spreadProgress: 1),
-            EpisodeArcLogic.cardWidth(
-                slot: 0, containerHeight: pad.height,
-                spreadProgress: 1))
-        XCTAssertGreaterThan(EpisodeArcLogic.cardWidth(
-            slot: 0, containerHeight: pad.height,
-            spreadProgress: 1),
-            EpisodeArcLogic.cardWidth(
-                slot: -3, containerHeight: pad.height,
-                spreadProgress: 1))
+        // 第二张开始逐张递减：从选择区往右上，
+        // 每张都比前一张小，不再大小错落。
+        for slot in stride(from: 3, through: -2, by: -1) {
+            XCTAssertGreaterThan(
+                EpisodeArcLogic.cardWidth(
+                    slot: slot, containerHeight: pad.height,
+                    spreadProgress: 1),
+                EpisodeArcLogic.cardWidth(
+                    slot: slot - 1,
+                    containerHeight: pad.height,
+                    spreadProgress: 1))
+            XCTAssertGreaterThan(
+                EpisodeArcLogic.spreadScale(slot: slot),
+                EpisodeArcLogic.spreadScale(slot: slot - 1))
+        }
         // 扇面弧线：越靠后越往右上延伸，选择区留在
         // 原位；倾斜每深一层往右多 5 度，牌堆时不倾斜。
         XCTAssertEqual(spreadFront.x, front.x, accuracy: 0.001)

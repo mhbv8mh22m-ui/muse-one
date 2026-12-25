@@ -219,8 +219,8 @@ enum TouchAdjustLogic {
 /// 时才全部排出来。
 /// 焦点集在最前面完整露出；手指一滑动，牌堆像
 /// 扇面一样打开（用户 2026-12-25）：选择区仍在
-/// 右下最大，其余集往右上展开、逐张倾斜、大小
-/// 错落，每张集名都露出来；松手定住扇面可点任意集。
+/// 右下最大，其余集往右上展开、逐张倾斜、第二张
+/// 开始逐张递减，每张集名都露出来；松手定住扇面可点任意集。
 /// 点卡播那一集（真选集，不是花架子），无操作 2 秒收回。
 enum EpisodeArcLogic {
     /// 一次叠的张数：最前面焦点集 1 张 + 后面 6 张。
@@ -356,12 +356,13 @@ enum EpisodeArcLogic {
         1
     }
 
-    /// 扇面打开后每张的大小（用户手绘「滑动后」）：
-    /// 选择区（深度 0）最大；往上依次小、中、大、
-    /// 中、小、最小，中间那张是扇面上最大的。
+    /// 扇面打开后每张的大小（用户 2026-12-25）：
+    /// 选择区（深度 0）最大，第二张开始逐张递减，
+    /// 越往右上越小，不再大小错落。iPad 宽依次约
+    /// 232、200、176、155、137、121、107pt。
     static func spreadScale(slot: Int) -> CGFloat {
-        let scales: [CGFloat] = [1, 0.55, 0.68, 0.82,
-                                 0.72, 0.64, 0.55]
+        let scales: [CGFloat] = [1, 0.86, 0.76, 0.67,
+                                 0.59, 0.52, 0.46]
         return scales[min(depth(slot: slot), scales.count - 1)]
     }
 
@@ -375,7 +376,7 @@ enum EpisodeArcLogic {
     /// 卡宽度：iPad 横屏（高约 820）232pt，集数和剧照
     /// 都看得清；手机横屏随屏高收，不撑出画面。
     /// 牌堆时七张同宽；滑动展开后按 spreadScale
-    /// 大小错落，进度中间值平滑插值。
+    /// 逐张递减，进度中间值平滑插值。
     static func cardWidth(slot: Int,
                           containerHeight: CGFloat,
                           spreadProgress: CGFloat = 0) -> CGFloat {
@@ -442,7 +443,7 @@ enum EpisodeArcLogic {
     /// 最大，其余集沿一条往右上弯的弧线展开——
     /// 越靠后越往上、越往右，贴着右边缘延伸，
     /// 配合逐张倾斜（见 rotationDegrees）像扇子
-    /// 打开；大小错落，每张集名都露出来，选择区
+    /// 打开；第二张开始逐张递减，每张集名都露出来，选择区
     /// 下沿仍给「剧集」键和进度条留位。
     static func spreadCenter(slot: Int,
                              container: CGSize) -> CGPoint {
