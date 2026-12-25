@@ -963,7 +963,10 @@ struct PlayerView: View {
                             setBuffering(buffering)
                         }
                     },
-                    onBufferStats: { externalBufferStats = $0 },
+                    onBufferStats: {
+                        externalBufferStats =
+                            externalBufferStats.merging($0)
+                    },
                     onTime: { position, duration in
                         handleVLCTime(position: position,
                                       duration: duration)
@@ -997,7 +1000,10 @@ struct PlayerView: View {
                             setBuffering(buffering)
                         }
                     },
-                onBufferStats: { externalBufferStats = $0 },
+                onBufferStats: {
+                        externalBufferStats =
+                            externalBufferStats.merging($0)
+                    },
                 onTime: { position, duration in
                     handleVLCTime(position: position, duration: duration)
                 },
@@ -1872,6 +1878,13 @@ struct PlayerView: View {
                         if let bufferedEnd, position.isFinite {
                             stats.bufferedSeconds =
                                 max(0, bufferedEnd - position)
+                        }
+                        // 清晰度：系统核当前画面真实尺寸，
+                        // HLS 切档后 presentationSize 跟着变。
+                        let size = item.presentationSize
+                        if size.width >= 16, size.height >= 16 {
+                            stats.videoWidth = Double(size.width)
+                            stats.videoHeight = Double(size.height)
                         }
                         bufferingStats = stats
                     }

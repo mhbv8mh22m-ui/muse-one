@@ -12,10 +12,62 @@ struct BufferingStats: Equatable {
     var loadedBytes: Double?
     var bufferedSeconds: Double?
     var percent: Double?
+    /// 当前画面真实尺寸（三核各自上报），清晰度由此算，
+    /// 不认源名标注、不编造；没就绪就留空不显示。
+    var videoWidth: Double?
+    var videoHeight: Double?
 
     var isEmpty: Bool {
         speedBytesPerSecond == nil && loadedBytes == nil
             && bufferedSeconds == nil && percent == nil
+            && videoWidth == nil && videoHeight == nil
+    }
+
+    /// 新上报覆盖旧值，缺的字段保留旧的：外核分多次
+    /// 报（先尺寸、后进度）时不互相冲掉。
+    func merging(_ newer: BufferingStats) -> BufferingStats {
+        var result = self
+        if let v = newer.speedBytesPerSecond {
+            result.speedBytesPerSecond = v
+        }
+        if let v = newer.loadedBytes { result.loadedBytes = v }
+        if let v = newer.bufferedSeconds {
+            result.bufferedSeconds = v
+        }
+        if let v = newer.percent { result.percent = v }
+        if let v = newer.videoWidth { result.videoWidth = v }
+        if let v = newer.videoHeight { result.videoHeight = v }
+        return result
+    }
+
+    /// 清晰度档位按短边算（竖屏片 1080×1920 也是
+    /// 1080P），后面带真实分辨率，一眼看清在播哪档。
+    var clarityLine: String? {
+        guard let videoWidth, let videoHeight,
+              videoWidth >= 16, videoHeight >= 16 else {
+            return nil
+        }
+        let w = Int(videoWidth.rounded())
+        let h = Int(videoHeight.rounded())
+        let short = min(w, h)
+        let label: String
+        switch short {
+        case 2000...: label = "4K"
+        case 1400...: label = "2K"
+        case 1000...: label = "1080P"
+        case 700...: label = "720P"
+        case 460...: label = "480P"
+        case 340...: label = "360P"
+        default: label = "标清"
+        }
+        return "清晰度 \(label)（\(w)×\(h)）"
+    }
+
+    /// 第一行：网速 + 清晰度并排，有什么显示什么。
+    var speedClarityLine: String? {
+        let parts = [speedLine, clarityLine].compactMap { $0 }
+        return parts.isEmpty ? nil
+            : parts.joined(separator: " · ")
     }
 
     /// 第一行：网速。测到 0 也显示「0 KB/s」，
@@ -327,7 +379,7 @@ struct PlaybackBufferingOverlay: View {
     /// 数字等宽不跳动；两行都没有时整块不占位。
     @ViewBuilder
     private func statsLines(opacity: Double) -> some View {
-        if let speedLine = stats.speedLine {
+        if let speedLine = stats.speedClarityLine {
             Label(speedLine, systemImage: "speedometer")
                 .font(.callout.weight(.medium).monospacedDigit())
                 .foregroundStyle(.white.opacity(opacity))

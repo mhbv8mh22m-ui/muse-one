@@ -490,6 +490,19 @@ struct MPVPlayerView: UIViewRepresentable {
             if speed.isFinite, speed > 0 {
                 stats.speedBytesPerSecond = speed
             }
+            // 清晰度：强核当前视频真实尺寸（width/height，
+            // 拿不到再看 video-params）。
+            var width = getDouble("width")
+            var height = getDouble("height")
+            if width < 16 || height < 16 {
+                width = getDouble("video-params/w")
+                height = getDouble("video-params/h")
+            }
+            if width.isFinite, height.isFinite,
+               width >= 16, height >= 16 {
+                stats.videoWidth = width
+                stats.videoHeight = height
+            }
             guard !stats.isEmpty else { return }
             DispatchQueue.main.async { [weak self] in
                 self?.onBufferStats?(stats)

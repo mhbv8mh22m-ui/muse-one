@@ -311,6 +311,14 @@ struct VLCPlayerView: UIViewRepresentable {
                 Double(progress)) {
                 var stats = BufferingStats()
                 stats.percent = percent
+                // 清晰度：VLC 当前视频真实尺寸。
+                if let player, player.videoSize.width >= 16,
+                   player.videoSize.height >= 16 {
+                    stats.videoWidth =
+                        Double(player.videoSize.width)
+                    stats.videoHeight =
+                        Double(player.videoSize.height)
+                }
                 onBufferStats?(stats)
             }
             // 播起来之后又缓冲 = 卡顿（限频上报，防刷屏）。

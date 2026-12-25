@@ -1154,6 +1154,43 @@ extension MuseTests {
         var zero = BufferingStats()
         zero.speedBytesPerSecond = 0
         XCTAssertEqual(zero.speedLine, "网速 0 KB/s")
+        // 清晰度按短边分档 + 真实分辨率；竖屏片同档；
+        // 没尺寸不显示、不编造；网速与清晰度并排一行。
+        var hd = BufferingStats()
+        hd.speedBytesPerSecond = 3.2 * 1024 * 1024
+        hd.videoWidth = 1920
+        hd.videoHeight = 1080
+        XCTAssertEqual(hd.clarityLine,
+                       "清晰度 1080P（1920×1080）")
+        XCTAssertEqual(hd.speedClarityLine,
+                       "网速 3.2 MB/s · 清晰度 1080P（1920×1080）")
+        var portrait = BufferingStats()
+        portrait.videoWidth = 1080
+        portrait.videoHeight = 1920
+        XCTAssertEqual(portrait.clarityLine,
+                       "清晰度 1080P（1080×1920）")
+        var uhd = BufferingStats()
+        uhd.videoWidth = 3840
+        uhd.videoHeight = 2160
+        XCTAssertEqual(uhd.clarityLine,
+                       "清晰度 4K（3840×2160）")
+        var sd = BufferingStats()
+        sd.videoWidth = 854
+        sd.videoHeight = 480
+        XCTAssertEqual(sd.clarityLine,
+                       "清晰度 480P（854×480）")
+        XCTAssertNil(BufferingStats().clarityLine)
+        XCTAssertNil(BufferingStats().speedClarityLine)
+        // 外核分次上报合并：后报的进度不冲掉先报的尺寸。
+        var sizeOnly = BufferingStats()
+        sizeOnly.videoWidth = 1280
+        sizeOnly.videoHeight = 720
+        var percentOnly = BufferingStats()
+        percentOnly.percent = 42
+        let merged = sizeOnly.merging(percentOnly)
+        XCTAssertEqual(merged.clarityLine,
+                       "清晰度 720P（1280×720）")
+        XCTAssertEqual(merged.percent, 42)
         // 字节格式化三档。
         XCTAssertEqual(BufferingStats.formatBytes(512 * 1024),
                        "512 KB")
