@@ -246,6 +246,10 @@ struct PlayerView: View {
     /// 当前卡顿自救码率上限（0 不限）：分辨率菜单
     /// 重新应用时不能把深档上限冲回浅档。
     @State private var stallBitrateCap: Double = 0
+    /// 起播低码率上限是否生效中：顺播过锚点 8 秒
+    /// 后放开到用户档位（见 startupPeakBitRate）。
+    @State private var startupBitrateCapActive = false
+    @State private var startupAnchorSeconds: Double = 0
     @State private var nextPreloaded = false
     @State private var preloadedAsset: AVURLAsset?
     // 内核升级：失败自动换核/断线重连/卡顿分级/双核轨道
@@ -361,6 +365,13 @@ struct PlayerView: View {
         #else
         return false
         #endif
+    }
+
+    /// 起播优先：还没出画面且等待没超过 6 秒时，
+    /// 信息区评分/剧照/详情补拉先让路，不抢带宽；
+    /// 出画立刻补，久等也补，不让信息区一直空着。
+    private var secondaryLoadsDeferred: Bool {
+        !hasStartedPlayback && bufferingElapsed < 6
     }
 
     /// 入口是否允许竖屏信息页（不看当前方向）。
@@ -557,6 +568,8 @@ struct PlayerView: View {
                         assistantMood:
                             companionEmotion.mood.rawValue,
                         assistantBarOpen: showAssistantBar,
+                        secondaryLoadsDeferred:
+                            secondaryLoadsDeferred,
                         onSelectEpisode: onSelectEpisode,
                         onDownload: { downloadCurrent() },
                         onToggleFavorite: {
@@ -566,9 +579,11 @@ struct PlayerView: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
-            .task {
+            .task(id: secondaryLoadsDeferred) {
                 // 历史/继续观看进来常没带介绍和选集，
                 // 现拉详情补齐，下面信息区自动出全。
+                // 起播没出画时先让带宽给出画。
+                guard !secondaryLoadsDeferred else { return }
                 await fetchEpisodeGroupsIfNeeded()
             }
         }
@@ -1947,7 +1962,8 @@ struct PlayerView: View {
                 isInitial: PlaybackBufferingLogic.isInitial(
                     hasStartedPlayback: hasStartedPlayback),
                 elapsedSeconds: bufferingElapsed,
-                stats: bufferingStats)
+                stats: bufferingStats,
+                isCompact: effectivePortrait)
                 .transition(.opacity.combined(
                     with: .scale(scale: 1.04)))
         }
@@ -2155,6 +2171,13 @@ struct PlayerView: View {
                    recoveryPosition: recoveryPosition) {
                 recoveryAttempt = 0
                 recoveryPosition = 0
+            }
+            // 起播低码率顺播够 8 秒：放开到用户档位，
+            // 自适应流自己升档，不一直低清。
+            if startupBitrateCapActive, hasStartedPlayback,
+               nowSeconds - startupAnchorSeconds >= 8 {
+                startupBitrateCapActive = false
+                applyResolutionToSystemItem(player?.currentItem)
             }
             // 进度真在走 = 播起来了：终态与常驻提示解除。
             if recoveryExhausted {
@@ -2512,8 +2535,25 @@ struct PlayerView: View {
         // 卡顿后加大预缓冲（stallLevel）。
         let bufferPolicy = PlaybackBufferPolicy.policy(
             isLive: isLive, stallLevel: stallLevel)
-        // 分辨率档位 + 卡顿自救降档一起应用，
-        // 起播就按用户选的上限选自适应档。
+        // 起播目标位置先算清：续播/跳片头都要定位，
+        // 锚点给起播低码率放开判定用。
+        let savedPosition = episode.map {
+            store.savedPosition(
+                itemTitle: vodItem?.title ?? title,
+                episode: $0)
+        } ?? 0
+        let startTarget: Double = {
+            if resumePosition > 5, !isLive {
+                return resumePosition
+            }
+            if savedPosition > 5 { return savedPosition }
+            if skipIntro > 0, !isLive { return skipIntro }
+            return 0
+        }()
+        startupAnchorSeconds = startTarget
+        startupBitrateCapActive = !isLive
+        // 分辨率档位 + 卡顿自救降档 + 起播低码率
+        // 一起应用，先低档出画再升档。
         applyResolutionToSystemItem(item)
         item.preferredForwardBufferDuration =
             bufferPolicy.forwardBufferSeconds
@@ -2552,40 +2592,37 @@ struct PlayerView: View {
         avPlayer.allowsExternalPlayback = true // AirPlay
         player = avPlayer
 
-        if resumePosition > 5, !isLive {
-            // 换核/重连回来：接着刚才的进度播。
-            // 容差对齐关键帧，不精确 seek 干等。
+        // 先定位再播：旧写法 seek 还没完成就
+        // playImmediately，系统会先下片头分片再跳，
+        // 慢网白抢带宽、续播出画更慢。容差对齐
+        // 关键帧，不精确 seek 干等。
+        let beginPlayback = { [weak avPlayer] in
+            guard let avPlayer, self.player === avPlayer,
+                  !self.userPaused else { return }
+            if bufferPolicy.waitsToMinimizeStalling {
+                avPlayer.play()
+                avPlayer.rate = Float(self.rate)
+            } else {
+                // 起播优先：不等攒够缓冲，先出画再说；
+                // 卡过之后才走上面等缓冲保流畅。
+                avPlayer.playImmediately(
+                    atRate: Float(self.rate))
+            }
+        }
+        if startTarget > 0 {
             let tolerance = CMTime(
                 seconds: PlaybackSeekLogic.toleranceSeconds(
                     isLive: isLive, isScrub: true),
                 preferredTimescale: 600)
-            avPlayer.seek(to: CMTime(seconds: resumePosition,
-                                     preferredTimescale: 600),
-                          toleranceBefore: tolerance,
-                          toleranceAfter: tolerance)
-        } else if let episode {
-            let saved = store.savedPosition(
-                itemTitle: vodItem?.title ?? title,
-                episode: episode)
-            // 容差 seek：不必精确到帧，起播快一截（关键帧对齐）。
-            let tolerance = CMTime(seconds: 2, preferredTimescale: 600)
-            if saved > 5 {
-                avPlayer.seek(to: CMTime(seconds: saved, preferredTimescale: 600),
-                              toleranceBefore: tolerance,
-                              toleranceAfter: tolerance)
-            } else if skipIntro > 0 {
-                avPlayer.seek(to: CMTime(seconds: skipIntro, preferredTimescale: 600),
-                              toleranceBefore: tolerance,
-                              toleranceAfter: tolerance)
+            avPlayer.seek(
+                to: CMTime(seconds: startTarget,
+                           preferredTimescale: 600),
+                toleranceBefore: tolerance,
+                toleranceAfter: tolerance) { _ in
+                Task { @MainActor in beginPlayback() }
             }
-        }
-        if bufferPolicy.waitsToMinimizeStalling {
-            avPlayer.play()
-            avPlayer.rate = Float(rate)
         } else {
-            // 起播优先：不等攒够缓冲，先出画再说；
-            // 卡过之后才走上面等缓冲保流畅。
-            avPlayer.playImmediately(atRate: Float(rate))
+            beginPlayback()
         }
         if let endObserver {
             NotificationCenter.default.removeObserver(endObserver)
@@ -2742,8 +2779,11 @@ struct PlayerView: View {
             resolution.maximumResolution(
                 videoWidth: Double(size?.width ?? 0),
                 videoHeight: Double(size?.height ?? 0))
-        item.preferredPeakBitRate =
-            PlaybackResolution.effectivePeakBitRate(
+        item.preferredPeakBitRate = startupBitrateCapActive
+            ? PlaybackResolution.startupPeakBitRate(
+                userCap: resolution.peakBitRate,
+                stallCap: stallBitrateCap, isLive: isLive)
+            : PlaybackResolution.effectivePeakBitRate(
                 userCap: resolution.peakBitRate,
                 stallCap: stallBitrateCap)
     }

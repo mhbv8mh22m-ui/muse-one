@@ -4077,6 +4077,19 @@ extension MuseTests {
             2_500_000)
         XCTAssertEqual(PlaybackResolution
             .effectivePeakBitRate(userCap: 0, stallCap: 0), 0)
+        // 起播先低档出画：点播自动也封 2.5Mbps，
+        // 用户更低档优先，直播不套起播档。
+        XCTAssertEqual(PlaybackResolution
+            .startupPeakBitRate(userCap: 0, stallCap: 0,
+                                isLive: false),
+            2_500_000)
+        XCTAssertEqual(PlaybackResolution
+            .startupPeakBitRate(userCap: 1_000_000,
+                                stallCap: 0, isLive: false),
+            1_000_000)
+        XCTAssertEqual(PlaybackResolution
+            .startupPeakBitRate(userCap: 0, stallCap: 0,
+                                isLive: true), 0)
         XCTAssertEqual(PlaybackResolution.auto.mpvHLSBitrate,
                        "max")
         XCTAssertEqual(PlaybackResolution.p720.mpvHLSBitrate,
@@ -4168,6 +4181,12 @@ extension MuseTests {
             hasStartedPlayback: false))
         XCTAssertFalse(PlaybackBufferingLogic.isInitial(
             hasStartedPlayback: true))
+        // 竖屏信息页缓冲层只占顶部视频框：文案离底
+        // 收紧，不按全屏 118 顶出 16:9 框。
+        XCTAssertEqual(PlaybackBufferingLogic
+            .overlayBottomPadding(isCompact: true), 52)
+        XCTAssertEqual(PlaybackBufferingLogic
+            .overlayBottomPadding(isCompact: false), 118)
         // AVPlayer 判定：没 ready / 在等数据都算缓冲；
         // buffer 空但能顺播不算，免得闪一下。
         XCTAssertTrue(PlaybackBufferingLogic.avPlayerIsBuffering(
@@ -4283,6 +4302,16 @@ extension MuseTests {
         XCTAssertFalse(PortraitPlayerLogic.shouldUsePortrait(
             startsInPortrait: true, isLive: false,
             hasVodItem: false))
+        // 正在播放/历史续播入口不写死全屏后：
+        // 手机竖窗进信息页，横窗走全屏。
+        XCTAssertTrue(PortraitPlayerLogic.shouldUsePortrait(
+            startsInPortrait: true, isLive: false,
+            hasVodItem: true,
+            windowWidth: 393, windowHeight: 852))
+        XCTAssertFalse(PortraitPlayerLogic.shouldUsePortrait(
+            startsInPortrait: true, isLive: false,
+            hasVodItem: true,
+            windowWidth: 852, windowHeight: 393))
         // 助手输入条：不用才收回，打字/听写/有字不打断。
         XCTAssertTrue(PortraitPlayerLogic
             .assistantBarShouldRetract(

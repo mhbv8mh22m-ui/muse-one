@@ -1511,9 +1511,12 @@ struct NowView: View {
     private func playerDestination(
         _ entry: HistoryEntry) -> some View {
         // 继续观看也走 ResolvePlayView 持有选集状态：
-        // 弧形剧集点哪集原地换哪集、全屏跳转播放，
-        // 不再弹一个小界面盖在旧集上面（真机反馈）。
-        // 首集地址已是解析后直链，直接播不重解析。
+        // 点哪集原地换哪集，不再弹一个小界面盖在旧集
+        // 上面（真机反馈）。首集地址已是解析后直链，
+        // 直接播不重解析。入口不写死全屏：手机竖着点
+        // 海报进上面视频、下面介绍选集的信息页，横着
+        // 才全屏（2026-12-25 真机：竖屏点海报还是整屏
+        // 黑边缓冲层）。
         ResolvePlayView(
             item: entry.item,
             episode: Episode(
@@ -1521,8 +1524,7 @@ struct NowView: View {
                 title: entry.episodeTitle,
                 urlString: entry.episodeURL
             ),
-            initialResolvedURL: entry.episodeURL,
-            startsFullscreen: true
+            initialResolvedURL: entry.episodeURL
         )
     }
 
@@ -8770,15 +8772,15 @@ struct PlaybackHistoryView: View {
             get: { resumeEntry != nil },
             set: { if !$0 { resumeEntry = nil } })) {
             if let resumeEntry {
-                // 历史续播同继续观看：原地换集，不弹小界面。
+                // 历史续播同继续观看：原地换集，不弹小界面；
+                // 竖着进信息页、横着全屏，不写死全屏。
                 ResolvePlayView(
                     item: resumeEntry.item,
                     episode: Episode(
                         sourceName: "",
                         title: resumeEntry.episodeTitle,
                         urlString: resumeEntry.episodeURL),
-                    initialResolvedURL: resumeEntry.episodeURL,
-                    startsFullscreen: true)
+                    initialResolvedURL: resumeEntry.episodeURL)
             }
         }
         .task(id: deduped.first?.item.pic) {
@@ -8934,8 +8936,9 @@ struct ResolvePlayView: View {
     /// 不拿直链再走一遍插件解析（会解析失败）。
     /// 换集后 episode 换成选集原始地址，照常解析。
     var initialResolvedURL: String?
-    /// 历史/继续观看进来直接全屏（旧行为），不先进
-    /// 竖屏信息页；详情选集进来仍竖屏页起步。
+    /// 只给明确的全屏上下文用（TV、横屏选集条换集）：
+    /// 手机/iPad 的正在播放、历史、助手续播都不传，
+    /// 竖着进信息页、横着自动全屏。
     var startsFullscreen = false
 
     @State private var resolved: APIClient.PlayResult?

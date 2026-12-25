@@ -108,14 +108,14 @@ struct AIChatView: View {
                 ResolvePlayView(item: target.item, episode: target.episode)
             }
             .navigationDestination(item: $resumeTarget) { target in
-                // 助手续播同历史：原地换集，不弹小界面。
+                // 助手续播同历史：原地换集，不弹小界面；
+                // 竖着进信息页、横着全屏，不写死全屏。
                 ResolvePlayView(
                     item: target.item,
                     episode: Episode(sourceName: "",
                                      title: target.episodeTitle,
                                      urlString: target.episodeURL),
-                    initialResolvedURL: target.episodeURL,
-                    startsFullscreen: true)
+                    initialResolvedURL: target.episodeURL)
             }
             .onAppear(perform: appear)
             .onChange(of: voice.transcript) { _, transcript in

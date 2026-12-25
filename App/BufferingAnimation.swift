@@ -378,6 +378,10 @@ struct PlaybackBufferingOverlay: View {
     var elapsedSeconds: Double
     /// 网速 + 已加载量（真实数据），没有就不显示。
     var stats: BufferingStats = BufferingStats()
+    /// 竖屏信息页的顶部视频框只有 16:9 高：缓冲层
+    /// 只铺视频框、文案收紧，不整屏盖住下方介绍选集，
+    /// 也不重复显示下方已有的片名。
+    var isCompact: Bool = false
 
     private var label: String {
         if elapsedSeconds >= 12 {
@@ -392,44 +396,57 @@ struct PlaybackBufferingOverlay: View {
     private func statsLines(opacity: Double) -> some View {
         if let speedLine = stats.speedClarityLine {
             Label(speedLine, systemImage: "speedometer")
-                .font(.callout.weight(.medium).monospacedDigit())
+                .font((isCompact ? Font.caption : Font.callout)
+                    .weight(.medium).monospacedDigit())
                 .foregroundStyle(.white.opacity(opacity))
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
         }
         if let loadedLine = stats.loadedLine {
             Label(loadedLine, systemImage: "arrow.down.circle")
-                .font(.caption.monospacedDigit())
+                .font((isCompact ? Font.caption2 : Font.caption)
+                    .monospacedDigit())
                 .foregroundStyle(.white.opacity(opacity * 0.85))
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
         }
     }
 
     var body: some View {
         ZStack {
             Color.black.opacity(isInitial ? 1 : 0.62)
-                .ignoresSafeArea()
+                .ignoresSafeArea(isCompact ? [] : .all)
             if style == .classic {
-                VStack(spacing: 16) {
+                VStack(spacing: isCompact ? 8 : 16) {
                     ProgressView()
-                        .controlSize(.large)
+                        .controlSize(isCompact ? .regular : .large)
                         .tint(.white)
                     Text(label)
-                        .font(.subheadline.weight(.medium))
+                        .font((isCompact
+                               ? Font.caption : Font.subheadline)
+                            .weight(.medium))
                         .foregroundStyle(.white.opacity(0.82))
                     statsLines(opacity: 0.65)
                 }
+                .padding(.bottom, isCompact ? 44 : 0)
             } else {
-                BufferingDotMatrix(style: style)
-                    .ignoresSafeArea()
-                VStack(spacing: 8) {
+                BufferingDotMatrix(style: style,
+                                   compact: isCompact)
+                    .ignoresSafeArea(isCompact ? [] : .all)
+                VStack(spacing: isCompact ? 4 : 8) {
                     Spacer()
-                    Text("Muse One")
-                        .font(.headline.weight(.semibold))
-                        .tracking(3)
-                        .foregroundStyle(.white.opacity(0.92))
+                    if !isCompact {
+                        Text("Muse One")
+                            .font(.headline.weight(.semibold))
+                            .tracking(3)
+                            .foregroundStyle(.white.opacity(0.92))
+                    }
                     Text(label)
-                        .font(.subheadline)
+                        .font(isCompact
+                              ? Font.caption : Font.subheadline)
                         .foregroundStyle(.white.opacity(0.68))
                     statsLines(opacity: 0.72)
-                    if !title.isEmpty {
+                    if !isCompact, !title.isEmpty {
                         Text(title)
                             .font(.caption)
                             .foregroundStyle(.white.opacity(0.45))
@@ -437,10 +454,14 @@ struct PlaybackBufferingOverlay: View {
                             .padding(.horizontal, 32)
                     }
                 }
-                // 底部控制条占约 110pt：文案抬到控制条上方，
-                // 网速/已加载/片名不被圆形键盖住
-                // （2026-12-25 真机截图里只露半行）。
-                .padding(.bottom, 118)
+                // 全屏底部控制条占约 110pt：文案抬到控制条
+                // 上方，网速/已加载/片名不被圆形键盖住
+                // （2026-12-25 真机截图里只露半行）。竖屏
+                // 视频框矮，只留进度条一行高度。
+                .padding(.bottom,
+                         PlaybackBufferingLogic
+                            .overlayBottomPadding(
+                                isCompact: isCompact))
             }
         }
         .allowsHitTesting(false)
@@ -492,6 +513,13 @@ enum PlaybackBufferingLogic {
 
     static func isInitial(hasStartedPlayback: Bool) -> Bool {
         !hasStartedPlayback
+    }
+
+    /// 缓冲文案离底距离：全屏让开底部胶囊行+进度条，
+    /// 竖屏信息页视频框只让开进度条一行，文案不被
+    /// 顶出 16:9 视频框、更不盖下方介绍选集。
+    static func overlayBottomPadding(isCompact: Bool) -> Double {
+        isCompact ? 52 : 118
     }
 
     /// AVPlayer 是否在等数据：还没 ready、buffer 空、

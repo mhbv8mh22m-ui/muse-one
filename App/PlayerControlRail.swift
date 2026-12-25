@@ -298,6 +298,23 @@ enum PlaybackResolution: String, CaseIterable, Identifiable {
         }
     }
 
+    /// 起播码率上限：点播自适应流先按 2.5Mbps
+    /// 选档出画，顺播几秒再放开到用户档位。
+    /// 慢网（实测约 3Mbps）一上来选 1080P 高码率
+    /// 档，前方缓冲只剩 1 秒、越播越卡；先低档
+    /// 出画再升档，单码率源不受影响保持原画。
+    /// 直播保延迟不套这档，用户/自救更低的上限
+    /// 仍然优先。
+    static func startupPeakBitRate(userCap: Double,
+                                   stallCap: Double,
+                                   isLive: Bool) -> Double {
+        let effective = effectivePeakBitRate(
+            userCap: userCap, stallCap: stallCap)
+        guard !isLive else { return effective }
+        return effective > 0
+            ? min(effective, 2_500_000) : 2_500_000
+    }
+
     /// 强核 hls-bitrate 选项值：自动取最高档，
     /// 选了档位按码率上限选 HLS 变体。
     var mpvHLSBitrate: String {

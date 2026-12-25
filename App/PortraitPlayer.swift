@@ -628,6 +628,9 @@ struct PortraitPlayerInfo: View {
     var assistantName: String = "Muse"
     var assistantMood: String? = nil
     var assistantBarOpen: Bool = false
+    /// 起播优先：还没出画面时评分/剧照先不拉，
+    /// 不跟视频抢慢网带宽；出画或等够几秒再补。
+    var secondaryLoadsDeferred: Bool = false
     var onSelectEpisode: ((Episode) -> Void)?
     var onDownload: () -> Void
     var onToggleFavorite: () -> Void
@@ -710,10 +713,12 @@ struct PortraitPlayerInfo: View {
             LinearGradient(colors: [deepTop, deepBottom],
                            startPoint: .top, endPoint: .bottom))
         .foregroundStyle(.white)
-        .task(id: item.id) {
+        .task(id: "\(item.id)-ratings-\(secondaryLoadsDeferred)") {
+            guard !secondaryLoadsDeferred else { return }
             await loadRatings()
         }
-        .task(id: item.id) {
+        .task(id: "\(item.id)-art-\(secondaryLoadsDeferred)") {
+            guard !secondaryLoadsDeferred else { return }
             // 每集剧照：按选集最大集号去 TMDB 对号取，
             // 取不到海报卡自动用影片海报，不挡选集。
             let maxEpisode = groups.flatMap(\.episodes)
