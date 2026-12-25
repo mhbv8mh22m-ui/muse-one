@@ -3810,6 +3810,40 @@ extension MuseTests {
             isLight: true, accentLuminance: 0.80))
     }
 
+    func testPlayerControlsAutoHide() {
+        func decision(isPlaying: Bool = true,
+                      userPaused: Bool = false,
+                      locked: Bool = false,
+                      visible: Bool = true,
+                      scrubbing: Bool = false,
+                      panel: Bool = false)
+            -> PlayerControlsAutoHideLogic.Decision {
+            PlayerControlsAutoHideLogic.decision(
+                isPlaying: isPlaying, userPaused: userPaused,
+                controlsLocked: locked,
+                controlsVisible: visible,
+                isScrubbing: scrubbing, panelOpen: panel)
+        }
+        // 真在播、没人占着：4 秒无操作收起。
+        XCTAssertEqual(decision(), .retract)
+        XCTAssertEqual(PlayerControlsAutoHideLogic
+            .autoHideSeconds, 4)
+        // 缓冲/没起播、拖进度、面板开着：先等再查，
+        // 不作废计时（旧逻辑这里作废，控件永不收）。
+        XCTAssertEqual(decision(isPlaying: false),
+                       .waitAndRetry)
+        XCTAssertEqual(decision(scrubbing: true),
+                       .waitAndRetry)
+        XCTAssertEqual(decision(panel: true), .waitAndRetry)
+        // 用户暂停/锁定/已收起：保持，不收。
+        XCTAssertEqual(decision(isPlaying: false,
+                                userPaused: true),
+                       .keepVisible)
+        XCTAssertEqual(decision(locked: true), .keepVisible)
+        XCTAssertEqual(decision(visible: false),
+                       .keepVisible)
+    }
+
     func testPlayerProgressControlsAndDeviceStatus() {
         // 圆形无字定版：进度条下方一排上一集/暂停/下一集/
         // 字幕/音轨/倍速/画中画/投屏/收藏/锁定/更多，

@@ -1213,6 +1213,7 @@ struct PlayerView: View {
             // 右上角小时钟/电量胶囊占位，标题不钻到它底下。
             .padding(.trailing, 132)
             .padding(.top, 10)
+            .transition(.opacity)
         }
     }
 
@@ -3315,6 +3316,12 @@ extension PlayerView {
                                         touchAdjustKind = nil
                                     }
                                 }
+                                // 调节也算操作：控件露着就
+                                // 重新计时，别刚松手就收；
+                                // 已收起的不叫出来。
+                                if showControls {
+                                    pokeControls()
+                                }
                                 return
                             }
                             // 选集开着时下滑收起；其余仍是
@@ -3373,6 +3380,8 @@ extension PlayerView {
                         Spacer()
                         bottomControls
                     }
+                    // 收起/露出淡入淡出，不硬跳。
+                    .transition(.opacity)
                 }
                 // 右下角「剧集」呼出键：点开弧形选集，
                 // 再点收回；跟控件一起显隐，不挡画面。
@@ -3418,6 +3427,7 @@ extension PlayerView {
                         // 进度条、圆形键挤在一起。
                         .padding(.bottom, 118)
                     }
+                    .transition(.opacity)
                 }
                 // 触摸调节胶囊：小透明、不挡画面，
                 // 图标 + 百分比 + 细进度条。
@@ -4479,16 +4489,49 @@ extension PlayerView {
         }
     }
 
+    /// 控件露出来并开始收起计时：4 秒无操作自动收。
+    /// 还在缓冲/没起播、拖进度、选集/更多/内核面板
+    /// 或字幕音轨等 sheet 开着时不作废计时，
+    /// 每秒复查，条件一满足就收——旧逻辑到点查一次
+    /// 不过就作废，播起来后控件永远挂着不收
+    /// （2026-12-25 用户反馈）。用户暂停时停计时
+    /// 保持露出，点播放恢复时会重新 poke。
     func pokeControls() {
         showControls = true
         controlsHideTask?.cancel()
         controlsHideTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(4))
-            guard !Task.isCancelled, isPlaying, !controlsLocked,
-                  scrubValue == nil, !showEpisodePanel
-            else { return }
-            withAnimation(.easeInOut(duration: 0.25)) {
-                showControls = false
+            try? await Task.sleep(for: .seconds(
+                PlayerControlsAutoHideLogic
+                    .autoHideSeconds))
+            while !Task.isCancelled {
+                let panelOpen = showEpisodePanel
+                    || showMorePanel || showKernelInfo
+                    || showSubtitleSheet
+                    || showAudioTrackSheet
+                    || showCompanionChat
+                    || showSubtitleSearch
+                    || touchAdjustKind != nil
+                switch PlayerControlsAutoHideLogic.decision(
+                    isPlaying: isPlaying,
+                    userPaused: userPaused,
+                    controlsLocked: controlsLocked,
+                    controlsVisible: showControls,
+                    isScrubbing: isScrubbing
+                        || scrubValue != nil,
+                    panelOpen: panelOpen) {
+                case .retract:
+                    withAnimation(
+                        .easeInOut(duration: 0.25)) {
+                        showControls = false
+                    }
+                    return
+                case .keepVisible:
+                    return
+                case .waitAndRetry:
+                    try? await Task.sleep(for: .seconds(
+                        PlayerControlsAutoHideLogic
+                            .retrySeconds))
+                }
             }
         }
     }

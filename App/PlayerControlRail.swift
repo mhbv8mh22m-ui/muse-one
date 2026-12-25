@@ -139,6 +139,44 @@ enum PlayerProgressControlLogic {
     }
 }
 
+/// 控件自动收起判定（纯逻辑，单测覆盖）。
+/// 旧逻辑 4 秒到点只查一次：还在缓冲/没起播时
+/// 判定不过就作废，之后播起来控件永远不收
+/// （2026-12-25 用户反馈「控件收起」）。
+/// 现在分三档：真在播且没人占着控件就收；
+/// 缓冲/拖进度/面板浮层开着先等一会再查，
+/// 不作废；用户暂停/锁定/已收起就停，
+/// 恢复播放/解锁时会重新 poke 计时。
+enum PlayerControlsAutoHideLogic {
+    enum Decision: Equatable {
+        case retract
+        case waitAndRetry
+        case keepVisible
+    }
+
+    /// 无操作多久收起（秒）。
+    static let autoHideSeconds: Double = 4
+    /// 等待档复查间隔（秒）：缓冲结束/面板关掉后
+    /// 最多再等这么久就收，不用用户再点一下。
+    static let retrySeconds: Double = 1
+
+    static func decision(isPlaying: Bool,
+                         userPaused: Bool,
+                         controlsLocked: Bool,
+                         controlsVisible: Bool,
+                         isScrubbing: Bool,
+                         panelOpen: Bool) -> Decision {
+        if !controlsVisible || controlsLocked
+            || userPaused {
+            return .keepVisible
+        }
+        if !isPlaying || isScrubbing || panelOpen {
+            return .waitAndRetry
+        }
+        return .retract
+    }
+}
+
 /// 横屏上滑选集判定：竖直滑动够长且明显比横向大才算，
 /// 免得和双击快进、横滑、捏合打架；下滑收起面板。
 enum EpisodeSwipeLogic {
