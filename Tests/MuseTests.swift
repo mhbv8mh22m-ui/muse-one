@@ -3241,17 +3241,17 @@ extension MuseTests {
         XCTAssertEqual(
             "AT&T 正常文字".strippedHTML,
             "AT&T 正常文字")
-        // 点海报直达竖屏播放：只手机竖屏，横屏/iPad
-        // 保持原详情；尺寸未量到不猜。
+        // 点海报直接进播放：iPhone/iPad 不分横竖；
+        // 尺寸未量到不猜。
         XCTAssertTrue(PortraitPlayerLogic
             .shouldDirectPortraitPlay(
                 isPad: false, windowWidth: 393,
                 windowHeight: 852))
-        XCTAssertFalse(PortraitPlayerLogic
+        XCTAssertTrue(PortraitPlayerLogic
             .shouldDirectPortraitPlay(
                 isPad: false, windowWidth: 852,
                 windowHeight: 393))
-        XCTAssertFalse(PortraitPlayerLogic
+        XCTAssertTrue(PortraitPlayerLogic
             .shouldDirectPortraitPlay(
                 isPad: true, windowWidth: 820,
                 windowHeight: 1180))

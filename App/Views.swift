@@ -3628,11 +3628,9 @@ enum DetailLayoutPolicy {
     }
 }
 
-/// 点海报目的地分流（2026-12-26 用户定版）：
-/// 手机竖屏点海报直接进竖屏播放状态，上视频
-/// 下信息选集并自动起播，不先停纯详情页；
-/// 横屏/iPad 保持原详情页。方向只在进页量一次，
-/// 播起来后转横由播放页自己切全屏。
+/// 点海报直接进播放（2026-12-27 用户定版）：
+/// iPhone/iPad 不分横竖直接进播放页自动找源
+/// 起播，不停解析页/详情页；tvOS 保持详情。
 struct PosterDestinationView: View {
     let item: VodItem
     @State private var directPortrait: Bool?
@@ -3708,7 +3706,7 @@ struct DirectPortraitPlayView: View {
             let mediaSize = DetailHeroLayout.mediaSize(
                 width: geo.size.width,
                 height: geo.size.height,
-                isPad: false, hasBackdrop: false)
+                isPad: PadLayout.isPad, hasBackdrop: false)
             let trailerSize = DetailHeroLayout.trailerSize(
                 mediaSize: mediaSize)
             ScrollView {
@@ -5593,8 +5591,7 @@ struct SearchView: View {
         }
     }
 
-    /// 进页量一次方向：手机竖屏才直达播放，
-    /// 横屏/iPad 不自动起播、保持详情找源。
+    /// 进页判定：iPhone/iPad 一律直达播放自动找源。
     private func decideDirectPortrait(size: CGSize) {
         guard directPortrait == nil,
               size.width > 0, size.height > 0 else { return }
@@ -5609,7 +5606,7 @@ struct SearchView: View {
         #endif
     }
 
-    /// 手机竖屏自动起播：最优源详情备好且搜完/
+    /// 自动起播：最优源详情备好且搜完/
     /// 同名够多就原地切竖屏播放；搜完还没详情
     /// 就交直达页补。没同名源不自动播相关结果，
     /// 停在本页露结果/相关推荐可换源。
@@ -5798,22 +5795,10 @@ struct AutoPlayBestView: View {
                     initialHeaders: play?.headers ?? [:],
                     initialEpisodeID: play == nil
                         ? nil : episode.id)
-            } else if failed {
-                VStack(spacing: 14) {
-                    EmptyHint(title: "没打开",
-                              message: "换个片源试试。")
-                    NavigationLink {
-                        DetailView(item: item)
-                    } label: {
-                        Text("详情")
-                            .font(.headline)
-                    }
-                    .buttonStyle(.droplet)
-                }
             } else {
-                PosterWallSkeleton(label: "打开中…")
-                    .frame(maxWidth: .infinity,
-                           maxHeight: .infinity)
+                // 直接进播放页补详情起播，找不到在
+                // 播放页明说可换源，不停详情/解析页。
+                DirectPortraitPlayView(item: item)
             }
         }
         .cinemaBackground()
@@ -10064,10 +10049,62 @@ struct PlaybackHistoryView: View {
     }
 }
 
+/// 解析竞速的恢复闸门：解析与截止谁先到谁恢复
+/// continuation，只恢复一次；输家任务只取消不等
+/// 待（插件/嗅探不响应取消，等它等于没截止）。
+/// 线程安全：工作、截止、外部取消可能并发到达。
+final class ResolveRaceBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<
+        APIClient.PlayResult, Error>?
+    private var tasks: [Task<Void, Never>] = []
+    private var finished = false
+
+    func setContinuation(
+        _ continuation: CheckedContinuation<
+            APIClient.PlayResult, Error>
+    ) {
+        lock.lock()
+        self.continuation = continuation
+        lock.unlock()
+    }
+
+    func setTasks(_ tasks: [Task<Void, Never>]) {
+        lock.lock()
+        self.tasks = tasks
+        let alreadyFinished = finished
+        lock.unlock()
+        // 极快解析可能在任务登记前已恢复：补发取消，
+        // 别让截止任务白睡 25 秒。
+        if alreadyFinished {
+            tasks.forEach { $0.cancel() }
+        }
+    }
+
+    func finish(
+        _ result: Result<APIClient.PlayResult, Error>
+    ) {
+        lock.lock()
+        guard !finished else {
+            lock.unlock()
+            return
+        }
+        finished = true
+        let continuation = self.continuation
+        self.continuation = nil
+        let tasks = self.tasks
+        lock.unlock()
+        tasks.forEach { $0.cancel() }
+        continuation?.resume(with: result)
+    }
+}
+
 /// Resolves an episode through the spider's play() when needed, then
 /// hands the direct URL (and any required headers) to the player.
 struct ResolvePlayView: View {
     @EnvironmentObject private var store: Store
+    @Environment(\.dismiss) private var dismiss
+    @State private var showAssistant = false
     /// 当前条目：换片源时原地替换，不新推播放页。
     @State var item: VodItem
     @State var episode: Episode
@@ -10173,11 +10210,18 @@ struct ResolvePlayView: View {
                     + episode.urlString)
               }
             } else {
+                // 解析页取消（2026-12-27 用户定版）：
+                // 直接是播放页外壳，上画面下信息选集，
+                // 状态在播放页明说，换源行照常可换源。
+                #if os(iOS)
+                resolvingPlayerShell
+                #else
                 PosterWallSkeleton(
                     label: resolveStatus,
                     posterURLs: resolvePosterURLs)
                     .frame(maxWidth: .infinity,
                            maxHeight: .infinity)
+                #endif
             }
         }
         .task(id: "\(switchGeneration)|"
@@ -10217,8 +10261,107 @@ struct ResolvePlayView: View {
                 guard !Task.isCancelled else { return }
                 if autoSwitchLine() { return }
                 resolveStatus =
-                    "这条线解析失败 · 其它线路也试过了，请返回换个源"
+                    "没找到能播的线路 · 点下面换源试试"
             }
+        }
+    }
+
+    /// 未出画时的播放页外壳：16:9 画面区放海报+
+    /// 状态，下边信息/选集/换源（单层面板保留）。
+    private var resolvingPlayerShell: some View {
+        GeometryReader { geo in
+            let mediaSize = DetailHeroLayout.mediaSize(
+                width: geo.size.width,
+                height: geo.size.height,
+                isPad: PadLayout.isPad,
+                hasBackdrop: false)
+            ScrollView {
+                VStack(spacing: 0) {
+                    ZStack(alignment: .topLeading) {
+                        Color.black
+                        CachedPosterImage(
+                            url: item.pic.flatMap(
+                                URL.init(string:)),
+                            maxPixel: PosterImageLoader
+                                .heroMaxPixel
+                        ) { image in
+                            CineHeroImage(
+                                image: image,
+                                width: mediaSize.width,
+                                height: mediaSize.height,
+                                mode: .posterFit)
+                        } placeholder: {
+                            MusePosterPlaceholder()
+                                .frame(
+                                    width: mediaSize.width,
+                                    height: mediaSize.height)
+                        }
+                        Button { dismiss() } label: {
+                            Image(systemName: "chevron.left")
+                                .font(.headline.weight(.bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 44, height: 44)
+                                .background(
+                                    Color.black.opacity(0.38),
+                                    in: Circle())
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.droplet)
+                        .accessibilityLabel("返回")
+                        .padding(.horizontal, 18)
+                        .padding(.top, 54)
+                    }
+                    .frame(width: mediaSize.width,
+                           height: mediaSize.height)
+                    .clipped()
+                    HStack(spacing: 10) {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(.white)
+                        Text(resolveStatus)
+                            .font(.subheadline
+                                .weight(.semibold))
+                            .foregroundStyle(.white)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 14)
+                    .background(Color(red: 0.05,
+                                      green: 0.20,
+                                      blue: 0.23))
+                    PortraitPlayerInfo(
+                        item: item,
+                        currentEpisode: episode,
+                        isFavorite: store.isFavorite(item),
+                        onSelectEpisode: { selected in
+                            triedEpisodeURLs = []
+                            episode = selected
+                        },
+                        onSwitchSourceItem: {
+                            picked, pickedEpisode in
+                            switchSource(
+                                to: picked,
+                                episode: pickedEpisode)
+                        },
+                        onDownload: {},
+                        onToggleFavorite: {
+                            store.toggleFavorite(item)
+                        },
+                        onAssistant: {
+                            showAssistant = true
+                        })
+                }
+            }
+            .background(Color(red: 0.03, green: 0.13,
+                              blue: 0.15))
+        }
+        .ignoresSafeArea()
+        #if os(iOS)
+        .toolbar(.hidden, for: .navigationBar)
+        .navigationBarBackButtonHidden(true)
+        #endif
+        .sheet(isPresented: $showAssistant) {
+            AIChatView().environmentObject(store)
         }
     }
 
@@ -10241,7 +10384,7 @@ struct ResolvePlayView: View {
             }
             guard !target.episodeGroups.isEmpty else {
                 resolveStatus =
-                    "这个片源没返回选集 · 请再换一个源"
+                    "这个片源没返回选集 · 点下面换源试试"
                 resolved = nil
                 item = target
                 switchGeneration += 1
@@ -10324,39 +10467,56 @@ struct ResolvePlayView: View {
     /// 解析一集并封总截止：插件/网关/嗅探各自超时
     /// 串起来最坏两分多钟，整段 25 秒到点判解析
     /// 失败并自动换线（见 ResolveDeadline）。
-    /// 被取消的解析后台自己收尾，不堵界面。
+    ///
+    /// 不能用 withThrowingTaskGroup 做竞速：任务组
+    /// 退出前必须等全部子任务收尾，而插件 JS 调用
+    /// （信号量等 Promise 30 秒）、嗅探（continuation
+    /// 等 WKWebView）都不响应取消，截止任务先抛错
+    /// 也要陪等解析跑完，25 秒截止形同虚设，解析
+    /// 页骨架屏看着卡死（1711 iPad 真机）。改非
+    /// 结构化竞速：先到者恢复 continuation，输家
+    /// 只发取消、不等待，后台自己收尾。
     private func resolveEpisode(_ target: Episode) async throws
         -> APIClient.PlayResult {
         let site = store.site(forKey: item.siteKey)
-        return try await withThrowingTaskGroup(
-            of: APIClient.PlayResult.self
-        ) { group in
-            group.addTask {
-                var result = try await APIClient.resolvePlay(
-                    site: site,
-                    flag: target.sourceName,
-                    episodeURL: target.urlString
-                )
-                if result.needsSniffing {
-                    result.url = try await Sniffer.sniff(
-                        pageURL: result.url,
-                        headers: result.headers
-                    )
-                    result.needsSniffing = false
+        let race = ResolveRaceBox()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation {
+                (continuation: CheckedContinuation<
+                    APIClient.PlayResult, Error>) in
+                race.setContinuation(continuation)
+                let work = Task {
+                    do {
+                        var result = try await APIClient
+                            .resolvePlay(
+                                site: site,
+                                flag: target.sourceName,
+                                episodeURL: target.urlString
+                            )
+                        if result.needsSniffing {
+                            result.url = try await Sniffer
+                                .sniff(
+                                    pageURL: result.url,
+                                    headers: result.headers
+                                )
+                            result.needsSniffing = false
+                        }
+                        race.finish(.success(result))
+                    } catch {
+                        race.finish(.failure(error))
+                    }
                 }
-                return result
+                let deadline = Task {
+                    try? await Task.sleep(for: .seconds(
+                        ResolveDeadline.seconds))
+                    guard !Task.isCancelled else { return }
+                    race.finish(.failure(PlayerError.message(
+                        "这条线解析太久 · 正在换下一条试试")))
+                }
+                race.setTasks([work, deadline])
             }
-            group.addTask {
-                try await Task.sleep(for: .seconds(
-                    ResolveDeadline.seconds))
-                throw PlayerError.message(
-                    "这条线解析太久 · 正在换下一条试试")
-            }
-            guard let first = try await group.next() else {
-                throw PlayerError.emptyResponse
-            }
-            group.cancelAll()
-            return first
+        } onCancel: {
+            race.finish(.failure(CancellationError()))
         }
     }
 
@@ -10391,6 +10551,13 @@ struct ResolvePlayView: View {
     @discardableResult
     private func autoSwitchLine() -> Bool {
         triedEpisodeURLs.insert(episode.urlString)
+        // 自动换线封顶 3 条（ResolveDeadline 口径）：
+        // 线路多的源每条等满截止能串十几条、几分钟
+        // 骨架屏，看着就是卡死；试满停下明说，用户
+        // 亲手选线/选集会重置已试集合重新算。
+        guard ResolveDeadline.shouldSwitchLineOnFailure(
+            triedLineCount: triedEpisodeURLs.count)
+        else { return false }
         let candidate = item.episodeGroups
             .flatMap(\.episodes)
             .first {

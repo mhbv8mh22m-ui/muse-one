@@ -59,14 +59,13 @@ enum PortraitPlayerLogic {
                                 height: windowHeight)
     }
 
-    /// 点海报直达竖屏播放：只手机当前竖屏时生效；
-    /// 横屏与 iPad 保持原详情逻辑。尺寸未量到不猜，
-    /// 等量到真实窗口再决定，避免横屏闪进竖屏页。
+    /// 点海报直接进播放（2026-12-27 用户定版）：
+    /// iPhone/iPad 不分横竖一律直达播放页自动找源，
+    /// 不停解析页/详情页；尺寸未量到不猜。
     static func shouldDirectPortraitPlay(
         isPad: Bool, windowWidth: Double,
         windowHeight: Double) -> Bool {
-        !isPad && windowWidth > 0 && windowHeight > 0
-            && windowHeight >= windowWidth
+        windowWidth > 0 && windowHeight > 0
     }
 
     /// 发现点海报自动起播时机：最优源详情已备好，

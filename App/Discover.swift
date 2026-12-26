@@ -728,8 +728,14 @@ struct DiscoverView: View {
                         scroll: parallaxScroll,
                         heroHeight: heroHeight),
                     anchor: .center)
+                // 大图底部颜色慢慢沉到货架底色，
+                // 和货架面顶部过渡带接成一片，
+                // 没有硬边、也不是透明玻璃。
                 LinearGradient(
-                    colors: [.clear, .black.opacity(0.82)],
+                    colors: [.clear,
+                             ReferenceBrowsePolicy.shelfTop
+                                .opacity(0.55),
+                             ReferenceBrowsePolicy.shelfTop],
                     startPoint: .center, endPoint: .bottom)
                     .allowsHitTesting(false)
                 // 顶部压暗：玻璃控件浮在海报上也看得清。
@@ -1029,8 +1035,9 @@ struct DiscoverView: View {
 
     // MARK: 货架面
 
-    /// 深炭紫货架面：压住大图下沿，上拉时像一张纸
-    /// 盖上来（大图在底下完全不动）。
+    /// 货架面：实底深色，上沿和大背景颜色
+    /// 渐变过渡、慢慢模糊融合（不是透明毛玻璃），
+    /// 上拉时盖上来（大图在底下完全不动）。
     /// 面本身铺到左边缘（侧栏玻璃底下也是这张面），
     /// 货架内容留在内容区不被侧栏压住。
     private var shelfSurface: some View {
@@ -1073,13 +1080,38 @@ struct DiscoverView: View {
         .padding(.bottom, 34 + shelfOverlap)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
-            UnevenRoundedRectangle(
-                topLeadingRadius: 24, topTrailingRadius: 24,
-                style: .continuous)
-                .fill(ReferenceBrowsePolicy.shelfGradient)
-                #if os(iOS)
-                .ignoresSafeArea(.container, edges: .leading)
-                #endif
+            // 实底货架 + 顶部过渡带：过渡带伸到
+            // 货架上沿之外盖在大图下部，颜色由
+            // 透明慢慢沉到货架底色、边缘模糊融合，
+            // 和大图底部渐变接成一片。无圆角、
+            // 无描边、不用毛玻璃。
+            ZStack(alignment: .top) {
+                Rectangle()
+                    .fill(ReferenceBrowsePolicy.shelfGradient)
+                LinearGradient(
+                    stops: [
+                        .init(color: ReferenceBrowsePolicy
+                                .shelfTop.opacity(0),
+                              location: 0),
+                        .init(color: ReferenceBrowsePolicy
+                                .shelfTop.opacity(0.38),
+                              location: 0.45),
+                        .init(color: ReferenceBrowsePolicy
+                                .shelfTop.opacity(0.82),
+                              location: 0.78),
+                        .init(color: ReferenceBrowsePolicy
+                                .shelfTop,
+                              location: 1)
+                    ],
+                    startPoint: .top, endPoint: .bottom)
+                    .frame(height: 190)
+                    .offset(y: -189)
+                    .blur(radius: 6)
+                    .allowsHitTesting(false)
+            }
+            #if os(iOS)
+            .ignoresSafeArea(.container, edges: .leading)
+            #endif
         }
         .environment(\.colorScheme, .dark)
         .animation(reduceMotion ? nil
