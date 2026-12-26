@@ -279,8 +279,12 @@ enum ResolveDeadline {
 /// 看着一直卡死。必须真往前播过起播锚点才算。
 enum PlaybackStartedLogic {
     static func isRealStart(position: Double,
-                            anchorSeconds: Double) -> Bool {
-        position.isFinite
+                            anchorSeconds: Double,
+                            rate: Double = 1) -> Bool {
+        // 续播 seek 容差落点可能已越过锚点 0.5 秒，
+        // rate=0 时只是落点不是出画，不能误标已播
+        // 把首帧看门狗关掉（1601 真机卡死）。
+        position.isFinite && rate > 0
             && position > anchorSeconds + 0.5
     }
 }
@@ -524,6 +528,63 @@ enum PlaybackWatchdog {
                 isLive: isLive,
                 speedBytesPerSecond: speedBytesPerSecond,
                 loadedBytes: loadedBytes)
+    }
+
+    /// 出画前卡顿不许开 waits：慢网单档 1080P 时
+    /// AVPlayer 等攒够缓冲永远 rate=0 停死
+    /// （1601 真机：已加载 2.7MB、进度停续播点）。
+    /// 出画前只降码率上限，出过画面才等缓冲保流畅。
+    static func stallWaitsAllowed(
+        hasStartedPlayback: Bool) -> Bool {
+        hasStartedPlayback
+    }
+
+    /// 卡顿/原地自救时前方预缓冲目标：出画前压回
+    /// 起播小缓冲（≤6 秒），出画后也封顶 15 秒，
+    /// 不套 45–270 秒的大目标让慢网一直攒不完。
+    static func stallForwardBufferSeconds(
+        isLive: Bool, stallLevel: Int,
+        hasStartedPlayback: Bool) -> Double {
+        let full = PlaybackBufferPolicy.policy(
+            isLive: isLive, stallLevel: stallLevel)
+            .forwardBufferSeconds
+        return hasStartedPlayback
+            ? min(full, 15) : min(full, 6)
+    }
+
+    /// 首帧硬截止：起播/换核/重连后约 10 秒还没
+    /// 真出画就走看门狗，不被进度抖报、续播落点、
+    /// 网速续命刷新掉。直播略短。
+    static func firstFrameDeadlineSeconds(
+        isLive: Bool) -> Double {
+        isLive ? 8 : 10
+    }
+
+    static func firstFrameDeadlineExceeded(
+        now: Date, deadline: Date?,
+        hasStartedPlayback: Bool,
+        userPaused: Bool) -> Bool {
+        guard let deadline, !hasStartedPlayback,
+              !userPaused else { return false }
+        return now >= deadline
+    }
+
+    /// 缓冲够了却 rate=0（被 waits 按住）：踢一脚
+    /// playImmediately，节流 3 秒一次；用户暂停、
+    /// 已出画、缓冲不足都不踢。
+    static func shouldKickPlayback(
+        hasStartedPlayback: Bool, userPaused: Bool,
+        bufferedAheadSeconds: Double?,
+        rate: Double,
+        secondsSinceLastKick: Double) -> Bool {
+        guard !hasStartedPlayback, !userPaused,
+              rate == 0,
+              let bufferedAheadSeconds,
+              bufferedAheadSeconds >= 3,
+              secondsSinceLastKick >= 3 else {
+            return false
+        }
+        return true
     }
 }
 

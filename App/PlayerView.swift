@@ -235,6 +235,10 @@ struct PlayerView: View {
     @State private var lastProgressPosition: Double = -1
     @State private var lastProgressAdvanceAt = Date()
     @State private var lastWatchdogTick = Date()
+    /// 首帧硬截止（起播/换核/重连时记）：到点还没
+    /// 真出画就走看门狗，不被进度抖报刷新。
+    @State private var firstFrameDeadline: Date?
+    @State private var lastKickAt = Date.distantPast
     @State private var showAudioTrackSheet = false
     @State private var companionSway = false
     @State private var durationSeconds: Double = 0
@@ -269,6 +273,7 @@ struct PlayerView: View {
     /// 只起一次；换集/重连代次变了旧回调作废。
     @State private var startupBeginToken = 0
     @State private var startupBeganToken = 0
+    @State private var startupSeekFinishedToken = 0
     @State private var nextPreloaded = false
     @State private var preloadedAsset: AVURLAsset?
     // 内核升级：失败自动换核/断线重连/卡顿分级/双核轨道
@@ -1599,12 +1604,16 @@ struct PlayerView: View {
             // 强核由 MPVPlayerView 收到 stallLevel 后
             // 在线加大 cache；VLC 缓存是起播选项，
             // 不为改缓存打断正在播的画面。
+            // 出画前不许开 waits/加大预缓冲：慢网会
+            // 永远等攒够、rate=0 停死，只降码率上限。
             player?.automaticallyWaitsToMinimizeStalling =
                 plan.level > 0
+                && PlaybackWatchdog.stallWaitsAllowed(
+                    hasStartedPlayback: hasStartedPlayback)
             player?.currentItem?.preferredForwardBufferDuration =
-                PlaybackBufferPolicy.policy(
-                    isLive: isLive, stallLevel: plan.level)
-                .forwardBufferSeconds
+                PlaybackWatchdog.stallForwardBufferSeconds(
+                    isLive: isLive, stallLevel: plan.level,
+                    hasStartedPlayback: hasStartedPlayback)
             // 自救降档与用户分辨率档位取更低的那个，
             // 不把用户选的低档冲回高码率。
             applyResolutionToSystemItem(player?.currentItem)
@@ -2143,6 +2152,14 @@ struct PlayerView: View {
         lastProgressPosition = nowSeconds
         lastProgressAdvanceAt = now
         lastWatchdogTick = now
+        // 首帧硬截止跟着每次起播/换核/重连重记；
+        // 已出画不再需要。进度抖报不走这里，
+        // 刷新不掉截止。
+        firstFrameDeadline = hasStartedPlayback
+            ? nil
+            : now.addingTimeInterval(
+                PlaybackWatchdog.firstFrameDeadlineSeconds(
+                    isLive: isLive))
     }
 
     /// 看门狗超时：没出画面先救回/换核，播到一半
@@ -2203,9 +2220,9 @@ struct PlayerView: View {
             player.automaticallyWaitsToMinimizeStalling = true
             player.currentItem?
                 .preferredForwardBufferDuration =
-                PlaybackBufferPolicy.policy(
-                    isLive: isLive, stallLevel: stallLevel)
-                .forwardBufferSeconds
+                PlaybackWatchdog.stallForwardBufferSeconds(
+                    isLive: isLive, stallLevel: stallLevel,
+                    hasStartedPlayback: hasStartedPlayback)
             applyResolutionToSystemItem(player.currentItem)
             let target = max(0, nowSeconds
                 - PlaybackWatchdog.inPlaceSeekBackSeconds)
@@ -2440,12 +2457,36 @@ struct PlayerView: View {
                 setBuffering(true)
             }
         }
+        if hasStartedPlayback {
+            firstFrameDeadline = nil
+        } else if !useExternalKernel, let player,
+                  PlaybackWatchdog.shouldKickPlayback(
+                      hasStartedPlayback: hasStartedPlayback,
+                      userPaused: userPaused,
+                      bufferedAheadSeconds:
+                          bufferedAheadSeconds(),
+                      rate: Double(player.rate),
+                      secondsSinceLastKick:
+                          now.timeIntervalSince(lastKickAt)) {
+            // 缓冲够了却 rate=0：被 waits 按住了，
+            // 撤等待、踢一脚先出画（3 秒节流）。
+            lastKickAt = now
+            player.automaticallyWaitsToMinimizeStalling =
+                false
+            player.playImmediately(atRate: Float(rate))
+        }
         // 用户暂停/拖进度时不判超时，计时跟着顺延，
         // 恢复播放后重新给足等待时间。
         guard !userPaused, !isScrubbing else {
             bufferingSince = now
             if bufferingElapsed != 0 { bufferingElapsed = 0 }
             lastProgressAdvanceAt = now
+            if !hasStartedPlayback {
+                firstFrameDeadline = now.addingTimeInterval(
+                    PlaybackWatchdog
+                        .firstFrameDeadlineSeconds(
+                            isLive: isLive))
+            }
             return
         }
         if !hasStartedPlayback {
@@ -2454,14 +2495,29 @@ struct PlayerView: View {
             let elapsed = now.timeIntervalSince(
                 lastProgressAdvanceAt)
             if statsDue { bufferingElapsed = elapsed }
-            if PlaybackWatchdog.noFrameTimedOut(
-                secondsSinceAdvance: elapsed,
-                hasStartedPlayback: hasStartedPlayback,
-                isLive: isLive,
-                speedBytesPerSecond: trafficSpeed,
-                loadedBytes: sessionDownloadedBytes) {
-                setBuffering(true)
-                handleWatchdogTimeout()
+            // 首帧硬截止与网速伸缩超时任一到点就自救：
+            // 硬截止不被进度抖报/续播落点刷新，
+            // 数据在下也不无限续命。
+            if PlaybackWatchdog.firstFrameDeadlineExceeded(
+                   now: now, deadline: firstFrameDeadline,
+                   hasStartedPlayback: hasStartedPlayback,
+                   userPaused: userPaused)
+                || PlaybackWatchdog.noFrameTimedOut(
+                    secondsSinceAdvance: elapsed,
+                    hasStartedPlayback: hasStartedPlayback,
+                    isLive: isLive,
+                    speedBytesPerSecond: trafficSpeed,
+                    loadedBytes: sessionDownloadedBytes) {
+                if PlaybackWatchdog.shouldAct(
+                    failureHandled: failureHandled,
+                    recoveryExhausted: recoveryExhausted,
+                    userPaused: userPaused) {
+                    setBuffering(true)
+                    handleWatchdogTimeout()
+                } else {
+                    // 已在自救/终态：清截止，不每拍重复喊。
+                    firstFrameDeadline = nil
+                }
             }
         } else if isBuffering {
             let elapsed = now.timeIntervalSince(bufferingSince)
@@ -2695,6 +2751,11 @@ struct PlayerView: View {
             return
         }
         AudioRoute.activatePlayback()
+        if !hasStartedPlayback {
+            firstFrameDeadline = Date().addingTimeInterval(
+                PlaybackWatchdog.firstFrameDeadlineSeconds(
+                    isLive: isLive))
+        }
         // 下一集预热过的资产直接复用，衔接不用从零加载。
         let asset = NextEpisodeAssetCache.shared.take(urlString: urlString)
             ?? AVURLAsset(url: url, options: [
@@ -2728,9 +2789,12 @@ struct PlayerView: View {
         // 起播先小预缓冲出画（默认设定 30 秒起播
         // 就套会拖慢 HLS 首帧），顺播放开起播
         // 低码率时升回设定值。
+        // 出画前一律小预缓冲（≤6 秒），卡过几轮
+        // 重连也不套大目标；出过画面重连封顶 15 秒。
         item.preferredForwardBufferDuration =
-            PlaybackBufferPolicy.startupForwardBufferSeconds(
-                isLive: isLive, stallLevel: stallLevel)
+            PlaybackWatchdog.stallForwardBufferSeconds(
+                isLive: isLive, stallLevel: stallLevel,
+                hasStartedPlayback: hasStartedPlayback)
         item.canUseNetworkResourcesForLiveStreamingWhilePaused = isLive
         // HDR 动态映射/增强层：逐帧 HDR 元数据开关（下次播放生效）。
         item.appliesPerFrameHDRDisplayMetadata =
@@ -2771,8 +2835,14 @@ struct PlayerView: View {
             await applyBetaColorConversion(item: item, asset: asset)
         }
         let avPlayer = AVPlayer(playerItem: item)
+        // 出画前不许 waits：上一轮卡过 stallLevel>0
+        // 时旧写法起播就等攒够，慢网停死。
+        let waitsAtStartup = bufferPolicy
+            .waitsToMinimizeStalling
+            && PlaybackWatchdog.stallWaitsAllowed(
+                hasStartedPlayback: hasStartedPlayback)
         avPlayer.automaticallyWaitsToMinimizeStalling =
-            bufferPolicy.waitsToMinimizeStalling
+            waitsAtStartup
         avPlayer.allowsExternalPlayback = true // AirPlay
         player = avPlayer
 
@@ -2790,7 +2860,7 @@ struct PlayerView: View {
                   self.startupBeganToken != beginToken,
                   !self.userPaused else { return }
             self.startupBeganToken = beginToken
-            if bufferPolicy.waitsToMinimizeStalling {
+            if waitsAtStartup {
                 avPlayer.play()
                 avPlayer.rate = Float(self.rate)
             } else {
@@ -2810,11 +2880,40 @@ struct PlayerView: View {
                            preferredTimescale: 600),
                 toleranceBefore: tolerance,
                 toleranceAfter: tolerance) { _ in
-                Task { @MainActor in beginPlayback() }
+                Task { @MainActor in
+                    self.startupSeekFinishedToken = beginToken
+                    beginPlayback()
+                }
             }
             DispatchQueue.main.asyncAfter(
-                deadline: .now() + 2) {
-                Task { @MainActor in beginPlayback() }
+                deadline: .now() + 2) { [weak avPlayer] in
+                Task { @MainActor in
+                    guard let avPlayer,
+                          self.player === avPlayer,
+                          self.startupBeginToken == beginToken,
+                          self.startupBeganToken != beginToken,
+                          self.startupSeekFinishedToken
+                              != beginToken else { return }
+                    // seek 2 秒没完成就直接播会先下
+                    // 片头分片抢带宽：取消重 seek 一次，
+                    // 再给 1.5 秒兜底才先播，不无限等。
+                    avPlayer.currentItem?.cancelPendingSeeks()
+                    avPlayer.seek(
+                        to: CMTime(seconds: startTarget,
+                                   preferredTimescale: 600),
+                        toleranceBefore: tolerance,
+                        toleranceAfter: tolerance) { _ in
+                        Task { @MainActor in
+                            self.startupSeekFinishedToken =
+                                beginToken
+                            beginPlayback()
+                        }
+                    }
+                    DispatchQueue.main.asyncAfter(
+                        deadline: .now() + 1.5) {
+                        Task { @MainActor in beginPlayback() }
+                    }
+                }
             }
         } else {
             beginPlayback()
@@ -2840,7 +2939,8 @@ struct PlayerView: View {
                 // 首帧看门狗不被误关。
                 if PlaybackStartedLogic.isRealStart(
                     position: time.seconds,
-                    anchorSeconds: startupAnchorSeconds) {
+                    anchorSeconds: startupAnchorSeconds,
+                    rate: Double(player?.rate ?? 0)) {
                     hasStartedPlayback = true
                 }
                 if let duration = player?.currentItem?.duration.seconds,

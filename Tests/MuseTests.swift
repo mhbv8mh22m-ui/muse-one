@@ -1787,6 +1787,73 @@ extension MuseTests {
                 isLive: false, stallLevel: 1),
             PlaybackBufferPolicy.policy(isLive: false, stallLevel: 1)
                 .forwardBufferSeconds)
+        // 出画前卡顿不开 waits、不加大预缓冲
+        // （1601 真机慢网停死）；出画后才等缓冲，
+        // 前方目标封顶 15 秒不套大值。
+        XCTAssertFalse(PlaybackWatchdog.stallWaitsAllowed(
+            hasStartedPlayback: false))
+        XCTAssertTrue(PlaybackWatchdog.stallWaitsAllowed(
+            hasStartedPlayback: true))
+        XCTAssertLessThanOrEqual(
+            PlaybackWatchdog.stallForwardBufferSeconds(
+                isLive: false, stallLevel: 2,
+                hasStartedPlayback: false), 6)
+        XCTAssertLessThanOrEqual(
+            PlaybackWatchdog.stallForwardBufferSeconds(
+                isLive: false, stallLevel: 2,
+                hasStartedPlayback: true), 15)
+        // 首帧硬截止：到点未出画必触发，出画/暂停不触发。
+        let deadline = now.addingTimeInterval(10)
+        XCTAssertFalse(
+            PlaybackWatchdog.firstFrameDeadlineExceeded(
+                now: now, deadline: deadline,
+                hasStartedPlayback: false, userPaused: false))
+        XCTAssertTrue(
+            PlaybackWatchdog.firstFrameDeadlineExceeded(
+                now: deadline, deadline: deadline,
+                hasStartedPlayback: false, userPaused: false))
+        XCTAssertFalse(
+            PlaybackWatchdog.firstFrameDeadlineExceeded(
+                now: deadline, deadline: deadline,
+                hasStartedPlayback: true, userPaused: false))
+        XCTAssertFalse(
+            PlaybackWatchdog.firstFrameDeadlineExceeded(
+                now: deadline, deadline: deadline,
+                hasStartedPlayback: false, userPaused: true))
+        XCTAssertFalse(
+            PlaybackWatchdog.firstFrameDeadlineExceeded(
+                now: deadline, deadline: nil,
+                hasStartedPlayback: false, userPaused: false))
+        // 缓冲够却 rate=0 踢播：节流/暂停/已出画不踢。
+        XCTAssertTrue(PlaybackWatchdog.shouldKickPlayback(
+            hasStartedPlayback: false, userPaused: false,
+            bufferedAheadSeconds: 5, rate: 0,
+            secondsSinceLastKick: 3))
+        XCTAssertFalse(PlaybackWatchdog.shouldKickPlayback(
+            hasStartedPlayback: false, userPaused: false,
+            bufferedAheadSeconds: 5, rate: 0,
+            secondsSinceLastKick: 1))
+        XCTAssertFalse(PlaybackWatchdog.shouldKickPlayback(
+            hasStartedPlayback: false, userPaused: true,
+            bufferedAheadSeconds: 5, rate: 0,
+            secondsSinceLastKick: 9))
+        XCTAssertFalse(PlaybackWatchdog.shouldKickPlayback(
+            hasStartedPlayback: true, userPaused: false,
+            bufferedAheadSeconds: 5, rate: 0,
+            secondsSinceLastKick: 9))
+        XCTAssertFalse(PlaybackWatchdog.shouldKickPlayback(
+            hasStartedPlayback: false, userPaused: false,
+            bufferedAheadSeconds: 2, rate: 0,
+            secondsSinceLastKick: 9))
+        XCTAssertFalse(PlaybackWatchdog.shouldKickPlayback(
+            hasStartedPlayback: false, userPaused: false,
+            bufferedAheadSeconds: 5, rate: 1,
+            secondsSinceLastKick: 9))
+        // 续播落点 rate=0 不算出画，真播过锚点才算。
+        XCTAssertFalse(PlaybackStartedLogic.isRealStart(
+            position: 355, anchorSeconds: 354, rate: 0))
+        XCTAssertTrue(PlaybackStartedLogic.isRealStart(
+            position: 355, anchorSeconds: 354, rate: 1))
     }
 
     func testSmartKernelFormatsAndStrongSlot() {
