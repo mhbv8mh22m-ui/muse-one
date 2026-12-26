@@ -2,4 +2,4 @@
 # "Release to TestFlight" run: ios | tvos | both
 # Current: ios (iPhone Ad Hoc direct install with the latest fixes).
 # Change to "ios" or "tvos" (and push) for a single-platform release.
-ios
+tvos
