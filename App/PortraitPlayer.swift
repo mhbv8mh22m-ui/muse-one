@@ -658,6 +658,10 @@ struct PortraitPlayerInfo: View {
     /// 不跟视频抢慢网带宽；出画或等够几秒再补。
     var secondaryLoadsDeferred: Bool = false
     var onSelectEpisode: ((Episode) -> Void)?
+    /// 换片源选中：交回父级原地换源（播放页原地换地址、
+    /// 详情页原地换条目再推播放），不在换源弹窗里再推
+    /// 一个播放页叠在后面那页上（真机双界面）。
+    var onSwitchSourceItem: ((VodItem, Episode?) -> Void)?
     var onDownload: () -> Void
     var onToggleFavorite: () -> Void
     var onAssistant: () -> Void = {}
@@ -1216,7 +1220,18 @@ struct PortraitPlayerInfo: View {
                 for: SourceSearchContext.self) { context in
                 SearchView(initialKeyword: context.title,
                            onBack: { sourceNavPath.removeAll() },
-                           context: context)
+                           context: context,
+                           onPickSourceItem: { picked, pickedEpisode in
+                               // 先收弹窗再交回父级原地换源，
+                               // 不在弹窗导航栈里推播放页。
+                               showSourceSheet = false
+                               sourceNavPath = []
+                               DispatchQueue.main.asyncAfter(
+                                   deadline: .now() + 0.35) {
+                                   onSwitchSourceItem?(
+                                       picked, pickedEpisode)
+                               }
+                           })
             }
             .navigationTitle("换源")
             #if os(iOS)

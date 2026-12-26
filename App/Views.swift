@@ -3611,6 +3611,13 @@ struct DetailView: View {
             onSelectEpisode: { episode in
                 selectedEpisode = episode
             },
+            onSwitchSourceItem: { picked, pickedEpisode in
+                // 详情页换源：原地换条目，再导航推一次
+                // 播放页（全屏单界面），不在换源弹窗里
+                // 推播放叠在详情上。
+                switchDetailSource(to: picked,
+                                   episode: pickedEpisode)
+            },
             onDownload: { downloadPlayEpisode() },
             onToggleFavorite: {
                 store.toggleFavorite(item)
@@ -3736,6 +3743,30 @@ struct DetailView: View {
         }
     }
 
+    /// 换源选中新片源：换条目、补详情、推播放页。
+    /// 选了具体集就播那集，没选播续播集/第一集。
+    private func switchDetailSource(to picked: VodItem,
+                                    episode: Episode?) {
+        item = picked
+        Task { @MainActor in
+            if item.episodeGroups.isEmpty,
+               let site = store.site(forKey: item.siteKey),
+               let full = try? await APIClient.detail(
+                   site: site, vodId: item.vodId) {
+                item = full
+            }
+            if let episode,
+               item.episodeGroups.flatMap(\.episodes)
+                   .contains(where: {
+                       $0.urlString == episode.urlString
+                   }) {
+                selectedEpisode = episode
+            } else {
+                selectedEpisode = playEpisode
+            }
+        }
+    }
+
     /// Search results sometimes lack play URLs; fetch the full detail.
     private func loadDetailIfNeeded() async {
         guard item.episodeGroups.isEmpty,
@@ -3811,6 +3842,10 @@ struct SearchView: View {
     /// 点进来的那部片（海报 / 年份），做背景海报
     /// 和预告；普通搜索没有，照旧纯背景。
     var context: SourceSearchContext? = nil
+    /// 换源入口选中片源：交回父级原地换源，不在本页
+    /// 导航栈里再推播放页（弹窗里推会叠出两个界面）。
+    /// 普通找片源不传，照常推播放页。
+    var onPickSourceItem: ((VodItem, Episode?) -> Void)? = nil
     @EnvironmentObject private var store: Store
     @Environment(\.dismiss) private var dismiss
     @State private var keyword: String
@@ -3892,10 +3927,12 @@ struct SearchView: View {
 
     init(initialKeyword: String = "",
          onBack: (() -> Void)? = nil,
-         context: SourceSearchContext? = nil) {
+         context: SourceSearchContext? = nil,
+         onPickSourceItem: ((VodItem, Episode?) -> Void)? = nil) {
         self.initialKeyword = initialKeyword
         self.onBack = onBack
         self.context = context
+        self.onPickSourceItem = onPickSourceItem
         _keyword = State(initialValue: initialKeyword)
         _searching = State(initialValue: !initialKeyword.isEmpty)
         _searched = State(initialValue: !initialKeyword.isEmpty)
@@ -4556,18 +4593,33 @@ struct SearchView: View {
             == item.episodeGroups.first?
             .episodes.first?.id
         let play = prefetchedPlay[item.id + "|" + episode.id]
-        return NavigationLink {
-            ResolvePlayView(
-                item: item, episode: episode,
-                initialResolvedURL: play?.url,
-                initialHeaders: play?.headers ?? [:],
-                initialEpisodeID: play == nil ? nil : episode.id)
-        } label: {
-            DetailEpisodeChip(
-                label: label, selected: selected,
-                watched: store.savedPosition(
-                    itemTitle: item.title,
-                    episode: episode) > 5)
+        return Group {
+            if let onPickSourceItem {
+                Button {
+                    onPickSourceItem(item, episode)
+                } label: {
+                    DetailEpisodeChip(
+                        label: label, selected: selected,
+                        watched: store.savedPosition(
+                            itemTitle: item.title,
+                            episode: episode) > 5)
+                }
+            } else {
+                NavigationLink {
+                    ResolvePlayView(
+                        item: item, episode: episode,
+                        initialResolvedURL: play?.url,
+                        initialHeaders: play?.headers ?? [:],
+                        initialEpisodeID: play == nil
+                            ? nil : episode.id)
+                } label: {
+                    DetailEpisodeChip(
+                        label: label, selected: selected,
+                        watched: store.savedPosition(
+                            itemTitle: item.title,
+                            episode: episode) > 5)
+                }
+            }
         }
         .buttonStyle(.droplet)
         .accessibilityLabel(episode.title)
@@ -4576,7 +4628,9 @@ struct SearchView: View {
     @ViewBuilder
     private var sheetRelatedSection: some View {
         let related = Array(relatedResults.prefix(12))
-        if !related.isEmpty {
+        // 换源模式不露相关推荐：点进去推详情再推播放
+        // 又叠出两个界面；换源只选同名片源原地换。
+        if !related.isEmpty, onPickSourceItem == nil {
             VStack(alignment: .leading, spacing: 12) {
                 Text("相关推荐")
                     .font(.title3.weight(.bold))
@@ -4695,6 +4749,25 @@ struct SearchView: View {
     /// 片源列表卡：透明玻璃浮在背景底部，一次
     /// 露五个源，往下滑看后面；快、画质好的
     /// 在前面（AutoSourcePicker 排序）。
+    /// 片源行：只显示名称和分辨率，不带名次、速度、图标。
+    private func sourceRowLabel(_ item: VodItem) -> some View {
+        HStack(spacing: 8) {
+            Text(item.siteName)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            if let resolution = AutoSourcePicker
+                .resolutionLabel(item) {
+                Text(resolution)
+                    .font(.footnote)
+                    .foregroundStyle(.white.opacity(0.8))
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: AutoSourceCardLayout.sourceRowHeight)
+        .contentShape(Rectangle())
+    }
+
     private var sourceListCard: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
@@ -4757,34 +4830,26 @@ struct SearchView: View {
                         ForEach(Array(
                             rankedSources.enumerated()),
                             id: \.element.id) { index, item in
-                            NavigationLink {
-                                AutoPlayBestView(
-                                    item: prefetchedDetails[item.id]
-                                        ?? item,
-                                    prefetchedPlay: prefetchedPlay)
-                            } label: {
-                                // 只显示名称和分辨率，
-                                // 不带名次、速度、图标。
-                                HStack(spacing: 8) {
-                                    Text(item.siteName)
-                                        .font(.subheadline
-                                            .weight(.semibold))
-                                        .lineLimit(1)
-                                    Spacer(minLength: 0)
-                                    if let resolution =
-                                        AutoSourcePicker
-                                            .resolutionLabel(item) {
-                                        Text(resolution)
-                                            .font(.footnote)
-                                            .foregroundStyle(
-                                                .white.opacity(0.8))
+                            Group {
+                                if let onPickSourceItem {
+                                    Button {
+                                        onPickSourceItem(
+                                            prefetchedDetails[item.id]
+                                                ?? item, nil)
+                                    } label: {
+                                        sourceRowLabel(item)
+                                    }
+                                } else {
+                                    NavigationLink {
+                                        AutoPlayBestView(
+                                            item: prefetchedDetails[
+                                                item.id] ?? item,
+                                            prefetchedPlay:
+                                                prefetchedPlay)
+                                    } label: {
+                                        sourceRowLabel(item)
                                     }
                                 }
-                                .padding(.horizontal, 12)
-                                .frame(height:
-                                    AutoSourceCardLayout
-                                        .sourceRowHeight)
-                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.droplet)
                             if index < rankedSources.count - 1 {
@@ -9243,22 +9308,23 @@ struct PlaybackHistoryView: View {
 /// hands the direct URL (and any required headers) to the player.
 struct ResolvePlayView: View {
     @EnvironmentObject private var store: Store
-    let item: VodItem
+    /// 当前条目：换片源时原地替换，不新推播放页。
+    @State var item: VodItem
     @State var episode: Episode
     /// 历史/继续观看首集已是解析后直链：直接播，
     /// 不拿直链再走一遍插件解析（会解析失败）。
     /// 换集后 episode 换成选集原始地址，照常解析。
-    var initialResolvedURL: String?
-    var initialHeaders: [String: String] = [:]
+    @State var initialResolvedURL: String?
+    @State var initialHeaders: [String: String] = [:]
     /// 预解析直链对应哪一集：原始集地址与直链不同，
     /// 靠集 id 对上才用，换集后照常重新解析。
-    var initialEpisodeID: String?
+    @State var initialEpisodeID: String?
     /// 历史续播：initialResolvedURL 是存下来的旧
     /// 直链，可能过期/缺请求头。进页先按原集重新
     /// 解析拿新直链+请求头，失败才用旧直链兜底。
     /// 找片源预解析是刚解析的新直链，不设这个，
     /// 直接播不拖慢起播。
-    var refreshInitialResolved = false
+    @State var refreshInitialResolved = false
     /// 只给明确的全屏上下文用（TV、横屏选集条换集）：
     /// 手机/iPad 的正在播放、历史、助手续播都不传，
     /// 竖着进信息页、横着自动全屏。
@@ -9274,6 +9340,9 @@ struct ResolvePlayView: View {
     @State private var triedEpisodeURLs: Set<String> = []
     /// 用户切到全屏后换集/连播保持全屏，不掉回竖屏页。
     @State private var preferFullscreen: Bool
+    /// 换源代次：新源集地址恰好与旧集相同时也强制
+    /// 重新解析/重建播放器，不沿用旧源画面。
+    @State private var switchGeneration = 0
 
     init(item: VodItem, episode: Episode,
          initialResolvedURL: String? = nil,
@@ -9281,12 +9350,15 @@ struct ResolvePlayView: View {
          initialEpisodeID: String? = nil,
          refreshInitialResolved: Bool = false,
          startsFullscreen: Bool = false) {
-        self.item = item
+        _item = State(initialValue: item)
         _episode = State(initialValue: episode)
-        self.initialResolvedURL = initialResolvedURL
-        self.initialHeaders = initialHeaders
-        self.initialEpisodeID = initialEpisodeID
-        self.refreshInitialResolved = refreshInitialResolved
+        _initialResolvedURL = State(
+            initialValue: initialResolvedURL)
+        _initialHeaders = State(initialValue: initialHeaders)
+        _initialEpisodeID = State(
+            initialValue: initialEpisodeID)
+        _refreshInitialResolved = State(
+            initialValue: refreshInitialResolved)
         self.startsFullscreen = startsFullscreen
         _preferFullscreen = State(
             initialValue: startsFullscreen)
@@ -9324,6 +9396,10 @@ struct ResolvePlayView: View {
                         }
                         episode = selected
                     },
+                    onSwitchSourceItem: { picked, pickedEpisode in
+                        switchSource(to: picked,
+                                     episode: pickedEpisode)
+                    },
                     onFullscreenChange: { fullscreen in
                         preferFullscreen = fullscreen
                     },
@@ -9333,7 +9409,8 @@ struct ResolvePlayView: View {
                         autoSwitchLine()
                     }
                 )
-                .id(episode.urlString)
+                .id("\(item.id)|\(switchGeneration)|"
+                    + episode.urlString)
               }
             } else {
                 PosterWallSkeleton(
@@ -9343,7 +9420,8 @@ struct ResolvePlayView: View {
                            maxHeight: .infinity)
             }
         }
-        .task(id: episode.urlString) {
+        .task(id: "\(switchGeneration)|"
+            + episode.urlString) {
             resolved = nil
             triedEpisodeURLs.insert(episode.urlString)
             resolveStatus = triedEpisodeURLs.count > 1
@@ -9381,6 +9459,59 @@ struct ResolvePlayView: View {
                 resolveStatus =
                     "这条线解析失败 · 其它线路也试过了，请返回换个源"
             }
+        }
+    }
+
+    /// 手动换片源：原地换条目+同集续播，只换地址
+    /// 不新推/新弹播放页，全程一个界面。选中具体集
+    /// 播那集；只选了源则按集名/位置在新源找同一集，
+    /// 找不到播续播集/第一集。新源没带选集先补详情，
+    /// 补不到停在解析页明说，不叠界面。
+    private func switchSource(to picked: VodItem,
+                              episode pickedEpisode: Episode?) {
+        let currentTitle = episode.title
+        let currentIndex = currentPosition?.index
+        Task { @MainActor in
+            var target = picked
+            if target.episodeGroups.isEmpty,
+               let site = store.site(forKey: target.siteKey),
+               let full = try? await APIClient.detail(
+                   site: site, vodId: target.vodId) {
+                target = full
+            }
+            guard !target.episodeGroups.isEmpty else {
+                resolveStatus =
+                    "这个片源没返回选集 · 请再换一个源"
+                resolved = nil
+                item = target
+                switchGeneration += 1
+                return
+            }
+            let next: Episode?
+            if let pickedEpisode,
+               target.episodeGroups.flatMap(\.episodes)
+                   .contains(where: {
+                       $0.urlString == pickedEpisode.urlString
+                   }) {
+                next = pickedEpisode
+            } else {
+                next = target.episodeGroups.first.flatMap {
+                    PortraitPlayerLogic.matchingEpisode(
+                        in: $0.episodes,
+                        currentTitle: currentTitle,
+                        currentIndex: currentIndex)
+                } ?? store.resumeEpisode(for: target)
+            }
+            guard let next else { return }
+            triedEpisodeURLs = []
+            initialResolvedURL = nil
+            initialHeaders = [:]
+            initialEpisodeID = nil
+            refreshInitialResolved = false
+            resolved = nil
+            item = target
+            episode = next
+            switchGeneration += 1
         }
     }
 

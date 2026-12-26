@@ -61,6 +61,9 @@ struct PlayerView: View {
     var startsInPortrait: Bool = false
     /// 竖屏页选集/换线路：交回 ResolvePlayView 解析新地址。
     var onSelectEpisode: ((Episode) -> Void)?
+    /// 竖屏页换片源：交回 ResolvePlayView 原地换条目续播，
+    /// 不新弹/新推播放页叠层。
+    var onSwitchSourceItem: ((VodItem, Episode?) -> Void)?
     /// 全屏/竖屏模式变化回调：换集重建播放页时保持当前模式，
     /// 全屏连播不掉回竖屏页。
     var onFullscreenChange: ((Bool) -> Void)?
@@ -617,6 +620,7 @@ struct PlayerView: View {
                         secondaryLoadsDeferred:
                             secondaryLoadsDeferred,
                         onSelectEpisode: onSelectEpisode,
+                        onSwitchSourceItem: onSwitchSourceItem,
                         onDownload: { downloadCurrent() },
                         onToggleFavorite: {
                             store.toggleFavorite(vodItem)
