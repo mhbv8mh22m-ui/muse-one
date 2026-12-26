@@ -485,9 +485,35 @@ struct PosterWallSkeleton: View {
     var posterURLs: [URL] = []
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pulse = false
+    /// 实测可用宽度：骨架列数按宽度算。旧版写死 3 列，
+    /// iPad 横屏每格被撑到约 390pt 宽、两行占满整屏，
+    /// 标签被挤出屏外，看起来像整页卡死（2026-12-26
+    /// iPad 真机「点播卡死」截图正是这个骨架）。
+    @State private var measuredWidth: CGFloat = 0
+
+    /// 解析页（给了海报组）保持 3 列晃动卡设计；
+    /// 海报墙骨架按真实海报墙卡宽（约 190pt）排列，
+    /// 手机 3 列不变，iPad 横屏约 6 列、竖屏约 4 列。
+    private var columnCount: Int {
+        guard posterURLs.isEmpty else { return 3 }
+        let width = measuredWidth > 0 ? measuredWidth : 390
+        return min(8, max(3, Int((width + 6) / 196)))
+    }
 
     var body: some View {
         VStack(spacing: 14) {
+            // 标签放骨架上方并带转圈：旧版标签在骨架
+            // 下方，iPad 上被巨格挤出屏外，用户看不到
+            // 「加载中」只看到黑格子，以为卡死。
+            if let label {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text(label)
+                        .font(.headline)
+                        .foregroundStyle(onDark || !posterURLs.isEmpty ? .white : .primary)
+                        .multilineTextAlignment(.center)
+                }
+            }
             if compact {
                 HStack(spacing: 6) {
                     ForEach(0..<3, id: \.self) { tile($0) }
@@ -495,20 +521,26 @@ struct PosterWallSkeleton: View {
                 .frame(height: 92)
             } else {
                 LazyVGrid(columns: Array(
-                    repeating: GridItem(.flexible(), spacing: 6), count: 3),
+                    repeating: GridItem(.flexible(), spacing: 6),
+                    count: columnCount),
                     spacing: 6) {
-                    ForEach(0..<6, id: \.self) { tile($0) }
+                    ForEach(0..<(columnCount * 2), id: \.self) {
+                        tile($0)
+                    }
                 }
-            }
-            if let label {
-                Text(label)
-                    .font(.headline)
-                    .foregroundStyle(onDark || !posterURLs.isEmpty ? .white : .primary)
-                    .multilineTextAlignment(.center)
             }
         }
         .padding(.horizontal, 6)
         .frame(maxWidth: .infinity)
+        .background {
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { measuredWidth = proxy.size.width }
+                    .onChange(of: proxy.size.width) { _, width in
+                        measuredWidth = width
+                    }
+            }
+        }
         .background {
             // 背景用要播放影片海报（第一张）虚化压暗
             // 垫底，晃动卡片仍是主体；海报没加载
@@ -3185,6 +3217,12 @@ struct CatalogView: View {
     @State private var loading = false
     @State private var hasMore = true
     @State private var error: String?
+    /// 加载超过 8 秒还没回来：明说源响应慢并给重试键，
+    /// 不让用户对着骨架以为卡死（2026-12-26 iPad 真机）。
+    @State private var slowLoading = false
+    /// 请求代次：切分类/重试时旧请求回来不许覆盖新结果。
+    @State private var loadGeneration = 0
+    @State private var loadTask: Task<Void, Never>?
 
     var body: some View {
         ScrollView {
@@ -3202,9 +3240,21 @@ struct CatalogView: View {
                 }
 
                 if let error {
-                    EmptyHint(title: "加载失败", message: error)
+                    VStack(spacing: 4) {
+                        EmptyHint(title: "加载失败", message: error)
+                        retryButton
+                    }
                 } else if items.isEmpty && loading {
                     PosterWallSkeleton(label: "海报加载中…")
+                    if slowLoading {
+                        VStack(spacing: 10) {
+                            Text("这个源响应慢，还在等它回话…")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                            retryButton
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
                 } else if items.isEmpty {
                     EmptyHint(title: "这里还没有内容", message: "换个分类试试。")
                 } else {
@@ -3221,7 +3271,7 @@ struct CatalogView: View {
                                 // 接近墙底自动续载，不用手动点
                                 if index >= items.count - 6, hasMore,
                                    !loading {
-                                    Task { await load(page: page + 1) }
+                                    startLoad(page: page + 1)
                                 }
                             }
                         }
@@ -3240,6 +3290,8 @@ struct CatalogView: View {
         .onDisappear {
             // 返回仓内源列表时这个源卡放大高亮。
             store.markRecentSite(key: site.key, label: "刚看过")
+            // 离开就掐掉在飞的请求，不占带宽等慢源。
+            loadTask?.cancel()
         }
         .task {
             guard site.isSupported else {
@@ -3247,15 +3299,35 @@ struct CatalogView: View {
                     .localizedDescription
                 return
             }
-            categories = (try? await APIClient.categories(site: site)) ?? []
-            await load(page: 1)
+            // 分类与第一页片单并行拉：旧版串行，慢源光
+            // 分类就等 20 秒×重试，片单还没开始拉，
+            // 骨架一挂一两分钟像卡死。谁先回来谁先上屏。
+            async let fetchedCategories =
+                try? await APIClient.categories(site: site)
+            startLoad(page: 1)
+            categories = await fetchedCategories ?? []
         }
+    }
+
+    private var retryButton: some View {
+        Button {
+            startLoad(page: 1)
+        } label: {
+            Label("重新加载", systemImage: "arrow.clockwise")
+                .font(.subheadline.weight(.bold))
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
+                .background(Theme.amberGradient, in: Capsule())
+                .foregroundStyle(Theme.onAmber)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.droplet)
     }
 
     private func categoryChip(name: String, id: String?) -> some View {
         Button(name) {
             selectedCategory = id
-            Task { await load(page: 1) }
+            startLoad(page: 1)
         }
         .font(.subheadline.weight(.semibold))
         .padding(.horizontal, 15).padding(.vertical, 8)
@@ -3266,13 +3338,40 @@ struct CatalogView: View {
         .buttonStyle(.droplet)
     }
 
-    private func load(page newPage: Int) async {
+    /// 发起一次加载：先掐掉上一次在飞的请求（切分类/
+    /// 重试时旧慢请求不再占带宽、回来也不覆盖新结果）。
+    private func startLoad(page newPage: Int) {
+        loadTask?.cancel()
+        loadGeneration += 1
+        let generation = loadGeneration
+        loadTask = Task { await load(page: newPage,
+                                     generation: generation) }
+    }
+
+    private func load(page newPage: Int, generation: Int) async {
         loading = true
+        slowLoading = false
         error = nil
+        // 8 秒还没回来就明说慢并露重试键，不假死。
+        let slowTimer = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            if generation == loadGeneration, loading {
+                slowLoading = true
+            }
+        }
+        defer {
+            slowTimer.cancel()
+            if generation == loadGeneration {
+                loading = false
+                slowLoading = false
+            }
+        }
         do {
             let fetched = try await APIClient.catalog(
                 site: site, categoryId: selectedCategory, page: newPage
             )
+            guard generation == loadGeneration,
+                  !Task.isCancelled else { return }
             if newPage == 1 {
                 items = fetched
                 hasMore = !fetched.isEmpty
@@ -3284,13 +3383,15 @@ struct CatalogView: View {
             }
             page = newPage
         } catch {
+            // 自己掐掉的旧请求不报失败、不动新状态。
+            guard generation == loadGeneration,
+                  !Task.isCancelled else { return }
             if newPage == 1 {
                 self.error = error.localizedDescription
             } else {
                 hasMore = false
             }
         }
-        loading = false
     }
 }
 
