@@ -346,7 +346,6 @@ struct PiPPlayerView: UIViewControllerRepresentable {
 }
 #endif
 
-#if os(iOS)
 /// 当前系统核播放器的 PiP 启动入口（控件画中画键用）。
 /// 只有系统核能画中画；VLC/强核没有可交给系统的
 /// AVPlayerLayer，控件会提示切系统核。
@@ -355,10 +354,15 @@ enum PiPStarter {
 
     @discardableResult
     static func start() -> Bool {
-        current?.startPiP() ?? false
+        #if os(iOS)
+        return current?.startPiP() ?? false
+        #else
+        return false
+        #endif
     }
 }
 
+#if os(iOS)
 /// 播放方向：平时跟随手机/iPad 本身，程序不自动
 /// 强制横屏（2026-12-24 用户要求）；但用户亲手点
 /// 「横屏/全屏」键就是明确要横过来，必须真请求横屏，

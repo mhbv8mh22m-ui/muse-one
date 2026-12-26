@@ -6188,6 +6188,83 @@ extension PlayerView {
     }
     #endif
 
+    #if os(tvOS)
+    /// tvOS 替代：与 iOS 同名成员（原定义在 iOS 条件块内，
+    /// 设置面板/分辨率菜单在 tvOS 也引用）。收藏状态同逻辑。
+    private var progressFavoriteOn: Bool {
+        vodItem.map { store.isFavorite($0) } ?? false
+    }
+
+    private var lineInfoRows: [PlaybackLineInfoRow] {
+        let groups = episodeItem?.episodeGroups ?? []
+        let lineIndex = episode.flatMap { current in
+            groups.firstIndex { $0.source == current.sourceName }
+        }
+        var stats = BufferingStats()
+        if let size = currentVideoSize {
+            stats.videoWidth = Double(size.width)
+            stats.videoHeight = Double(size.height)
+        }
+        let stateText = userPaused ? "已暂停"
+            : (isBuffering || !hasStartedPlayback)
+                ? "缓冲中" : "播放中"
+        return PlaybackLineInfoLogic.rows(
+            siteName: vodItem?.siteName,
+            lineName: episode?.sourceName,
+            lineIndex: lineIndex,
+            lineCount: groups.count,
+            episodeTitle: episode?.title ?? (isLive ? title : nil),
+            isLive: isLive,
+            host: URL(string: urlString)?.host,
+            selectedResolution: resolution,
+            currentClarity: stats.clarityLine?
+                .replacingOccurrences(of: "清晰度 ", with: ""),
+            kernelBadge: kernelDecision.badgeText,
+            speedLine: trafficSpeed.map {
+                NetworkSpeed.format(bytesPerSecond: $0)
+            },
+            stateText: stateText)
+    }
+
+    /// tvOS 控件显隐：遥控操作时露出并开始收起计时，
+    /// 逻辑与 iOS pokeControls 一致（面板开/暂停/缓冲时不收）。
+    func pokeControls() {
+        showControls = true
+        controlsHideTask?.cancel()
+        controlsHideTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(
+                PlayerControlsAutoHideLogic.autoHideSeconds))
+            while !Task.isCancelled {
+                let panelOpen = showEpisodePanel
+                    || showMorePanel || showKernelInfo
+                    || showSubtitleSheet
+                    || showAudioTrackSheet
+                    || showCompanionChat
+                    || showSubtitleSearch
+                    || touchAdjustKind != nil
+                switch PlayerControlsAutoHideLogic.decision(
+                    isPlaying: isPlaying,
+                    userPaused: userPaused,
+                    controlsLocked: controlsLocked,
+                    controlsVisible: showControls,
+                    isScrubbing: isScrubbing || scrubValue != nil,
+                    panelOpen: panelOpen) {
+                case .retract:
+                    withAnimation(.easeInOut(duration: 0.25)) {
+                        showControls = false
+                    }
+                    return
+                case .keepVisible:
+                    return
+                case .waitAndRetry:
+                    try? await Task.sleep(for: .seconds(
+                        PlayerControlsAutoHideLogic.retrySeconds))
+                }
+            }
+        }
+    }
+    #endif
+
     /// 播放内核选择：右侧小透明浮卡压在视频一侧，
     /// 大部分画面仍露出来、视频继续播；点卡外或关闭钮收起。
     /// 不用系统 sheet——横屏会撑满整屏（真机反馈）。
