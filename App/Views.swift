@@ -433,13 +433,21 @@ private struct DropletRipple: View {
 
 /// 海报墙铺满：大图、少留白（iPhone 约两列大海报贴边排）。
 private var posterColumns: [GridItem] {
+    // 必须带 maximum：1701 真机 iPad 横屏海报墙只剩
+    // 3 列巨格撑满整屏——adaptive 无上限时，格子内容
+    // （1600px 海报原尺寸）的理想宽把列宽顶大、列数
+    // 被压到 3。与骨架 skeletonColumns / 电视墙同口径
+    // 封顶，系统按实际宽度排 5–6 列，首帧即正确。
     #if os(tvOS)
-    [GridItem(.adaptive(minimum: 230), spacing: 18)]
+    [GridItem(.adaptive(minimum: 230, maximum: 280),
+              spacing: 18)]
     #else
     // iPad：海报大一号、间距留呼吸，不再手机三列硬放大。
     PadLayout.isPad
-        ? [GridItem(.adaptive(minimum: 172), spacing: 14)]
-        : [GridItem(.adaptive(minimum: 150), spacing: 6)]
+        ? [GridItem(.adaptive(minimum: 172, maximum: 220),
+                    spacing: 14)]
+        : [GridItem(.adaptive(minimum: 150, maximum: 200),
+                    spacing: 6)]
     #endif
 }
 
@@ -639,11 +647,15 @@ struct PosterCard: View {
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            CachedPosterImage(url: item.pic.flatMap(URL.init(string:))) { image in
+            // 墙卡解码封顶 800px：卡宽约 190pt，原来按
+            // 1600px 解码，一屏十几张大图一起解就是卡死。
+            CachedPosterImage(
+                url: item.pic.flatMap(URL.init(string:)),
+                maxPixel: 800) { image in
                 OriginalPosterImage(image: image)
             } placeholder: {
                 MusePosterPlaceholder()
-                .aspectRatio(2 / 3, contentMode: .fill)
+                .aspectRatio(2 / 3, contentMode: .fit)
             }
             // 底部渐变托住大标题，只留主字、不再有海报下方小字行
             LinearGradient(colors: [.clear, .black.opacity(0.78)],
@@ -657,6 +669,12 @@ struct PosterCard: View {
                 .shadow(color: .black.opacity(0.45), radius: 4, y: 1)
                 .padding(10)
         }
+        // 卡片外框写死 2:3 并吃满格宽：旧版只靠图片
+        // 自身比例撑高，海报原尺寸（1600px）成了格子
+        // 理想尺寸，iPad 上网格被顶成 3 列巨格、行高
+        // 超屏，看着像卡死（1701 真机）。
+        .frame(maxWidth: .infinity)
+        .aspectRatio(2 / 3, contentMode: .fit)
         .clipShape(RoundedRectangle(
             cornerRadius: MuseDesign.posterCornerRadius,
             style: .continuous))
@@ -802,7 +820,8 @@ struct HistoryGridCard: View {
         VStack(alignment: .leading, spacing: 5) {
             ZStack(alignment: .bottomTrailing) {
                 CachedPosterImage(
-                    url: entry.item.pic.flatMap(URL.init(string:))) { image in
+                    url: entry.item.pic.flatMap(URL.init(string:)),
+                    maxPixel: 800) { image in
                     OriginalPosterImage(image: image)
                 } placeholder: {
                     ZStack {
@@ -815,13 +834,17 @@ struct HistoryGridCard: View {
                             .font(.title2)
                             .foregroundStyle(.white.opacity(0.85))
                     }
-                    .aspectRatio(2 / 3, contentMode: .fill)
+                    .aspectRatio(2 / 3, contentMode: .fit)
                 }
                 if let fraction = entry.progressFraction {
                     ProgressRingPill(fraction: fraction)
                         .padding(6)
                 }
             }
+            // 同 PosterCard：外框写死 2:3 吃满格宽，
+            // 不让海报原尺寸把历史墙顶成巨格。
+            .frame(maxWidth: .infinity)
+            .aspectRatio(2 / 3, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .overlay(alignment: .topLeading) {
                 Button {
