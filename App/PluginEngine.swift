@@ -66,14 +66,17 @@ enum PluginError: LocalizedError {
 /// Host bridges mirror the CatVod/TVBox JS environment: synchronous
 /// `req`, `local` storage, `pdfh/pdfa/pd` HTML selectors, `md5X`,
 /// base64, `aesX`, `joinUrl`, timers and console logging. Each site
-/// gets its own JSContext on its own serial queue (max 6 cached).
+/// gets its own JSContext on its own serial queue (max 12 cached).
 enum PluginEngine {
 
     // MARK: Public API
 
     /// Call a spider function and return its result as a JSON string
     /// (spiders may return either a JSON string or an object).
-    static func call(site: Site, function: String, args: [Any]) async throws -> String {
+    static func call(
+        site: Site, function: String, args: [Any],
+        allowGatewayFallback: Bool = true
+    ) async throws -> String {
         if site.isJarPlugin {
             return try await JarPluginEngine.call(
                 site: site, function: function, args: args)
@@ -109,8 +112,11 @@ enum PluginEngine {
                 break
             }
             // 本地 JS 引擎跑不了（缺库/drpy 引擎资源等）时，
-            // 填了网关就去网关 Node 环境再试一次。
-            if let gateway = JarPluginEngine.gatewayURL() {
+            // 填了网关就去网关 Node 环境再试一次。探活传
+            // allowGatewayFallback=false 跳过这趟，免得
+            // 测速整批被网关排队拖慢。
+            if allowGatewayFallback,
+               let gateway = JarPluginEngine.gatewayURL() {
                 return try await JarPluginEngine.callGateway(
                     gateway: gateway, site: site,
                     function: function, args: args)
@@ -139,7 +145,7 @@ enum PluginEngine {
         let session = SpiderSession(site: site)
         sessions[key] = session
         sessionOrder.append(key)
-        while sessionOrder.count > 6 {
+        while sessionOrder.count > 12 {
             let oldest = sessionOrder.removeFirst()
             sessions.removeValue(forKey: oldest)
         }

@@ -516,13 +516,21 @@ struct EpisodePosterCard: View {
     let artwork: EpisodeArtwork?
     let fallbackPoster: String?
     let isCurrent: Bool
-    let watched: Bool
+    var watchState: EpisodeWatchState = .unwatched
     var onDark: Bool = false
     var width: CGFloat? = nil
 
     private var imageURL: URL? {
         (artwork?.stillURL ?? fallbackPoster)
             .flatMap(URL.init(string:))
+    }
+
+    private var watchStateBadgeColor: Color {
+        switch watchState {
+        case .finished: return Color.green.opacity(0.85)
+        case .inProgress: return Color.orange.opacity(0.9)
+        case .unwatched: return Color.black.opacity(0.55)
+        }
     }
 
     var body: some View {
@@ -553,13 +561,13 @@ struct EpisodePosterCard: View {
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3)
                             .background(Color.blue, in: Capsule())
-                    } else if watched {
-                        Text("看过")
+                    } else {
+                        Text(watchState.label)
                             .font(.caption2.weight(.bold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3)
-                            .background(.black.opacity(0.55),
+                            .background(watchStateBadgeColor,
                                         in: Capsule())
                     }
                     Spacer(minLength: 0)
@@ -1130,8 +1138,8 @@ struct PortraitPlayerInfo: View {
 
     private func episodeCell(_ episode: Episode) -> some View {
         let current = isCurrent(episode)
-        let watched = store.savedPosition(
-            itemTitle: item.title, episode: episode) > 5
+        let watchState = store.episodeWatchState(
+            itemTitle: item.title, episode: episode)
         let artwork = PortraitPlayerLogic.episodeNumber(
             fromTitle: episode.title).flatMap { episodeArtwork[$0] }
         return Button {
@@ -1140,12 +1148,13 @@ struct PortraitPlayerInfo: View {
             PortraitEpisodeCard(
                 episode: episode, artwork: artwork,
                 fallbackPoster: item.pic,
-                isCurrent: current, watched: watched)
+                isCurrent: current, watchState: watchState)
         }
         .buttonStyle(.droplet)
         .disabled(onSelectEpisode == nil)
         .accessibilityLabel(episode.title
-                            + (current ? "，播放中" : ""))
+                            + (current ? "，播放中"
+                               : "，" + watchState.label))
     }
 
     /// 「全部」：整屏选集墙，点哪集播哪集并收起。
@@ -1174,9 +1183,10 @@ struct PortraitPlayerInfo: View {
                                         },
                                     fallbackPoster: item.pic,
                                     isCurrent: isCurrent(episode),
-                                    watched: store.savedPosition(
-                                        itemTitle: item.title,
-                                        episode: episode) > 5,
+                                    watchState: store
+                                        .episodeWatchState(
+                                            itemTitle: item.title,
+                                            episode: episode),
                                     onDark: true)
                             }
                             .buttonStyle(.droplet)
@@ -1448,7 +1458,7 @@ struct PortraitEpisodeCard: View {
     let artwork: EpisodeArtwork?
     let fallbackPoster: String?
     let isCurrent: Bool
-    let watched: Bool
+    var watchState: EpisodeWatchState = .unwatched
 
     private var mint: Color {
         Color(red: 0.36, green: 0.95, blue: 0.70)
@@ -1484,6 +1494,24 @@ struct PortraitEpisodeCard: View {
                         .padding(.vertical, 3)
                         .background(.black.opacity(0.55),
                                     in: Capsule())
+                        .padding(7)
+                }
+                if !isCurrent {
+                    Text(watchState.label)
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(
+                            watchState == .finished
+                                ? Color.green.opacity(0.85)
+                                : watchState == .inProgress
+                                    ? Color.orange.opacity(0.9)
+                                    : Color.black.opacity(0.55),
+                            in: Capsule())
+                        .frame(maxWidth: .infinity,
+                               maxHeight: .infinity,
+                               alignment: .topLeading)
                         .padding(7)
                 }
                 if isCurrent {
@@ -1532,8 +1560,8 @@ struct PortraitEpisodeCard: View {
         }
         if isCurrent {
             parts.append("播放中")
-        } else if watched {
-            parts.append("看过")
+        } else {
+            parts.append(watchState.label)
         }
         return parts.isEmpty ? episode.title
             : parts.joined(separator: " · ")

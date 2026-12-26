@@ -3139,9 +3139,13 @@ struct WarehouseSourcesView: View {
                                     .font(.subheadline.weight(.bold))
                                     .padding(.horizontal, 16)
                                     .padding(.vertical, 10)
-                                    .background(Theme.amberGradient,
+                                    .background(Color.white,
                                                 in: Capsule())
-                                    .foregroundStyle(Theme.onAmber)
+                                    .foregroundStyle(.black)
+                                    .overlay {
+                                        Capsule().strokeBorder(
+                                            Color.primary.opacity(0.15))
+                                    }
                                     .contentShape(Capsule())
                             }
                             .buttonStyle(.droplet)
@@ -3430,17 +3434,30 @@ struct CatalogView: View {
 /// dark text and a slight zoom so focus is obvious from the sofa.
 struct EpisodeChip: View {
     let title: String
-    let watched: Bool
+    var watchState: EpisodeWatchState = .unwatched
     @Environment(\.isFocused) private var focused
 
+    private var watchStateColor: Color {
+        switch watchState {
+        case .finished: return .green
+        case .inProgress: return Theme.amber
+        case .unwatched: return .secondary
+        }
+    }
+
     var body: some View {
-        Text(title)
-            .font(.headline)
-            .lineLimit(1)
-            .minimumScaleFactor(0.85)
-            .fontWeight(focused ? .bold : .semibold)
-            .foregroundStyle(focused ? .black
-                             : watched ? Theme.amber : .primary)
+        VStack(spacing: 2) {
+            Text(title)
+                .font(.headline)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .fontWeight(focused ? .bold : .semibold)
+            Text(watchState.label)
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(focused ? .black.opacity(0.7)
+                                 : watchStateColor)
+        }
+            .foregroundStyle(focused ? .black : .primary)
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 6)
             .padding(.vertical, 15)
@@ -3459,8 +3476,9 @@ struct EpisodeChip: View {
             }
             .overlay(RoundedRectangle(cornerRadius: 10)
                 .strokeBorder(focused ? Theme.amber
-                              : watched ? Theme.amber.opacity(0.6)
-                              : Color.primary.opacity(0.05),
+                              : watchState == .unwatched
+                                ? Color.primary.opacity(0.05)
+                                : watchStateColor.opacity(0.6),
                               lineWidth: focused ? 2 : 1))
             #if os(tvOS)
             .scaleEffect(focused ? 1.07 : 1)
@@ -3556,15 +3574,29 @@ struct DetailSheetPanel<Content: View>: View {
 struct DetailEpisodeChip: View {
     let label: String
     let selected: Bool
-    var watched: Bool = false
+    var watchState: EpisodeWatchState = .unwatched
+
+    private var watchStateColor: Color {
+        switch watchState {
+        case .finished: return .green
+        case .inProgress: return Theme.amber
+        case .unwatched: return .white.opacity(0.55)
+        }
+    }
 
     var body: some View {
-        Text(label)
-            .font(.headline.weight(.semibold))
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
-            .foregroundStyle(selected ? .black
-                             : watched ? Theme.amber : .white)
+        VStack(spacing: 2) {
+            Text(label)
+                .font(.headline.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .foregroundStyle(selected ? .black : .white)
+            Text(watchState.label)
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(selected
+                                 && watchState == .unwatched
+                                 ? Color.gray : watchStateColor)
+        }
             .frame(minWidth: 56)
             .padding(.horizontal, 10)
             .padding(.vertical, 13)
@@ -3628,26 +3660,28 @@ enum DetailLayoutPolicy {
     }
 }
 
-/// 点海报进手动选源（2026-12-27 用户定版改手动）：
-/// iPhone/iPad 先露同名源列表，点哪个源播哪个，
-/// 不自动解析起播；点进来的源作种子行兜底，
-/// 搜不到同名也能点它。tvOS 保持详情。
+/// 已知源点海报恢复直达播放，不先全网搜源；
+/// 搜索只作换源。发现等未知源（无对应站点）
+/// 才进手动选源列表，点哪个源播哪个。tvOS 保持详情。
 struct PosterDestinationView: View {
     @EnvironmentObject private var store: Store
     let item: VodItem
 
     var body: some View {
         #if os(iOS)
-        SearchView(
-            initialKeyword: item.displayTitle,
-            context: SourceSearchContext(
-                title: item.displayTitle,
-                poster: item.pic,
-                year: item.year,
-                rating: item.score,
-                overview: item.content),
-            seedItem: store.site(forKey: item.siteKey) == nil
-                ? nil : item)
+        if store.site(forKey: item.siteKey) != nil {
+            DirectPortraitPlayView(item: item)
+        } else {
+            SearchView(
+                initialKeyword: item.displayTitle,
+                context: SourceSearchContext(
+                    title: item.displayTitle,
+                    poster: item.pic,
+                    year: item.year,
+                    rating: item.score,
+                    overview: item.content),
+                seedItem: nil)
+        }
         #else
         DetailView(item: item)
         #endif
@@ -4267,10 +4301,6 @@ struct SearchView: View {
     @State private var sheetDrag: CGFloat = 0
     @State private var sheetDetailItem: VodItem?
     @State private var fetchingSheetDetail = false
-    /// 搜到同名就后台预拉前三源详情：选集先露出来，
-    /// 点源不用再串行等详情（对照参考视频的差距）。
-    @State private var prefetchedDetails: [String: VodItem] = [:]
-    @State private var prefetchingDetailIDs: Set<String> = []
     @State private var showAllSheetEpisodes = false
     /// 浮层选集当前线路（多线路时点选切换，
     /// 不再只露第一条线路、其余选不到）。
@@ -5170,13 +5200,14 @@ struct SearchView: View {
         return Group {
             if let onPickSourceItem {
                 Button {
+                    searchTask?.cancel()
                     onPickSourceItem(item, episode)
                 } label: {
                     DetailEpisodeChip(
                         label: label, selected: selected,
-                        watched: store.savedPosition(
+                        watchState: store.episodeWatchState(
                             itemTitle: item.title,
-                            episode: episode) > 5)
+                            episode: episode))
                 }
             } else {
                 NavigationLink {
@@ -5184,9 +5215,9 @@ struct SearchView: View {
                 } label: {
                     DetailEpisodeChip(
                         label: label, selected: selected,
-                        watched: store.savedPosition(
+                        watchState: store.episodeWatchState(
                             itemTitle: item.title,
-                            episode: episode) > 5)
+                            episode: episode))
                 }
             }
         }
@@ -5275,12 +5306,6 @@ struct SearchView: View {
     /// 展开浮层时拉最优源详情补简介/选集；拉不到
     /// 就只用发现页带来的简介，不挡找片源播放。
     private func fetchSheetDetailIfNeeded() async {
-        if sheetDetailItem == nil,
-           let best = rankedSources.first,
-           let prefetched = prefetchedDetails[best.id] {
-            sheetDetailItem = prefetched
-            return
-        }
         guard sheetDetailItem == nil,
               !fetchingSheetDetail,
               let best = rankedSources.first,
@@ -5404,26 +5429,23 @@ struct SearchView: View {
                             Group {
                                 if let onPickSourceItem {
                                     Button {
-                                        onPickSourceItem(
-                                            prefetchedDetails[item.id]
-                                                ?? item, nil)
+                                        searchTask?.cancel()
+                                        onPickSourceItem(item, nil)
                                     } label: {
                                         sourceRowLabel(item)
                                     }
                                 } else if directPortrait
                                     == true {
                                     Button {
-                                        pickedItem =
-                                            prefetchedDetails[
-                                                item.id] ?? item
+                                        searchTask?.cancel()
+                                        pickedItem = item
                                     } label: {
                                         sourceRowLabel(item)
                                     }
                                 } else {
                                     NavigationLink {
                                         AutoPlayBestView(
-                                            item: prefetchedDetails[
-                                                item.id] ?? item)
+                                            item: item)
                                     } label: {
                                         sourceRowLabel(item)
                                     }
@@ -5469,41 +5491,6 @@ struct SearchView: View {
     }
 
 
-    /// 搜到同名立刻预拉前三源详情（不等点源、不等展开
-    /// 浮层）：选集和简介先备好，点哪源都少等一截。
-    /// 只拉前三，不跟搜源抢带宽；已带选集的直接收下。
-    private func scheduleDetailPrefetch() {
-        guard isPreciseSearch else { return }
-        for item in rankedSources.prefix(3) {
-            if !item.episodeGroups.isEmpty {
-                if prefetchedDetails[item.id] == nil {
-                    prefetchedDetails[item.id] = item
-                    notePrefetchedDetail(item)
-                }
-                continue
-            }
-            guard prefetchedDetails[item.id] == nil,
-                  !prefetchingDetailIDs.contains(item.id),
-                  let site = store.site(forKey: item.siteKey)
-            else { continue }
-            prefetchingDetailIDs.insert(item.id)
-            Task { @MainActor in
-                let full = try? await APIClient.detail(
-                    site: site, vodId: item.vodId)
-                guard let full,
-                      !full.episodeGroups.isEmpty else { return }
-                prefetchedDetails[item.id] = full
-                notePrefetchedDetail(full)
-            }
-        }
-    }
-
-    private func notePrefetchedDetail(_ item: VodItem) {
-        if sheetDetailItem == nil,
-           rankedSources.first?.id == item.id {
-            sheetDetailItem = item
-        }
-    }
 
     /// 进页判定：iPhone/iPad 一律直达播放自动找源。
     private func decideDirectPortrait(size: CGSize) {
@@ -5600,8 +5587,6 @@ struct SearchView: View {
         relatedResults = []
         showRelated = false
         elapsedBySiteKey = [:]
-        prefetchedDetails = [:]
-        prefetchingDetailIDs = []
         sheetDetailItem = nil
         var terms = history.filter { $0 != query }
         terms.insert(query, at: 0)
@@ -5620,14 +5605,12 @@ struct SearchView: View {
                     results = exact
                     relatedResults = related
                     elapsedBySiteKey = elapsed
-                    scheduleDetailPrefetch()
                 }
             }
             if !Task.isCancelled {
                 results = found.exact
                 relatedResults = found.related
                 elapsedBySiteKey = found.elapsedBySiteKey
-                scheduleDetailPrefetch()
             }
         } else {
             // 限流并发+流式出结果+12 秒截止，不等最慢的源。
@@ -9912,6 +9895,45 @@ struct PlaybackHistoryView: View {
     }
 }
 
+/// 解析并发上限：截止输家不响应取消会在后台
+/// 继续跑（JS/网关/嗅探最坏几十秒），换线连试
+/// 时输家叠加抢带宽/CPU。全局最多 2 路真解析，
+/// 其余排队；排队期间已判截止的直接跳过不跑。
+final class ResolveConcurrencyGate: @unchecked Sendable {
+    static let shared = ResolveConcurrencyGate()
+    private let lock = NSLock()
+    private var active = 0
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private let limit = 2
+
+    func acquire() async {
+        await withCheckedContinuation { continuation in
+            lock.lock()
+            if active < limit {
+                active += 1
+                lock.unlock()
+                continuation.resume()
+            } else {
+                waiters.append(continuation)
+                lock.unlock()
+            }
+        }
+    }
+
+    func release() {
+        lock.lock()
+        if waiters.isEmpty {
+            active = max(0, active - 1)
+            lock.unlock()
+        } else {
+            // 名额直接转交队首，active 不变。
+            let next = waiters.removeFirst()
+            lock.unlock()
+            next.resume()
+        }
+    }
+}
+
 /// 解析竞速的恢复闸门：解析与截止谁先到谁恢复
 /// continuation，只恢复一次；输家任务只取消不等
 /// 待（插件/嗅探不响应取消，等它等于没截止）。
@@ -9922,6 +9944,12 @@ final class ResolveRaceBox: @unchecked Sendable {
         APIClient.PlayResult, Error>?
     private var tasks: [Task<Void, Never>] = []
     private var finished = false
+
+    var isFinished: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return finished
+    }
 
     func setContinuation(
         _ continuation: CheckedContinuation<
@@ -10063,6 +10091,15 @@ struct ResolvePlayView: View {
                         preferFullscreen = fullscreen
                     },
                     onRecoveryExhausted: {
+                        // 播不起来可能是缓存直链过期：
+                        // 失效缓存，换线/重播重新解析。
+                        Task {
+                            await APIClient.dropCachedPlay(
+                                site: store.site(
+                                    forKey: item.siteKey),
+                                flag: episode.sourceName,
+                                episodeURL: episode.urlString)
+                        }
                         // 本线重连/换核都救不回：自动切
                         // 同集另一条没试过的线路接着播。
                         autoSwitchLine()
@@ -10121,6 +10158,10 @@ struct ResolvePlayView: View {
                 resolved = try await resolveCurrent()
             } catch {
                 guard !Task.isCancelled else { return }
+                await APIClient.dropCachedPlay(
+                    site: store.site(forKey: item.siteKey),
+                    flag: episode.sourceName,
+                    episodeURL: episode.urlString)
                 if autoSwitchLine() { return }
                 resolveStatus =
                     "没找到能播的线路 · 点下面换源试试"
@@ -10348,6 +10389,15 @@ struct ResolvePlayView: View {
                     APIClient.PlayResult, Error>) in
                 race.setContinuation(continuation)
                 let work = Task {
+                    await ResolveConcurrencyGate.shared
+                        .acquire()
+                    defer {
+                        ResolveConcurrencyGate.shared
+                            .release()
+                    }
+                    // 排队期间已判截止/取消：不再真跑，
+                    // 输家不叠加占用。
+                    guard !race.isFinished else { return }
                     do {
                         var result = try await APIClient
                             .resolvePlay(

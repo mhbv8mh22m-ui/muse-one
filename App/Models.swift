@@ -674,6 +674,39 @@ struct LiveChannel: Codable, Identifiable, Hashable {
     var id: String { group + "|" + name + "|" + urlString }
 }
 
+/// 每集观看状态（影片介绍/选集区状态标）：
+/// 播到接近片尾=已看，看了一截=继续，没看过=待播。
+enum EpisodeWatchState: Equatable {
+    case finished
+    case inProgress
+    case unwatched
+
+    var label: String {
+        switch self {
+        case .finished: return "已看"
+        case .inProgress: return "继续"
+        case .unwatched: return "待播"
+        }
+    }
+
+    /// 总时长未知时不编造已看：有进度只算继续。
+    /// 播到 95% 或只剩最后一分钟内算播完（片尾字幕）。
+    static func classify(positionSeconds: Double,
+                         durationSeconds: Double?)
+        -> EpisodeWatchState {
+        guard positionSeconds > 5 else { return .unwatched }
+        if let durationSeconds, durationSeconds > 30 {
+            let fraction = positionSeconds / durationSeconds
+            if fraction >= 0.95
+                || (fraction >= 0.85
+                    && durationSeconds - positionSeconds <= 60) {
+                return .finished
+            }
+        }
+        return .inProgress
+    }
+}
+
 struct HistoryEntry: Codable, Identifiable {
     var item: VodItem
     var episodeTitle: String

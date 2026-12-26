@@ -1688,6 +1688,22 @@ extension MuseTests {
             hasStartedPlayback: false, isLive: false,
             speedBytesPerSecond: 515_000,
             loadedBytes: 5_100_000))
+        // 死线判定（真机 8KB/s、已加载 155KB）：
+        // 换核救不了网络，直接换线；已下够 1MB
+        // 还不出画是解码问题，不判死线照常换核；
+        // 没测到网速不乱判。
+        XCTAssertTrue(PlaybackWatchdog.isDeadLine(
+            speedBytesPerSecond: 8_000,
+            loadedBytes: 155_000))
+        XCTAssertFalse(PlaybackWatchdog.isDeadLine(
+            speedBytesPerSecond: 8_000,
+            loadedBytes: 2_000_000))
+        XCTAssertFalse(PlaybackWatchdog.isDeadLine(
+            speedBytesPerSecond: 300_000,
+            loadedBytes: 155_000))
+        XCTAssertFalse(PlaybackWatchdog.isDeadLine(
+            speedBytesPerSecond: nil,
+            loadedBytes: 155_000))
         // 点播放恢复：终态必重启；进度冻够 4 秒重启
         // （没出画面/播到一半定格都算）；刚推进过
         // 不重启，免越点越慢。
@@ -3535,9 +3551,9 @@ extension MuseTests {
         XCTAssertEqual(SiteProbe.outcome(for: withClass), .ok)
         XCTAssertEqual(
             SiteProbe.outcome(for: APIClient.CMSResponse()), .empty)
-        // 硬截止：CMS 流式早退后 5 秒足够；本地 JS 30 秒；
-        // 网关插件要等冷启动/转 JAR，给足 45 秒免得活源
-        // 整排误判超时（真机实测）。
+        // 硬截止：CMS 流式早退后 5 秒足够；本地 JS 15 秒；
+        // 网关插件 25 秒。旧版 30/45 秒整批被插件道拖住
+        // （62 个源两分钟测 28 个，真机实测后收紧）。
         let cms = Site(key: "c", name: "CMS", type: 1,
                        api: "https://example.com/api")
         let js = Site(key: "j", name: "JS", type: 3,
@@ -3545,15 +3561,15 @@ extension MuseTests {
         let plugin = Site(key: "p", name: "插件", type: 3,
                           api: "csp_Demo")
         XCTAssertEqual(SiteProbe.deadline(for: cms), 5)
-        XCTAssertEqual(SiteProbe.deadline(for: js), 30)
-        XCTAssertEqual(SiteProbe.deadline(for: plugin), 45)
+        XCTAssertEqual(SiteProbe.deadline(for: js), 15)
+        XCTAssertEqual(SiteProbe.deadline(for: plugin), 25)
         // 三道并发：CMS 道按网络分档（Wi-Fi 宽、蜂窝收窄
         // 防自堵），JS/网关道窄，互不堵槽位。
         XCTAssertEqual(
             SiteProbe.cmsConcurrency(expensiveNetwork: false), 96)
         XCTAssertEqual(
             SiteProbe.cmsConcurrency(expensiveNetwork: true), 48)
-        XCTAssertEqual(SiteProbe.jsConcurrency, 6)
+        XCTAssertEqual(SiteProbe.jsConcurrency, 12)
         XCTAssertEqual(SiteProbe.gatewayConcurrency, 6)
         // 启动爬坡：首批小（蜂窝 12 / Wi-Fi 24）快源
         // 先出，每 150ms 翻倍，约半秒到全并发；
@@ -5112,6 +5128,15 @@ extension MuseTests {
             otherKernelCanPlay: true,
             hasStartedPlayback: false) {
         } else { XCTFail("直播失败应先重连") }
+        // 没出画面且无核可换：不再同核重连死线，
+        // 直接收尾自动换线。
+        if case .giveUp = KernelFallbackPlanner.nextAction(
+            current: .strong, preference: "auto",
+            failure: .network, attempt: 0, isLive: false,
+            otherKernelCanPlay: false,
+            tried: [.system, .vlc],
+            hasStartedPlayback: false) {
+        } else { XCTFail("无核可换应收尾换线") }
         XCTAssertTrue(PlaybackWatchdog.shouldRecoverInPlace(
             hasStartedPlayback: true, isLive: false,
             recoveryAttempt: 0, isExternalKernel: false))
@@ -5799,6 +5824,26 @@ extension MuseTests {
         XCTAssertEqual(CineHeroLayout.trailerRegionWidth(
             width: 852, height: 340), 852)
     }
+    func testEpisodeWatchStateLabels() {
+        // 没看过=待播，看了一截=继续，播到片尾=已看。
+        XCTAssertEqual(EpisodeWatchState.classify(
+            positionSeconds: 0, durationSeconds: 2700),
+            .unwatched)
+        XCTAssertEqual(EpisodeWatchState.classify(
+            positionSeconds: 600, durationSeconds: 2700),
+            .inProgress)
+        XCTAssertEqual(EpisodeWatchState.classify(
+            positionSeconds: 2600, durationSeconds: 2700),
+            .finished)
+        // 总时长未知不编造已看，有进度只算继续。
+        XCTAssertEqual(EpisodeWatchState.classify(
+            positionSeconds: 2600, durationSeconds: nil),
+            .inProgress)
+        XCTAssertEqual(EpisodeWatchState.finished.label, "已看")
+        XCTAssertEqual(EpisodeWatchState.inProgress.label, "继续")
+        XCTAssertEqual(EpisodeWatchState.unwatched.label, "待播")
+    }
+
     func testDirectMediaURLSkipsSniffing() {
         XCTAssertTrue(APIClient.isDirectMediaURL(
             "https://cdn.example.com/a/index.m3u8?token=x"))

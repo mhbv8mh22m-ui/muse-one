@@ -191,7 +191,7 @@ struct HideSiteButton: View {
                   systemImage: hidden ? "eye" : "eye.slash")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(hidden
-                                 ? Color.secondary : Theme.amber)
+                                 ? Color.secondary : Color.primary)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .background(Color.primary.opacity(0.08),
@@ -517,10 +517,38 @@ struct DetectSitesView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
-                if checking {
-                    ProgressView(
-                        value: Double(done),
-                        total: Double(max(sites.count, 1)))
+                if checking || !results.isEmpty {
+                    // 进度条随源走：可用绿、失效红、
+                    // 无片单灰，按各自占总数比例分段，
+                    // 测到哪段长到哪，未测部分留轨道色。
+                    GeometryReader { geo in
+                        let total = Double(max(sites.count, 1))
+                        let greenW = geo.size.width
+                            * Double(counts.usable) / total
+                        let redW = geo.size.width
+                            * Double(counts.failed) / total
+                        let grayW = geo.size.width
+                            * Double(counts.empty) / total
+                        ZStack(alignment: .leading) {
+                            Capsule()
+                                .fill(Color.primary.opacity(0.15))
+                            HStack(spacing: 0) {
+                                Rectangle().fill(Color.green)
+                                    .frame(width: greenW)
+                                Rectangle().fill(Color.red)
+                                    .frame(width: redW)
+                                Rectangle()
+                                    .fill(Color.gray.opacity(0.7))
+                                    .frame(width: grayW)
+                            }
+                        }
+                        .clipShape(Capsule())
+                        .animation(.easeInOut(duration: 0.25),
+                                   value: done)
+                    }
+                    .frame(height: 6)
+                    .accessibilityLabel(
+                        "已测 \(done)/\(sites.count)，可用 \(counts.usable)，失效 \(counts.failed)")
                 }
                 // 数量检测中就显示（已测 x/总数 · 能用 n），
                 // 测完明确「能用 n / 共 m」；中途停下
@@ -580,7 +608,7 @@ struct DetectSitesView: View {
                                 .font(.caption)
                                 .foregroundStyle(
                                     results[site.key]?.outcome == .ok
-                                        ? Theme.amber : .secondary)
+                                        ? Color.primary : .secondary)
                                 .lineLimit(1)
                         }
                     }
@@ -588,9 +616,14 @@ struct DetectSitesView: View {
                     VStack(alignment: .trailing, spacing: 6) {
                     if let result = results[site.key] {
                         if result.outcome == .ok {
+                            // 数字按速度分色：快绿、慢黄、太慢红；
+                            // 失效另有红字标注（见下方分支）。
                             Text("\(result.ms) ms")
                                 .font(.subheadline.bold())
-                                .foregroundStyle(Theme.amber)
+                                .foregroundStyle(
+                                    result.ms < 800 ? Color.green
+                                    : result.ms <= 2000 ? Color.yellow
+                                    : Color.red)
                         } else if result.outcome == .empty {
                             Text("无片单")
                                 .font(.subheadline.bold())
@@ -623,6 +656,7 @@ struct DetectSitesView: View {
                          ? 0.55 : 1)
             }
         }
+        .tint(Color.primary)
         .navigationTitle(scopeTitle ?? "检测源")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

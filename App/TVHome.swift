@@ -1685,9 +1685,10 @@ struct TVDetailView: View {
                         } label: {
                             EpisodeChip(
                                 title: episode.title,
-                                watched: store.savedPosition(
-                                    itemTitle: item.title,
-                                    episode: episode) > 5)
+                                watchState: store
+                                    .episodeWatchState(
+                                        itemTitle: item.title,
+                                        episode: episode))
                         }
                         .buttonStyle(.droplet)
                     }

@@ -352,8 +352,11 @@ enum APIClient {
     /// 探活专用单次请求：插件只调一次 home。CMS 不走这里，
     /// 走下面的流式早退（probeCMSOutcome）。
     static func probeResponse(site: Site) async throws -> CMSResponse {
+        // 探活不走 JS 失败转网关兜底：本地跑不了就判
+        // 失效，别再排一趟网关把整批拖慢（真播时仍兜底）。
         let json = try await PluginEngine.call(
-            site: site, function: "home", args: [true])
+            site: site, function: "home", args: [true],
+            allowGatewayFallback: false)
         return try decodeCMS(json)
     }
 
@@ -784,12 +787,10 @@ extension APIClient {
         guard let site, site.isPlugin else {
             // CMS 直连短路（光幕同款）：集地址就是直链，
             // 不走插件/网关，立刻交播放器 AV 起播。
-            preconnect(episodeURL, headers: [:])
             return PlayResult(url: episodeURL, headers: [:], needsSniffing: false)
         }
         let cacheKey = site.key + "|" + flag + "|" + episodeURL
         if let hit = await StartupCache.shared.play(cacheKey) {
-            preconnect(hit.url, headers: hit.headers)
             return hit
         }
         let json = try await PluginEngine.call(
@@ -818,7 +819,6 @@ extension APIClient {
                 let bare = PlayResult(
                     url: json, headers: [:], needsSniffing: false)
                 await StartupCache.shared.storePlay(cacheKey, bare)
-                preconnect(json, headers: [:])
                 return bare
             }
             throw PlayerError.emptyResponse
@@ -835,9 +835,18 @@ extension APIClient {
         )
         if !sniff {
             await StartupCache.shared.storePlay(cacheKey, result)
-            preconnect(url, headers: result.headers)
         }
         return result
+    }
+
+    /// 播放/嗅探失败时失效该集解析缓存，
+    /// 下次重新解析，不拿过期签名直链反复卡。
+    static func dropCachedPlay(
+        site: Site?, flag: String, episodeURL: String
+    ) async {
+        guard let site, site.isPlugin else { return }
+        await StartupCache.shared.dropPlay(
+            site.key + "|" + flag + "|" + episodeURL)
     }
 
     /// 直链判定：路径扩展名是流媒体格式即直链
@@ -849,30 +858,6 @@ extension APIClient {
             .contains { path.hasSuffix($0) }
     }
 
-    /// 预连接：解析一拿到直链就先发一个小请求把
-    /// DNS/TLS/连接暖起来，播放器建资产时连接已通，
-    /// 首分片少等一截。只暖连接不下正片（Range 首
-    /// 字节），失败静默，绝不堵起播。
-    static func preconnect(
-        _ urlString: String, headers: [String: String]
-    ) {
-        guard let url = normalizedURL(urlString),
-              url.scheme == "http" || url.scheme == "https"
-        else { return }
-        Task.detached(priority: .userInitiated) {
-            var request = URLRequest(url: url)
-            request.timeoutInterval = 6
-            request.setValue("bytes=0-0",
-                             forHTTPHeaderField: "Range")
-            request.setValue(
-                "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
-                forHTTPHeaderField: "User-Agent")
-            for (key, value) in headers {
-                request.setValue(value, forHTTPHeaderField: key)
-            }
-            _ = try? await session.data(for: request)
-        }
-    }
 }
 
 // MARK: - 源探活（测速/检测共用）
@@ -1120,13 +1105,15 @@ enum SiteProbe {
 
     /// 单源探活硬截止：CMS 流式早退后活源通常 1 秒内
     /// 出结果，5 秒截止足够、死源更快让出槽位；本地 JS
-    /// 要拉脚本/起引擎给 30 秒；JAR/Python 经网关下载
-    /// 转换+起 JVM，冷启动几十秒是常态，给 45 秒免得
-    /// 活源整排误判超时（真机实测）。各道互不影响，
-    /// CMS 先出结果，插件随后陆续出；到点判超时让槽位。
+    /// 要拉脚本/起引擎给 15 秒；JAR/Python 经网关下载
+    /// 转换+起 JVM 给 25 秒。旧版 JS 30 秒/网关 45 秒，
+    /// 62 个源两分钟才测到 28 个（真机实测）：CMS 道
+    /// 早测完，整批被插件道长截止拖住。探活判的是
+    /// 「现在能不能用」，超过这个时间没回来的源真播
+    /// 也等不起，判超时让槽位更符合实际。
     static func deadline(for site: Site) -> TimeInterval {
-        if site.isJarPlugin || site.isPythonPlugin { return 45 }
-        if site.isJSPlugin { return 30 }
+        if site.isJarPlugin || site.isPythonPlugin { return 25 }
+        if site.isJSPlugin { return 15 }
         return 5
     }
 
@@ -1142,9 +1129,10 @@ enum SiteProbe {
         expensiveNetwork ? 48 : 96
     }
     /// 本地 JS 道并发上限：每个源一个 JSContext 独立队列，
-    /// 会话缓存封顶 6 个，6 路与之对齐不互相淘汰；
-    /// 本地跑不占网关、也不等网关唤醒，进页立刻开测。
-    static let jsConcurrency = 6
+    /// 会话缓存封顶 12 个与之对齐不互相淘汰；本地跑
+    /// 不占网关、也不等网关唤醒，进页立刻开测。旧版
+    /// 6 路在插件多的仓里排队太久，提到 12 路。
+    static let jsConcurrency = 12
     /// 网关道（JAR/Python）并发上限：网关已升级并行
     /// 建 worker、同 JAR 共用 JVM（version 2 已部署），
     /// 从旧版 4 路提到 6 路；再高免费小机器内存吃紧，
@@ -1298,11 +1286,11 @@ enum SiteProbe {
             work: work, onProgress: onProgress)
         async let jsDone: Void = probeLane(
             groups: jsGroups, concurrency: jsConcurrency,
-            softSeconds: softSeconds ?? 15,
+            softSeconds: softSeconds ?? 5,
             work: work, onProgress: onProgress)
         async let gatewayDone: Void = probeGatewayLane(
             groups: gatewayGroups, warmGateway: warmGateway,
-            softSeconds: softSeconds ?? 25,
+            softSeconds: softSeconds ?? 8,
             work: work, onProgress: onProgress)
         _ = await (cmsDone, jsDone, gatewayDone)
     }
@@ -1346,18 +1334,11 @@ enum SiteProbe {
     ) async {
         guard !groups.isEmpty else { return }
         if warmGateway {
-            // 唤醒与 30 秒计时竞速：网关醒了立刻开测；
-            // 30 秒还没醒也先开测（首批调用继续唤醒它），
-            // 不让整道无限等在唤醒上。
-            await withTaskGroup(of: Void.self) { group in
-                group.addTask { await JarPluginEngine.warmGateway() }
-                group.addTask {
-                    try? await Task.sleep(
-                        nanoseconds: 30_000_000_000)
-                }
-                _ = await group.next()
-                group.cancelAll()
-            }
+            // 唤醒只在后台并行打一枪，不挡开测：旧版先等
+            // 唤醒（最多 30 秒）才开测，网关冷启动时整道
+            // 白等半分钟。首批探活调用本身也会唤醒网关，
+            // 谁先到谁算，探活截止从开测起算。
+            Task.detached { await JarPluginEngine.warmGateway() }
         }
         await probeLane(
             groups: groups, concurrency: gatewayConcurrency,

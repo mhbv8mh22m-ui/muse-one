@@ -259,7 +259,7 @@ enum StartupLineFallback {
 /// 整段解析封顶 25 秒，到点判解析失败并自动换
 /// 下一条线路解析；已试满上限条数才停下明说。
 enum ResolveDeadline {
-    static let seconds: Double = 12
+    static let seconds: Double = 25
     static func shouldSwitchLineOnFailure(
         triedLineCount: Int) -> Bool {
         PlaybackLineLockPolicy.allowsAutoSwitch
@@ -549,6 +549,26 @@ enum PlaybackWatchdog {
         return initialTimeout(isLive: isLive)
     }
 
+    /// 线路几乎没数据（真机：网速 8KB/s、已加载
+    /// 155KB 一直准备画面）：这是线路问题不是
+    /// 解码问题，换核只会在同一条慢线上从头
+    /// 重下、三核轮完再重连，几分钟都停在准备
+    /// 画面。首帧超时且网速 <20KB/s、累计下载
+    /// 不到 1MB 直接判死线，跳过换核去自动换线；
+    /// 已下够数据还不出画才是格式/解码问题，
+    /// 照常换核。
+    static func isDeadLine(
+        speedBytesPerSecond: Double?,
+        loadedBytes: Double?) -> Bool {
+        guard let speed = speedBytesPerSecond,
+              speed.isFinite, speed >= 0,
+              speed < 20_000 else { return false }
+        if let loadedBytes, loadedBytes >= 1_000_000 {
+            return false
+        }
+        return true
+    }
+
     static func noFrameTimedOut(secondsSinceAdvance: Double,
                                 hasStartedPlayback: Bool,
                                 isLive: Bool,
@@ -761,6 +781,13 @@ enum KernelFallbackPlanner {
             if manual, attempt >= 1 {
                 return .giveUp(
                     message: "手动选的\(current.rawValue)不出画面 · 换线路或换个核")
+            }
+            // 没出画面且无核可换（三核都试过/格式
+            // 不允许）：同核重连同一条死线只是把
+            // 准备画面再拖几轮，直接收尾自动换线。
+            if !canSwitch, !manual {
+                return .giveUp(
+                    message: "这条线不出画面 · 换一条线路试试")
             }
         }
         if attempt < ReconnectPolicy.maxAttempts(isLive: isLive) {

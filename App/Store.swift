@@ -819,8 +819,15 @@ final class Store: ObservableObject {
             if pendingProgress?.episodeURL == episode.urlString {
                 pendingProgress = nil
             }
-            if history.contains(where: { $0.episodeURL == episode.urlString }) {
-                history.removeAll { $0.episodeURL == episode.urlString }
+            // 已看完的集保留「已看」记录：从头重看不抹掉
+            // 全程记录（选集状态/历史都还在）；没看完的
+            // 才清旧进度，避免下次跳回中间。
+            history.removeAll {
+                $0.episodeURL == episode.urlString
+                    && EpisodeWatchState.classify(
+                        positionSeconds: $0.positionSeconds,
+                        durationSeconds: $0.durationSeconds)
+                        != .finished
             }
             return
         }
@@ -856,9 +863,16 @@ final class Store: ObservableObject {
         // 切后台也会重复插入同一条。
         pendingProgress = nil
         lastProgressPublish = Date()
-        history.removeAll { $0.episodeURL == entry.episodeURL }
+        // 同一集只留最新一条：换源/换线路地址变了也按
+        // 「片名 + 集名」去重，哪一集播到哪不重复记。
+        // 上限 300 条：一部长剧每集一条也不挤掉别的片。
+        history.removeAll {
+            $0.episodeURL == entry.episodeURL
+                || ($0.item.title == entry.item.title
+                    && $0.episodeTitle == entry.episodeTitle)
+        }
         history.insert(entry, at: 0)
-        if history.count > 100 { history = Array(history.prefix(100)) }
+        if history.count > 300 { history = Array(history.prefix(300)) }
         let shared = UserDefaults(suiteName: "group.com.liujie.muse")
         shared?.set(entry.item.title, forKey: "widgetTitle")
         shared?.set(entry.episodeTitle, forKey: "widgetEpisode")
@@ -905,6 +919,30 @@ final class Store: ObservableObject {
             $0.item.title == itemTitle
                 && $0.episodeTitle == episode.title
         }?.positionSeconds ?? byURL
+    }
+
+    /// 每集观看状态：待记进度优先，其次历史；
+    /// 按地址或「片名 + 集名」匹配（换源也认得）。
+    func episodeWatchState(itemTitle: String,
+                           episode: Episode)
+        -> EpisodeWatchState {
+        let entry: HistoryEntry?
+        if let pending = pendingProgress,
+           pending.episodeURL == episode.urlString
+            || (pending.item.title == itemTitle
+                && pending.episodeTitle == episode.title) {
+            entry = pending
+        } else {
+            entry = history.first {
+                $0.episodeURL == episode.urlString
+                    || ($0.item.title == itemTitle
+                        && $0.episodeTitle == episode.title)
+            }
+        }
+        guard let entry else { return .unwatched }
+        return EpisodeWatchState.classify(
+            positionSeconds: entry.positionSeconds,
+            durationSeconds: entry.durationSeconds)
     }
 
     /// 上次看到的那一集（详情「继续播放」/ 首页一键定片用）：

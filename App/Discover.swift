@@ -745,10 +745,18 @@ struct DiscoverView: View {
                 // 和货架面顶部过渡带接成一片，
                 // 没有硬边、也不是透明玻璃。
                 LinearGradient(
-                    colors: [.clear,
-                             ReferenceBrowsePolicy.shelfTop
-                                .opacity(0.55),
-                             ReferenceBrowsePolicy.shelfTop],
+                    stops: [
+                        .init(color: .clear, location: 0),
+                        .init(color: ReferenceBrowsePolicy
+                                .shelfTop.opacity(0.18),
+                              location: 0.62),
+                        .init(color: ReferenceBrowsePolicy
+                                .shelfTop.opacity(0.42),
+                              location: 0.86),
+                        .init(color: ReferenceBrowsePolicy
+                                .shelfTop.opacity(0.68),
+                              location: 1)
+                    ],
                     startPoint: .center, endPoint: .bottom)
                     .allowsHitTesting(false)
                 // 顶部压暗：玻璃控件浮在海报上也看得清。
@@ -1096,6 +1104,12 @@ struct DiscoverView: View {
         }
         .padding(.top, 22)
         .padding(.bottom, 34 + shelfOverlap)
+        // 上滑时货架盖上来，海报左让位侧栏宽度，
+        // 不被浮动侧栏压住选不了；大背景/货架面
+        // 本身仍铺满到左边缘（background 在 padding
+        // 外层 + ignoresSafeArea leading）。
+        .padding(.leading,
+                 max(0, heroLeadingPadding - contentPadding))
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             // 实底货架 + 顶部过渡带：过渡带伸到
@@ -1105,7 +1119,8 @@ struct DiscoverView: View {
             // 无描边、不用毛玻璃。
             VStack(spacing: 0) {
                 // 第一排（分类+今日热门）透明露大背景，
-                // 往后再慢慢过渡到货架底色。
+                // 过渡再透明一些、拉得更长，往后才
+                // 慢慢沉到货架底色。
                 LinearGradient(
                     stops: [
                         .init(color: ReferenceBrowsePolicy
@@ -1113,16 +1128,19 @@ struct DiscoverView: View {
                               location: 0),
                         .init(color: ReferenceBrowsePolicy
                                 .shelfTop.opacity(0),
-                              location: 0.55),
+                              location: 0.68),
                         .init(color: ReferenceBrowsePolicy
-                                .shelfTop.opacity(0.6),
-                              location: 0.82),
+                                .shelfTop.opacity(0.28),
+                              location: 0.86),
+                        .init(color: ReferenceBrowsePolicy
+                                .shelfTop.opacity(0.62),
+                              location: 0.95),
                         .init(color: ReferenceBrowsePolicy
                                 .shelfTop,
                               location: 1)
                     ],
                     startPoint: .top, endPoint: .bottom)
-                    .frame(height: 430)
+                    .frame(height: 540)
                 Rectangle()
                     .fill(ReferenceBrowsePolicy.shelfGradient)
             }

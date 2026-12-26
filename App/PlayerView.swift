@@ -312,6 +312,11 @@ struct PlayerView: View {
     @State private var recoveryAttempt = 0
     @State private var triedKernels: Set<PlaybackKernelChoice> = []
     @State private var failureHandled = false
+    /// failureHandled 挂上的时刻：换核回调没触发/
+    /// 重连回调被代次作废时这个标记会一直挂着，
+    /// 看门狗被永久堵死、准备画面无限停。挂满
+    /// 20 秒还没出画面就自清，重新走自救。
+    @State private var failureHandledAt: Date?
     /// 自救终态：重连/换核都试完仍播不了。终态下缓冲层
     /// 不再被重新点亮、失败提示常驻，点播放才重新自救；
     /// 不设这个状态，放弃后看门狗被 failureHandled 堵死，
@@ -464,6 +469,14 @@ struct PlayerView: View {
     private var controlsLayout: PlayerControlsFidelityLayout {
         PlayerControlsFidelityLayout(
             containerWidth: windowSize.width)
+    }
+
+    /// 窄窗口（手机竖屏全屏/转屏没转过来）：横屏全套
+    /// 控件挤不下，收起时钟电量/信息小牌/下一集选集，
+    /// 只留返回标题投屏画中画齿轮+倍速回竖屏，
+    /// 不再挤成两行和竖条（2026-12-27 真机截图）。
+    private var isNarrowWindow: Bool {
+        windowSize.width > 0 && windowSize.width < 600
     }
 
     /// 选集用的影片：优先用现拉详情补齐的那份。
@@ -1420,7 +1433,9 @@ struct PlayerView: View {
                     .lineLimit(1)
                     .shadow(color: .black.opacity(0.6), radius: 4)
                 Spacer()
-                PlayerDeviceStatusView(layout: controlsLayout)
+                if !isNarrowWindow {
+                    PlayerDeviceStatusView(layout: controlsLayout)
+                }
                 AirPlayRoutePicker()
                     .frame(width: controlsLayout.isLarge ? 28 : 24,
                                    height: controlsLayout.isLarge ? 28 : 24)
@@ -1710,6 +1725,7 @@ struct PlayerView: View {
             recoveryExhausted: recoveryExhausted,
             userPaused: false) else { return }
         failureHandled = true
+        failureHandledAt = Date()
         recoveryPosition = nowSeconds
         let current = kernelDecision.choice
         // kernelOverride 是自动换核留下的当前核，不等于用户
@@ -2232,6 +2248,18 @@ struct PlayerView: View {
             recoveryExhausted: recoveryExhausted,
             userPaused: userPaused) else { return }
         resetWatchdogTimers()
+        if !hasStartedPlayback, !isLive,
+           PlaybackWatchdog.isDeadLine(
+               speedBytesPerSecond: trafficSpeed,
+               loadedBytes: sessionDownloadedBytes) {
+            // 线路几乎没数据（8KB/s 级）：换核救不了
+            // 网络，直接收尾自动换下一条线；没线可
+            // 换就停下明说点换源，不再三核轮一遍
+            // 干等准备画面。
+            giveUpRecovery(
+                message: "这条线几乎没数据 · 点换源换一条试试")
+            return
+        }
         if !hasStartedPlayback, !isLive {
             let current = kernelDecision.choice
             if let next = KernelFallbackPlanner
@@ -2248,6 +2276,7 @@ struct PlayerView: View {
                     isLiveHint: isLive).choice
                 if decided != current {
                     failureHandled = true
+                    failureHandledAt = Date()
                     triedKernels.insert(current)
                     recoveryAttempt = 0
                     setBuffering(true)
@@ -2591,6 +2620,15 @@ struct PlayerView: View {
                     isLive: isLive,
                     speedBytesPerSecond: trafficSpeed,
                     loadedBytes: sessionDownloadedBytes) {
+                // failureHandled 挂满 20 秒还没出画面：
+                // 换核/重连回调多半丢了，自清标记重新
+                // 自救，不让它永久堵死看门狗。
+                if failureHandled, !recoveryExhausted,
+                   let handledAt = failureHandledAt,
+                   now.timeIntervalSince(handledAt) >= 20 {
+                    failureHandled = false
+                    failureHandledAt = nil
+                }
                 if PlaybackWatchdog.shouldAct(
                     failureHandled: failureHandled,
                     recoveryExhausted: recoveryExhausted,
@@ -3878,7 +3916,8 @@ struct PlayerView: View {
             GeometryReader { geo in
                 ZStack(alignment: .trailing) {
                     // 轻压暗画面突出浮层；点外面关闭。
-                    Color.black.opacity(0.32)
+                    // 底透明：只压一点，视频画面透出来。
+                    Color.black.opacity(0.12)
                         .ignoresSafeArea()
                         .onTapGesture { closeMorePanel() }
                     morePanelCard(
@@ -3940,12 +3979,12 @@ struct PlayerView: View {
         .frame(width: width)
         .frame(maxHeight: maxHeight)
         .foregroundStyle(.white)
-        // 玻璃浮层：strong 深色档保可读，底下视频透出来；
-        // 再压一层淡淡黑底，亮画面上白字也不糊。
-        .background(Color.black.opacity(0.28),
+        // 底透明毛玻璃：clear 清透档，底下视频直接透出来；
+        // 只压一层很淡黑底保白字可读，不再 strong 实底。
+        .background(Color.black.opacity(0.10),
                     in: RoundedRectangle(cornerRadius: 26,
                                          style: .continuous))
-        .liquidGlass(cornerRadius: 26, strong: true, onDark: true)
+        .liquidGlass(cornerRadius: 26, onDark: true, clear: true)
         .shadow(color: .black.opacity(0.45), radius: 24, y: 10)
     }
 
@@ -4458,13 +4497,21 @@ struct PlayerView: View {
     }
 
     private func stop() {
-        if let vodItem, let episode, let player {
-            store.recordProgress(
-                item: vodItem, episode: episode,
-                position: player.currentTime().seconds,
-                duration: durationSeconds, headers: headers
-            )
+        // 退出即记全程进度：三核都记（外核没有系统
+        // player，旧版只记系统核，VLC/强核退出丢最后
+        // 一段），并立即落盘不靠 30 秒节流/切后台。
+        if let vodItem, let episode {
+            let position = player?.currentTime().seconds
+                ?? nowSeconds
+            if position.isFinite, position > 5 {
+                store.recordProgress(
+                    item: vodItem, episode: episode,
+                    position: position,
+                    duration: durationSeconds, headers: headers
+                )
+            }
         }
+        store.flushPendingSaves()
         teardownSystemPlayer()
     }
 }
@@ -4745,7 +4792,7 @@ extension PlayerView {
         // 胶囊比左边圆钮宽，把播放键挤偏左。
         ZStack {
             centerControls
-            if !effectivePortrait {
+            if !effectivePortrait, !isNarrowWindow {
                 HStack(spacing: 0) {
                     Button {
                         controlsLocked = true
@@ -4865,7 +4912,7 @@ extension PlayerView {
         }
         .shadow(color: .black.opacity(0.4), radius: 8)
         // 竖屏页视频块矮，中央键略缩小不挤进度条。
-        .scaleEffect(effectivePortrait ? 0.82 : 1)
+        .scaleEffect(effectivePortrait || isNarrowWindow ? 0.82 : 1)
     }
 
     /// 底部（照参考视频重排）：上面一行右边信息小牌
@@ -5044,7 +5091,9 @@ extension PlayerView {
             .foregroundStyle(.white)
             .padding(.horizontal,
                      controlsLayout.isLarge ? 18 : 14)
-            .frame(minHeight: controlsLayout
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .frame(height: controlsLayout
                 .bottomCapsuleHeight)
             .background(Color.black.opacity(
                 controlsLayout.fillOpacity),
@@ -5070,7 +5119,8 @@ extension PlayerView {
             // 右：信息小牌，窄屏只露内核不挤胶囊。
             ForEach(Array(infoChips.enumerated()),
                     id: \.offset) { index, chip in
-                if windowSize.width >= 1000 || index == 0 {
+                if !isNarrowWindow,
+                       windowSize.width >= 1000 || index == 0 {
                     Text(chip)
                         .font(.system(
                             size: controlsLayout.chipFontSize,
@@ -5102,8 +5152,9 @@ extension PlayerView {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("上一台")
-                        Divider().frame(height: 16)
-                            .overlay(Color.white.opacity(0.3))
+                        Rectangle()
+                            .fill(Color.white.opacity(0.3))
+                            .frame(width: 1, height: 16)
                         Button { onLiveChannelStep?(1)
                             pokeControls() } label: {
                             Image(systemName: "chevron.down")
@@ -5112,7 +5163,8 @@ extension PlayerView {
                         .accessibilityLabel("下一台")
                     }
                 }
-            } else if canSwipeEpisodes || onEnded != nil {
+            } else if !isNarrowWindow,
+                      canSwipeEpisodes || onEnded != nil {
                 // 下一集 + 选集一个胶囊两个区（照视频）。
                 bottomCapsule {
                     if onEnded != nil {
@@ -5122,8 +5174,9 @@ extension PlayerView {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("下一集")
-                        Divider().frame(height: 16)
-                            .overlay(Color.white.opacity(0.3))
+                        Rectangle()
+                            .fill(Color.white.opacity(0.3))
+                            .frame(width: 1, height: 16)
                     }
                     if canSwipeEpisodes {
                         Button {
@@ -5803,10 +5856,10 @@ extension PlayerView {
                 && ($0.sourceName.isEmpty
                     || $0.sourceName == item.sourceName)
         } ?? false
-        let watched = episodeItem.map {
-            store.savedPosition(itemTitle: $0.title,
-                                episode: item) > 5
-        } ?? false
+        let watchState = episodeItem.map {
+            store.episodeWatchState(itemTitle: $0.title,
+                                    episode: item)
+        } ?? .unwatched
         let artwork = PortraitPlayerLogic.episodeNumber(
             fromTitle: item.title).flatMap { episodeArtwork[$0] }
         let isCenter = episodeStripCenterID == index
@@ -5858,13 +5911,20 @@ extension PlayerView {
                                     ? 19 : 16,
                                 weight: .bold))
                             .lineLimit(1)
-                        if watched, !isCurrent {
-                            Text("看过")
+                        if !isCurrent {
+                            Text(watchState.label)
                                 .font(.caption.weight(.bold))
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 3)
-                                .background(.black.opacity(0.5),
-                                            in: Capsule())
+                                .background(
+                                    watchState == .finished
+                                        ? Color.green.opacity(0.85)
+                                        : watchState == .inProgress
+                                            ? Color.orange
+                                                .opacity(0.9)
+                                            : Color.black
+                                                .opacity(0.5),
+                                    in: Capsule())
                         }
                     }
                     if isCurrent {
@@ -6093,6 +6153,15 @@ extension PlayerView {
             isPlaying = false
             vlcPlaying = false
             userPaused = true
+            // 暂停即记进度并落盘：历史里哪一集播到哪
+            // 随时准，杀后台/闪退也不丢。
+            if let vodItem, let episode, nowSeconds > 5 {
+                store.recordProgress(
+                    item: vodItem, episode: episode,
+                    position: nowSeconds,
+                    duration: durationSeconds, headers: headers)
+            }
+            store.flushPendingSaves()
             controlsHideTask?.cancel()
             showControls = true
         } else {
