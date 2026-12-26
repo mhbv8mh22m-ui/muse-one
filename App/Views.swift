@@ -3482,6 +3482,7 @@ struct DetailSheetPanel<Content: View>: View {
                 .padding(.bottom, 6)
                 .frame(maxWidth: .infinity)
                 .contentShape(Rectangle())
+                #if !os(tvOS)
                 .gesture(
                     DragGesture(minimumDistance: 8)
                         .onChanged {
@@ -3490,6 +3491,7 @@ struct DetailSheetPanel<Content: View>: View {
                         .onEnded {
                             onHandleDragEnd($0.translation.height)
                         })
+                #endif
                 .accessibilityLabel("下滑收起详情")
             ScrollView {
                 content()
@@ -4330,8 +4332,8 @@ struct SearchView: View {
         }
     }
 
-    private var content: some View {
-            Group {
+    @ViewBuilder
+    private var searchMainContent: some View {
                 if let autoPlayItem, let autoPlayEpisode {
                     let play = prefetchedPlay[
                         autoPlayItem.id + "|"
@@ -4463,7 +4465,10 @@ struct SearchView: View {
                         .padding(.vertical, 6)
                     }
                 }
-            }
+    }
+
+    private var content: some View {
+            searchMainContent
             .frame(maxWidth: .infinity, maxHeight: .infinity,
                    alignment: .top)
             // 背景独立一层：找源状态、卡片展开收起
@@ -4510,6 +4515,7 @@ struct SearchView: View {
             // 统一处理，这里再留一层左边缘判定兜底（边缘
             // 32pt 内起手、右滑过 90pt、横向明显大于竖向），
             // 不误触海报墙上下滚动和点按。
+            #if !os(tvOS)
             .simultaneousGesture(
                 DragGesture(minimumDistance: 24)
                     .onEnded { value in
@@ -4526,6 +4532,7 @@ struct SearchView: View {
                         goBack()
                     }
             )
+            #endif
             .toolbar {
                 // 助手固定在搜索右上角（底栏不再放助手）；
                 // 推入模式助手在自带顶栏里，不重复放。
@@ -4863,6 +4870,7 @@ struct SearchView: View {
                        value: sheetExpanded)
             // 整页上滑展开浮层（按上滑效果图）；展开后
             // 只认把手下滑收起，浮层里照常滚动选集。
+            #if !os(tvOS)
             .simultaneousGesture(
                 DragGesture(minimumDistance: 24)
                     .onChanged { value in
@@ -4885,6 +4893,7 @@ struct SearchView: View {
                         }
                         sheetDrag = 0
                     })
+            #endif
             .task(id: sheetExpanded) {
                 if sheetExpanded {
                     await fetchSheetDetailIfNeeded()
@@ -4996,6 +5005,7 @@ struct SearchView: View {
                         store.toggleFavorite(favoriteItem)
                     }
                 }
+                #if !os(tvOS)
                 ShareLink(item: initialKeyword) {
                     Text("分享")
                         .font(.headline.weight(.semibold))
@@ -5010,6 +5020,7 @@ struct SearchView: View {
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.droplet)
+                #endif
                 Spacer(minLength: 0)
             }
             sheetEpisodeSection

@@ -544,11 +544,19 @@ struct ProPointsView: View {
                 Text("源失效").tag("源失效")
             }
             .pickerStyle(.segmented)
+            #if os(tvOS)
+            TextField("写下反馈", text: $feedbackText, axis: .vertical)
+                .lineLimit(3...6)
+                .padding(8)
+                .background(Color.primary.opacity(0.05),
+                            in: RoundedRectangle(cornerRadius: 12))
+            #else
             TextEditor(text: $feedbackText)
                 .frame(minHeight: 92)
                 .padding(8)
                 .background(Color.primary.opacity(0.05),
                             in: RoundedRectangle(cornerRadius: 12))
+            #endif
             HStack {
                 Text(points.feedbackRewardedToday()
                      ? "今天的反馈积分已领取，仍可继续反馈"
