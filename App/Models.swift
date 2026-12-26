@@ -507,6 +507,37 @@ enum WarehouseMorePolicy {
     }
 }
 
+/// 最近进入的仓/源标记：从源列表/检测页返回时，
+/// 刚看的那个仓卡（或源卡）放大高亮几秒，用户
+/// 不用记刚才进的是哪个。只存内存不落盘。
+struct RecentVisitMark: Equatable {
+    var key: String
+    var label: String
+    var at: Date
+}
+
+enum RecentVisitHighlight {
+    /// 高亮停留秒数：够看清是哪个，又不长期占着。
+    static let durationSeconds: Double = 6
+
+    static func isActive(markedAt: Date, now: Date) -> Bool {
+        let elapsed = now.timeIntervalSince(markedAt)
+        return elapsed >= 0 && elapsed < durationSeconds
+    }
+
+    static func remainingSeconds(markedAt: Date,
+                                 now: Date) -> Double {
+        max(0, durationSeconds - now.timeIntervalSince(markedAt))
+    }
+
+    /// 目标卡还没列出来（在「更多」后面）时要先展开，
+    /// 否则滚过去也看不见。
+    static func needsExpansion(index: Int,
+                               visibleCount: Int) -> Bool {
+        index >= visibleCount
+    }
+}
+
 /// 用户自建的源分组（源管理 → 新建分组）：只存源 key，
 /// 源本身仍在各自的仓里，刷新订阅不丢分组。
 struct SiteGroup: Codable, Identifiable {

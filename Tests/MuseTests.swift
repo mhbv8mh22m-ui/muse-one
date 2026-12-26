@@ -2721,6 +2721,36 @@ extension MuseTests {
                 total: 8, expanded: false, pageSize: 12))
     }
 
+    func testRecentVisitHighlight() {
+        // 返回高亮 6 秒：刚记下有效，过时/未来时间无效。
+        let marked = Date(timeIntervalSince1970: 1000)
+        XCTAssertTrue(RecentVisitHighlight.isActive(
+            markedAt: marked,
+            now: marked.addingTimeInterval(0)))
+        XCTAssertTrue(RecentVisitHighlight.isActive(
+            markedAt: marked,
+            now: marked.addingTimeInterval(5.9)))
+        XCTAssertFalse(RecentVisitHighlight.isActive(
+            markedAt: marked,
+            now: marked.addingTimeInterval(6)))
+        XCTAssertFalse(RecentVisitHighlight.isActive(
+            markedAt: marked,
+            now: marked.addingTimeInterval(-1)))
+        XCTAssertEqual(RecentVisitHighlight.remainingSeconds(
+            markedAt: marked,
+            now: marked.addingTimeInterval(4)), 2, accuracy: 0.001)
+        XCTAssertEqual(RecentVisitHighlight.remainingSeconds(
+            markedAt: marked,
+            now: marked.addingTimeInterval(99)), 0, accuracy: 0.001)
+        // 目标仓在「更多」后面要先展开才滚得到。
+        XCTAssertFalse(RecentVisitHighlight.needsExpansion(
+            index: 3, visibleCount: 10))
+        XCTAssertTrue(RecentVisitHighlight.needsExpansion(
+            index: 10, visibleCount: 10))
+        XCTAssertTrue(RecentVisitHighlight.needsExpansion(
+            index: 25, visibleCount: 10))
+    }
+
     func testSourceManagement() {
         let store = Store()
         let a = Site(key: "mg-a", name: "甲", type: 1, api: "https://a.example.com/")

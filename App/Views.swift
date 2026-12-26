@@ -1785,6 +1785,11 @@ struct AllSubscriptionsView: View {
         width: PadLayout.isPad ? 1180 : 390,
         height: PadLayout.isPad ? 820 : 844)
     @State private var warehouseExpanded = false
+    /// 返回高亮：刚检测/刚看过的仓卡放大描边几秒，
+    /// 不用记刚才进的是哪个仓。
+    @State private var highlightedWarehouseURL: String?
+    @State private var highlightedWarehouseLabel = ""
+    @State private var lastTestedWarehouseURL: String?
 
     private var warehousePageSize: Int {
         #if os(tvOS)
@@ -1821,11 +1826,13 @@ struct AllSubscriptionsView: View {
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 10) {
                 LazyVGrid(columns: warehouseColumns, spacing: 10) {
                     ForEach(visibleWarehouses) { record in
                         warehouseCard(record)
+                            .id("warehouse-" + record.urlString)
                     }
                 }
                 if WarehouseMorePolicy.hasMore(
@@ -1869,6 +1876,12 @@ struct AllSubscriptionsView: View {
             }
             .padding()
         }
+        // 返回时把刚检测/刚看过的仓滚到眼前并放大
+        // 高亮几秒；在「更多」后面先展开再滚。
+        .task(id: store.recentWarehouseMark) {
+            await revealRecentWarehouse(proxy: proxy)
+        }
+        }
         .cinemaBackground()
         // 量窗口尺寸算一屏几张仓卡（满一屏 + 更多）。
         .background {
@@ -1896,7 +1909,14 @@ struct AllSubscriptionsView: View {
         .sheet(isPresented: $showingAddSubscription) {
             AddSubscriptionView()
         }
-        .sheet(item: $warehouseToTest) { record in
+        .sheet(item: $warehouseToTest, onDismiss: {
+            // 检测页关掉才记，返回网格立刻高亮这个仓。
+            if let url = lastTestedWarehouseURL {
+                store.markRecentWarehouse(
+                    urlString: url, label: "刚检测")
+            }
+            lastTestedWarehouseURL = nil
+        }) { record in
             NavigationStack {
                 DetectSitesView(
                     scopeTitle: "源测试 · \(record.displayName)",
@@ -1981,6 +2001,36 @@ struct AllSubscriptionsView: View {
             .contentShape(RoundedRectangle(cornerRadius: 14))
         }
         .buttonStyle(.droplet)
+        // 返回高亮：放大 + 亮描边光晕 + 小标，
+        // scaleEffect 不挤其它卡，几秒后恢复。
+        .scaleEffect(highlightedWarehouseURL == record.urlString
+                     ? 1.04 : 1)
+        .zIndex(highlightedWarehouseURL == record.urlString
+                ? 1 : 0)
+        .shadow(color: highlightedWarehouseURL == record.urlString
+                ? Theme.amber.opacity(0.55) : .clear,
+                radius: 14)
+        .overlay {
+            RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(
+                    Theme.amber,
+                    lineWidth: highlightedWarehouseURL
+                        == record.urlString ? 3 : 0)
+        }
+        .overlay(alignment: .top) {
+            if highlightedWarehouseURL == record.urlString {
+                Text(highlightedWarehouseLabel)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(Theme.onAmber)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Theme.amberGradient,
+                                in: Capsule())
+                    .padding(.top, 8)
+            }
+        }
+        .animation(.easeInOut(duration: 0.3),
+                   value: highlightedWarehouseURL)
         .overlay(alignment: .bottomTrailing) {
             WarehousePowerSwitch(
                 isOn: store.isEnabled(warehouse: record)) {
@@ -2047,6 +2097,39 @@ struct AllSubscriptionsView: View {
         }
     }
 
+    private func revealRecentWarehouse(
+        proxy: ScrollViewProxy) async {
+        guard let mark = store.recentWarehouseMark,
+              RecentVisitHighlight.isActive(
+                markedAt: mark.at, now: Date()),
+              let index = store.subscriptionsPinnedFirst
+                .firstIndex(where: { $0.urlString == mark.key })
+        else { return }
+        if RecentVisitHighlight.needsExpansion(
+            index: index, visibleCount: visibleWarehouses.count) {
+            warehouseExpanded = true
+        }
+        highlightedWarehouseURL = mark.key
+        highlightedWarehouseLabel = mark.label
+        // 等展开/布局落定再滚，不然滚到旧位置。
+        try? await Task.sleep(nanoseconds: 350_000_000)
+        guard !Task.isCancelled else { return }
+        withAnimation(.easeInOut(duration: 0.35)) {
+            proxy.scrollTo("warehouse-" + mark.key,
+                           anchor: .center)
+        }
+        let remaining = RecentVisitHighlight
+            .remainingSeconds(markedAt: mark.at, now: Date())
+        try? await Task.sleep(nanoseconds: UInt64(
+            max(0.1, remaining) * 1_000_000_000))
+        guard !Task.isCancelled,
+              store.recentWarehouseMark == mark else { return }
+        withAnimation(.easeInOut(duration: 0.3)) {
+            highlightedWarehouseURL = nil
+        }
+        store.recentWarehouseMark = nil
+    }
+
     private func handleWarehouseMenu(
         _ action: WarehouseSourceMenuAction,
         record: SubscriptionRecord
@@ -2055,6 +2138,7 @@ struct AllSubscriptionsView: View {
         case .pin:
             store.togglePin(warehouse: record)
         case .test:
+            lastTestedWarehouseURL = record.urlString
             warehouseToTest = record
         case .refresh:
             refreshWarehouse(record)
@@ -2235,6 +2319,8 @@ struct PinnedSitePosterWall: View {
     @EnvironmentObject private var store: Store
     let site: Site
     var warehouseName: String?
+    /// 返回高亮小标（刚检测/刚看过），nil 不高亮。
+    var recentBadge: String?
     @State private var items: [VodItem] = []
     @State private var loading = false
     @State private var error: String?
@@ -2269,6 +2355,25 @@ struct PinnedSitePosterWall: View {
         }
         .padding(14)
         .glassCard(cornerRadius: 16)
+        .scaleEffect(recentBadge == nil ? 1 : 1.02)
+        .overlay {
+            RoundedRectangle(cornerRadius: 16)
+                .strokeBorder(Theme.amber,
+                              lineWidth: recentBadge == nil ? 0 : 3)
+        }
+        .overlay(alignment: .top) {
+            if let recentBadge {
+                Text(recentBadge)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(Theme.onAmber)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Theme.amberGradient,
+                                in: Capsule())
+                    .offset(y: -10)
+            }
+        }
+        .animation(.easeInOut(duration: 0.3), value: recentBadge)
         .contextMenu {
             ForEach(WarehouseSourceMenuAction.allCases,
                     id: \.self) { action in
@@ -2285,7 +2390,9 @@ struct PinnedSitePosterWall: View {
                 .disabled(action == .refresh && refreshing)
             }
         }
-        .sheet(isPresented: $showingTest) {
+        .sheet(isPresented: $showingTest, onDismiss: {
+            store.markRecentSite(key: site.key, label: "刚检测")
+        }) {
             NavigationStack {
                 DetectSitesView(
                     scopeTitle: "源测试 · \(site.name)",
@@ -2578,6 +2685,8 @@ enum SourceCardPalette {
 struct SourceBackgroundCard: View {
     @EnvironmentObject private var store: Store
     let site: Site
+    /// 返回高亮小标（刚检测/刚看过），nil 不高亮。
+    var recentBadge: String?
     @State private var coverURL: URL?
     @State private var showingTest = false
     @State private var confirmingDelete = false
@@ -2595,6 +2704,29 @@ struct SourceBackgroundCard: View {
             card
         }
         .buttonStyle(.droplet)
+        .scaleEffect(recentBadge == nil ? 1 : 1.04)
+        .zIndex(recentBadge == nil ? 0 : 1)
+        .shadow(color: recentBadge == nil
+                ? .clear : Theme.amber.opacity(0.55),
+                radius: 14)
+        .overlay {
+            RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(Theme.amber,
+                              lineWidth: recentBadge == nil ? 0 : 3)
+        }
+        .overlay(alignment: .top) {
+            if let recentBadge {
+                Text(recentBadge)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(Theme.onAmber)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Theme.amberGradient,
+                                in: Capsule())
+                    .padding(.top, 8)
+            }
+        }
+        .animation(.easeInOut(duration: 0.3), value: recentBadge)
         .overlay(alignment: .topTrailing) { pinOverlay }
         .overlay(alignment: .bottomTrailing) { hideOverlay }
         .overlay(alignment: .topLeading) {
@@ -2652,7 +2784,9 @@ struct SourceBackgroundCard: View {
                 .disabled(action == .refresh && refreshing)
             }
         }
-        .sheet(isPresented: $showingTest) {
+        .sheet(isPresented: $showingTest, onDismiss: {
+            store.markRecentSite(key: site.key, label: "刚检测")
+        }) {
             NavigationStack {
                 DetectSitesView(
                     scopeTitle: "源测试 · \(site.name)",
@@ -2855,6 +2989,11 @@ struct WarehouseSourcesView: View {
     @EnvironmentObject private var store: Store
     let record: SubscriptionRecord
     @State private var showingTest = false
+    /// 本仓刚测过：离开仓页返回全部订阅源时，
+    /// 仓卡标「刚检测」而不是「刚看过」。
+    @State private var didTestWarehouse = false
+    @State private var highlightedSiteKey: String?
+    @State private var highlightedSiteLabel = ""
 
     /// 仓的最新记录：长按源/仓「刷新」后 store 里的仓
     /// 已换新（id 也变，按订阅地址认），本页不能还拿着
@@ -2906,6 +3045,7 @@ struct WarehouseSourcesView: View {
                               ? "换个仓看看。"
                               : "这个仓只有直播，去「直播」页看。")
             } else {
+                ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 12) {
@@ -2949,16 +3089,29 @@ struct WarehouseSourcesView: View {
                         ForEach(pinnedSites) { site in
                             PinnedSitePosterWall(
                                 site: site,
-                                warehouseName: currentRecord.displayName)
+                                warehouseName: currentRecord.displayName,
+                                recentBadge: highlightedSiteKey
+                                    == site.key
+                                    ? highlightedSiteLabel : nil)
+                            .id("site-" + site.key)
                         }
                         LazyVGrid(columns: sourceCardColumns,
                                   spacing: 10) {
                             ForEach(otherSites) { site in
-                                SourceBackgroundCard(site: site)
+                                SourceBackgroundCard(
+                                    site: site,
+                                    recentBadge: highlightedSiteKey
+                                        == site.key
+                                        ? highlightedSiteLabel : nil)
+                                .id("site-" + site.key)
                             }
                         }
                     }
                     .padding()
+                }
+                .task(id: store.recentSiteMark) {
+                    await revealRecentSite(proxy: proxy)
+                }
                 }
             }
         }
@@ -2967,7 +3120,17 @@ struct WarehouseSourcesView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .sheet(isPresented: $showingTest) {
+        .onDisappear {
+            // 离开仓页这一刻记下：返回全部订阅源时
+            // 这个仓卡放大高亮，不用记刚才是哪个仓。
+            // 进源海报墙也会触发，回来再记一次覆盖。
+            store.markRecentWarehouse(
+                urlString: currentRecord.urlString,
+                label: didTestWarehouse ? "刚检测" : "刚看过")
+        }
+        .sheet(isPresented: $showingTest, onDismiss: {
+            didTestWarehouse = true
+        }) {
             NavigationStack {
                 DetectSitesView(
                     scopeTitle: "源测试 · \(currentRecord.displayName)",
@@ -2982,11 +3145,38 @@ struct WarehouseSourcesView: View {
         }
     }
 
+    private func revealRecentSite(
+        proxy: ScrollViewProxy) async {
+        guard let mark = store.recentSiteMark,
+              RecentVisitHighlight.isActive(
+                markedAt: mark.at, now: Date()),
+              pinnedSites.contains(where: { $0.key == mark.key })
+                || otherSites.contains(where: { $0.key == mark.key })
+        else { return }
+        highlightedSiteKey = mark.key
+        highlightedSiteLabel = mark.label
+        try? await Task.sleep(nanoseconds: 350_000_000)
+        guard !Task.isCancelled else { return }
+        withAnimation(.easeInOut(duration: 0.35)) {
+            proxy.scrollTo("site-" + mark.key, anchor: .center)
+        }
+        let remaining = RecentVisitHighlight
+            .remainingSeconds(markedAt: mark.at, now: Date())
+        try? await Task.sleep(nanoseconds: UInt64(
+            max(0.1, remaining) * 1_000_000_000))
+        guard !Task.isCancelled,
+              store.recentSiteMark == mark else { return }
+        withAnimation(.easeInOut(duration: 0.3)) {
+            highlightedSiteKey = nil
+        }
+        store.recentSiteMark = nil
+    }
 }
 
 // MARK: - Catalog (one source)
 
 struct CatalogView: View {
+    @EnvironmentObject private var store: Store
     let site: Site
     @State private var categories: [VodCategory] = []
     @State private var selectedCategory: String?
@@ -3047,6 +3237,10 @@ struct CatalogView: View {
         }
         .cinemaBackground()
         .navigationTitle(site.name)
+        .onDisappear {
+            // 返回仓内源列表时这个源卡放大高亮。
+            store.markRecentSite(key: site.key, label: "刚看过")
+        }
         .task {
             guard site.isSupported else {
                 error = PluginError.unsupportedKind(site.kind, site.name)

@@ -79,6 +79,23 @@ final class Store: ObservableObject {
     @Published var lastProbeResults: [String: SiteProbe.StoredResult] = [:] {
         didSet { save(lastProbeResults, key: "lastProbeResults") }
     }
+    /// 最近进入的仓/源（返回高亮用，只存内存）：
+    /// 离开仓页/关检测页时记下，全部订阅源网格
+    /// 返回就把那个仓卡放大标「刚检测/刚看过」。
+    @Published var recentWarehouseMark: RecentVisitMark?
+    @Published var recentSiteMark: RecentVisitMark?
+
+    func markRecentWarehouse(urlString: String,
+                             label: String) {
+        recentWarehouseMark = RecentVisitMark(
+            key: urlString, label: label, at: Date())
+    }
+
+    func markRecentSite(key: String, label: String) {
+        recentSiteMark = RecentVisitMark(
+            key: key, label: label, at: Date())
+    }
+
     @Published var drives: [DriveRecord] = [] { didSet { save(drives, key: "drives") } }
     @Published var mediaServers: [MediaServerRecord] = [] { didSet { save(mediaServers, key: "mediaServers") } }
     @Published var epgPrograms: [EPGProgram] = []
