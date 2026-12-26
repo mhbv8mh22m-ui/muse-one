@@ -69,9 +69,17 @@ struct MPVPlayerView: UIViewRepresentable {
         coordinator.setAspectMode(aspectMode)
         // 同页换地址/换请求头必须重起（同 VLC 核）：
         // 只认 restartToken 会挂着旧流看着卡死。
+        // 同 VLC 核：换核迟到的续播位置必须补应用，
+        // 还没播起来就按新位置重起，不从头下载。
         if coordinator.restartToken != restartToken
             || coordinator.currentURLString != urlString
-            || coordinator.currentHeaders != headers {
+            || coordinator.currentHeaders != headers
+            || KernelSwitchLogic
+                .shouldApplyUpdatedStartPosition(
+                    appliedSeconds:
+                        coordinator.appliedStartSeconds,
+                    updatedSeconds: startPositionSeconds,
+                    hasPlayed: coordinator.hasPlayedOnce) {
             coordinator.restartToken = restartToken
             coordinator.begin(
                 urlString: urlString, headers: headers, rate: rate,
@@ -139,6 +147,9 @@ struct MPVPlayerView: UIViewRepresentable {
         private let queue = DispatchQueue(label: "muse.mpv",
                                           qos: .userInitiated)
         private var hasPlayed = false
+        /// 本轮起播续播位置 + 是否真播起来过（同 VLC）。
+        var appliedStartSeconds: Double = 0
+        var hasPlayedOnce: Bool { hasPlayed }
         private var errorReported = false
         private var endedReported = false
         private var pendingStartSeconds: Double = 0
@@ -194,6 +205,7 @@ struct MPVPlayerView: UIViewRepresentable {
             endedReported = false
             onBuffering?(true)
             pendingStartSeconds = startPositionSeconds
+            appliedStartSeconds = startPositionSeconds
             guard let handle = mpv_create() else {
                 reportError()
                 return
@@ -255,6 +267,13 @@ struct MPVPlayerView: UIViewRepresentable {
             }
             _ = mpv_set_option(handle, "wid", MPV_FORMAT_INT64,
                                &metalLayer)
+            // 续播直接从目标位置起播（mpv start 选项），
+            // 不先下片头再 seek 抢带宽；FILE_LOADED
+            // 后的 pending seek 只作兜底。
+            if startPositionSeconds > 5 {
+                setOption("start",
+                          String(Int(startPositionSeconds)))
+            }
             guard mpv_initialize(handle) >= 0 else {
                 reportError()
                 return

@@ -79,9 +79,19 @@ struct VLCPlayerView: UIViewRepresentable {
         // 同页换地址/换请求头必须重起：旧版只认
         // restartToken，地址变了还播旧流/挂旧流，
         // 看着卡死（系统核同类问题修过，外核漏了）。
+        // 换核时本视图可能先以旧续播位置起播，
+        // onChange 迟到写进的当前进度必须补应用：
+        // 还没播起来就按新位置重起（带 start-time），
+        // 不从头下载冻住（1611 AV→VLC 卡死）。
         if coordinator.restartToken != restartToken
             || coordinator.currentURLString != urlString
-            || coordinator.currentHeaders != headers {
+            || coordinator.currentHeaders != headers
+            || KernelSwitchLogic
+                .shouldApplyUpdatedStartPosition(
+                    appliedSeconds:
+                        coordinator.appliedStartSeconds,
+                    updatedSeconds: startPositionSeconds,
+                    hasPlayed: coordinator.hasPlayedOnce) {
             coordinator.restartToken = restartToken
             startPlayback(coordinator)
         }
@@ -160,6 +170,10 @@ struct VLCPlayerView: UIViewRepresentable {
         var onTime: ((Double, Double) -> Void)?
         var onTracks: (([PlaybackTrackInfo], [PlaybackTrackInfo]) -> Void)?
         private var hasPlayed = false
+        /// 本轮起播用的续播位置 + 是否真播起来过：
+        /// updateUIView 靠它发现换核迟到的续播位置。
+        var appliedStartSeconds: Double = 0
+        var hasPlayedOnce: Bool { hasPlayed }
         private var errorReported = false
         private var pendingStartSeconds: Double = 0
         private var lastTimeReport = Date.distantPast
@@ -261,6 +275,7 @@ struct VLCPlayerView: UIViewRepresentable {
             hasPlayed = false
             errorReported = false
             pendingStartSeconds = startPositionSeconds
+            appliedStartSeconds = startPositionSeconds
             reportBuffering(true)
             let player = VLCMediaPlayer()
             player.delegate = self
@@ -275,6 +290,13 @@ struct VLCPlayerView: UIViewRepresentable {
                 // 缓冲：直播小缓存保延迟，点播大缓存抗抖动；
                 // 卡顿后 stallLevel 抬高缓存（见 PlaybackEngine）。
                 media.addOption(":network-caching=\(cacheMillis)")
+                // 续播直接从目标位置起播，不先播片头
+                // 再 seek：HLS 先下片头分片抢带宽，
+                // 慢网下 seek 迟迟落不了地看着卡死。
+                if startPositionSeconds > 5 {
+                    media.addOption(
+                        ":start-time=\(Int(startPositionSeconds))")
+                }
                 media.addOption(":http-reconnect=true")
                 // 分辨率档位：adaptive 上限选 HLS 变体；
                 // 自动不设上限，单码率源保持原画。
@@ -417,6 +439,10 @@ struct VLCPlayerView: UIViewRepresentable {
                   length > 0 else { return }
             let target = pendingStartSeconds
             pendingStartSeconds = 0
+            // start-time 已落在目标附近就不重复 seek，
+            // 免得把刚出画的画面又打回缓冲。
+            let current = Double(player.time.intValue) / 1000
+            guard abs(current - target) > 3 else { return }
             player.position = min(0.99,
                                   target / (Double(length) / 1000))
         }

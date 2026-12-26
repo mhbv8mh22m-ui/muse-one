@@ -1008,6 +1008,8 @@ struct PlayerView: View {
                 recoveryExhausted = false
                 withAnimation { stallBanner = "" }
                 hasStartedPlayback = false
+                isScrubbing = false
+                externalBufferStats = BufferingStats()
                 resetWatchdogTimers()
                 setBuffering(true)
                 vlcAudioTracks = []
@@ -1769,6 +1771,16 @@ struct PlayerView: View {
         // 外核进度真往前走才算在播、才撤缓冲层；同一
         // 位置重复上报是冻住了，不许撤层装正常，也
         // 不许只凭时长就标已出画面（2026-12-25 卡死）。
+        // 换核后新核若还在从头下载，上报位置远在
+        // 锚点之前：不拽回进度、不记存档，等它
+        // seek 到锚点真播起来再认（1611 换核卡死）。
+        if KernelSwitchLogic.isStaleExternalReport(
+            position: position,
+            anchorSeconds: startupAnchorSeconds,
+            hasStartedPlayback: hasStartedPlayback) {
+            if duration > 0 { durationSeconds = duration }
+            return
+        }
         let advancing = position
             > lastExternalReportPosition + 0.05
         lastExternalReportPosition = position
@@ -2514,10 +2526,11 @@ struct PlayerView: View {
                     userPaused: userPaused) {
                     setBuffering(true)
                     handleWatchdogTimeout()
-                } else {
-                    // 已在自救/终态：清截止，不每拍重复喊。
-                    firstFrameDeadline = nil
                 }
+                // 已在自救/终态时不清截止：failureHandled
+                // 若卡住不清，清了就再没人救（1611 换核
+                // 卡死十几秒无动作）；留着每拍复查，
+                // shouldAct 转真立刻自救，不重复喊。
             }
         } else if isBuffering {
             let elapsed = now.timeIntervalSince(bufferingSince)
@@ -5899,6 +5912,10 @@ extension PlayerView {
     }
 
     func seekRelative(_ seconds: Double) {
+        if useExternalKernel, !hasStartedPlayback {
+            startupAnchorSeconds = max(0, nowSeconds + seconds)
+            resumePosition = startupAnchorSeconds
+        }
         resetWatchdogTimers()
         if useExternalKernel {
             PlayerCommandCenter.shared.send(.seek(seconds))
@@ -5909,6 +5926,10 @@ extension PlayerView {
     }
 
     func seekAbsolute(_ target: Double) {
+        if useExternalKernel, !hasStartedPlayback {
+            startupAnchorSeconds = target
+            resumePosition = target
+        }
         if useExternalKernel {
             PlayerCommandCenter.shared.send(
                 .seek(target - nowSeconds))
@@ -6019,6 +6040,33 @@ extension PlayerView {
         // 当前实际落到的核冒充偏好。
         let selected = kernel == option.value
         return Button {
+            // 手动换核先同步备好续播状态再改偏好：
+            // 新核视图建好那一刻就要拿到当前进度，
+            // 等 onChange 再写就晚了，VLC/mpv 会先
+            // 从旧位置（常是 0）起播下载、冻住不动
+            // （1611 真机 AV→VLC 卡死）。手动新选
+            // 一核也清已试集合，救回链不被旧账堵。
+            let decided = SmartKernel.decide(
+                urlString: urlString,
+                preference: option.value,
+                isLiveHint: isLive).choice
+            if decided != kernelDecision.choice {
+                resumePosition = isLive ? 0 : nowSeconds
+                startupAnchorSeconds = resumePosition
+                lastExternalReportPosition = -1
+                hasStartedPlayback = false
+                failureHandled = false
+                recoveryExhausted = false
+                triedKernels = []
+                recoveryAttempt = 0
+                isScrubbing = false
+                externalBufferStats = BufferingStats()
+                resetWatchdogTimers()
+                setBuffering(true)
+                if decided != .system {
+                    teardownSystemPlayer()
+                }
+            }
             kernel = option.value
             kernelOverride = nil
             closeKernelPanel()

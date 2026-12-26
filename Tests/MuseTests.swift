@@ -1314,6 +1314,39 @@ extension MuseTests {
                 current: .vlc, preference: "av",
                 urlString: "https://x.test/a.m3u8",
                 tried: [.system]), .strong)
+        // 换核续播：新核先以旧位置 0 起播、当前进度
+        // 77 迟到写进，没播起来必须补应用；已播起来
+        // 或差 2 秒内不重 seek。
+        XCTAssertTrue(KernelSwitchLogic
+            .shouldApplyUpdatedStartPosition(
+                appliedSeconds: 0, updatedSeconds: 77,
+                hasPlayed: false))
+        XCTAssertFalse(KernelSwitchLogic
+            .shouldApplyUpdatedStartPosition(
+                appliedSeconds: 0, updatedSeconds: 77,
+                hasPlayed: true))
+        XCTAssertFalse(KernelSwitchLogic
+            .shouldApplyUpdatedStartPosition(
+                appliedSeconds: 76, updatedSeconds: 77,
+                hasPlayed: false))
+        // 换核后新核从头上报的旧位置不认；锚点附近
+        // 与已出画后的上报照常认。
+        XCTAssertTrue(KernelSwitchLogic
+            .isStaleExternalReport(
+                position: 1, anchorSeconds: 77,
+                hasStartedPlayback: false))
+        XCTAssertFalse(KernelSwitchLogic
+            .isStaleExternalReport(
+                position: 76, anchorSeconds: 77,
+                hasStartedPlayback: false))
+        XCTAssertFalse(KernelSwitchLogic
+            .isStaleExternalReport(
+                position: 1, anchorSeconds: 77,
+                hasStartedPlayback: true))
+        XCTAssertFalse(KernelSwitchLogic
+            .isStaleExternalReport(
+                position: 0, anchorSeconds: 0,
+                hasStartedPlayback: false))
         // 无扩展名直链：域名后缀不能当格式（1531 真机
         // 徽章「VLC 核 · COM」且救不回 AV）。
         XCTAssertEqual(SmartKernel.pathExtension(

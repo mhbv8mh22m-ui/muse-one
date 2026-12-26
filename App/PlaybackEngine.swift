@@ -387,6 +387,38 @@ enum ReconnectPolicy {
 /// 只是首帧一直不来或播到一半进度冻住。没有这层，
 /// 界面会无限停在「正在缓冲…」。阈值留足慢网起播时间，
 /// 超时后交给统一失败入口重连/换核，不让用户干等。
+/// 换核续播判定（纯逻辑，可单测）。
+/// SwiftUI 换核时新核视图先以旧 resumePosition
+/// 建好起播，onChange 随后才把当前进度写进来；
+/// 外核 update 必须认这个迟到的续播位置，
+/// 否则 VLC/mpv 从头下载、进度冻在换核点
+/// （1611 真机：AV 播到 1:17 手动换 VLC 卡死）。
+enum KernelSwitchLogic {
+    /// 迟到的续播位置要不要补应用到外核：
+    /// 还没真播起来、且与起播位置差 2 秒以上才补；
+    /// 已播起来不许被状态刷新拽回去重 seek。
+    static func shouldApplyUpdatedStartPosition(
+        appliedSeconds: Double,
+        updatedSeconds: Double,
+        hasPlayed: Bool) -> Bool {
+        !hasPlayed
+            && abs(updatedSeconds - appliedSeconds) > 2
+    }
+
+    /// 外核进度上报是不是换核前的旧位置：
+    /// 还没出画、锚点在 5 秒后、上报却远在锚点
+    /// 之前 = 新核还在从头下，不许把当前进度
+    /// 拽回片头、更不许记进续播存档。
+    static func isStaleExternalReport(
+        position: Double,
+        anchorSeconds: Double,
+        hasStartedPlayback: Bool) -> Bool {
+        !hasStartedPlayback
+            && anchorSeconds > 5
+            && position < anchorSeconds - 5
+    }
+}
+
 enum PlaybackWatchdog {
     /// 还没出过画面：8 秒不出首帧判超时换核。旧版点播
     /// 12 秒一核、三核轮完近 40 秒黑屏，真机看着就是
