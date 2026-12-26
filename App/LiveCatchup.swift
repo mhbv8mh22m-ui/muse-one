@@ -306,7 +306,9 @@ struct LiveReplaySheet: View {
                 }
                 customSection
             }
+            #if !os(tvOS)
             .scrollContentBackground(.hidden)
+            #endif
             .navigationTitle("\(channelName) · 回放")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -368,12 +370,23 @@ struct LiveReplaySheet: View {
 
     private var customSection: some View {
         Section("自选时间") {
+            #if os(tvOS)
+            Picker("开始时间", selection: Binding(
+                get: { max(1, Int(Date().timeIntervalSince(customStart) / 3600)) },
+                set: { customStart = Date().addingTimeInterval(-Double($0) * 3600) })) {
+                ForEach([1, 2, 3, 6, 12, 24], id: \.self) { hours in
+                    Text("\(hours) 小时前").tag(hours)
+                }
+            }
+            .listRowBackground(Color.white.opacity(0.08))
+            #else
             DatePicker(
                 "开始时间",
                 selection: $customStart,
                 in: LiveCatchupBuilder.earliest(catchup: catchup)...Date(),
                 displayedComponents: [.date, .hourAndMinute])
                 .listRowBackground(Color.white.opacity(0.08))
+            #endif
             Picker("看多久", selection: $customMinutes) {
                 Text("30 分钟").tag(30)
                 Text("1 小时").tag(60)
