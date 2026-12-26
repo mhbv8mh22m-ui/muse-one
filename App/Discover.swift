@@ -703,6 +703,19 @@ struct DiscoverView: View {
         .clipped()
     }
 
+    /// 预取后面两张大图的预告直链并暖连接，
+    /// 滑过去不用现查豆瓣等起播。
+    private func prefetchHeroTrailers(after index: Int) {
+        for next in [index + 1, index + 2]
+        where heroItems.indices.contains(next) {
+            let item = heroItems[next]
+            TrailerLookup.prefetchDoubanTrailer(
+                title: item.title, year: item.year,
+                subjectID: item.doubanID,
+                subjectType: item.doubanType)
+        }
+    }
+
     /// 大图入口统一程序化推入找片源页：不靠
     /// NavigationLink 标签包裹整张大图（横滑分页 +
     /// 纵向滚动双层手势下点按被吞，真机点
@@ -1029,6 +1042,11 @@ struct DiscoverView: View {
                     // 出声；不自动轮播。
                     heroTrailerMuted = true
                     heroScrollID = newValue
+                    prefetchHeroTrailers(after: newValue)
+                }
+                .task(id: heroItems.first?.title ?? "") {
+                    // 首屏就预取后两张，滑过去预告秒起。
+                    prefetchHeroTrailers(after: heroIndex)
                 }
         }
     }

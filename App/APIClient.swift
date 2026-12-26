@@ -139,13 +139,14 @@ enum APIClient {
     }
 
     static func fetchText(
-        _ urlString: String, headers: [String: String]
+        _ urlString: String, headers: [String: String],
+        timeout: TimeInterval = 15
     ) async throws -> String {
         guard let url = normalizedURL(urlString) else {
             throw PlayerError.badURL(urlString)
         }
         var request = URLRequest(url: url)
-        request.timeoutInterval = 15
+        request.timeoutInterval = timeout
         request.setValue(
             "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
             forHTTPHeaderField: "User-Agent"

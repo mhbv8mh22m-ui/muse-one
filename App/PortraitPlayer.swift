@@ -59,22 +59,13 @@ enum PortraitPlayerLogic {
                                 height: windowHeight)
     }
 
-    /// 点海报直接进播放（2026-12-27 用户定版）：
-    /// iPhone/iPad 不分横竖一律直达播放页自动找源，
-    /// 不停解析页/详情页；尺寸未量到不猜。
+    /// 点海报进手动选源（2026-12-27 用户定版改手动）：
+    /// iPhone/iPad 不分横竖一律先露同名源列表，
+    /// 点哪个源播哪个，不自动解析；尺寸未量到不猜。
     static func shouldDirectPortraitPlay(
         isPad: Bool, windowWidth: Double,
         windowHeight: Double) -> Bool {
         windowWidth > 0 && windowHeight > 0
-    }
-
-    /// 发现点海报自动起播时机：最优源详情已备好，
-    /// 且搜完或同名结果已够多（不等最慢的源）。
-    static func shouldAutoStartSource(
-        searching: Bool, resultCount: Int,
-        bestSourceReady: Bool) -> Bool {
-        bestSourceReady
-            && (!searching || resultCount >= 8)
     }
 
     /// 竖屏视频框高度：正常 16:9 空间，高度只由宽度决定

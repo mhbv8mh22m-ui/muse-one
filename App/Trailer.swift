@@ -197,10 +197,64 @@ enum TrailerLookup {
         return playable.max { score($0) < score($1) }
     }
 
+    /// 豆瓣直链短缓存：直链带时效但小时级有效，
+    /// 缓 20 分钟足够滑来滑去秒起；查不到缓 5 分钟
+    /// 不反复打豆瓣。过期自动现取。
+    private actor DoubanCache {
+        static let shared = DoubanCache()
+        private var values: [String: (url: URL?, expiry: Date)] = [:]
+        func value(for key: String) -> URL?? {
+            guard let entry = values[key],
+                  entry.expiry > Date() else { return nil }
+            return .some(entry.url)
+        }
+        func store(_ url: URL?, for key: String) {
+            let ttl: TimeInterval = url == nil ? 300 : 1200
+            values[key] = (url, Date().addingTimeInterval(ttl))
+        }
+    }
+
     /// 豆瓣预告直链：有条目 id 直接取；没有按片名
     /// 在豆瓣搜（同名优先、年份对得上优先）。
-    /// 直链带时效，不缓存地址，每次现取。
+    /// movie/tv 两型并行竞速（原串行最坏两跳 30 秒），
+    /// 每跳 6 秒截止，慢了宁可保持海报不干等。
     static func doubanTrailerURL(
+        title: String, year: String?,
+        subjectID: String?, subjectType: String?) async -> URL? {
+        let cacheKey = [normalized(title), year ?? "",
+                        subjectID ?? ""].joined(separator: "|")
+        if let cached = await DoubanCache.shared.value(for: cacheKey) {
+            return cached
+        }
+        let result = await lookupDoubanTrailerURL(
+            title: title, year: year,
+            subjectID: subjectID, subjectType: subjectType)
+        await DoubanCache.shared.store(result, for: cacheKey)
+        return result
+    }
+
+    /// 预取下一张大图的预告：提前查直链进缓存 +
+    /// Range 拉首段暖 CDN/TLS，滑过去直接播。
+    /// 后台低优先级，不抢当前预告带宽太多（只拉 64KB）。
+    static func prefetchDoubanTrailer(
+        title: String, year: String?,
+        subjectID: String?, subjectType: String?) {
+        Task(priority: .utility) {
+            guard let url = await doubanTrailerURL(
+                title: title, year: year,
+                subjectID: subjectID,
+                subjectType: subjectType) else { return }
+            var request = URLRequest(url: url)
+            request.timeoutInterval = 8
+            request.setValue("bytes=0-65535",
+                             forHTTPHeaderField: "Range")
+            request.setValue("https://movie.douban.com/",
+                             forHTTPHeaderField: "Referer")
+            _ = try? await URLSession.shared.data(for: request)
+        }
+    }
+
+    private static func lookupDoubanTrailerURL(
         title: String, year: String?,
         subjectID: String?, subjectType: String?) async -> URL? {
         var resolvedID = subjectID
@@ -209,8 +263,6 @@ enum TrailerLookup {
             let found = await doubanSuggest(
                 title: title, year: year)
             resolvedID = found?.id
-            // suggest 的 type 不可靠（剧集也写 movie），
-            // 有集数按剧集先试，另一个类型兜底再试。
             if let episode = found?.episode,
                !episode.isEmpty {
                 resolvedType = "tv"
@@ -220,6 +272,8 @@ enum TrailerLookup {
         }
         guard let id = resolvedID, !id.isEmpty,
               id.allSatisfy({ $0.isNumber }) else { return nil }
+        // 首选型排前，两型并行取，谁先回来用谁；
+        // 都回来优先首选型（防同 id 串片）。
         var types: [String] = []
         if let resolvedType,
            resolvedType == "movie" || resolvedType == "tv" {
@@ -229,24 +283,45 @@ enum TrailerLookup {
         where !types.contains(fallback) {
             types.append(fallback)
         }
-        for type in types {
-            let url = "https://m.douban.com/rexxar/api/v2/"
-                + "\(type)/\(id)"
-            guard let text = try? await APIClient.fetchText(
-                url, headers: [
-                    "Referer": "https://m.douban.com/",
-                ]),
-                  let data = text.data(using: .utf8),
-                  let subject = try? JSONDecoder().decode(
-                    DoubanSubjectResponse.self, from: data),
-                  let picked = pickDoubanTrailer(
-                    subject.trailers ?? []),
-                  let video = picked.videoURL,
-                  let videoURL = URL(string: video)
-            else { continue }
-            return videoURL
+        return await withTaskGroup(
+            of: (Int, URL?).self
+        ) { group in
+            for (index, type) in types.enumerated() {
+                group.addTask {
+                    (index, await doubanSubjectTrailer(
+                        type: type, id: id))
+                }
+            }
+            var results: [Int: URL] = [:]
+            for await (index, url) in group {
+                if let url { results[index] = url }
+                // 首选型已回来直接用，不等另一型。
+                if let preferred = results[0] {
+                    group.cancelAll()
+                    return preferred
+                }
+            }
+            return results.values.first
         }
-        return nil
+    }
+
+    private static func doubanSubjectTrailer(
+        type: String, id: String) async -> URL? {
+        let url = "https://m.douban.com/rexxar/api/v2/"
+            + "\(type)/\(id)"
+        guard let text = try? await APIClient.fetchText(
+            url, headers: [
+                "Referer": "https://m.douban.com/",
+            ], timeout: 6),
+              let data = text.data(using: .utf8),
+              let subject = try? JSONDecoder().decode(
+                DoubanSubjectResponse.self, from: data),
+              let picked = pickDoubanTrailer(
+                subject.trailers ?? []),
+              let video = picked.videoURL,
+              let videoURL = URL(string: video)
+        else { return nil }
+        return videoURL
     }
 
     private static func doubanSuggest(
@@ -260,7 +335,7 @@ enum TrailerLookup {
         guard let text = try? await APIClient.fetchText(
             url, headers: [
                 "Referer": "https://movie.douban.com/",
-            ]),
+            ], timeout: 6),
               let data = text.data(using: .utf8),
               let items = try? JSONDecoder().decode(
                 [DoubanSuggestItem].self, from: data)
@@ -615,6 +690,10 @@ private final class DoubanTrailerPlayerCore {
             ],
         ])
         let item = AVPlayerItem(asset: asset)
+        // 预告只要先出画：前方缓冲压到 1.5 秒、
+        // 不等攒够缓冲，立刻播（慢网先动起来）。
+        item.preferredForwardBufferDuration = 1.5
+        player.automaticallyWaitsToMinimizeStalling = false
         player.replaceCurrentItem(with: item)
         player.isMuted = muted
         player.actionAtItemEnd = .none
@@ -650,7 +729,7 @@ private final class DoubanTrailerPlayerCore {
             self?.player.play()
         }
         applyAudio(muted: muted)
-        player.play()
+        player.playImmediately(atRate: 1)
     }
 
     func setMuted(_ muted: Bool) {
@@ -832,7 +911,7 @@ struct TrailerHeroView: View {
                             year: item.year,
                             isActive: true,
                             muted: muted,
-                            posterDelayMilliseconds: 1000,
+                            posterDelayMilliseconds: 350,
                             contentMode: .fit
                         ) { _, playing in
                             trailerPlaying = playing
@@ -872,7 +951,7 @@ struct TrailerHeroView: View {
 /// 效果了，要它自己播放预告片）。纯逻辑，单测覆盖。
 enum HeroTrailerPolicy {
     /// 先看清海报再淡入预告，不一进来就动。
-    static let posterDelayMilliseconds = 1200
+    static let posterDelayMilliseconds = 350
     /// 没预告时轮播节奏照旧；预告播起来多停一会儿，
     /// 不然刚播两秒就被自动翻走。
     static func dwellSeconds(trailerPlaying: Bool) -> TimeInterval {

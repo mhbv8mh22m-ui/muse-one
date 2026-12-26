@@ -3628,46 +3628,28 @@ enum DetailLayoutPolicy {
     }
 }
 
-/// 点海报直接进播放（2026-12-27 用户定版）：
-/// iPhone/iPad 不分横竖直接进播放页自动找源
-/// 起播，不停解析页/详情页；tvOS 保持详情。
+/// 点海报进手动选源（2026-12-27 用户定版改手动）：
+/// iPhone/iPad 先露同名源列表，点哪个源播哪个，
+/// 不自动解析起播；点进来的源作种子行兜底，
+/// 搜不到同名也能点它。tvOS 保持详情。
 struct PosterDestinationView: View {
+    @EnvironmentObject private var store: Store
     let item: VodItem
-    @State private var directPortrait: Bool?
 
     var body: some View {
-        GeometryReader { geo in
-            ZStack {
-                Color.black.ignoresSafeArea()
-                if let directPortrait {
-                    if directPortrait {
-                        DirectPortraitPlayView(item: item)
-                    } else {
-                        DetailView(item: item)
-                    }
-                } else {
-                    ProgressView()
-                        .tint(.white)
-                }
-            }
-            .onAppear { decide(size: geo.size) }
-            .onChange(of: geo.size) { _, size in
-                decide(size: size)
-            }
-        }
-    }
-
-    private func decide(size: CGSize) {
-        guard directPortrait == nil,
-              size.width > 0, size.height > 0 else { return }
         #if os(iOS)
-        directPortrait = PortraitPlayerLogic
-            .shouldDirectPortraitPlay(
-                isPad: PadLayout.isPad,
-                windowWidth: Double(size.width),
-                windowHeight: Double(size.height))
+        SearchView(
+            initialKeyword: item.displayTitle,
+            context: SourceSearchContext(
+                title: item.displayTitle,
+                poster: item.pic,
+                year: item.year,
+                rating: item.score,
+                overview: item.content),
+            seedItem: store.site(forKey: item.siteKey) == nil
+                ? nil : item)
         #else
-        directPortrait = false
+        DetailView(item: item)
         #endif
     }
 }
@@ -4256,6 +4238,9 @@ struct SearchView: View {
     /// 导航栈里再推播放页（弹窗里推会叠出两个界面）。
     /// 普通找片源不传，照常推播放页。
     var onPickSourceItem: ((VodItem, Episode?) -> Void)? = nil
+    /// 点海报进来的那个源：手动选源列表的种子行，
+    /// 排第一兜底，同名源搜到后跟在后面。
+    var seedItem: VodItem? = nil
     @EnvironmentObject private var store: Store
     @Environment(\.dismiss) private var dismiss
     @State private var keyword: String
@@ -4267,7 +4252,7 @@ struct SearchView: View {
     /// 每个源这次搜索的真实响应耗时（秒），全自动选
     /// 最快最好的片源按它排序。
     @State private var elapsedBySiteKey: [String: Double] = [:]
-    /// 片源列表默认收起：先只显示自动选好的最优源，
+    /// 片源列表默认收起（非直达模式）：点「找片源播放」展开，
     /// 点「片源列表」才展开全部（用户定版）。
     @State private var showSourceList = false
     @State private var searching: Bool
@@ -4286,10 +4271,6 @@ struct SearchView: View {
     /// 点源不用再串行等详情（对照参考视频的差距）。
     @State private var prefetchedDetails: [String: VodItem] = [:]
     @State private var prefetchingDetailIDs: Set<String> = []
-    /// 最优源第一集/续播集提前解析好的直链，点开直接播。
-    @State private var prefetchedPlay:
-        [String: APIClient.PlayResult] = [:]
-    @State private var prewarmingPlayKeys: Set<String> = []
     @State private var showAllSheetEpisodes = false
     /// 浮层选集当前线路（多线路时点选切换，
     /// 不再只露第一条线路、其余选不到）。
@@ -4297,16 +4278,10 @@ struct SearchView: View {
     /// 手机竖屏点海报直达播放的进页判定（只量一次）；
     /// 横屏/iPad 为 false，保持原详情找源页。
     @State private var directPortrait: Bool?
-    /// 自动起播已选中的源/集：原地切竖屏播放页，
-    /// 不再推一层、不停在纯详情等点播放。
-    @State private var autoPlayItem: VodItem?
-    @State private var autoPlayEpisode: Episode?
-    /// 搜完仍没预拉到详情时交直达页补详情起播；
-    /// 补不到停在竖屏页显示状态并可换源。
-    @State private var autoDirectItem: VodItem?
-    /// 自动起播已试过的源 id：解析失败自动换
-    /// 下一个同名源，不卡在第一个源上。
-    @State private var triedAutoSourceIDs: Set<String> = []
+    /// 用户亲手点选的源：点哪个播哪个，交直达页
+    /// 补详情起播；补不到停在竖屏页明说可换源。
+    /// 不自动选源、不自动解析（2026-12-27 改手动）。
+    @State private var pickedItem: VodItem?
 
     /// 从发现页带片名进来且没改关键词：只认同名精确结果。
     /// 自己改了关键词就回到普通搜索，不再过滤。
@@ -4324,8 +4299,15 @@ struct SearchView: View {
     /// 推荐源；搜索还没完时先按已回来的排，找到更快
     /// 更好的会自动换推荐。
     private var rankedSources: [VodItem] {
-        AutoSourcePicker.ranked(
+        let ranked = AutoSourcePicker.ranked(
             displayResults, elapsedBySiteKey: elapsedBySiteKey)
+        // 手动选源：点进来的源排第一兜底（相关结果
+        // 模式不混种子行），搜到的同名源去重跟后面。
+        guard isPreciseSearch, !showRelated,
+              let seedItem,
+              !ranked.contains(where: { $0.id == seedItem.id })
+        else { return ranked }
+        return [seedItem] + ranked
     }
 
     /// 点海报进来且没改片名：整屏海报 + 预告做背景，
@@ -4354,11 +4336,13 @@ struct SearchView: View {
     init(initialKeyword: String = "",
          onBack: (() -> Void)? = nil,
          context: SourceSearchContext? = nil,
-         onPickSourceItem: ((VodItem, Episode?) -> Void)? = nil) {
+         onPickSourceItem: ((VodItem, Episode?) -> Void)? = nil,
+         seedItem: VodItem? = nil) {
         self.initialKeyword = initialKeyword
         self.onBack = onBack
         self.context = context
         self.onPickSourceItem = onPickSourceItem
+        self.seedItem = seedItem
         _keyword = State(initialValue: initialKeyword)
         _searching = State(initialValue: !initialKeyword.isEmpty)
         _searched = State(initialValue: !initialKeyword.isEmpty)
@@ -4383,23 +4367,8 @@ struct SearchView: View {
 
     @ViewBuilder
     private var searchMainContent: some View {
-                if let autoPlayItem, let autoPlayEpisode {
-                    let play = prefetchedPlay[
-                        autoPlayItem.id + "|"
-                            + autoPlayEpisode.id]
-                    ResolvePlayView(
-                        item: autoPlayItem,
-                        episode: autoPlayEpisode,
-                        initialResolvedURL: play?.url,
-                        initialHeaders: play?.headers ?? [:],
-                        initialEpisodeID: play == nil
-                            ? nil : autoPlayEpisode.id,
-                        onResolveExhausted: {
-                            tryNextAutoSource()
-                        })
-                    .id(autoPlayItem.id)
-                } else if let autoDirectItem {
-                    DirectPortraitPlayView(item: autoDirectItem)
+                if let pickedItem {
+                    DirectPortraitPlayView(item: pickedItem)
                 } else if store.supportedSites.isEmpty {
                     EmptyHint(
                         title: "还没有可搜索的来源",
@@ -4530,15 +4499,13 @@ struct SearchView: View {
             // 不和底部小卡抢位置。
             .background {
                 if showsPosterBackdrop,
-                   autoPlayItem == nil,
-                   autoDirectItem == nil {
+                   pickedItem == nil {
                     posterTrailerBackground
                 }
             }
             .overlay(alignment: .topTrailing) {
                 if showsPosterBackdrop && trailerPlaying,
-                   autoPlayItem == nil,
-                   autoDirectItem == nil {
+                   pickedItem == nil {
                     HeroTrailerMuteButton(muted: $trailerMuted)
                         .padding(.trailing, 16)
                         .padding(.top, 10)
@@ -4558,8 +4525,7 @@ struct SearchView: View {
             #endif
             .safeAreaInset(edge: .top) {
                 if !initialKeyword.isEmpty,
-                   autoPlayItem == nil,
-                   autoDirectItem == nil {
+                   pickedItem == nil {
                     pushedHeader
                 }
             }
@@ -4573,8 +4539,7 @@ struct SearchView: View {
                 DragGesture(minimumDistance: 24)
                     .onEnded { value in
                         guard !initialKeyword.isEmpty,
-                              autoPlayItem == nil,
-                              autoDirectItem == nil,
+                              pickedItem == nil,
                               PortraitPlayerLogic.shouldSwipeBack(
                                   startX: Double(value.startLocation.x),
                                   translationWidth:
@@ -4596,18 +4561,6 @@ struct SearchView: View {
                 }
             }
             .onDisappear { searchTask?.cancel() }
-            .onChange(of: searching) { _, _ in
-                maybeAutoStart()
-            }
-            .onChange(of: results.count) { _, _ in
-                maybeAutoStart()
-            }
-            .onChange(of: prefetchedDetails.count) { _, _ in
-                maybeAutoStart()
-            }
-            .onChange(of: directPortrait) { _, _ in
-                maybeAutoStart()
-            }
             .museSearchable(enabled: initialKeyword.isEmpty,
                             text: $keyword, prompt: "片名")
             .task {
@@ -4778,9 +4731,9 @@ struct SearchView: View {
 
     /// 详情页：顶部正常尺寸头图，下边片名、年份
     /// 评分、简介。手机竖屏点海报直接进入竖屏
-    /// 播放状态：后台自动找源起播，等待时下边露
-    /// 找源结果，找不到停在本页可换源；横屏/iPad
-    /// 保持「找片源播放」按钮和上滑详情。
+    /// 手动选源：后台搜同名源，列表直接露出来，
+    /// 点哪个源播哪个，不自动解析；找不到停在
+    /// 本页可看相关结果。
     private var detailSourceContent: some View {
         GeometryReader { geo in
             let panelHeight = geo.size.height
@@ -4966,15 +4919,15 @@ struct SearchView: View {
     private var directStatusText: String {
         if searching {
             return results.isEmpty
-                ? "正在自动找源起播…"
-                : "已找到 \(results.count) 个源，正在准备播放…"
+                ? "正在找同名源，点一个播放…"
+                : "已找到 \(results.count) 个源，点一个播放"
         }
         if results.isEmpty {
             return relatedResults.isEmpty
                 ? "没找到同名片源，可点相关结果或返回换一部"
                 : "没找到同名片源，可看相关结果换源"
         }
-        return "正在准备播放…"
+        return "点一个源播放"
     }
 
     private var findSourceButton: some View {
@@ -5214,7 +5167,6 @@ struct SearchView: View {
                 where: { $0.source == selectedSheetSource })
                 ?? item.episodeGroups.first)?
             .episodes.first?.id
-        let play = prefetchedPlay[item.id + "|" + episode.id]
         return Group {
             if let onPickSourceItem {
                 Button {
@@ -5228,12 +5180,7 @@ struct SearchView: View {
                 }
             } else {
                 NavigationLink {
-                    ResolvePlayView(
-                        item: item, episode: episode,
-                        initialResolvedURL: play?.url,
-                        initialHeaders: play?.headers ?? [:],
-                        initialEpisodeID: play == nil
-                            ? nil : episode.id)
+                    ResolvePlayView(item: item, episode: episode)
                 } label: {
                     DetailEpisodeChip(
                         label: label, selected: selected,
@@ -5393,7 +5340,7 @@ struct SearchView: View {
     private var sourceListCard: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("片源")
+                Text("选一个源播放")
                     .font(.subheadline.weight(.bold))
                 if searching {
                     ProgressView()
@@ -5466,7 +5413,7 @@ struct SearchView: View {
                                 } else if directPortrait
                                     == true {
                                     Button {
-                                        autoDirectItem =
+                                        pickedItem =
                                             prefetchedDetails[
                                                 item.id] ?? item
                                     } label: {
@@ -5476,9 +5423,7 @@ struct SearchView: View {
                                     NavigationLink {
                                         AutoPlayBestView(
                                             item: prefetchedDetails[
-                                                item.id] ?? item,
-                                            prefetchedPlay:
-                                                prefetchedPlay)
+                                                item.id] ?? item)
                                     } label: {
                                         sourceRowLabel(item)
                                     }
@@ -5558,44 +5503,6 @@ struct SearchView: View {
            rankedSources.first?.id == item.id {
             sheetDetailItem = item
         }
-        prewarmBestPlayback()
-    }
-
-    /// 最优源的续播集/第一集提前解析直链并预热资产
-    /// 元数据：用户点开时播放器不用从零加载。
-    /// 需要网页嗅探的跳过，不提前开网页抢带宽。
-    private func prewarmBestPlayback() {
-        guard let best = rankedSources.first,
-              let detail = prefetchedDetails[best.id],
-              let episode = store.resumeEpisode(for: detail)
-                ?? detail.episodeGroups.first?.episodes.first
-        else { return }
-        let key = detail.id + "|" + episode.id
-        guard prefetchedPlay[key] == nil,
-              prefetchedPlay.count < 2,
-              !prewarmingPlayKeys.contains(key) else { return }
-        prewarmingPlayKeys.insert(key)
-        let site = store.site(forKey: detail.siteKey)
-        Task { @MainActor in
-            defer { prewarmingPlayKeys.remove(key) }
-            guard let result = try? await APIClient.resolvePlay(
-                site: site, flag: episode.sourceName,
-                episodeURL: episode.urlString),
-                  !result.needsSniffing,
-                  let url = URL(string: result.url)
-            else { return }
-            prefetchedPlay[key] = result
-            let asset = result.headers.isEmpty
-                ? AVURLAsset(url: url)
-                : AVURLAsset(url: url, options: [
-                    "AVURLAssetHTTPHeaderFieldsKey":
-                        result.headers
-                ])
-            NextEpisodeAssetCache.shared.store(
-                urlString: result.url, asset: asset)
-            asset.loadValuesAsynchronously(
-                forKeys: ["playable", "duration", "tracks"]) {}
-        }
     }
 
     /// 进页判定：iPhone/iPad 一律直达播放自动找源。
@@ -5611,77 +5518,6 @@ struct SearchView: View {
         #else
         directPortrait = false
         #endif
-    }
-
-    /// 自动起播：最优源详情备好且搜完/
-    /// 同名够多就原地切竖屏播放；搜完还没详情
-    /// 就交直达页补。没同名源不自动播相关结果，
-    /// 停在本页露结果/相关推荐可换源。
-    /// 当前源解析全失败：换下一个没试过的同名源
-    /// 自动起播（详情没备好的交直达页补）；全试完
-    /// 返回 false 停在播放页明说。
-    private func tryNextAutoSource() -> Bool {
-        if let current = autoPlayItem {
-            triedAutoSourceIDs.insert(current.id)
-        }
-        for candidate in rankedSources
-        where !triedAutoSourceIDs.contains(candidate.id) {
-            let detail = prefetchedDetails[candidate.id]
-                ?? (candidate.episodeGroups.isEmpty
-                    ? nil : candidate)
-            if let detail,
-               let episode = store.resumeEpisode(for: detail)
-                   ?? detail.episodeGroups.first?
-                       .episodes.first {
-                autoPlayItem = detail
-                autoPlayEpisode = episode
-                return true
-            }
-            autoPlayItem = nil
-            autoPlayEpisode = nil
-            autoDirectItem = candidate
-            return true
-        }
-        return false
-    }
-
-    private func maybeAutoStart() {
-        guard directPortrait == true,
-              onPickSourceItem == nil,
-              isPreciseSearch, !showRelated,
-              autoPlayItem == nil,
-              autoDirectItem == nil,
-              let best = rankedSources.first
-        else { return }
-        let ready = rankedSources.prefix(3).compactMap {
-            candidate -> (VodItem, Episode)? in
-            let detail = prefetchedDetails[candidate.id]
-                ?? (candidate.episodeGroups.isEmpty
-                    ? nil : candidate)
-            guard let detail,
-                  let episode = store
-                      .resumeEpisode(for: detail)
-                      ?? detail.episodeGroups.first?
-                          .episodes.first
-            else { return nil }
-            return (detail, episode)
-        }.first
-        if PortraitPlayerLogic.shouldAutoStartSource(
-            searching: searching,
-            resultCount: results.count,
-            bestSourceReady: ready != nil),
-           let ready {
-            triedAutoSourceIDs.insert(ready.0.id)
-            autoPlayItem = ready.0
-            autoPlayEpisode = ready.1
-            showSourceList = false
-            sheetExpanded = false
-        } else if !searching {
-            autoDirectItem = prefetchedDetails[best.id]
-                ?? best
-            showSourceList = false
-            sheetExpanded = false
-        }
     }
 
     /// 滑动返回动作：先停搜索再清路径弹回发现页，
@@ -5766,8 +5602,6 @@ struct SearchView: View {
         elapsedBySiteKey = [:]
         prefetchedDetails = [:]
         prefetchingDetailIDs = []
-        prefetchedPlay = [:]
-        prewarmingPlayKeys = []
         sheetDetailItem = nil
         var terms = history.filter { $0 != query }
         terms.insert(query, at: 0)
@@ -5813,7 +5647,6 @@ struct SearchView: View {
 struct AutoPlayBestView: View {
     @EnvironmentObject private var store: Store
     @State var item: VodItem
-    var prefetchedPlay: [String: APIClient.PlayResult] = [:]
     @State private var failed = false
 
     private var episode: Episode? {
@@ -5824,13 +5657,7 @@ struct AutoPlayBestView: View {
     var body: some View {
         Group {
             if let episode {
-                let play = prefetchedPlay[item.id + "|" + episode.id]
-                ResolvePlayView(
-                    item: item, episode: episode,
-                    initialResolvedURL: play?.url,
-                    initialHeaders: play?.headers ?? [:],
-                    initialEpisodeID: play == nil
-                        ? nil : episode.id)
+                ResolvePlayView(item: item, episode: episode)
             } else {
                 // 直接进播放页补详情起播，找不到在
                 // 播放页明说可换源，不停详情/解析页。
@@ -10162,11 +9989,6 @@ struct ResolvePlayView: View {
     /// 手机/iPad 的正在播放、历史、助手续播都不传，
     /// 竖着进信息页、横着自动全屏。
     var startsFullscreen = false
-    /// 解析全试完仍失败时交回入口换下一个片源
-    /// （发现自动起播有多个同名源时用）；没给就
-    /// 停在本页明说可换源。
-    var onResolveExhausted: (() -> Bool)? = nil
-
     @State private var resolved: APIClient.PlayResult?
     /// 解析状态文案；解析失败自动换同集下一条线路
     /// 重新解析，全部试完才停下明说。
@@ -10300,7 +10122,6 @@ struct ResolvePlayView: View {
             } catch {
                 guard !Task.isCancelled else { return }
                 if autoSwitchLine() { return }
-                if onResolveExhausted?() == true { return }
                 resolveStatus =
                     "没找到能播的线路 · 点下面换源试试"
             }

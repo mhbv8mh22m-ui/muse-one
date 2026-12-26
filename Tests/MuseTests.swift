@@ -3241,7 +3241,7 @@ extension MuseTests {
         XCTAssertEqual(
             "AT&T 正常文字".strippedHTML,
             "AT&T 正常文字")
-        // 点海报直接进播放：iPhone/iPad 不分横竖；
+        // 点海报进手动选源：iPhone/iPad 不分横竖；
         // 尺寸未量到不猜。
         XCTAssertTrue(PortraitPlayerLogic
             .shouldDirectPortraitPlay(
@@ -3259,24 +3259,6 @@ extension MuseTests {
             .shouldDirectPortraitPlay(
                 isPad: false, windowWidth: 0,
                 windowHeight: 0))
-        // 自动起播：最优源备好且搜完/同名够多才起，
-        // 没备好不抢跑。
-        XCTAssertTrue(PortraitPlayerLogic
-            .shouldAutoStartSource(
-                searching: false, resultCount: 1,
-                bestSourceReady: true))
-        XCTAssertTrue(PortraitPlayerLogic
-            .shouldAutoStartSource(
-                searching: true, resultCount: 8,
-                bestSourceReady: true))
-        XCTAssertFalse(PortraitPlayerLogic
-            .shouldAutoStartSource(
-                searching: true, resultCount: 3,
-                bestSourceReady: true))
-        XCTAssertFalse(PortraitPlayerLogic
-            .shouldAutoStartSource(
-                searching: false, resultCount: 8,
-                bestSourceReady: false))
         // 从播放页返回：小头像同一个形象复用播放器接着播，
         // 不重建（重建会先黑屏、大图盖住现在播放页）；
         // 换形象才新建。
