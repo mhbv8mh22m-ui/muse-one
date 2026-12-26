@@ -6802,6 +6802,10 @@ struct SettingsView: View {
                     ? "测速中… \(speedDone)/\(store.supportedSites.count)"
                     : "测试所有源速度",
                 disabled: testing || store.supportedSites.isEmpty) {
+                // 点按当场切测速中（0/总数），不等任务排上。
+                testing = true
+                speedResults = []
+                speedDone = 0
                 Task { await testSpeed() }
             }
             if !testing, !speedResults.isEmpty {
@@ -7005,7 +7009,8 @@ struct SettingsView: View {
         }
         await SiteProbe.probeAll(sites: store.supportedSites) { site, result in
             pending.append((site: site, result: result))
-            if pending.count >= 24 {
+            // 第一个结果立刻上屏，之后才攒批。
+            if speedDone == 0 || pending.count >= 24 {
                 flush()
             } else if !flushScheduled {
                 flushScheduled = true

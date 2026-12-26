@@ -3410,6 +3410,22 @@ extension MuseTests {
             SiteProbe.cmsConcurrency(expensiveNetwork: true), 48)
         XCTAssertEqual(SiteProbe.jsConcurrency, 6)
         XCTAssertEqual(SiteProbe.gatewayConcurrency, 6)
+        // 启动爬坡：首批小（蜂窝 12 / Wi-Fi 24）快源
+        // 先出，每 150ms 翻倍，约半秒到全并发；
+        // 源少时首批不超过总数。
+        XCTAssertEqual(SiteProbe.initialConcurrency(
+            cap: 48, total: 300, expensiveNetwork: true), 12)
+        XCTAssertEqual(SiteProbe.initialConcurrency(
+            cap: 96, total: 300, expensiveNetwork: false), 24)
+        XCTAssertEqual(SiteProbe.initialConcurrency(
+            cap: 48, total: 5, expensiveNetwork: true), 5)
+        XCTAssertEqual(SiteProbe.rampIntervalSeconds, 0.15)
+        XCTAssertEqual(SiteProbe.nextRampConcurrency(
+            current: 12, cap: 48), 24)
+        XCTAssertEqual(SiteProbe.nextRampConcurrency(
+            current: 24, cap: 48), 48)
+        XCTAssertEqual(SiteProbe.nextRampConcurrency(
+            current: 48, cap: 48), 48)
     }
 
     func testSiteProbePrefixScan() {

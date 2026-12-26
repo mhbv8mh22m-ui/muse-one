@@ -336,6 +336,10 @@ enum APIClient {
         return URLSession(configuration: config)
     }()
 
+    /// 进检测/测速页就先把探活会话建好，点开始时
+    /// 不再现建 session 耽误首批请求。
+    static func warmProbeSession() { _ = probeSession }
+
     /// CMS 探活流式早退：只打一枪 ac=list，但不等整包下完。
     /// ac=list 的整包常有几百 KB 到几 MB（全部分类+整页片单
     /// 带简介演员），下完整包再全字段解码才判可用，
@@ -837,6 +841,23 @@ enum SiteProbe {
     /// 只是零头，不另占这条道。
     static let gatewayConcurrency = 6
 
+    /// 启动爬坡：点检测瞬间不把 48/96 路握手一齐砸到
+    /// 弱 4G 上——首批只发一小撮（蜂窝 12 / Wi-Fi 24），
+    /// 快源先出结果，之后每 150ms 翻倍放行，约半秒到
+    /// 全并发。旧版首批全开，几十路 TLS/DNS 互相抢，
+    /// 第一个结果反而迟迟不出来（真机反馈开始太慢）。
+    /// 小道（JS/网关 6 路）不爬坡、立刻全开。
+    static func initialConcurrency(
+        cap: Int, total: Int, expensiveNetwork: Bool
+    ) -> Int {
+        let first = expensiveNetwork ? 12 : 24
+        return max(1, min(cap, total, first))
+    }
+    static let rampIntervalSeconds: TimeInterval = 0.15
+    static func nextRampConcurrency(current: Int, cap: Int) -> Int {
+        min(cap, max(current + 1, current * 2))
+    }
+
     /// 探活身份：同类型、同 api、同 ext/jar 的源在多个仓里
     /// 重复出现时只测一次，结果分发给每一份。
     /// 名字和 key 不参与——同一源在不同仓名字常不一样。
@@ -959,6 +980,10 @@ enum SiteProbe {
         async let cmsDone: Void = probeLane(
             groups: cmsGroups, concurrency: concurrency,
             softSeconds: softSeconds ?? 2.5,
+            initialConcurrency: initialConcurrency(
+                cap: concurrency, total: cmsGroups.count,
+                expensiveNetwork:
+                    CacheSettings.isExpensiveNetwork),
             work: work, onProgress: onProgress)
         async let jsDone: Void = probeLane(
             groups: jsGroups, concurrency: jsConcurrency,
@@ -1032,6 +1057,7 @@ enum SiteProbe {
     private enum LaneEvent {
         case result(Int, Result)
         case softExpired(Int)
+        case ramp
     }
 
     /// 一条探活道：并发上限内滚动开测，慢源让槽——
@@ -1048,12 +1074,17 @@ enum SiteProbe {
         groups: [[Site]],
         concurrency: Int,
         softSeconds: TimeInterval,
+        initialConcurrency: Int? = nil,
         work: @escaping (Site) async -> Result,
         onProgress: (Site, Result) -> Void
     ) async {
         guard !groups.isEmpty else { return }
         let cap = max(1, concurrency)
         let hardCap = cap * 2
+        // 当前放行上限：首批小、快速爬坡到 cap；
+        // 不传 initialConcurrency 的小道直接全开。
+        var currentCap = min(
+            cap, max(1, initialConcurrency ?? cap))
         var index = 0
         var inFlight = 0
         var slotsUsed = 0
@@ -1062,7 +1093,7 @@ enum SiteProbe {
         await withTaskGroup(of: LaneEvent.self) { group in
             func enqueue() {
                 while index < groups.count,
-                      slotsUsed < cap, inFlight < hardCap {
+                      slotsUsed < currentCap, inFlight < hardCap {
                     let current = index
                     index += 1
                     slotsUsed += 1
@@ -1079,12 +1110,32 @@ enum SiteProbe {
                 }
             }
             enqueue()
+            if currentCap < cap {
+                group.addTask {
+                    try? await Task.sleep(nanoseconds: UInt64(
+                        rampIntervalSeconds * 1_000_000_000))
+                    return .ramp
+                }
+            }
             events: for await event in group {
                 if Task.isCancelled {
                     group.cancelAll()
                     break events
                 }
                 switch event {
+                case .ramp:
+                    currentCap = nextRampConcurrency(
+                        current: currentCap, cap: cap)
+                    enqueue()
+                    if currentCap < cap, index < groups.count {
+                        group.addTask {
+                            try? await Task.sleep(
+                                nanoseconds: UInt64(
+                                    rampIntervalSeconds
+                                        * 1_000_000_000))
+                            return .ramp
+                        }
+                    }
                 case .softExpired(let current):
                     // 已回来或已让过槽的不重复让。
                     if !returned.contains(current),

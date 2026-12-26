@@ -484,6 +484,11 @@ struct DetectSitesView: View {
                     if checking {
                         stopDetect()
                     } else {
+                        // 点按当场给反馈：先切到检测中
+                        // （0/总数），不等异步任务排上。
+                        checking = true
+                        results = [:]
+                        done = 0
                         detectTask = Task { await detect() }
                     }
                 }
@@ -579,6 +584,7 @@ struct DetectSitesView: View {
             }
         }
         .onAppear {
+            APIClient.warmProbeSession()
             if !loaded { loadSnapshot() }
             // 长按「源测试」进来直接开测，不用再点一次；
             // 只自动开一次，测完停在结果上。
@@ -672,7 +678,9 @@ struct DetectSitesView: View {
         }) { site, result in
             guard gen == generation else { return }
             pending.append((site, result))
-            if pending.count >= 24 {
+            // 第一个结果立刻上屏，不攒批等 120ms；
+            // 之后才攒批防列表重排。
+            if done == 0 || pending.count >= 24 {
                 flushPending(gen: gen)
             } else if !flushScheduled {
                 flushScheduled = true
