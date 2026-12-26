@@ -673,10 +673,16 @@ struct PortraitPlayerInfo: View {
     @State private var introExpanded = false
     @State private var reversed = false
     @State private var selectedSource: String?
-    @State private var showSourceSheet = false
     @State private var showAllEpisodes = false
-    /// 换源弹窗导航路径：搜索页返回直接清路径回换源页。
-    @State private var sourceNavPath: [SourceSearchContext] = []
+    // 换源单层交互：点「换源」立刻自动查找，查找中只在
+    // 当前界面露小牌；结果一到才弹单层底部面板，选完/
+    // 没结果自动收起，不再弹窗里推搜索页多层覆盖。
+    @State private var searchingSources = false
+    @State private var sourceResults: [VodItem] = []
+    @State private var sourceElapsed: [String: Double] = [:]
+    @State private var showSourcePanel = false
+    @State private var sourceTip: String?
+    @State private var sourceSearchTask: Task<Void, Never>?
     @State private var episodeArtwork: [Int: EpisodeArtwork] = [:]
 
     /// 深海底与当前集绿：竖屏信息区固定深色，
@@ -731,6 +737,7 @@ struct PortraitPlayerInfo: View {
             titleBlock
             ratingRow
             actionRow
+            sourceSearchBanner
             matchRow
             introBlock
             episodeBlock
@@ -760,8 +767,17 @@ struct PortraitPlayerInfo: View {
                 title: item.title, year: item.year,
                 apiKey: tmdbKey, maxEpisode: maxEpisode)
         }
-        .sheet(isPresented: $showSourceSheet) {
-            sourceSheet
+        .sheet(isPresented: $showSourcePanel,
+               onDismiss: {
+                   // 下滑/点面板外手动收起：查找一并停，
+                   // 回到原界面无残留遮罩。选源收起也走
+                   // 这里停查找，不影响已交回的换源。
+                   if searchingSources {
+                       sourceSearchTask?.cancel()
+                       searchingSources = false
+                   }
+               }) {
+            sourcePanel
         }
         .sheet(isPresented: $showAllEpisodes) {
             allEpisodesSheet
@@ -861,9 +877,11 @@ struct PortraitPlayerInfo: View {
                          active: isFavorite) {
                 onToggleFavorite()
             }
-            actionButton(title: "换源",
-                         icon: "magnifyingglass") {
-                showSourceSheet = true
+            actionButton(title: searchingSources
+                             ? "找源中" : "换源",
+                         icon: "magnifyingglass",
+                         active: searchingSources) {
+                startSourceSearch()
             }
             assistantActionButton
             Spacer(minLength: 0)
@@ -1175,15 +1193,142 @@ struct PortraitPlayerInfo: View {
         #endif
     }
 
-    // MARK: 换源
+    // MARK: 换源（自动查找 + 单层面板）
 
-    private var sourceSheet: some View {
-        NavigationStack(path: $sourceNavPath) {
+    /// 查找进度小牌：只占当前界面一行，不新弹一层
+    /// 盖住详情/播放；没结果的一句提示也走这里，
+    /// 几秒后自动消失不留空层。
+    @ViewBuilder
+    private var sourceSearchBanner: some View {
+        if searchingSources, !showSourcePanel {
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(.white)
+                Text(sourceResults.isEmpty
+                     ? "正在自动找源…"
+                     : "已找到 \(rankedSourceResults.count) 个片源…")
+                    .font(.subheadline.weight(.medium))
+                Spacer(minLength: 0)
+                if groups.count > 1
+                    || !rankedSourceResults.isEmpty {
+                    Button("查看") { showSourcePanel = true }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(mint)
+                }
+                Button("取消") { cancelSourceSearch() }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(mint)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(Color.white.opacity(0.10),
+                        in: Capsule())
+        } else if let sourceTip {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                Text(sourceTip)
+                    .font(.subheadline.weight(.medium))
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(Color.white.opacity(0.10),
+                        in: Capsule())
+        }
+    }
+
+    /// 其他片源结果：同名精确、按速度画质排序，
+    /// 当前这条不算换源目标。
+    private var rankedSourceResults: [VodItem] {
+        AutoSourcePicker.ranked(
+            sourceResults.filter { $0.id != item.id },
+            elapsedBySiteKey: sourceElapsed)
+    }
+
+    /// 点「换源」立刻自动查找，不用再点搜索/确认；
+    /// 结果一到自动弹单层面板，查找在面板里继续补。
+    private func startSourceSearch() {
+        guard !searchingSources else { return }
+        searchingSources = true
+        sourceTip = nil
+        sourceResults = []
+        sourceElapsed = [:]
+        let priorityKeys = store.pinnedSiteKeys
+            + (store.customSearchOrder
+               ? store.searchOrderKeys : [])
+        sourceSearchTask = Task {
+            let found = await SearchEngine.searchPrecise(
+                sites: store.supportedSites, title: item.title,
+                prioritySiteKeys: priorityKeys
+            ) { exact, _, elapsed in
+                guard !Task.isCancelled else { return }
+                sourceResults = exact
+                sourceElapsed = elapsed
+                if !rankedSourceResults.isEmpty {
+                    showSourcePanel = true
+                }
+            }
+            guard !Task.isCancelled else { return }
+            sourceResults = found.exact
+            sourceElapsed = found.elapsedBySiteKey
+            searchingSources = false
+            if rankedSourceResults.isEmpty, groups.count <= 1 {
+                // 没结果/超时：面板自动收起，一句提示，
+                // 不留空层等用户关。
+                showSourcePanel = false
+                showSourceTip("没找到其他片源，稍后再试")
+            } else {
+                showSourcePanel = true
+            }
+        }
+    }
+
+    private func cancelSourceSearch() {
+        sourceSearchTask?.cancel()
+        searchingSources = false
+        showSourcePanel = false
+    }
+
+    private func showSourceTip(_ text: String) {
+        sourceTip = text
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            if sourceTip == text { sourceTip = nil }
+        }
+    }
+
+    /// 单层底部面板：只这一层，里面不再推页。
+    /// 选完自动收起原地起播；下滑/点面板外手动收起。
+    private var sourcePanel: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text("换源")
+                    .font(.headline.weight(.bold))
+                if searchingSources {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("已找到 \(rankedSourceResults.count) 个，还在找…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("共 \(rankedSourceResults.count) 个片源")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                Button("关闭") { cancelSourceSearch() }
+                    .font(.subheadline.weight(.semibold))
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 16)
+            .padding(.bottom, 8)
             List {
                 if groups.count > 1 {
                     Section("换线路（同一片源）") {
                         ForEach(groups, id: \.source) { group in
                             Button {
+                                showSourcePanel = false
                                 switchTo(group: group)
                             } label: {
                                 HStack {
@@ -1207,52 +1352,70 @@ struct PortraitPlayerInfo: View {
                         }
                     }
                 }
-                Section("换片源") {
-                    NavigationLink(value: SourceSearchContext(
-                        title: item.title, poster: item.pic,
-                        year: item.year)) {
-                        Label("在其他片源里精确找《\(item.title)》",
-                              systemImage: "magnifyingglass")
+                Section("其他片源") {
+                    if rankedSourceResults.isEmpty {
+                        Text(searchingSources
+                             ? "正在查找…" : "没找到其他片源")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(rankedSourceResults) { picked in
+                        Button {
+                            pickSource(picked)
+                        } label: {
+                            HStack(spacing: 8) {
+                                VStack(alignment: .leading,
+                                       spacing: 2) {
+                                    Text(picked.siteName)
+                                        .font(.subheadline
+                                            .weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                    if let remarks = picked.remarks,
+                                       !remarks.isEmpty {
+                                        Text(remarks)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                Spacer(minLength: 0)
+                                if let resolution = AutoSourcePicker
+                                    .resolutionLabel(picked) {
+                                    Text(resolution)
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
                     }
                 }
             }
-            .navigationDestination(
-                for: SourceSearchContext.self) { context in
-                SearchView(initialKeyword: context.title,
-                           onBack: { sourceNavPath.removeAll() },
-                           context: context,
-                           onPickSourceItem: { picked, pickedEpisode in
-                               // 先收弹窗再交回父级原地换源，
-                               // 不在弹窗导航栈里推播放页。
-                               showSourceSheet = false
-                               sourceNavPath = []
-                               DispatchQueue.main.asyncAfter(
-                                   deadline: .now() + 0.35) {
-                                   onSwitchSourceItem?(
-                                       picked, pickedEpisode)
-                               }
-                           })
-            }
-            .navigationTitle("换源")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { showSourceSheet = false }
-                }
-            }
+            .listStyle(.insetGrouped)
         }
         .blurredMenuBackground()
         #if os(iOS)
         .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
         #endif
+    }
+
+    /// 选完源：面板自动隐藏收起，再交回父级原地
+    /// 换源起播，不在面板里推播放页叠层。
+    private func pickSource(_ picked: VodItem) {
+        showSourcePanel = false
+        sourceSearchTask?.cancel()
+        searchingSources = false
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + 0.35) {
+            onSwitchSourceItem?(picked, nil)
+        }
     }
 
     private func switchTo(
         group: (source: String, episodes: [Episode])) {
         selectedSource = group.source
-        showSourceSheet = false
+        showSourcePanel = false
         guard let currentEpisode,
               group.source != currentEpisode.sourceName,
               let target = PortraitPlayerLogic.matchingEpisode(
