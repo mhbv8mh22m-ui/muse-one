@@ -992,12 +992,12 @@ struct PortraitPlayerInfo: View {
         let content = item.content?.strippedHTML ?? ""
         VStack(alignment: .leading, spacing: 8) {
             if let director = item.director, !director.isEmpty {
-                Text("导演：\(director)")
+                Text("导演：\(director.strippedHTML)")
                     .font(.subheadline)
                     .foregroundStyle(dimText)
             }
             if let actor = item.actor, !actor.isEmpty {
-                Text("主演：\(actor)")
+                Text("主演：\(actor.strippedHTML)")
                     .font(.subheadline)
                     .foregroundStyle(dimText)
                     .lineLimit(2)

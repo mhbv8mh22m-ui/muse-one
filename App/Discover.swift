@@ -476,6 +476,10 @@ struct DiscoverView: View {
     /// NavigationPath；返回弹一层、找源页返回
     /// 从分类页进来时也只弹回分类页。
     @State private var navPath = NavigationPath()
+    /// 大图找片源/更多/海报点按防重复推入：
+    /// 点下立刻记片名、按钮变「找源中…」当场
+    /// 反馈，导航弹回根页时清掉。
+    @State private var openingHeroTitle: String?
     @State private var source = "douban"
     @State private var items: [DiscoverItem] = []
     @State private var rows: [DiscoverRow] = []
@@ -699,10 +703,20 @@ struct DiscoverView: View {
         .clipped()
     }
 
+    /// 大图入口统一程序化推入找片源页：不靠
+    /// NavigationLink 标签包裹整张大图（横滑分页 +
+    /// 纵向滚动双层手势下点按被吞，真机点
+    /// 「找片源」没反应）。点下先记状态给按钮
+    /// 当场反馈，再推入；已在推入中不重复推。
+    private func openHero(_ item: DiscoverItem) {
+        guard openingHeroTitle == nil else { return }
+        openingHeroTitle = item.title
+        navPath.append(item.sourceContext)
+    }
+
     // 拆小 body，防 SwiftUI 表达式 type-check 超时（Release #14）。
     private func heroPage(index: Int, item: DiscoverItem) -> some View {
-        NavigationLink(value: item.sourceContext) {
-            ZStack(alignment: .bottom) {
+        ZStack(alignment: .bottom) {
                 // 上拉大图不动（不移不放大不变暗）；
                 // 只有下拉过滚时缩下一点。
                 ZStack {
@@ -717,10 +731,12 @@ struct DiscoverView: View {
                 LinearGradient(
                     colors: [.clear, .black.opacity(0.82)],
                     startPoint: .center, endPoint: .bottom)
+                    .allowsHitTesting(false)
                 // 顶部压暗：玻璃控件浮在海报上也看得清。
                 LinearGradient(
                     colors: [.black.opacity(0.5), .clear],
                     startPoint: .top, endPoint: .center)
+                    .allowsHitTesting(false)
                 // 翻页过渡：片名信息反向滑入 + 淡入；
                 // 纵向上拉时信息和大图一起钉在原位，
                 // 由盖上来的货架面自然遮住。
@@ -736,10 +752,11 @@ struct DiscoverView: View {
                                 : CinemaPagingPolicy.infoOpacity(
                                     phase: phase.value))
                     }
-            }
         }
-        .buttonStyle(.droplet)
+        .contentShape(Rectangle())
+        .onTapGesture { openHero(item) }
         .accessibilityLabel("\(item.title)，点开搜索片源")
+        .accessibilityAddTraits(.isButton)
         .tag(index)
     }
 
@@ -771,7 +788,7 @@ struct DiscoverView: View {
             heroRatingLine(item: item)
 
             if let overview = item.overview, !overview.isEmpty {
-                Text(overview)
+                Text(overview.strippedHTML)
                     .font(.subheadline)
                     .foregroundStyle(.white.opacity(0.9))
                     .lineLimit(1)
@@ -779,8 +796,12 @@ struct DiscoverView: View {
                             radius: 6, y: 2)
             }
 
-            CineHeroActions(primaryTitle: "找片源",
-                            secondaryTitle: "更多")
+            CineHeroActions(
+                primaryTitle: openingHeroTitle == item.title
+                    ? "找源中…" : "找片源",
+                secondaryTitle: "更多",
+                onPrimary: { openHero(item) },
+                onSecondary: { openHero(item) })
                 .padding(.top, 3)
 
             heroDots(current: index)
@@ -1752,6 +1773,9 @@ struct DiscoverView: View {
                         },
                         context: context)
                         .environmentObject(store)
+                }
+                .onChange(of: navPath.count) { _, count in
+                    if count == 0 { openingHeroTitle = nil }
                 }
                 .task(id: loadTaskID) { await load() }
         }

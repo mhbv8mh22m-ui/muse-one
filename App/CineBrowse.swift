@@ -34,38 +34,66 @@ struct CineRowHeader: View {
     }
 }
 
-/// 头图双按钮（视觉层，整张头图本身可点）：
-/// 白胶囊主按钮 + 玻璃次按钮，像影院海报下的播放/详情。
+/// 头图双按钮：白胶囊主按钮 + 玻璃次按钮，像影院
+/// 海报下的播放/详情。传了动作就是真按钮（点按
+/// 当场反馈），不传才退回纯视觉层。旧版一律
+/// allowsHitTesting(false) 靠整张头图 NavigationLink
+/// 兜底，横滑分页里点按被手势吞掉、真机点
+/// 「找片源」没反应（2026-12-26）。
 struct CineHeroActions: View {
     var primaryTitle: String
     var secondaryTitle: String = "更多"
     var primaryIcon: String = "play.fill"
     var secondaryIcon: String = "info.circle"
+    var onPrimary: (() -> Void)? = nil
+    var onSecondary: (() -> Void)? = nil
+
+    private var primaryLabel: some View {
+        HStack(spacing: 7) {
+            Image(systemName: primaryIcon)
+            Text(primaryTitle).fontWeight(.bold)
+        }
+        .font(.headline)
+        .foregroundStyle(.black)
+        .padding(.horizontal, 22)
+        .padding(.vertical, 11)
+        .background(.white, in: Capsule())
+        .shadow(color: .black.opacity(0.35), radius: 10, y: 3)
+        .contentShape(Capsule())
+    }
+
+    private var secondaryLabel: some View {
+        HStack(spacing: 7) {
+            Image(systemName: secondaryIcon)
+            Text(secondaryTitle).fontWeight(.semibold)
+        }
+        .font(.headline)
+        .foregroundStyle(.white)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 11)
+        .liquidGlassCapsule(onDark: true)
+        .contentShape(Capsule())
+    }
 
     var body: some View {
         HStack(spacing: 10) {
-            HStack(spacing: 7) {
-                Image(systemName: primaryIcon)
-                Text(primaryTitle).fontWeight(.bold)
+            if let onPrimary {
+                Button(action: onPrimary) { primaryLabel }
+                    .buttonStyle(.droplet)
+                    .accessibilityLabel(primaryTitle)
+            } else {
+                primaryLabel
             }
-            .font(.headline)
-            .foregroundStyle(.black)
-            .padding(.horizontal, 22)
-            .padding(.vertical, 11)
-            .background(.white, in: Capsule())
-            .shadow(color: .black.opacity(0.35), radius: 10, y: 3)
-
-            HStack(spacing: 7) {
-                Image(systemName: secondaryIcon)
-                Text(secondaryTitle).fontWeight(.semibold)
+            if let onSecondary {
+                Button(action: onSecondary) { secondaryLabel }
+                    .buttonStyle(.droplet)
+                    .accessibilityLabel(secondaryTitle)
+            } else {
+                secondaryLabel
             }
-            .font(.headline)
-            .foregroundStyle(.white)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 11)
-            .liquidGlassCapsule(onDark: true)
         }
-        .allowsHitTesting(false)
+        .allowsHitTesting(onPrimary != nil
+                          || onSecondary != nil)
     }
 }
 

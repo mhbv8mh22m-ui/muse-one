@@ -194,7 +194,6 @@ struct PlayerControlsFidelityLayout: Equatable {
     var bottomSpacing: CGFloat { isLarge ? 10 : 8 }
     var chipHeight: CGFloat { isLarge ? 30 : 26 }
     var chipFontSize: CGFloat { isLarge ? 14 : 12 }
-    var timeCapsuleMinWidth: CGFloat { isLarge ? 150 : 122 }
     var bottomInset: CGFloat { isLarge ? 48 : 14 }
     var progressHeight: CGFloat { isLarge ? 24 : 22 }
     var progressTrackHeight: CGFloat { 5 }
@@ -390,14 +389,9 @@ struct HLSVariant: Equatable, Identifiable {
         PlaybackResolution.tier(width: width, height: height)
     }
     var label: String { tier.label }
-    var menuLabel: String {
-        var text = "\(label)（\(width)×\(height)）"
-        if bandwidth > 0 {
-            text += String(format: " · %.1f Mbps",
-                           bandwidth / 1_000_000)
-        }
-        return text
-    }
+    /// 菜单只露档位名（如 720P），不带尺寸/码率
+    /// 说明字（2026-12-26 用户定版「不要这些字」）。
+    var menuLabel: String { label }
 }
 
 /// master playlist 变体解析（纯逻辑，单测覆盖）：
@@ -491,15 +485,20 @@ enum ResolutionMenuOption: Equatable, Identifiable {
 }
 
 enum ResolutionMenuLogic {
-    /// 菜单组装：自动永远在；有真变体只列变体；
-    /// 没有变体但知道实际尺寸，只列实际一档；
-    /// 都不知道就只有自动。
+    /// 菜单组装：自动永远在；有真变体只列变体
+    /// （同档多变体只留一档，菜单只露档位名，
+    /// 不出两行一样的 720P）；没有变体但知道
+    /// 实际尺寸，只列实际一档；都不知道只有自动。
     static func options(variants: [HLSVariant],
                         currentWidth: Double?,
                         currentHeight: Double?)
         -> [ResolutionMenuOption] {
         if !variants.isEmpty {
-            return [.auto] + variants.map { .variant($0) }
+            var seen: Set<PlaybackResolution> = []
+            let tiers = variants.filter {
+                seen.insert($0.tier).inserted
+            }
+            return [.auto] + tiers.map { .variant($0) }
         }
         if let currentWidth, let currentHeight,
            currentWidth >= 16, currentHeight >= 16 {

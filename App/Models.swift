@@ -786,13 +786,121 @@ extension KeyedDecodingContainer {
 }
 
 extension String {
+    /// HTML 实体解码（全 App 简介/标题统一走这里）：
+    /// 命名实体、十进制/十六进制数字实体都解，
+    /// 双重编码（&amp;nbsp;）反复解到稳定为止；
+    /// &nbsp 这类丢了分号的常见实体也认。
+    /// 真机简介开头露字面量「&nbsp;」就是旧版只
+    /// 替换带分号小写一种、源里写法一变就漏。
+    var decodedHTMLEntities: String {
+        var text = self
+        for _ in 0..<3 {
+            let decoded = text.decodingHTMLEntitiesOnce
+            if decoded == text { break }
+            text = decoded
+        }
+        return text
+    }
+
+    private var decodingHTMLEntitiesOnce: String {
+        let named: [String: String] = [
+            "nbsp": " ", "ensp": " ", "emsp": " ",
+            "thinsp": " ", "amp": "&", "lt": "<",
+            "gt": ">", "quot": "\"", "apos": "'",
+            "hellip": "…", "mdash": "—", "ndash": "–",
+            "lsquo": "‘", "rsquo": "’",
+            "ldquo": "“", "rdquo": "”",
+            "middot": "·", "bull": "•",
+            "laquo": "«", "raquo": "»",
+            "copy": "©", "reg": "®", "trade": "™",
+            "deg": "°", "plusmn": "±", "times": "×",
+            "divide": "÷", "yen": "¥", "pound": "£",
+            "euro": "€", "cent": "¢", "shy": "",
+            "zwnj": "", "zwj": "", "lrm": "", "rlm": "",
+        ]
+        // 常见实体分号可有可无；其余命名实体必须
+        // 带分号，免得把正文里的 & 后单词误吞。
+        let loose = named.keys.joined(separator: "|")
+        let pattern = "&(#x[0-9a-fA-F]+|#[0-9]+|"
+            + loose + ");?|&([a-zA-Z][a-zA-Z0-9]+);"
+        guard let regex = try? NSRegularExpression(
+            pattern: pattern, options: .caseInsensitive)
+        else { return self }
+        var result = self
+        let matches = regex.matches(
+            in: self,
+            range: NSRange(self.startIndex..., in: self))
+        for match in matches.reversed() {
+            guard let whole = Range(match.range, in: result)
+            else { continue }
+            let body: String
+            if match.range(at: 1).location != NSNotFound,
+               let range = Range(match.range(at: 1),
+                                 in: self) {
+                body = String(self[range])
+            } else if match.range(at: 2).location
+                        != NSNotFound,
+                      let range = Range(match.range(at: 2),
+                                        in: self) {
+                body = String(self[range])
+            } else { continue }
+            let replacement: String?
+            let lower = body.lowercased()
+            if lower.hasPrefix("#x") {
+                replacement = UInt32(lower.dropFirst(2),
+                                     radix: 16)
+                    .flatMap(UnicodeScalar.init)
+                    .map(String.init)
+            } else if lower.hasPrefix("#") {
+                replacement = UInt32(lower.dropFirst())
+                    .flatMap(UnicodeScalar.init)
+                    .map(String.init)
+            } else {
+                replacement = named[lower]
+            }
+            if let replacement {
+                result.replaceSubrange(whole,
+                                       with: replacement)
+            }
+        }
+        return result
+    }
+
+    /// 简介纯文本：换行类标签转段落、其余标签去掉、
+    /// 实体解码、多余空白收拢。全 App 显示简介
+    /// 都用它，不再各处自己替换一两种实体。
     var strippedHTML: String {
-        replacingOccurrences(
+        var text = replacingOccurrences(
+            of: "(?i)<br\\s*/?>|</p>|</div>|</li>|</tr>",
+            with: "\n", options: .regularExpression)
+        text = text.replacingOccurrences(
             of: "<[^>]+>", with: "",
-            options: .regularExpression
-        )
-        .replacingOccurrences(of: "&nbsp;", with: " ")
-        .trimmingCharacters(in: .whitespacesAndNewlines)
+            options: .regularExpression)
+        text = text.decodedHTMLEntities
+        // 解码后可能露出原本编码着的标签，再清一遍。
+        text = text.replacingOccurrences(
+            of: "(?i)<br\\s*/?>|</p>|</div>|</li>|</tr>",
+            with: "\n", options: .regularExpression)
+        text = text.replacingOccurrences(
+            of: "<[^>]+>", with: "",
+            options: .regularExpression)
+        let lines = text
+            .replacingOccurrences(
+                of: "[ \\t\\u{00A0}]+", with: " ",
+                options: .regularExpression)
+            .split(separator: "\n",
+                   omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(
+                in: .whitespaces) }
+        var kept: [String] = []
+        for line in lines {
+            if line.isEmpty, kept.last?.isEmpty ?? true {
+                continue
+            }
+            kept.append(line)
+        }
+        return kept.joined(separator: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 

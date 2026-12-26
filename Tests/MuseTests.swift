@@ -3223,6 +3223,24 @@ extension MuseTests {
                        16.0 / 9.0, accuracy: 0.001)
         XCTAssertLessThanOrEqual(trailer.height,
                                  phonePoster.height)
+        // 简介实体解码：带/不带分号、双重编码、
+        // 数字实体、标签都清干净，不露字面量。
+        XCTAssertEqual(
+            "&nbsp;彼得·帕克".strippedHTML, "彼得·帕克")
+        XCTAssertEqual(
+            "&nbsp彼得".strippedHTML, "彼得")
+        XCTAssertEqual(
+            "&amp;nbsp;彼得".strippedHTML, "彼得")
+        XCTAssertEqual(
+            "<p>第一段</p><p>第二段&amp;结尾</p>"
+                .strippedHTML,
+            "第一段\n第二段&结尾")
+        XCTAssertEqual(
+            "&#x4f60;&#22909;&hellip;".strippedHTML,
+            "你好…")
+        XCTAssertEqual(
+            "AT&T 正常文字".strippedHTML,
+            "AT&T 正常文字")
         // 点海报直达竖屏播放：只手机竖屏，横屏/iPad
         // 保持原详情；尺寸未量到不猜。
         XCTAssertTrue(PortraitPlayerLogic
@@ -4934,15 +4952,15 @@ extension MuseTests {
         seg1.ts
         """
         XCTAssertTrue(HLSVariantParser.parse(media).isEmpty)
+        // 菜单只露档位名，不带尺寸/码率说明字。
         XCTAssertEqual(ResolutionMenuLogic.options(
             variants: variants, currentWidth: 1728,
             currentHeight: 720).map(\.label),
-            ["自动", variants[0].menuLabel,
-             variants[1].menuLabel, variants[2].menuLabel])
+            ["自动", "1080P", "720P", "480P"])
         XCTAssertEqual(ResolutionMenuLogic.options(
             variants: [], currentWidth: 1728,
             currentHeight: 720).map(\.label),
-            ["自动", "720P（1728×720）"])
+            ["自动", "720P"])
         XCTAssertEqual(ResolutionMenuLogic.options(
             variants: [], currentWidth: nil,
             currentHeight: nil).map(\.label), ["自动"])
@@ -5798,5 +5816,15 @@ extension MuseTests {
             width: 1180, height: 623), 1180)
         XCTAssertEqual(CineHeroLayout.trailerRegionWidth(
             width: 852, height: 340), 852)
+    }
+    func testDirectMediaURLSkipsSniffing() {
+        XCTAssertTrue(APIClient.isDirectMediaURL(
+            "https://cdn.example.com/a/index.m3u8?token=x"))
+        XCTAssertTrue(APIClient.isDirectMediaURL(
+            "https://cdn.example.com/a/movie.MP4"))
+        XCTAssertFalse(APIClient.isDirectMediaURL(
+            "https://example.com/play/123.html"))
+        XCTAssertFalse(APIClient.isDirectMediaURL(
+            "https://example.com/watch?id=1"))
     }
 }

@@ -3117,49 +3117,32 @@ struct PlayerView: View {
         return size
     }
 
-    /// 分辨率菜单顶部一行：当前真实分辨率 +
-    /// 单码率源说明，选档前先看清在播哪档。
-    private var resolutionMenuHeader: String {
-        guard let size = currentVideoSize else {
-            return "当前分辨率加载中"
-        }
-        var stats = BufferingStats()
-        stats.videoWidth = Double(size.width)
-        stats.videoHeight = Double(size.height)
-        return "当前 \(stats.clarityLine ?? "")"
-    }
-
-    /// 分辨率菜单内容（三处共用：底部胶囊、设置
-    /// 「片源与画质」、旧圆形键）：只列视频真包含
-    /// 的档位（HLS 变体解析结果）+ 自动；解析不到
-    /// 或单档流只列当前实际一档，不编假菜单。
+    /// 分辨率菜单内容（共用：设置
+    /// 「片源与画质」、旧圆形键）：只列档位行
+    /// （自动 + 视频真包含的档位，当前档打勾），
+    /// 不带说明文字/尺寸（2026-12-26 用户定版）；
+    /// 解析不到或单档流只列当前实际一档 + 自动，
+    /// 不编假菜单。
     @ViewBuilder
     private var resolutionMenuItems: some View {
-        Section(resolutionMenuHeader) {
-            ForEach(ResolutionMenuLogic.options(
-                variants: hlsVariants,
-                currentWidth: currentVideoSize.map {
-                    Double($0.width)
-                },
-                currentHeight: currentVideoSize.map {
-                    Double($0.height)
-                })) { option in
-                Button {
-                    selectResolutionOption(option)
-                    pokeControls()
-                } label: {
-                    if isResolutionOptionSelected(option) {
-                        Label(option.label,
-                              systemImage: "checkmark")
-                    } else {
-                        Text(option.label)
-                    }
+        ForEach(ResolutionMenuLogic.options(
+            variants: hlsVariants,
+            currentWidth: currentVideoSize.map {
+                Double($0.width)
+            },
+            currentHeight: currentVideoSize.map {
+                Double($0.height)
+            })) { option in
+            Button {
+                selectResolutionOption(option)
+                pokeControls()
+            } label: {
+                if isResolutionOptionSelected(option) {
+                    Label(option.label,
+                          systemImage: "checkmark")
+                } else {
+                    Text(option.label)
                 }
-            }
-        }
-        if hlsVariants.count <= 1 {
-            Section {
-                Text("这条流只有这一档清晰度")
             }
         }
     }
@@ -3803,8 +3786,7 @@ struct PlayerView: View {
                             Label("用助手翻译",
                                   systemImage: "sparkles")
                         }
-                        .tint(Color(red: 0.10, green: 0.50,
-                                    blue: 0.95))
+                        .toggleStyle(.redGreen)
                         .onChange(of: subtitleTranslate) { _, on in
                             if on { translateSubtitles() }
                         }
@@ -3949,7 +3931,7 @@ struct PlayerView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         moreSectionTitle("陪看")
                         Toggle("陪看悄悄话", isOn: $companionWhisper)
-                            .tint(.gray)
+                            .toggleStyle(.redGreen)
                     }
                 }
                 .padding(16)
@@ -4404,14 +4386,14 @@ struct PlayerView: View {
                 get: { sdrToHDRBeta },
                 set: { sdrToHDRBeta = $0
                        if $0 { hdrToSDRBeta = false } }))
-                .tint(.gray)
+                .toggleStyle(.redGreen)
             Toggle("HDR 转 SDR（Beta）", isOn: Binding(
                 get: { hdrToSDRBeta },
                 set: { hdrToSDRBeta = $0
                        if $0 { sdrToHDRBeta = false } }))
-                .tint(.gray)
+                .toggleStyle(.redGreen)
             Toggle("视频补帧", isOn: $frameInterpolation)
-                .tint(.gray)
+                .toggleStyle(.redGreen)
         }
     }
 
@@ -4886,11 +4868,12 @@ extension PlayerView {
         .scaleEffect(effectivePortrait ? 0.82 : 1)
     }
 
-    /// 底部（照参考视频重排）：上面一行左边时间胶囊，
-    /// 右边信息小牌（清晰度/内核/网速，拿不到不显示）
-    /// + 下一集·选集胶囊 + 分辨率胶囊 + 倍速胶囊
-    /// + 回竖屏键；
-    /// 进度条贴最底整幅。竖屏信息页只留进度条一行，
+    /// 底部（照参考视频重排）：上面一行右边信息小牌
+    /// （内核/网速，拿不到不显示）
+    /// + 下一集·选集胶囊 + 倍速胶囊
+    /// + 回竖屏键；最底进度行当前时间在左端、
+    /// 总时长在右端最后边（2026-12-26 用户定版，
+    /// 不再挤在左下时间胶囊里）。竖屏信息页只留进度条一行，
     /// 功能在下方信息区。选集条打开时胶囊行照常
     /// 露，选集条压在胶囊行和进度条上方。
     private var bottomControls: some View {
@@ -4900,7 +4883,7 @@ extension PlayerView {
             } else {
                 fullscreenCapsuleRow
                 if !isLive && durationSeconds > 0 {
-                    progressSlider
+                    progressTimeRow
                 }
             }
         }
@@ -4915,16 +4898,36 @@ extension PlayerView {
                 .allowsHitTesting(false))
     }
 
-    /// 竖屏页底部：已播/剩余 + 进度条 + 横屏键。
+    /// 进度行：当前时间左端、进度条中间、
+    /// 总时长右端最后边，单行不挤。
+    private var progressTimeRow: some View {
+        HStack(spacing: 10) {
+            progressTimeLabel(timeText(scrubValue ?? nowSeconds))
+            progressSlider
+            progressTimeLabel(timeText(durationSeconds))
+        }
+        .font(.subheadline.monospacedDigit().weight(.semibold))
+        .foregroundStyle(.white)
+        .shadow(color: .black.opacity(0.55), radius: 3)
+    }
+
+    private func progressTimeLabel(_ text: String) -> some View {
+        Text(text)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+    }
+
+    /// 竖屏页底部：横屏键 + 当前时间 + 进度条
+    /// + 总时长（最后边，与全屏同排布）。
     @ViewBuilder
     private var portraitProgressRow: some View {
         if !isLive && durationSeconds > 0 {
             HStack(spacing: 10) {
-                Text(timeText(scrubValue ?? nowSeconds))
-                progressSlider
-                Text("-" + timeText(max(durationSeconds
-                    - (scrubValue ?? nowSeconds), 0)))
                 portraitFullscreenButton
+                progressTimeLabel(
+                    timeText(scrubValue ?? nowSeconds))
+                progressSlider
+                progressTimeLabel(timeText(durationSeconds))
             }
             .font(.subheadline.monospacedDigit().weight(.semibold))
             .foregroundStyle(.white)
@@ -5019,18 +5022,12 @@ extension PlayerView {
             0), 1))
     }
 
-    /// 信息小牌：真实清晰度/内核/网速，拿不到不编。
+    /// 信息小牌：内核/网速，拿不到不编。分辨率
+    /// 胶囊已去掉（2026-12-26 用户定版），档位
+    /// 只在齿轮设置「片源与画质」里看和切换，
+    /// 底行不再重复显示。
     private var infoChips: [String] {
         var chips: [String] = []
-        if let size = currentVideoSize {
-            var stats = BufferingStats()
-            stats.videoWidth = Double(size.width)
-            stats.videoHeight = Double(size.height)
-            if let clarity = stats.clarityLine {
-                chips.append(clarity.replacingOccurrences(
-                    of: "清晰度 ", with: ""))
-            }
-        }
         chips.append(kernelDecision.badgeText)
         if let trafficSpeed {
             chips.append(NetworkSpeed.format(
@@ -5060,22 +5057,17 @@ extension PlayerView {
 
     private var fullscreenCapsuleRow: some View {
         HStack(spacing: controlsLayout.bottomSpacing) {
-            // 左：时间胶囊（直播露「直播」）。
-            bottomCapsule {
-                if isLive {
+            // 左：直播露「直播」胶囊；点播时间已移到
+            // 进度行两端，左下不再放时间胶囊。
+            if isLive {
+                bottomCapsule {
                     Image(systemName: "dot.radiowaves.left.and.right")
                         .font(.caption.weight(.bold))
                     Text("直播")
-                } else {
-                    Text("\(timeText(scrubValue ?? nowSeconds)) / \(timeText(durationSeconds))")
-                        .monospacedDigit()
-                        .frame(minWidth: controlsLayout
-                            .timeCapsuleMinWidth
-                            - (controlsLayout.isLarge ? 36 : 28))
                 }
             }
             Spacer()
-            // 右：信息小牌，窄屏只露清晰度不挤胶囊。
+            // 右：信息小牌，窄屏只露内核不挤胶囊。
             ForEach(Array(infoChips.enumerated()),
                     id: \.offset) { index, chip in
                 if windowSize.width >= 1000 || index == 0 {
@@ -5084,6 +5076,9 @@ extension PlayerView {
                             size: controlsLayout.chipFontSize,
                             weight: .semibold))
                         .monospacedDigit()
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true,
+                                   vertical: false)
                         .foregroundStyle(.white)
                         .padding(.horizontal,
                                  controlsLayout.isLarge ? 14 : 10)
@@ -5146,21 +5141,6 @@ extension PlayerView {
                     }
                 }
             }
-            // 分辨率胶囊：底部直接切换，不用进设置；
-            // 胶囊上露当前实际播放档位（如 720P），
-            // 不是所选上限；未知显示自动，不编 2K。
-            Menu {
-                resolutionMenuItems
-            } label: {
-                bottomCapsule {
-                    Image(systemName: "rectangle")
-                        .font(.caption.weight(.bold))
-                    Text(currentResolutionLabel)
-                        .monospacedDigit()
-                }
-            }
-            .accessibilityLabel(
-                "分辨率，当前 \(currentResolutionLabel)，点按切换")
             // 倍速胶囊：点开选档，当前档带对勾。
             Menu {
                 ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0],
@@ -5402,9 +5382,8 @@ extension PlayerView {
         .accessibilityLabel("倍速，当前 \(String(format: "%g", rate)) 倍")
     }
 
-    /// 分辨率键：圆形无字图标，点开菜单选档
-    /// （自动/4K/2K/1080P/720P/480P/360P），
-    /// 当前档带对勾，顶部明说当前真实分辨率；
+    /// 分辨率键：圆形无字图标，点开菜单选档，
+    /// 只列自动 + 真档位、当前档带对勾；
     /// 单码率源只有一条流、保持原画，不假装升档。
     private func resolutionProgressItem(
         diameter: CGFloat) -> some View {

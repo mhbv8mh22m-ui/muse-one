@@ -986,18 +986,7 @@ enum XBPQRuleEngine {
     }
 
     static func cleanText(_ raw: String) -> String {
-        var text = raw
-        if let regex = try? NSRegularExpression(pattern: "<[^>]+>") {
-            text = regex.stringByReplacingMatches(
-                in: text,
-                range: NSRange(text.startIndex..., in: text),
-                withTemplate: "")
-        }
-        return text
-            .replacingOccurrences(of: "&nbsp;", with: " ")
-            .replacingOccurrences(of: "&amp;", with: "&")
-            .replacingOccurrences(of: "&quot;", with: "\"")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        raw.strippedHTML
     }
 
     static func firstMatch(_ text: String, pattern: String) -> String? {

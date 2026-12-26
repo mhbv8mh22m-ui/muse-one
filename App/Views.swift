@@ -272,14 +272,14 @@ extension ButtonStyle where Self == DropletButtonStyle {
 
 // MARK: - 红绿开关
 
-/// 底部栏开关的轨道颜色判定：选中绿色、未选中红色。
+/// 全 App 开关的轨道颜色判定：选中绿色、未选中红色。
 /// 单独抽出来锁单测，避免以后又被主题色染回黑色。
 enum RedGreenToggleLogic {
     static func trackIsGreen(isOn: Bool) -> Bool { isOn }
 }
 
 /// 系统 Toggle 只能给选中态上色，未选中轨道恒为灰色；
-/// 用户要未选中也明确红色，所以底部栏这组开关用自绘样式：
+/// 用户要未选中也明确红色，所以全 App 开关用自绘样式：
 /// 选中绿轨、未选中红轨，白圆钮照常左右滑。
 struct RedGreenToggleStyle: ToggleStyle {
     @Environment(\.isEnabled) private var isEnabled
@@ -3495,10 +3495,15 @@ struct DetailSheetPanel<Content: View>: View {
                 .accessibilityLabel("下滑收起详情")
             ScrollView {
                 content()
+                    .frame(maxWidth: PadLayout.isPad
+                           ? 980 : .infinity,
+                           alignment: .leading)
                     .padding(.horizontal, PadLayout.isPad
                              ? MuseDesign.pagePaddingPad
                              : MuseDesign.pagePaddingPhone)
                     .padding(.bottom, 28)
+                    .frame(maxWidth: .infinity,
+                           alignment: .center)
             }
         }
         .frame(maxWidth: .infinity)
@@ -3879,10 +3884,19 @@ struct DetailView: View {
                 VStack(spacing: 0) {
                     detailHero(size: geo.size)
                     detailInfoSection
+                        .frame(maxWidth: PadLayout.isPad
+                               ? 980 : .infinity)
+                        .frame(maxWidth: .infinity,
+                               alignment: .center)
                 }
+                .frame(maxWidth: .infinity,
+                       minHeight: geo.size.height,
+                       alignment: .top)
                 .background(Color(red: 0.03, green: 0.13,
                                   blue: 0.15))
             }
+            .background(Color(red: 0.03, green: 0.13,
+                              blue: 0.15))
             .overlay(alignment: .top) { detailTopBar }
             .overlay(alignment: .bottom) {
                 if let detailToast {
@@ -4248,6 +4262,9 @@ struct SearchView: View {
         [String: APIClient.PlayResult] = [:]
     @State private var prewarmingPlayKeys: Set<String> = []
     @State private var showAllSheetEpisodes = false
+    /// 浮层选集当前线路（多线路时点选切换，
+    /// 不再只露第一条线路、其余选不到）。
+    @State private var selectedSheetSource: String?
     /// 手机竖屏点海报直达播放的进页判定（只量一次）；
     /// 横屏/iPad 为 false，保持原详情找源页。
     @State private var directPortrait: Bool?
@@ -4788,7 +4805,7 @@ struct SearchView: View {
                                    let overview =
                                     context?.overview,
                                    !overview.isEmpty {
-                                    Text(overview)
+                                    Text(overview.strippedHTML)
                                         .font(.subheadline)
                                         .foregroundStyle(
                                             .white.opacity(0.8))
@@ -4864,6 +4881,9 @@ struct SearchView: View {
             .onAppear { decideDirectPortrait(size: geo.size) }
             .onChange(of: geo.size) { _, size in
                 decideDirectPortrait(size: size)
+                // 旋转横竖：浮层回到展开/收起的定位置，
+                // 不留旧方向的拖拽偏移把内容推走。
+                sheetDrag = 0
             }
             .animation(.spring(response: 0.42,
                                dampingFraction: 0.86),
@@ -5035,8 +5055,8 @@ struct SearchView: View {
             .strippedHTML, !content.isEmpty {
             return content
         }
-        if let overview = context?.overview,
-           !overview.isEmpty {
+        if let overview = context?.overview?
+            .strippedHTML, !overview.isEmpty {
             return overview
         }
         return nil
@@ -5045,11 +5065,51 @@ struct SearchView: View {
     @ViewBuilder
     private var sheetEpisodeSection: some View {
         if let item = sheetDetailItem,
-           let group = item.episodeGroups.first {
+           let group = item.episodeGroups.first(
+               where: { $0.source == selectedSheetSource })
+               ?? item.episodeGroups.first {
             let episodes = group.episodes
             let visible = showAllSheetEpisodes
                 ? episodes : Array(episodes.prefix(7))
             VStack(alignment: .leading, spacing: 12) {
+                if item.episodeGroups.count > 1 {
+                    ScrollView(.horizontal,
+                               showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(item.episodeGroups,
+                                    id: \.source) { candidate in
+                                Button {
+                                    selectedSheetSource =
+                                        candidate.source
+                                    showAllSheetEpisodes = false
+                                } label: {
+                                    Text(candidate.source)
+                                        .font(.subheadline
+                                            .weight(.semibold))
+                                        .lineLimit(1)
+                                        .foregroundStyle(
+                                            candidate.source
+                                                == group.source
+                                                ? .black : .white)
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 8)
+                                        .background(
+                                            candidate.source
+                                                == group.source
+                                                ? Color.white
+                                                : Color.white
+                                                    .opacity(0.12),
+                                            in: Capsule())
+                                        .contentShape(Capsule())
+                                }
+                                .buttonStyle(.droplet)
+                                .accessibilityLabel(
+                                    "线路 \(candidate.source)")
+                            }
+                        }
+                    }
+                    .scrollClipDisabled()
+                }
                 HStack {
                     Text("选集")
                         .font(.title3.weight(.bold))
@@ -5114,7 +5174,9 @@ struct SearchView: View {
             .episodeNumber(fromTitle: episode.title)
             .map(String.init) ?? episode.title
         let selected = episode.id
-            == item.episodeGroups.first?
+            == (item.episodeGroups.first(
+                where: { $0.source == selectedSheetSource })
+                ?? item.episodeGroups.first)?
             .episodes.first?.id
         let play = prefetchedPlay[item.id + "|" + episode.id]
         return Group {
@@ -6385,6 +6447,34 @@ struct AnimatedMuseProfileAvatar: View {
     }
 }
 
+/// 子页背景开关：轻量页跳过影院氛围（四团大模糊），
+/// 其余子页保持原样。
+private struct CinemaBackgroundUnless: ViewModifier {
+    let lightweight: Bool
+    func body(content: Content) -> some View {
+        if lightweight {
+            content
+        } else {
+            content.cinemaBackground()
+        }
+    }
+}
+
+/// 设置卡表面：默认液态玻璃；plain 用实底（关于页轻量，
+/// iPad 大卡玻璃折射 + 背景模糊叠加易拖满 GPU）。
+private struct CardSurface: ViewModifier {
+    let plain: Bool
+    func body(content: Content) -> some View {
+        if plain {
+            content.background(
+                Color.primary.opacity(0.06),
+                in: RoundedRectangle(cornerRadius: 20))
+        } else {
+            content.glassCard(cornerRadius: 20)
+        }
+    }
+}
+
 struct SettingsView: View {
     @EnvironmentObject private var store: Store
     @State private var subscriptionURL = ""
@@ -6440,6 +6530,7 @@ struct SettingsView: View {
     @State private var testing = false
     @State private var speedDone = 0
     @State private var showingAddDrive = false
+    @State private var showingSampleStream = false
     @AppStorage("aiEndpoint") private var aiEndpoint = AIModelPreset.recommended.endpoint
     // 密钥只存钥匙串，不再明文存 UserDefaults。
     @State private var aiKey = AIKeyStore.load()
@@ -6971,26 +7062,46 @@ struct SettingsView: View {
     }
 
     private func subpage<Content: View>(_ title: String,
+                                        lightweight: Bool = false,
                                         @ViewBuilder content: () -> Content) -> some View {
         ScrollView {
             VStack(spacing: 16) { content() }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 14)
         }
-        .cinemaBackground()
-        // 量窗口尺寸：订阅源卡算一屏几张（满一屏 + 更多）。
+        // 轻量页（关于）：纯色底，不铺四团大模糊氛围光，
+        // iPad 全屏 blur + 玻璃卡叠加会把 GPU 拖满、点按发滞。
         .background {
-            GeometryReader { proxy in
-                Color.clear
-                    .onAppear {
-                        settingsViewportSize = proxy.size
-                    }
-                    .onChange(of: proxy.size) { _, size in
-                        settingsViewportSize = size
-                    }
+            if lightweight {
+                Theme.background.ignoresSafeArea()
+            }
+        }
+        .modifier(CinemaBackgroundUnless(lightweight: lightweight))
+        // 量窗口尺寸：订阅源卡算一屏几张（满一屏 + 更多）。
+        // 只在尺寸真变了才写父级状态：无条件写会让整个
+        // SettingsView（几千行）反复重绘，子页点按被饿死，
+        // 真机关于页卡死即此。轻量页不量尺寸。
+        .background {
+            if !lightweight {
+                GeometryReader { proxy in
+                    Color.clear
+                        .onAppear {
+                            updateSettingsViewport(proxy.size)
+                        }
+                        .onChange(of: proxy.size) { _, size in
+                            updateSettingsViewport(size)
+                        }
+                }
             }
         }
         .navigationTitle(title)
+    }
+
+    private func updateSettingsViewport(_ size: CGSize) {
+        guard abs(size.width - settingsViewportSize.width) > 2
+            || abs(size.height - settingsViewportSize.height) > 2
+        else { return }
+        settingsViewportSize = size
     }
 
     // MARK: 单独导航列表（每项一行、各自副页）
@@ -7118,7 +7229,7 @@ struct SettingsView: View {
     }
 
     private var aboutPage: some View {
-        subpage("关于 Muse One") {
+        subpage("关于 Muse One", lightweight: true) {
             header
             aboutCard
         }
@@ -7141,7 +7252,7 @@ struct SettingsView: View {
                 Circle()
                     .fill(Theme.amberGradient)
                     .frame(width: 76, height: 76)
-                    .shadow(color: Theme.amber.opacity(0.9), radius: 28)
+                    .shadow(color: Theme.amber.opacity(0.55), radius: 10)
                 Image(systemName: "play.fill")
                     .font(.largeTitle.bold())
                     .foregroundStyle(Theme.onAmber)
@@ -7158,6 +7269,7 @@ struct SettingsView: View {
     }
 
     private func card<Content: View>(_ title: String,
+                                     plain: Bool = false,
                                      @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(title)
@@ -7168,7 +7280,7 @@ struct SettingsView: View {
         .lineSpacing(3)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(20)
-        .glassCard(cornerRadius: 20)
+        .modifier(CardSurface(plain: plain))
     }
 
     private func field(_ placeholder: String, text: Binding<String>) -> some View {
@@ -8117,7 +8229,6 @@ struct SettingsView: View {
                 TVStepper(value: $glassIntensity, range: 0...1, step: 0.1)
                 #else
                 Slider(value: $glassIntensity, in: 0...1)
-                    .tint(Theme.amber)
                 #endif
             }
             appearanceSection("ambient", "氛围强度") {
@@ -8125,7 +8236,6 @@ struct SettingsView: View {
                 TVStepper(value: $ambientIntensity, range: 0...1, step: 0.1)
                 #else
                 Slider(value: $ambientIntensity, in: 0...1)
-                    .tint(Theme.amber)
                 #endif
             }
             appearanceSection("iconScheme", "图标配色") {
@@ -8469,7 +8579,7 @@ struct SettingsView: View {
             }
             Toggle(isOn: $trailerAutoplay) {
                 Text("自动预告")
-            }.tint(Theme.amber)
+            }
             Divider().opacity(0.3)
             // 缓冲等待动画：我们自己的流光点阵，点一款就换，
             // 预览和真机缓冲同一画法（见 BufferingAnimation）。
@@ -8583,7 +8693,7 @@ struct SettingsView: View {
         card("陪看") {
             Toggle(isOn: $companionMode) {
                 Label("\(assistantName) 陪看", systemImage: "eyes")
-            }.tint(Theme.amber)
+            }
         }
     }
 
@@ -8593,7 +8703,7 @@ struct SettingsView: View {
         card("iCloud 同步") {
             Toggle(isOn: $cloudSync.enabled) {
                 Label("iCloud 同步", systemImage: "icloud")
-            }.tint(Theme.amber)
+            }
             HStack(spacing: 6) {
                 Image(systemName: cloudSync.enabled && cloudSync.isAvailable
                       ? "checkmark.icloud.fill" : "icloud.slash")
@@ -8640,7 +8750,6 @@ struct SettingsView: View {
             Toggle(isOn: $wifiOnlyCache) {
                 Label("仅 Wi-Fi 缓存", systemImage: "wifi")
             }
-            .tint(Theme.amber)
             // 不再常显网络状态行；只在仅 Wi-Fi 开着且
             // 缓存被暂停时提醒一句，免得不知道为什么没缓存。
             if wifiOnlyCache, !network.isOnWiFiOrWired {
@@ -8654,7 +8763,6 @@ struct SettingsView: View {
             Toggle(isOn: $cellular4KReminder) {
                 Label("移动网络播 4K 提醒", systemImage: "4k.tv")
             }
-            .tint(Theme.amber)
             Text("用移动网络播 4K 时提醒一次流量消耗，只提醒、不拦播放。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -8691,7 +8799,6 @@ struct SettingsView: View {
                     }
                 }
                 .pickerStyle(.menu)
-                .tint(Theme.amber)
             }
             .onChange(of: cacheLimitMB) { _, _ in
                 CacheSettings.applyLimit()
@@ -8754,7 +8861,6 @@ struct SettingsView: View {
             TVStepper(value: seconds, range: range, step: step)
             #else
             Slider(value: seconds, in: range, step: step)
-                .tint(Theme.amber)
             #endif
         }
     }
@@ -8794,7 +8900,6 @@ struct SettingsView: View {
                     Label("助手", systemImage: "sparkles")
                         .font(.title3.weight(.bold))
                 }
-                .tint(Theme.amber)
                 Text("在「现在播放」或「发现」从屏幕右边缘向左滑呼出助手，或轻点右上角助手头像。边看边翻译字幕：在播放器的「字幕」菜单里打开「用助手翻译」。")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -9459,10 +9564,10 @@ struct SettingsView: View {
         card("语音与唤醒") {
             Toggle(isOn: $aiVoiceReply) {
                 Label("语音回复", systemImage: "speaker.wave.2")
-            }.tint(Theme.amber)
+            }
             Toggle(isOn: $aiNeuralVoice) {
                 Label("自然语音", systemImage: "person.wave.2")
-            }.tint(Theme.amber)
+            }
             if aiNeuralVoice {
                 Picker(selection: $aiNaturalVoiceSource) {
                     ForEach(NaturalVoiceSource.allCases) { source in
@@ -9558,7 +9663,6 @@ struct SettingsView: View {
             Toggle(isOn: $wake.enabled) {
                 Label("喊名字唤醒", systemImage: "waveform")
             }
-            .tint(Theme.amber)
             .disabled(!WakeWordListener.available)
             Text(wake.statusText)
         }
@@ -9610,7 +9714,7 @@ struct SettingsView: View {
     // MARK: 关于的卡片
 
     private var aboutCard: some View {
-        card("关于") {
+        card("关于", plain: true) {
             HStack {
                 Label("版本", systemImage: "number.circle")
                 Spacer()
@@ -9618,13 +9722,36 @@ struct SettingsView: View {
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
-            linkRow("播放 Apple 官方 HLS 示例流", "play.circle") {
+            // 示例流点按才建播放页：NavigationLink 目的地可能
+            // 被系统预建，PlayerView 一堆 StateObject 跟着
+            // 提前初始化，关于页还没点就先卡。按钮当场反馈。
+            Button {
+                showingSampleStream = true
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "play.circle")
+                        .foregroundStyle(Theme.amber)
+                        .frame(width: 26)
+                    Text("播放 Apple 官方 HLS 示例流")
+                        .fontWeight(.semibold)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    Spacer(minLength: 6)
+                    Image(systemName: "chevron.right")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.droplet)
+            .foregroundStyle(.secondary)
+            .navigationDestination(isPresented: $showingSampleStream) {
                 PlayerView(
                     title: "Apple 示例流",
                     urlString: "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8"
                 )
             }
-                .foregroundStyle(.secondary)
             HStack {
                 Label("播放内核", systemImage: "cpu")
                 Spacer()
@@ -10298,7 +10425,6 @@ struct TVStepper: View {
             .disabled(value <= range.lowerBound)
             ProgressView(value: value - range.lowerBound,
                          total: range.upperBound - range.lowerBound)
-                .tint(Theme.amber)
             Button {
                 value = min(range.upperBound, value + step)
             } label: {

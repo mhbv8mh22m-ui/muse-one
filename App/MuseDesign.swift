@@ -130,11 +130,18 @@ extension View {
 private struct HidePadShellModifier: ViewModifier {
     @AppStorage(MuseDesign.shellSuppressedCountKey)
     private var suppressedCount = 0
+    @State private var counted = false
 
     func body(content: Content) -> some View {
         content
-            .onAppear { suppressedCount += 1 }
+            .onAppear {
+                guard !counted else { return }
+                counted = true
+                suppressedCount += 1
+            }
             .onDisappear {
+                guard counted else { return }
+                counted = false
                 suppressedCount = max(0, suppressedCount - 1)
             }
     }

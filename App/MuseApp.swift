@@ -251,6 +251,7 @@ struct MuseApp: App {
             // 侧栏图标再拉回左边。竖屏自动顶栏、内容全宽，
             // 转回横屏恢复侧栏（effectivePadPinned）。
             .safeAreaPadding(.leading, usePadShell
+                     && !shellSuppressed
                      ? PadLayout.contentLeadingInset(
                         pinned: effectivePadPinned) : 0)
             .padding(.top, usePadShell
@@ -415,6 +416,8 @@ struct MuseApp: App {
           // 全窗口一套明暗；跟随系统时不覆盖、走系统。
           .museColorScheme(appearance: appearance)
           .museReadableTextSize()
+          // 全 App 开关统一红绿：开绿、关红（见 RedGreenToggleStyle）。
+          .toggleStyle(.redGreen)
           .onAppear {
               // 默认发现；发现页签不在可用列表里
               // （被关掉/儿童模式）就落到第一个可用页。

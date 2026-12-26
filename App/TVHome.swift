@@ -872,7 +872,7 @@ struct TVHero: View {
                     .shadow(color: .black.opacity(0.6),
                             radius: 10, y: 3)
                 if let overview = media.overview, !overview.isEmpty {
-                    Text(overview)
+                    Text(overview.strippedHTML)
                         .font(.title3)
                         .foregroundStyle(.white.opacity(0.82))
                         .lineLimit(2)

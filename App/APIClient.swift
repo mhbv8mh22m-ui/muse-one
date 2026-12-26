@@ -23,6 +23,40 @@ enum PlayerError: LocalizedError {
     }
 }
 
+/// 起播短时缓存（借鉴光幕直连短路）：详情 5 分钟、
+/// 插件解析直链 3 分钟，二次点开跳过串行等待秒起。
+/// 只存成功且有选集/直链的结果，失败不存；过期自动
+/// 重拉，签名直链不会被久存播错。容量封顶防涨。
+@MainActor
+final class StartupCache {
+    static let shared = StartupCache()
+    private var details: [String: (Date, VodItem)] = [:]
+    private var plays: [String: (Date, APIClient.PlayResult)] = [:]
+    func detail(_ key: String) -> VodItem? {
+        guard let hit = details[key],
+              Date().timeIntervalSince(hit.0) < 300 else {
+            details[key] = nil; return nil
+        }
+        return hit.1
+    }
+    func storeDetail(_ key: String, _ item: VodItem) {
+        if details.count > 64 { details.removeAll() }
+        details[key] = (Date(), item)
+    }
+    func play(_ key: String) -> APIClient.PlayResult? {
+        guard let hit = plays[key],
+              Date().timeIntervalSince(hit.0) < 180 else {
+            plays[key] = nil; return nil
+        }
+        return hit.1
+    }
+    func storePlay(_ key: String, _ result: APIClient.PlayResult) {
+        if plays.count > 64 { plays.removeAll() }
+        plays[key] = (Date(), result)
+    }
+    func dropPlay(_ key: String) { plays[key] = nil }
+}
+
 enum APIClient {
     /// 订阅/脚本地址常带中文、空格：URL(string:) 直接判无效，
     /// 先百分号编码非 ASCII 再解析（已有 %XX 不重复编码）。
@@ -701,19 +735,29 @@ enum APIClient {
     }
 
     static func detail(site: Site, vodId: String) async throws -> VodItem? {
+        let cacheKey = site.key + "|" + vodId
+        if let hit = await StartupCache.shared.detail(cacheKey) {
+            return hit
+        }
+        let item: VodItem?
         if site.isPlugin {
             let json = try await PluginEngine.call(
                 site: site, function: "detail", args: [vodId]
             )
-            return try decodeCMS(json).list.first?.toVodItem(site: site)
+            item = try decodeCMS(json).list.first?.toVodItem(site: site)
+        } else {
+            // 点源后拉详情在起播链路上：同样快通道，
+            // 失败就换源，不在这一家身上重试耗十几秒。
+            let response = try await cmsRequest(site: site, query: [
+                URLQueryItem(name: "ac", value: "detail"),
+                URLQueryItem(name: "ids", value: vodId)
+            ], timeout: 8, retries: 0)
+            item = response.list.first?.toVodItem(site: site)
         }
-        // 点源后拉详情在起播链路上：同样快通道，
-        // 失败就换源，不在这一家身上重试耗十几秒。
-        let response = try await cmsRequest(site: site, query: [
-            URLQueryItem(name: "ac", value: "detail"),
-            URLQueryItem(name: "ids", value: vodId)
-        ], timeout: 8, retries: 0)
-        return response.list.first?.toVodItem(site: site)
+        if let item, !item.episodeGroups.isEmpty {
+            await StartupCache.shared.storeDetail(cacheKey, item)
+        }
+        return item
     }
 }
 
@@ -725,7 +769,7 @@ extension APIClient {
         return try decodeCMSResponse(data)
     }
 
-    struct PlayResult {
+    struct PlayResult: Sendable {
         var url: String
         var headers: [String: String]
         var needsSniffing: Bool
@@ -737,7 +781,15 @@ extension APIClient {
         site: Site?, flag: String, episodeURL: String
     ) async throws -> PlayResult {
         guard let site, site.isPlugin else {
+            // CMS 直连短路（光幕同款）：集地址就是直链，
+            // 不走插件/网关，立刻交播放器 AV 起播。
+            preconnect(episodeURL, headers: [:])
             return PlayResult(url: episodeURL, headers: [:], needsSniffing: false)
+        }
+        let cacheKey = site.key + "|" + flag + "|" + episodeURL
+        if let hit = await StartupCache.shared.play(cacheKey) {
+            preconnect(hit.url, headers: hit.headers)
+            return hit
         }
         let json = try await PluginEngine.call(
             site: site, function: "play", args: [flag, episodeURL, [String]()]
@@ -762,15 +814,63 @@ extension APIClient {
               let url = response.url, !url.isEmpty else {
             // Spider returned a bare URL string.
             if json.hasPrefix("http") {
-                return PlayResult(url: json, headers: [:], needsSniffing: false)
+                let bare = PlayResult(
+                    url: json, headers: [:], needsSniffing: false)
+                await StartupCache.shared.storePlay(cacheKey, bare)
+                preconnect(json, headers: [:])
+                return bare
             }
             throw PlayerError.emptyResponse
         }
-        return PlayResult(
+        // 插件标了 parse/jx 但返回的已是 m3u8/mp4 直链：
+        // 跳过网页嗅探直接播，省一整段串行等待。
+        let sniff = ((response.parse ?? 0) == 1
+            || (response.jx ?? 0) == 1)
+            && !isDirectMediaURL(url)
+        let result = PlayResult(
             url: url,
             headers: response.header ?? [:],
-            needsSniffing: (response.parse ?? 0) == 1 || (response.jx ?? 0) == 1
+            needsSniffing: sniff
         )
+        if !sniff {
+            await StartupCache.shared.storePlay(cacheKey, result)
+            preconnect(url, headers: result.headers)
+        }
+        return result
+    }
+
+    /// 直链判定：路径扩展名是流媒体格式即直链
+    /// （带签名查询串也认），不用嗅探。
+    static func isDirectMediaURL(_ value: String) -> Bool {
+        let path = (URL(string: value)?.path ?? value)
+            .lowercased()
+        return [".m3u8", ".mp4", ".m4v", ".mov", ".mpd"]
+            .contains { path.hasSuffix($0) }
+    }
+
+    /// 预连接：解析一拿到直链就先发一个小请求把
+    /// DNS/TLS/连接暖起来，播放器建资产时连接已通，
+    /// 首分片少等一截。只暖连接不下正片（Range 首
+    /// 字节），失败静默，绝不堵起播。
+    static func preconnect(
+        _ urlString: String, headers: [String: String]
+    ) {
+        guard let url = normalizedURL(urlString),
+              url.scheme == "http" || url.scheme == "https"
+        else { return }
+        Task.detached(priority: .userInitiated) {
+            var request = URLRequest(url: url)
+            request.timeoutInterval = 6
+            request.setValue("bytes=0-0",
+                             forHTTPHeaderField: "Range")
+            request.setValue(
+                "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
+                forHTTPHeaderField: "User-Agent")
+            for (key, value) in headers {
+                request.setValue(value, forHTTPHeaderField: key)
+            }
+            _ = try? await session.data(for: request)
+        }
     }
 }
 
