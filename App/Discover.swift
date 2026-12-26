@@ -974,74 +974,21 @@ struct DiscoverView: View {
     /// TV/Mac 保持系统分页（遥控器焦点）。
     @ViewBuilder
     private var heroPager: some View {
-        #if os(iOS)
-        ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(spacing: 0) {
-                ForEach(Array(heroItems.enumerated()),
-                        id: \.offset) { index, item in
-                    // 扩展中的圆角：VisualEffect 没有
-                    // clipShape（#40/#41 两次栽在这），
-                    // 改用 GeometryReader 量页面偏离
-                    // 停稳位置的比例，在真视图上裁，
-                    // 停稳圆角归零接满整幅。
-                    GeometryReader { geo in
-                        heroPage(index: index, item: item)
-                            .frame(width: geo.size.width,
-                                   height: heroHeight)
-                            .clipShape(RoundedRectangle(
-                                cornerRadius: heroCornerRadius(
-                                    minX: geo.frame(
-                                        in: .named("heroPagerScroll"))
-                                        .minX,
-                                    width: geo.size.width),
-                                style: .continuous))
-                    }
-                    .frame(height: heroHeight)
-                    .containerRelativeFrame(.horizontal)
-                    .id(index)
-                    .scrollTransition(.interactive,
-                                      axis: .horizontal) {
-                        content, phase in
-                        // 下一张从中间位置扩展：以中心为
-                        // 锚点缩小成圆角卡，滑到停稳展开
-                        // 成整幅大图。
-                        content
-                            .offset(x: reduceMotion ? 0
-                                : CinemaPagingPolicy.imageParallax(
-                                    phase: phase.value))
-                            .scaleEffect(reduceMotion ? 1
-                                : CinemaPagingPolicy.pageScale(
-                                    phase: phase.value))
-                            .opacity(reduceMotion ? 1
-                                : CinemaPagingPolicy.pageOpacity(
-                                    phase: phase.value))
-                    }
-                }
-            }
-            .scrollTargetLayout()
-        }
-        .scrollTargetBehavior(.paging)
-        .coordinateSpace(name: "heroPagerScroll")
-        .scrollPosition(id: $heroScrollID)
-        .onChange(of: heroScrollID) { _, newValue in
-            if let newValue, newValue != heroIndex {
-                withAnimation(.easeInOut(duration: 0.35)) {
-                    heroIndex = newValue
-                }
-            }
-        }
-        #else
+        // 系统分页：自绘横滑 ScrollView 嵌在纵向
+        // ScrollView 里，真机左右滑换不了片
+        // （1701 反馈）。TabView 分页手势由系统
+        // 管，找片源真按钮照常点。
         TabView(selection: $heroIndex) {
             ForEach(Array(heroItems.enumerated()),
                     id: \.offset) { index, item in
                 heroPage(index: index, item: item)
+                    .tag(index)
             }
         }
         #if os(macOS)
         .tabViewStyle(.automatic)
         #else
         .tabViewStyle(.page(indexDisplayMode: .never))
-        #endif
         #endif
     }
 
@@ -1075,9 +1022,7 @@ struct DiscoverView: View {
                     // 手滑翻页换片，预告回静音，不突然
                     // 出声；不自动轮播。
                     heroTrailerMuted = true
-                    if heroScrollID != newValue {
-                        heroScrollID = newValue
-                    }
+                    heroScrollID = newValue
                 }
         }
     }
