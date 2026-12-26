@@ -2596,24 +2596,45 @@ struct SourceBackgroundCard: View {
         }
         .buttonStyle(.droplet)
         .overlay(alignment: .topTrailing) { pinOverlay }
+        .overlay(alignment: .bottomTrailing) { hideOverlay }
         .overlay(alignment: .topLeading) {
-            if let status {
-                HStack(spacing: 5) {
-                    if refreshing {
-                        ProgressView()
-                            .controlSize(.small)
-                            .tint(.white)
+            VStack(alignment: .leading, spacing: 5) {
+                if let status {
+                    HStack(spacing: 5) {
+                        if refreshing {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(.white)
+                        }
+                        Text(status)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
                     }
-                    Text(status)
-                        .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(.black.opacity(0.45), in: Capsule())
+                }
+                // 隐藏/失效小标：隐藏黑白卡标「已隐藏」
+                // （测活标「已恢复可用」），失效未隐藏
+                // 标「失效」，两者不混淆。
+                if let badge = cardStyle.badgeText {
+                    Text(badge)
+                        .font(.caption2.weight(.bold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(
+                            cardStyle == .failed
+                                ? Color.red.opacity(0.75)
+                                : cardStyle == .hiddenRecovered
+                                ? Theme.amber.opacity(0.9)
+                                : Color.black.opacity(0.55),
+                            in: Capsule())
                 }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(.black.opacity(0.45), in: Capsule())
-                .padding(8)
             }
+            .padding(8)
         }
         .contextMenu {
             ForEach(WarehouseSourceMenuAction.allCases,
@@ -2696,6 +2717,14 @@ struct SourceBackgroundCard: View {
         }
     }
 
+    /// 卡片外观：隐藏整卡黑白压暗，失效明显去色，
+    /// 按最近检测结果判定（没测过彩色正常）。
+    private var cardStyle: SiteProbe.CardStyle {
+        SiteProbe.cardStyle(
+            result: store.lastProbeResult(forKey: site.key),
+            hidden: store.isHidden(site: site))
+    }
+
     private var card: some View {
         ZStack(alignment: .bottomLeading) {
             background
@@ -2726,7 +2755,13 @@ struct SourceBackgroundCard: View {
             RoundedRectangle(cornerRadius: 14)
                 .strokeBorder(.white.opacity(0.14), lineWidth: 1)
         }
-        .opacity(site.isSupported ? 1 : 0.55)
+        // 隐藏源黑白（saturation 0）略压暗，源名
+        // 白字仍可读；失效去色；不支持的类型最暗。
+        .saturation(cardStyle.saturation)
+        .brightness(cardStyle == .hidden
+                    || cardStyle == .hiddenRecovered
+                    ? -0.06 : 0)
+        .opacity(site.isSupported ? cardStyle.opacity : 0.55)
         #if os(tvOS)
         .scaleEffect(isFocused ? 1.05 : 1)
         .overlay {
@@ -2760,6 +2795,27 @@ struct SourceBackgroundCard: View {
             }
         }
         .animation(.easeInOut(duration: 0.35), value: coverURL)
+    }
+
+    /// 隐藏/显示键：隐藏源黑白沉底，点眼睛恢复；
+    /// 检测测活也不擅自显示，由用户点这里决定。
+    private var hideOverlay: some View {
+        let hidden = store.isHidden(site: site)
+        return Button {
+            store.toggleHidden(site: site)
+        } label: {
+            Image(systemName: hidden ? "eye" : "eye.slash")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white)
+                .frame(width: 30, height: 30)
+                .background(.black.opacity(0.32), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .padding(8)
+        .accessibilityLabel(hidden
+                            ? "显示源 \(site.name)"
+                            : "隐藏源 \(site.name)")
     }
 
     private var pinOverlay: some View {
@@ -2818,10 +2874,24 @@ struct WarehouseSourcesView: View {
     private var otherSites: [Site] {
         // 必须带仓的默认 JAR：直接用 record.sites 时 csp_ 源
         // jar 为空，点进去网关回「站点没有 jar 地址」502。
-        // 长按删除（隐藏）的源仓内也不再出现。
-        store.sites(inWarehouse: currentRecord)
-            .filter { !store.isPinned(site: $0)
-                && !store.isHidden(site: $0) }
+        // 隐藏源也留在仓内：黑白卡沉底、点眼睛恢复，
+        // 不再直接消失找不回来。排序按最近检测结果：
+        // 可用在上（快靠前、置顶同组最前），未测/
+        // 无片单其次，失效在下，隐藏整体最后。
+        SiteProbe.displayOrder(
+            store.sites(inWarehouse: currentRecord)
+                // 置顶源在上方海报墙；置顶又被隐藏的
+                // 不进海报墙，落到网格底部黑白可恢复。
+                .filter { !store.isPinned(site: $0)
+                    || store.isHidden(site: $0) },
+            key: \.key,
+            result: { store.lastProbeResult(forKey: $0.key) },
+            pinnedKeys: store.pinnedSiteKeys,
+            hiddenKeys: Set(store.hiddenSiteKeys))
+    }
+
+    private var hiddenCount: Int {
+        otherSites.filter { store.isHidden(site: $0) }.count
     }
 
     private var visibleCount: Int {
@@ -2839,7 +2909,9 @@ struct WarehouseSourcesView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 12) {
-                            Text("包含 \(visibleCount) 个源，点源看海报墙")
+                            Text(hiddenCount > 0
+                                 ? "包含 \(visibleCount) 个源 · 隐藏 \(hiddenCount) 个在最后（黑白）"
+                                 : "包含 \(visibleCount) 个源，点源看海报墙")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
@@ -2899,7 +2971,9 @@ struct WarehouseSourcesView: View {
             NavigationStack {
                 DetectSitesView(
                     scopeTitle: "源测试 · \(currentRecord.displayName)",
-                    scopedSites: pinnedSites + otherSites,
+                    // 一键测源含隐藏/失效源一起测，看复活。
+                    scopedSites: store.sites(
+                        inWarehouse: currentRecord),
                     scopedWarehouseName: currentRecord.displayName,
                     autoStart: true,
                     showsCloseButton: true)
@@ -6797,11 +6871,13 @@ struct SettingsView: View {
 
     private var speedCard: some View {
         card("源测速") {
+            // 测速含隐藏/失效源一起测，看有没有复活
+            // （probeSites 含隐藏、排关掉的仓）。
             amberButton(
                 testing
-                    ? "测速中… \(speedDone)/\(store.supportedSites.count)"
-                    : "测试所有源速度",
-                disabled: testing || store.supportedSites.isEmpty) {
+                    ? "测速中… \(speedDone)/\(store.probeSites.count)"
+                    : "测试所有源速度（含隐藏）",
+                disabled: testing || store.probeSites.isEmpty) {
                 // 点按当场切测速中（0/总数），不等任务排上。
                 testing = true
                 speedResults = []
@@ -6813,11 +6889,14 @@ struct SettingsView: View {
             if testing || !speedResults.isEmpty {
                 Text(SiteProbe.summaryText(
                     counts: SiteProbe.counts(
-                        of: speedResults.map(\.result)),
-                    total: store.supportedSites.count,
+                        of: speedResults.map {
+                            (result: $0.result,
+                             hidden: store.isHidden(site: $0.site))
+                        }),
+                    total: store.probeSites.count,
                     finished: !testing
                         && speedDone
-                            >= store.supportedSites.count))
+                            >= store.probeSites.count))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 if speedResults.contains(where: {
@@ -6861,7 +6940,10 @@ struct SettingsView: View {
                         Text([settingsSiteStatus[entry.site.key],
                               speedWarehouseNames[entry.site.key],
                               entry.site.kind.label,
-                              entry.result.failureReason]
+                              entry.result.failureReason,
+                              store.isHidden(site: entry.site)
+                                && entry.result.outcome == .ok
+                                ? "已隐藏 · 已恢复可用" : nil]
                             .compactMap { $0 }.joined(separator: " · "))
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -6888,10 +6970,15 @@ struct SettingsView: View {
                     HideSiteButton(site: entry.site)
                     }
                 }
-                // 无片单/失效垫底灰显保留可查；
-                // 已隐藏同样灰显，隐藏状态不被排序改动。
+                // 隐藏黑白沉底，失效去色，无片单灰显
+                // 保留可查；隐藏测活不擅自显示。
+                .saturation(SiteProbe.cardStyle(
+                    result: entry.result,
+                    hidden: store.isHidden(
+                        site: entry.site)).saturation)
                 .opacity(store.isHidden(site: entry.site)
-                         || SiteProbe.groupRank(entry.result) >= 2
+                         ? 0.75
+                         : SiteProbe.groupRank(entry.result) >= 2
                          ? 0.55 : 1)
                 .contentShape(Rectangle())
                 .contextMenu {
@@ -7017,6 +7104,8 @@ struct SettingsView: View {
         func flush() {
             flushScheduled = false
             guard !pending.isEmpty else { return }
+            // 最近结果落盘，仓内卡片按新结果重排。
+            store.recordProbeResults(pending)
             speedResults.append(contentsOf: pending)
             speedDone += pending.count
             pending = []
@@ -7027,9 +7116,10 @@ struct SettingsView: View {
                 speedResults,
                 key: { $0.site.key },
                 result: { $0.result },
-                pinnedKeys: store.pinnedSiteKeys)
+                pinnedKeys: store.pinnedSiteKeys,
+                hiddenKeys: Set(store.hiddenSiteKeys))
         }
-        await SiteProbe.probeAll(sites: store.supportedSites) { site, result in
+        await SiteProbe.probeAll(sites: store.probeSites) { site, result in
             pending.append((site: site, result: result))
             // 第一个结果立刻上屏，之后才攒批。
             if speedDone == 0 || pending.count >= 24 {

@@ -814,35 +814,138 @@ enum SiteProbe {
         var usable = 0
         var empty = 0
         var failed = 0
+        /// 本轮测到的隐藏源数（隐藏也一起检测，
+        /// 看失效源有没有复活）。
+        var hidden = 0
+        /// 隐藏源里这轮测活的：保持隐藏由用户
+        /// 自己决定显不显示，只标明已恢复可用。
+        var recoveredHidden = 0
     }
 
     static func counts(
         of results: some Collection<Result>
     ) -> Counts {
+        counts(of: results.map { (result: $0, hidden: false) })
+    }
+
+    static func counts(
+        of entries: some Collection<(result: Result, hidden: Bool)>
+    ) -> Counts {
         var counts = Counts()
-        for result in results {
+        for entry in entries {
             counts.tested += 1
-            switch result.outcome {
+            switch entry.result.outcome {
             case .ok: counts.usable += 1
             case .empty: counts.empty += 1
             case .failed: counts.failed += 1
+            }
+            if entry.hidden {
+                counts.hidden += 1
+                if entry.result.outcome == .ok {
+                    counts.recoveredHidden += 1
+                }
             }
         }
         return counts
     }
 
     /// 数量摘要：检测中报已测进度与已能用数，
-    /// 测完明确「能用 n / 共 m」。
+    /// 测完明确「能用 n / 共 m」；隐藏源一起测，
+    /// 摘要带隐藏数与其中已恢复可用的个数。
     static func summaryText(
         counts: Counts, total: Int, finished: Bool
     ) -> String {
+        var text: String
         if finished {
-            return "能用 \(counts.usable) / 共 \(total) 个"
+            text = "能用 \(counts.usable) / 共 \(total) 个"
                 + " · 无片单 \(counts.empty) 个"
                 + " · 失效 \(counts.failed) 个"
+        } else {
+            text = "已测 \(counts.tested)/\(total)"
+                + " · 能用 \(counts.usable) 个"
         }
-        return "已测 \(counts.tested)/\(total)"
-            + " · 能用 \(counts.usable) 个"
+        if counts.hidden > 0 {
+            text += " · 隐藏 \(counts.hidden) 个"
+            if counts.recoveredHidden > 0 {
+                text += "（其中 \(counts.recoveredHidden) 个已恢复可用）"
+            }
+        }
+        return text
+    }
+
+    /// 最近一次检测结果的落盘形态：仓内卡片按它排序
+    /// （可用在上、失效在下），重启后仍认。
+    struct StoredResult: Codable, Equatable {
+        var kind: String        // ok / empty / failed
+        var ms: Int
+        var reason: String?
+        var checkedAt: Date
+
+        init(result: Result, checkedAt: Date = Date()) {
+            switch result.outcome {
+            case .ok: kind = "ok"; reason = nil
+            case .empty: kind = "empty"; reason = nil
+            case .failed(let text): kind = "failed"; reason = text
+            }
+            ms = result.ms
+            self.checkedAt = checkedAt
+        }
+
+        var result: Result {
+            switch kind {
+            case "ok": return Result(outcome: .ok, ms: ms)
+            case "empty": return Result(outcome: .empty, ms: ms)
+            default:
+                return Result(outcome: .failed(reason ?? "失效"),
+                              ms: ms)
+            }
+        }
+    }
+
+    /// 源卡片外观判定：隐藏源整卡黑白压暗（测活了也
+    /// 保持黑白、标「已恢复可用」，显不显示用户定）；
+    /// 失效未隐藏的明显去色加「失效」小标，
+    /// 和隐藏区分开；其余彩色正常。
+    enum CardStyle: Equatable {
+        case normal
+        case failed
+        case hidden
+        case hiddenRecovered
+
+        var saturation: Double {
+            switch self {
+            case .normal: return 1
+            case .failed: return 0.2
+            case .hidden, .hiddenRecovered: return 0
+            }
+        }
+
+        var opacity: Double {
+            switch self {
+            case .normal: return 1
+            case .failed: return 0.88
+            case .hidden, .hiddenRecovered: return 0.82
+            }
+        }
+
+        var badgeText: String? {
+            switch self {
+            case .normal: return nil
+            case .failed: return "失效"
+            case .hidden: return "已隐藏"
+            case .hiddenRecovered: return "已隐藏 · 已恢复可用"
+            }
+        }
+    }
+
+    static func cardStyle(
+        result: Result?, hidden: Bool
+    ) -> CardStyle {
+        if hidden {
+            return result?.outcome == .ok
+                ? .hiddenRecovered : .hidden
+        }
+        return result?.isFailed == true ? .failed : .normal
     }
 
     /// 置顶规则明说：能用的整体靠前，
@@ -860,14 +963,25 @@ enum SiteProbe {
         }
     }
 
-    /// 结果列表排序：分组 → 置顶 → 能用按测速快慢 →
-    /// 原顺序兜底（稳定不乱跳）。检测中每批结果
-    /// 刷新时重排一次即可，不逐个结果重排。
+    /// 含隐藏状态的展示分组：可用在上、未测/无片单
+    /// 其次、失效在下，隐藏源整体最后（黑白卡沉底）；
+    /// 隐藏组内测活的排组首，一眼看到复活的。
+    static func displayRank(
+        result: Result?, hidden: Bool
+    ) -> Int {
+        hidden ? 4 : groupRank(result)
+    }
+
+    /// 结果列表/仓内卡片排序：分组（隐藏沉底）→
+    /// 隐藏组内按结果 → 置顶同组最前 → 能用按测速
+    /// 快慢 → 原顺序兜底（稳定不乱跳）。检测中每批
+    /// 结果刷新时重排一次即可，不逐个结果重排。
     static func displayOrder<T>(
         _ items: [T],
         key: (T) -> String,
         result: (T) -> Result?,
-        pinnedKeys: [String]
+        pinnedKeys: [String],
+        hiddenKeys: Set<String> = []
     ) -> [T] {
         let pinRank = Dictionary(
             pinnedKeys.enumerated().map { ($0.element, $0.offset) },
@@ -875,15 +989,27 @@ enum SiteProbe {
         return items.enumerated().sorted { lhs, rhs in
             let left = result(lhs.element)
             let right = result(rhs.element)
-            let leftGroup = groupRank(left)
-            let rightGroup = groupRank(right)
+            let leftHidden = hiddenKeys.contains(key(lhs.element))
+            let rightHidden = hiddenKeys.contains(key(rhs.element))
+            let leftGroup = displayRank(
+                result: left, hidden: leftHidden)
+            let rightGroup = displayRank(
+                result: right, hidden: rightHidden)
             if leftGroup != rightGroup {
                 return leftGroup < rightGroup
+            }
+            // 隐藏组内：测活的在前，其次未测/无片单/失效。
+            if leftHidden, rightHidden {
+                let leftSub = groupRank(left)
+                let rightSub = groupRank(right)
+                if leftSub != rightSub {
+                    return leftSub < rightSub
+                }
             }
             let leftPin = pinRank[key(lhs.element)] ?? Int.max
             let rightPin = pinRank[key(rhs.element)] ?? Int.max
             if leftPin != rightPin { return leftPin < rightPin }
-            if leftGroup == 0,
+            if left?.outcome == .ok, right?.outcome == .ok,
                let left, let right, left.ms != right.ms {
                 return left.ms < right.ms
             }

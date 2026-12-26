@@ -3481,6 +3481,88 @@ extension MuseTests {
             "fast", "slow", "pinnedSlow", "pending",
             "empty", "failed", "pinnedFailed",
         ])
+        // 隐藏源整体沉底（可用在上、失效在下、隐藏
+        // 最后黑白）：隐藏组内测活的排组首，未测/
+        // 失效随后；隐藏的快源也不越过未隐藏的。
+        let withHidden = sites + ["hiddenFast", "hiddenDead",
+                                  "hiddenPending"].map(site)
+        var hiddenResults = byKey
+        hiddenResults["hiddenFast"] = .init(outcome: .ok, ms: 50)
+        hiddenResults["hiddenDead"] = .init(
+            outcome: .failed("超时"), ms: 0)
+        let hiddenOrdered = SiteProbe.displayOrder(
+            withHidden, key: \.key,
+            result: { hiddenResults[$0.key] },
+            pinnedKeys: [],
+            hiddenKeys: ["hiddenFast", "hiddenDead",
+                         "hiddenPending"])
+        XCTAssertEqual(hiddenOrdered.map(\.key), [
+            "fast", "slow", "pinnedSlow", "pending",
+            "empty", "failed", "pinnedFailed",
+            "hiddenFast", "hiddenPending", "hiddenDead",
+        ])
+        XCTAssertEqual(SiteProbe.displayRank(
+            result: .init(outcome: .ok, ms: 1), hidden: true), 4)
+        XCTAssertEqual(SiteProbe.displayRank(
+            result: .init(outcome: .failed("x"), ms: 0),
+            hidden: false), 3)
+        // 恢复计数：隐藏一起测，摘要带隐藏数与
+        // 其中已恢复可用数；没隐藏时文案不变。
+        let mixed = SiteProbe.counts(of: [
+            (result: SiteProbe.Result(outcome: .ok, ms: 100),
+             hidden: false),
+            (result: SiteProbe.Result(outcome: .ok, ms: 200),
+             hidden: true),
+            (result: SiteProbe.Result(
+                outcome: .failed("超时"), ms: 0), hidden: true),
+            (result: SiteProbe.Result(
+                outcome: .failed("超时"), ms: 0), hidden: false),
+        ])
+        XCTAssertEqual(mixed.hidden, 2)
+        XCTAssertEqual(mixed.recoveredHidden, 1)
+        XCTAssertEqual(SiteProbe.summaryText(
+            counts: mixed, total: 4, finished: true),
+            "能用 2 / 共 4 个 · 无片单 0 个 · 失效 2 个"
+            + " · 隐藏 2 个（其中 1 个已恢复可用）")
+        // 去色判定：隐藏黑白（测活标已恢复可用、
+        // 仍黑白等用户显示），失效去色标「失效」，
+        // 可用/未测彩色无小标。
+        XCTAssertEqual(SiteProbe.cardStyle(
+            result: .init(outcome: .ok, ms: 1), hidden: true),
+            .hiddenRecovered)
+        XCTAssertEqual(SiteProbe.cardStyle(
+            result: .init(outcome: .failed("x"), ms: 0),
+            hidden: true), .hidden)
+        XCTAssertEqual(SiteProbe.cardStyle(
+            result: nil, hidden: true), .hidden)
+        XCTAssertEqual(SiteProbe.cardStyle(
+            result: .init(outcome: .failed("x"), ms: 0),
+            hidden: false), .failed)
+        XCTAssertEqual(SiteProbe.cardStyle(
+            result: .init(outcome: .ok, ms: 1), hidden: false),
+            .normal)
+        XCTAssertEqual(SiteProbe.CardStyle.hidden.saturation, 0)
+        XCTAssertEqual(
+            SiteProbe.CardStyle.hiddenRecovered.saturation, 0)
+        XCTAssertEqual(SiteProbe.CardStyle.failed.saturation, 0.2)
+        XCTAssertEqual(SiteProbe.CardStyle.normal.saturation, 1)
+        XCTAssertEqual(
+            SiteProbe.CardStyle.hiddenRecovered.badgeText,
+            "已隐藏 · 已恢复可用")
+        XCTAssertEqual(
+            SiteProbe.CardStyle.failed.badgeText, "失效")
+        XCTAssertNil(SiteProbe.CardStyle.normal.badgeText)
+        // 最近结果落盘形态往返不丢（仓内卡片排序认它）。
+        let stored = SiteProbe.StoredResult(
+            result: .init(outcome: .failed("超时"), ms: 0),
+            checkedAt: Date(timeIntervalSince1970: 1000))
+        XCTAssertEqual(stored.result,
+                       .init(outcome: .failed("超时"), ms: 0))
+        let storedOK = SiteProbe.StoredResult(
+            result: .init(outcome: .ok, ms: 321),
+            checkedAt: Date(timeIntervalSince1970: 1000))
+        XCTAssertEqual(storedOK.result,
+                       .init(outcome: .ok, ms: 321))
     }
 
     func testSiteProbePrefixScan() {

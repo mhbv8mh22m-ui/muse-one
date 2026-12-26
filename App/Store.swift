@@ -73,6 +73,12 @@ final class Store: ObservableObject {
     @Published var autoUpdateHours = 0 {
         didSet { save(autoUpdateHours, key: "autoUpdateHours") }
     }
+    /// 最近一次检测结果（site key → 结果）：仓内卡片
+    /// 按它排可用在上/失效在下、隐藏黑白，重启保留。
+    /// 检测每批结果合并写入，只落一次盘。
+    @Published var lastProbeResults: [String: SiteProbe.StoredResult] = [:] {
+        didSet { save(lastProbeResults, key: "lastProbeResults") }
+    }
     @Published var drives: [DriveRecord] = [] { didSet { save(drives, key: "drives") } }
     @Published var mediaServers: [MediaServerRecord] = [] { didSet { save(mediaServers, key: "mediaServers") } }
     @Published var epgPrograms: [EPGProgram] = []
@@ -111,6 +117,9 @@ final class Store: ObservableObject {
         dohServer = load(String.self, key: "dohServer")
             ?? "https://dns.alidns.com/dns-query"
         autoUpdateHours = load(Int.self, key: "autoUpdateHours") ?? 0
+        lastProbeResults = load(
+            [String: SiteProbe.StoredResult].self,
+            key: "lastProbeResults") ?? [:]
         drives = load([DriveRecord].self, key: "drives") ?? []
         mediaServers = load([MediaServerRecord].self, key: "mediaServers") ?? []
         loading = false
@@ -182,6 +191,39 @@ final class Store: ObservableObject {
         var seen = Set<String>()
         return subscriptions.flatMap { Self.sitesWithDefaultJar($0) }
             .filter { seen.insert($0.key).inserted }
+    }
+
+    /// 检测名单：隐藏源、失效源一起测（看有没有复活），
+    /// 不因隐藏被跳过；关掉的仓整仓不测，
+    /// 暂不支持的类型测不了也不进名单。
+    var probeSites: [Site] {
+        let disabled = Set(disabledWarehouseURLs)
+        var seen = Set<String>()
+        return subscriptions
+            .filter { !disabled.contains($0.urlString) }
+            .flatMap { Self.sitesWithDefaultJar($0) }
+            .filter { $0.isSupported }
+            .filter { seen.insert($0.key).inserted }
+    }
+
+    /// 记下最近检测结果：检测页/设置测速每批结果
+    /// 合并写入，仓内卡片立刻按新结果重排；
+    /// 隐藏源测活不擅自取消隐藏，只记结果标复活。
+    func recordProbeResults(
+        _ entries: [(site: Site, result: SiteProbe.Result)]
+    ) {
+        guard !entries.isEmpty else { return }
+        var updated = lastProbeResults
+        let now = Date()
+        for entry in entries {
+            updated[entry.site.key] = SiteProbe.StoredResult(
+                result: entry.result, checkedAt: now)
+        }
+        lastProbeResults = updated
+    }
+
+    func lastProbeResult(forKey key: String) -> SiteProbe.Result? {
+        lastProbeResults[key]?.result
     }
 
     private func rebuildSiteCache() {

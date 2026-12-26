@@ -472,17 +472,24 @@ struct DetectSitesView: View {
         sites.filter { results[$0.key]?.isFailed == true }
     }
     private var counts: SiteProbe.Counts {
-        SiteProbe.counts(of: results.values)
+        // 隐藏源一起测，摘要带隐藏数与已恢复可用数。
+        SiteProbe.counts(of: sites.compactMap { site in
+            results[site.key].map {
+                (result: $0, hidden: store.isHidden(site: site))
+            }
+        })
     }
     /// 能用的放前面（快在前、置顶同组最前），
-    /// 待检测其次，无片单/失效垫底灰显保留可查。
+    /// 待检测其次，无片单/失效垫底，隐藏源整体
+    /// 最后黑白显示（测活的排隐藏组首）。
     /// 结果攒批刷新才重排，列表不逐个结果乱跳。
     private var displayedSites: [Site] {
         SiteProbe.displayOrder(
             sites,
             key: \.key,
             result: { results[$0.key] },
-            pinnedKeys: store.pinnedSiteKeys)
+            pinnedKeys: store.pinnedSiteKeys,
+            hiddenKeys: Set(store.hiddenSiteKeys))
     }
 
     var body: some View {
@@ -565,9 +572,15 @@ struct DetectSitesView: View {
                                 .lineLimit(1)
                         }
                         if store.isHidden(site: site) {
-                            Text("已隐藏，不出现在点播源和搜索")
+                            // 隐藏源一起测：测活了保持隐藏，
+                            // 标明已恢复可用，显不显示用户定。
+                            Text(results[site.key]?.outcome == .ok
+                                 ? "已隐藏 · 已恢复可用，点「显示」恢复"
+                                 : "已隐藏，不出现在点播源和搜索")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(
+                                    results[site.key]?.outcome == .ok
+                                        ? Theme.amber : .secondary)
                                 .lineLimit(1)
                         }
                     }
@@ -597,10 +610,15 @@ struct DetectSitesView: View {
                     HideSiteButton(site: site)
                     }
                 }
-                // 无片单/失效垫底灰显保留可查；
-                // 已隐藏同样灰显，隐藏状态不被排序改动。
+                // 隐藏源黑白压暗沉底，失效明显去色，
+                // 无片单灰显保留可查；隐藏状态不被
+                // 检测改动，测活也等用户点「显示」。
+                .saturation(SiteProbe.cardStyle(
+                    result: results[site.key],
+                    hidden: store.isHidden(site: site)).saturation)
                 .opacity(store.isHidden(site: site)
-                         || SiteProbe.groupRank(
+                         ? 0.75
+                         : SiteProbe.groupRank(
                             results[site.key]) >= 2
                          ? 0.55 : 1)
             }
@@ -631,7 +649,9 @@ struct DetectSitesView: View {
         loaded = true
         // 限定范围时只测传入的源（仓内全部/单个源），
         // 仓名用传入的；不限定测全部可用源。
-        sites = (scopedSites ?? store.rawAllSites)
+        // 不限定范围测全部：隐藏/失效源一起测看复活，
+        // 关掉的仓不测（probeSites 已含隐藏、排关仓）。
+        sites = (scopedSites ?? store.probeSites)
             .filter(\.isSupported)
         var names: [String: String] = [:]
         if let scopedWarehouseName {
@@ -669,6 +689,10 @@ struct DetectSitesView: View {
             updated[site.key] = result
         }
         done += pending.count
+        // 最近结果落盘：仓内卡片按它排可用在上、
+        // 失效/隐藏在下，重启后仍认。
+        store.recordProbeResults(
+            pending.map { (site: $0.0, result: $0.1) })
         pending = []
         results = updated
     }
