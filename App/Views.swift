@@ -10102,7 +10102,7 @@ struct ResolvePlayView: View {
                         }
                         // 本线重连/换核都救不回：自动切
                         // 同集另一条没试过的线路接着播。
-                        autoSwitchLine()
+                        return autoSwitchLine()
                     }
                 )
                 .id("\(item.id)|\(switchGeneration)|"
