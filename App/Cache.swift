@@ -67,6 +67,8 @@ final class NetworkMonitor: ObservableObject {
 /// 卡顿时会在设定值基础上自动再加大（见 PlaybackBufferPolicy）。
 enum CacheSettings {
     static let wifiOnlyKey = "wifiOnlyCacheV2"
+    /// 蜂窝播 4K 流量提醒开关（默认开、只提醒不拦播）。
+    static let cellular4KReminderKey = "cellular4KReminder"
     static let limitKey = "cacheLimitMB"
     static let playbackKey = "playbackCacheSeconds"
     static let liveKey = "liveCacheSeconds"
@@ -90,6 +92,18 @@ enum CacheSettings {
 
     /// 仅 Wi-Fi 缓存开关，默认关（保持移动网络也能缓存的现状，
     /// 他在设置里打开后才限制）。
+    /// 蜂窝 4K 提醒：没设过默认开，用户关掉后不再提醒。
+    static var cellular4KReminder: Bool {
+        get {
+            UserDefaults.standard.object(
+                forKey: cellular4KReminderKey) as? Bool ?? true
+        }
+        set {
+            UserDefaults.standard.set(
+                newValue, forKey: cellular4KReminderKey)
+        }
+    }
+
     static var wifiOnly: Bool {
         get { UserDefaults.standard.bool(forKey: wifiOnlyKey) }
         set { UserDefaults.standard.set(newValue, forKey: wifiOnlyKey) }

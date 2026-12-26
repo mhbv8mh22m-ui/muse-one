@@ -233,20 +233,23 @@ struct MPVPlayerView: UIViewRepresentable {
             // 起播缓存封顶：用户设定 30 秒全套上，
             // mpv 首帧前先攒缓存不出画；没卡过先给
             // 6 秒出画，卡过才加大抗抖动（同系统核）。
+            // 缓存秒数封顶 30：4K 25Mbps 攒 270 秒
+            // 约 840MB，字节上限先到、秒数白设还
+            // 拖慢 seek；30 秒足够抗抖动。
             let cacheSeconds = Int(min(
                 PlaybackBufferPolicy.policy(
                     isLive: isLive, stallLevel: stallLevel)
                     .forwardBufferSeconds,
-                isLive || stallLevel > 0 ? 270 : 6))
+                isLive || stallLevel > 0 ? 30 : 6))
             setOption("cache", "yes")
             setOption("cache-secs", String(cacheSeconds))
             setOption("demuxer-readahead-secs", String(cacheSeconds))
             appliedCacheSeconds = cacheSeconds
-            // 缓存秒数卡顿后可达 270 秒，高码率片不封顶
-            // 内存会被 demuxer 吃爆反而卡死：前向 256MiB、
-            // 回看 64MiB 封顶，秒数与字节数谁先到谁算。
-            setOption("demuxer-max-bytes", "256MiB")
-            setOption("demuxer-max-back-bytes", "64MiB")
+            // 高码率片内存封顶：前向 128MiB、回看
+            // 32MiB，秒数与字节数谁先到谁算，防 4K
+            // 预缓冲吃爆内存被系统杀进程。
+            setOption("demuxer-max-bytes", "128MiB")
+            setOption("demuxer-max-back-bytes", "32MiB")
             if let codes = Self.alangCodes(audioLanguage) {
                 setOption("alang", codes)
                 setOption("slang", codes)
@@ -335,8 +338,11 @@ struct MPVPlayerView: UIViewRepresentable {
 
         private func applySuperResolutionOptions() {
             var level = superResolution
-            if level == "strong", videoWidth >= 2560 {
-                level = "standard"
+            // 源已 2K+：手机屏是缩小显示，EWA 超分
+            // 白烧 GPU 还抢 4K 解码的功耗预算，直接
+            // 关超分走轻量缩放，画面不降级。
+            if videoWidth >= 2560 {
+                level = "off"
             }
             let values: [(String, String)]
             switch level {
@@ -422,9 +428,9 @@ struct MPVPlayerView: UIViewRepresentable {
         /// 播放中改了立刻生效，不用重连打断画面。
         /// 旧版 stallLevel 只在起播时读，卡了也白卡。
         func setStallLevel(_ level: Int, isLive: Bool) {
-            let seconds = Int(PlaybackBufferPolicy
+            let seconds = min(30, Int(PlaybackBufferPolicy
                 .policy(isLive: isLive, stallLevel: level)
-                .forwardBufferSeconds)
+                .forwardBufferSeconds))
             guard seconds != appliedCacheSeconds,
                   mpv != nil else { return }
             appliedCacheSeconds = seconds

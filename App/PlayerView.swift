@@ -285,6 +285,18 @@ struct PlayerView: View {
     /// 起播低码率上限是否生效中：顺播过锚点 8 秒
     /// 后放开到用户档位（见 startupPeakBitRate）。
     @State private var startupBitrateCapActive = false
+    /// 起播 ABR 阶梯当前档（1.6→4→10Mbps 逐级升，
+    /// 见 FourKPlaybackPolicy）；走完阶梯才放开到
+    /// 用户档位，不直跳 4K 又卡。
+    @State private var startupStage = 0
+    /// 当前流码率估计（bps）：选中的真变体带宽或
+    /// accessLog indicatedBitrate，给缓冲字节封顶
+    /// 与单档 4K 网速评估用；未知为 nil 不编造。
+    @State private var currentBitrateBps: Double?
+    /// 单档 4K 网速不够/蜂窝 4K 提醒各报一次，
+    /// 换地址清零，不刷屏。
+    @State private var warnedSingle4KURL: String?
+    @State private var warnedCellular4KURL: String?
     @State private var startupAnchorSeconds: Double = 0
     /// 首次进页已把续播位置喂给外核/锚点：onAppear
     /// 重入（弹窗回来等）不再重置，免得锚点倒退。
@@ -954,9 +966,15 @@ struct PlayerView: View {
                         false
                     player?.currentItem?
                         .preferredForwardBufferDuration =
-                        PlaybackBufferPolicy.policy(
-                            isLive: isLive, stallLevel: 0)
-                        .forwardBufferSeconds
+                        FourKPlaybackPolicy
+                        .forwardBufferSeconds(
+                            baseSeconds: PlaybackBufferPolicy
+                                .policy(isLive: isLive,
+                                        stallLevel: 0)
+                                .forwardBufferSeconds,
+                            bitrateBps: currentBitrateBps,
+                            hasStartedPlayback:
+                                hasStartedPlayback)
                     applyResolutionToSystemItem(
                         player?.currentItem)
                 }
@@ -990,6 +1008,10 @@ struct PlayerView: View {
                 stallLevel = 0
                 bitrateCapped = false
                 stallBitrateCap = 0
+                startupStage = 0
+                currentBitrateBps = nil
+                warnedSingle4KURL = nil
+                warnedCellular4KURL = nil
                 resetWatchdogTimers()
                 setBuffering(true)
                 pinchScale = 1
@@ -1641,7 +1663,8 @@ struct PlayerView: View {
             player?.currentItem?.preferredForwardBufferDuration =
                 PlaybackWatchdog.stallForwardBufferSeconds(
                     isLive: isLive, stallLevel: plan.level,
-                    hasStartedPlayback: hasStartedPlayback)
+                    hasStartedPlayback: hasStartedPlayback,
+                    bitrateBps: currentBitrateBps)
             // 自救降档与用户分辨率档位取更低的那个，
             // 不把用户选的低档冲回高码率。
             applyResolutionToSystemItem(player?.currentItem)
@@ -2260,7 +2283,8 @@ struct PlayerView: View {
                 .preferredForwardBufferDuration =
                 PlaybackWatchdog.stallForwardBufferSeconds(
                     isLive: isLive, stallLevel: stallLevel,
-                    hasStartedPlayback: hasStartedPlayback)
+                    hasStartedPlayback: hasStartedPlayback,
+                    bitrateBps: currentBitrateBps)
             applyResolutionToSystemItem(player.currentItem)
             let target = max(0, nowSeconds
                 - PlaybackWatchdog.inPlaceSeekBackSeconds)
@@ -2364,25 +2388,39 @@ struct PlayerView: View {
                 recoveryAttempt = 0
                 recoveryPosition = 0
             }
-            // 起播低码率顺播够 8 秒且前方缓冲攒够：
-            // 放开到用户档位自适应升档；缓冲还薄就
-            // 升档会立刻再卡（慢网真机反馈）。
+            // 起播 ABR 阶梯：顺播够 8 秒且前方缓冲
+            // 攒够才升一档（1.6→4→10Mbps），不一次
+            // 放开直跳 4K 又卡；走完阶梯才交回用户
+            // 档位。升档时前方预缓冲按码率字节封顶。
             if startupBitrateCapActive, hasStartedPlayback,
                PlaybackResolution.shouldReleaseStartupCap(
                    playedSeconds: nowSeconds
                        - startupAnchorSeconds,
                    bufferedAheadSeconds:
-                       bufferedAheadSeconds()) {
-                startupBitrateCapActive = false
+                       bufferedAheadSeconds()),
+               FourKPlaybackPolicy
+                   .shouldAdvanceStartupStage(
+                       playedSeconds: nowSeconds
+                           - startupAnchorSeconds,
+                       bufferedAheadSeconds:
+                           bufferedAheadSeconds()) {
+                startupStage += 1
+                if FourKPlaybackPolicy.startupStageCap(
+                    stage: startupStage) <= 0 {
+                    startupBitrateCapActive = false
+                }
                 applyResolutionToSystemItem(player?.currentItem)
-                // 出画顺播了：前方预缓冲从起播小值
-                // 升回设定值抗抖动。
                 player?.currentItem?
                     .preferredForwardBufferDuration =
-                    PlaybackBufferPolicy.policy(
-                        isLive: isLive, stallLevel: stallLevel)
-                    .forwardBufferSeconds
+                    FourKPlaybackPolicy.forwardBufferSeconds(
+                        baseSeconds: PlaybackBufferPolicy
+                            .policy(isLive: isLive,
+                                    stallLevel: stallLevel)
+                            .forwardBufferSeconds,
+                        bitrateBps: currentBitrateBps,
+                        hasStartedPlayback: true)
             }
+            check4KNotices()
             // 进度真在走 = 播起来了：终态与常驻提示解除。
             if recoveryExhausted {
                 recoveryExhausted = false
@@ -2397,6 +2435,8 @@ struct PlayerView: View {
             lastProgressPosition = nowSeconds
             lastProgressAdvanceAt = now
         }
+        // 卡住时进度不推进，4K 提醒也要能报出来。
+        if statsDue { check4KNotices() }
         if statsDue, isBuffering || !hasStartedPlayback {
             bufferingElapsed = hasStartedPlayback
                 ? now.timeIntervalSince(bufferingSince)
@@ -2477,6 +2517,11 @@ struct PlayerView: View {
                             }
                         stats.loadedBytes = loaded > 0
                             ? loaded : sessionDownloadedBytes
+                        if let indicated = events.last?
+                            .indicatedBitrate,
+                           indicated.isFinite, indicated > 0 {
+                            currentBitrateBps = indicated
+                        }
                         if let bufferedEnd, position.isFinite {
                             stats.bufferedSeconds =
                                 max(0, bufferedEnd - position)
@@ -2822,6 +2867,7 @@ struct PlayerView: View {
         }()
         startupAnchorSeconds = startTarget
         startupBitrateCapActive = !isLive
+        startupStage = 0
         // 分辨率档位 + 卡顿自救降档 + 起播低码率
         // 一起应用，先低档出画再升档。
         applyResolutionToSystemItem(item)
@@ -2833,7 +2879,8 @@ struct PlayerView: View {
         item.preferredForwardBufferDuration =
             PlaybackWatchdog.stallForwardBufferSeconds(
                 isLive: isLive, stallLevel: stallLevel,
-                hasStartedPlayback: hasStartedPlayback)
+                hasStartedPlayback: hasStartedPlayback,
+                bitrateBps: currentBitrateBps)
         item.canUseNetworkResourcesForLiveStreamingWhilePaused = isLive
         // HDR 动态映射/增强层：逐帧 HDR 元数据开关（下次播放生效）。
         item.appliesPerFrameHDRDisplayMetadata =
@@ -3168,6 +3215,60 @@ struct PlayerView: View {
               let text = String(data: data, encoding: .utf8)
         else { return }
         hlsVariants = HLSVariantParser.parse(text)
+        // 单档 4K：首分片大、下载慢，首帧硬截止
+        // 放宽 6 秒不误判换核（数据在走才放宽，
+        // 没数据照常看门狗自救，不假死）。
+        if hlsVariants.count == 1,
+           let only = hlsVariants.first,
+           only.tier == .p2160 {
+            if only.bandwidth > 0 {
+                currentBitrateBps = only.bandwidth
+            }
+            if !hasStartedPlayback,
+               (trafficSpeed ?? 0) > 50_000,
+               let deadline = firstFrameDeadline {
+                firstFrameDeadline =
+                    deadline.addingTimeInterval(6)
+            }
+        }
+    }
+
+    /// 4K 提醒（各报一次）：单档 4K 实测网速撑不
+    /// 起码率时明说建议换 1080P 源；蜂窝真播到
+    /// 4K 时提醒流量（开关在设置 → 缓存，只提醒
+    /// 不拦播）。多档自适应流会自己降档，不报。
+    private func check4KNotices() {
+        guard !isLive else { return }
+        let size = currentVideoSize
+        let playing4K = size.map {
+            FourKPlaybackPolicy.is4K(
+                width: Double($0.width),
+                height: Double($0.height))
+        } ?? false
+        if warnedSingle4KURL != urlString,
+           hlsVariants.count <= 1, playing4K,
+           FourKPlaybackPolicy
+               .singleVariantSpeedInsufficient(
+                   variantBitrateBps: currentBitrateBps,
+                   speedBytesPerSecond: trafficSpeed),
+           isBuffering || stallLevel > 0 {
+            warnedSingle4KURL = urlString
+            showBanner(
+                "这条只有 4K 一档 · 网速不够，换 1080P 源更顺")
+            return
+        }
+        if hasStartedPlayback,
+           warnedCellular4KURL != urlString, playing4K,
+           CacheSettings.cellular4KReminder,
+           CacheSettings.isExpensiveNetwork {
+            warnedCellular4KURL = urlString
+            let mb = FourKPlaybackPolicy
+                .megabytesPerMinute(
+                    bitrateBps: currentBitrateBps)
+            showBanner(String(
+                format: "移动网络播 4K · 约 %.0f MB/分钟",
+                mb))
+        }
     }
 
     /// 系统核前方已缓冲秒数；拿不到返回 nil，
@@ -3211,13 +3312,29 @@ struct PlayerView: View {
                     videoHeight: Double(size?.height ?? 0))
             userCap = resolution.peakBitRate
         }
-        item.preferredPeakBitRate = startupBitrateCapActive
-            ? PlaybackResolution.startupPeakBitRate(
-                userCap: userCap,
-                stallCap: stallBitrateCap, isLive: isLive)
-            : PlaybackResolution.effectivePeakBitRate(
-                userCap: userCap,
-                stallCap: stallBitrateCap)
+        if startupBitrateCapActive, !isLive {
+            // ABR 阶梯当前档与用户/自救上限取更低：
+            // 用户选了 720P 不被阶梯冲回高码率。
+            let ladder = FourKPlaybackPolicy
+                .startupStageCap(stage: startupStage)
+            let effective = PlaybackResolution
+                .effectivePeakBitRate(
+                    userCap: userCap,
+                    stallCap: stallBitrateCap)
+            item.preferredPeakBitRate = ladder > 0
+                ? (effective > 0
+                   ? min(effective, ladder) : ladder)
+                : effective
+        } else {
+            item.preferredPeakBitRate = PlaybackResolution
+                .effectivePeakBitRate(
+                    userCap: userCap,
+                    stallCap: stallBitrateCap)
+        }
+        if let selectedVariant,
+           selectedVariant.bandwidth > 0 {
+            currentBitrateBps = selectedVariant.bandwidth
+        }
     }
 
     /// 点选分辨率档位：记住选择并当场生效。

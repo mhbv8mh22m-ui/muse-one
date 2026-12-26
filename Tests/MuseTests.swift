@@ -1777,6 +1777,67 @@ extension MuseTests {
         }
     }
 
+    func testFourKPlaybackPolicy() {
+        // ABR 阶梯逐级升、走完放开。
+        XCTAssertEqual(FourKPlaybackPolicy
+            .startupStageCap(stage: 0), 1_600_000)
+        XCTAssertEqual(FourKPlaybackPolicy
+            .startupStageCap(stage: 2), 10_000_000)
+        XCTAssertEqual(FourKPlaybackPolicy
+            .startupStageCap(stage: 3), 0)
+        XCTAssertTrue(FourKPlaybackPolicy
+            .shouldAdvanceStartupStage(
+                playedSeconds: 9,
+                bufferedAheadSeconds: 8))
+        XCTAssertFalse(FourKPlaybackPolicy
+            .shouldAdvanceStartupStage(
+                playedSeconds: 9,
+                bufferedAheadSeconds: 3))
+        XCTAssertTrue(FourKPlaybackPolicy
+            .shouldAdvanceStartupStage(
+                playedSeconds: 25,
+                bufferedAheadSeconds: nil))
+        // 缓冲字节封顶：25Mbps 时秒数被压到
+        // 48MiB 以内，低码率不受影响。
+        let capped = FourKPlaybackPolicy
+            .forwardBufferSeconds(
+                baseSeconds: 270, bitrateBps: 25_000_000,
+                hasStartedPlayback: true)
+        XCTAssertLessThanOrEqual(capped, 15)
+        XCTAssertLessThanOrEqual(
+            capped * 25_000_000 / 8,
+            FourKPlaybackPolicy.maxForwardBufferBytes + 1)
+        XCTAssertEqual(FourKPlaybackPolicy
+            .forwardBufferSeconds(
+                baseSeconds: 30, bitrateBps: 2_000_000,
+                hasStartedPlayback: true), 15)
+        XCTAssertLessThanOrEqual(FourKPlaybackPolicy
+            .forwardBufferSeconds(
+                baseSeconds: 30, bitrateBps: 25_000_000,
+                hasStartedPlayback: false), 6)
+        // 单档 4K 网速评估：400KB/s 撑不起 25Mbps，
+        // 未知不判定。
+        XCTAssertTrue(FourKPlaybackPolicy
+            .singleVariantSpeedInsufficient(
+                variantBitrateBps: 25_000_000,
+                speedBytesPerSecond: 400_000))
+        XCTAssertFalse(FourKPlaybackPolicy
+            .singleVariantSpeedInsufficient(
+                variantBitrateBps: 25_000_000,
+                speedBytesPerSecond: 4_000_000))
+        XCTAssertFalse(FourKPlaybackPolicy
+            .singleVariantSpeedInsufficient(
+                variantBitrateBps: nil,
+                speedBytesPerSecond: 400_000))
+        XCTAssertTrue(FourKPlaybackPolicy.is4K(
+            width: 3840, height: 2160))
+        XCTAssertFalse(FourKPlaybackPolicy.is4K(
+            width: 1920, height: 1080))
+        XCTAssertGreaterThan(FourKPlaybackPolicy
+            .megabytesPerMinute(bitrateBps: 25_000_000),
+            150)
+    }
+
     func testStallEscalationAndBuffer() {
         let now = Date()
         XCTAssertEqual(StallEscalation.plan(

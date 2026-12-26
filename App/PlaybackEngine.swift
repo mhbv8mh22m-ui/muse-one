@@ -576,12 +576,16 @@ enum PlaybackWatchdog {
     /// 不套 45–270 秒的大目标让慢网一直攒不完。
     static func stallForwardBufferSeconds(
         isLive: Bool, stallLevel: Int,
-        hasStartedPlayback: Bool) -> Double {
+        hasStartedPlayback: Bool,
+        bitrateBps: Double? = nil) -> Double {
         let full = PlaybackBufferPolicy.policy(
             isLive: isLive, stallLevel: stallLevel)
             .forwardBufferSeconds
-        return hasStartedPlayback
-            ? min(full, 15) : min(full, 6)
+        // 4K 高码率再按字节封顶（约 48MiB），
+        // 秒数封顶挡不住 25Mbps × 15 秒的内存占用。
+        return FourKPlaybackPolicy.forwardBufferSeconds(
+            baseSeconds: full, bitrateBps: bitrateBps,
+            hasStartedPlayback: hasStartedPlayback)
     }
 
     /// 首帧硬截止：起播/换核/重连后约 10 秒还没
@@ -893,6 +897,96 @@ extension PlaybackBufferPolicy {
             .forwardBufferSeconds
         guard !isLive, stallLevel == 0 else { return full }
         return min(full, 6)
+    }
+}
+
+// MARK: 4K 播放优化（纯逻辑，可单测）
+
+/// 4K 专项策略（2026-12-26 用户要求优化 4K 播放；
+/// 手机 4G 不好，按实测数据决策不拍脑袋）：
+/// - 起播 ABR 阶梯：1.6 → 4 → 10 Mbps 逐级升，
+///   不再顺播 8 秒一次性放开到不限、直跳 4K 又卡；
+/// - 前方缓冲按字节封顶：秒数 × 码率不超约 48MiB，
+///   25Mbps 的 4K 不再攒 270 秒（约 840MB）爆内存；
+/// - 单档 4K 网速评估：实测网速撑不起码率时提前
+///   明说建议换 1080P 源，不假死干等。
+enum FourKPlaybackPolicy {
+    /// 起播升档阶梯码率上限（bps），走完最后一档
+    /// 才放开到用户档位/不限。
+    static let startupLadderCaps: [Double] = [
+        1_600_000, 4_000_000, 10_000_000,
+    ]
+
+    /// 当前阶梯档的码率上限；stage 超出阶梯返回 0
+    /// （不限，交给用户档位）。
+    static func startupStageCap(stage: Int) -> Double {
+        guard stage >= 0, stage < startupLadderCaps.count
+        else { return 0 }
+        return startupLadderCaps[stage]
+    }
+
+    /// 能不能升下一档：前方缓冲攒够 8 秒说明当前
+    /// 档位下载跑得赢播放，升一档试；缓冲还薄不升。
+    /// 顺播满 25 秒兜底升一档（拿不到缓冲数据时
+    /// 不一直低清），但一次只升一档、不直跳 4K。
+    static func shouldAdvanceStartupStage(
+        playedSeconds: Double,
+        bufferedAheadSeconds: Double?) -> Bool {
+        if playedSeconds >= 25 { return true }
+        guard let buffered = bufferedAheadSeconds,
+              buffered.isFinite else { return false }
+        return buffered >= 8
+    }
+
+    /// 前方缓冲字节上限：约 48MiB。4K 高码率时
+    /// 秒数自动缩短，内存不被预缓冲吃爆。
+    static let maxForwardBufferBytes: Double = 48 * 1024 * 1024
+
+    /// 按码率动态的前方预缓冲秒数：设定秒数与
+    /// 字节上限换算秒数取小；码率未知按设定值，
+    /// 出画后封顶 15 秒（1611 口径不变）。
+    static func forwardBufferSeconds(
+        baseSeconds: Double,
+        bitrateBps: Double?,
+        hasStartedPlayback: Bool) -> Double {
+        var seconds = hasStartedPlayback
+            ? min(baseSeconds, 15) : min(baseSeconds, 6)
+        if let bitrateBps, bitrateBps > 0,
+           bitrateBps.isFinite {
+            let byBytes = maxForwardBufferBytes
+                / (bitrateBps / 8)
+            seconds = min(seconds, max(byBytes, 4))
+        }
+        return seconds
+    }
+
+    /// 单档流网速够不够：实测下载速度（字节/秒）
+    /// 换算后低于码率的 75% 判定撑不起——缓冲只会
+    /// 越播越薄、反复卡。网速/码率任一未知不判定，
+    /// 不编造结论。
+    static func singleVariantSpeedInsufficient(
+        variantBitrateBps: Double?,
+        speedBytesPerSecond: Double?) -> Bool {
+        guard let variantBitrateBps, variantBitrateBps > 0,
+              let speedBytesPerSecond,
+              speedBytesPerSecond > 0 else { return false }
+        return speedBytesPerSecond * 8
+            < variantBitrateBps * 0.75
+    }
+
+    /// 是不是 4K 档（短边 ≥2000，与分辨率档位
+    /// 同一认法）。
+    static func is4K(width: Double, height: Double) -> Bool {
+        min(width, height) >= 2000
+    }
+
+    /// 蜂窝播 4K 的流量估算（MB/分钟），码率未知
+    /// 按 4K 档上限 25Mbps 估并由调用方注明约数。
+    static func megabytesPerMinute(
+        bitrateBps: Double?) -> Double {
+        let bps = (bitrateBps ?? 0) > 0
+            ? bitrateBps! : 25_000_000
+        return bps / 8 * 60 / 1024 / 1024
     }
 }
 

@@ -298,16 +298,21 @@ struct VLCPlayerView: UIViewRepresentable {
                         ":start-time=\(Int(startPositionSeconds))")
                 }
                 media.addOption(":http-reconnect=true")
-                // 分辨率档位：adaptive 上限选 HLS 变体；
-                // 自动不设上限，单码率源保持原画。
-                if resolution != .auto {
-                    media.addOption(
-                        ":adaptive-maxwidth=\(resolution.longSide)")
-                    media.addOption(
-                        ":adaptive-maxheight=\(resolution.shortSide)")
-                    media.addOption(
-                        ":adaptive-max-bw=\(Int(resolution.peakBitRate))")
-                }
+                // 硬解优先：4K HEVC 软解必卡必烫，
+                // VideoToolbox 能解就走硬解。
+                media.addOption(":avcodec-hw=any")
+                // 自适应按实测带宽选档（不一上来就
+                // 最高档 4K 冷启动）；上限按用户档位，
+                // 自动封顶 4K/25Mbps 防异常高码率档。
+                media.addOption(":adaptive-logic=rate")
+                let cap = resolution == .auto
+                    ? PlaybackResolution.p2160 : resolution
+                media.addOption(
+                    ":adaptive-maxwidth=\(cap.longSide)")
+                media.addOption(
+                    ":adaptive-maxheight=\(cap.shortSide)")
+                media.addOption(
+                    ":adaptive-max-bw=\(Int(cap.peakBitRate))")
                 if let codes = audioLanguageCodes {
                     media.addOption(":audio-language=\(codes)")
                 }

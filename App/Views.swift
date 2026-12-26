@@ -6483,6 +6483,8 @@ struct SettingsView: View {
     @ObservedObject private var network = NetworkMonitor.shared
     @AppStorage(CacheSettings.wifiOnlyKey)
     private var wifiOnlyCache = false
+    @AppStorage(CacheSettings.cellular4KReminderKey)
+    private var cellular4KReminder = true
     @AppStorage(CacheSettings.limitKey)
     private var cacheLimitMB = CacheSettings.defaultLimitMB
     @AppStorage(CacheSettings.playbackKey)
@@ -8636,6 +8638,13 @@ struct SettingsView: View {
                     succeeded: false)
             }
             Text("打开后离线下载、海报预取和下一集预热只在 Wi-Fi 下进行，在线播放不受影响。")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Toggle(isOn: $cellular4KReminder) {
+                Label("移动网络播 4K 提醒", systemImage: "4k.tv")
+            }
+            .tint(Theme.amber)
+            Text("用移动网络播 4K 时提醒一次流量消耗，只提醒、不拦播放。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             HStack {
