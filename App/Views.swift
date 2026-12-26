@@ -1482,7 +1482,7 @@ struct NowView: View {
                         spacing: ReferenceBrowsePolicy.cardSpacing) {
                         ForEach(store.favorites) { item in
                             NavigationLink {
-                                DetailView(item: item)
+                                PosterDestinationView(item: item)
                             } label: {
                                 ReferencePortraitCard(
                                     title: item.displayTitle,
@@ -1586,7 +1586,7 @@ struct NowView: View {
             ?? item.episodeGroups.first?.episodes.first {
             ResolvePlayView(item: item, episode: episode)
         } else {
-            DetailView(item: item)
+            PosterDestinationView(item: item)
         }
     }
 
@@ -2492,7 +2492,7 @@ struct PinnedSitePosterWall: View {
                 LazyHStack(alignment: .top, spacing: 8) {
                     ForEach(items) { item in
                         NavigationLink {
-                            DetailView(item: item)
+                            PosterDestinationView(item: item)
                         } label: {
                             PosterCard(item: item)
                                 .frame(width: posterWidth,
@@ -3212,7 +3212,7 @@ struct CatalogView: View {
                         ForEach(Array(items.enumerated()),
                                 id: \.element.id) { index, item in
                             NavigationLink {
-                                DetailView(item: item)
+                                PosterDestinationView(item: item)
                             } label: {
                                 PosterCard(item: item)
                             }
@@ -3471,17 +3471,270 @@ struct DetailGlassButton: View {
 /// 下边剧集+介绍（和手机竖版信息区同一套），整页上下滑，
 /// 不再整屏海报 + 上滑浮层。纯逻辑，单测覆盖。
 enum DetailLayoutPolicy {
-    /// iPad 横屏大海报占屏高比例（效果图约四成二，
-    /// 下边标题/评分/圆键/选集进页就能看到）。
-    static let padLandscapeHeroFraction: CGFloat = 0.42
-    /// 手机/iPad 竖屏大海报占屏高比例。
-    static let portraitHeroFraction: CGFloat = 0.38
+    /// 头图正常尺寸走共用 DetailHeroLayout：横图
+    /// 16:9，竖海报限高完整露出，不再整屏放大。
+    static func heroSize(width: CGFloat, height: CGFloat,
+                         isPad: Bool,
+                         hasBackdrop: Bool) -> CGSize {
+        DetailHeroLayout.mediaSize(
+            width: width, height: height,
+            isPad: isPad, hasBackdrop: hasBackdrop)
+    }
     static func heroHeight(width: CGFloat, height: CGFloat,
-                           isPad: Bool) -> CGFloat {
-        let fraction = (isPad && width > height)
-            ? padLandscapeHeroFraction
-            : portraitHeroFraction
-        return height * fraction
+                           isPad: Bool,
+                           hasBackdrop: Bool = false) -> CGFloat {
+        heroSize(width: width, height: height,
+                 isPad: isPad,
+                 hasBackdrop: hasBackdrop).height
+    }
+}
+
+/// 点海报目的地分流（2026-12-26 用户定版）：
+/// 手机竖屏点海报直接进竖屏播放状态，上视频
+/// 下信息选集并自动起播，不先停纯详情页；
+/// 横屏/iPad 保持原详情页。方向只在进页量一次，
+/// 播起来后转横由播放页自己切全屏。
+struct PosterDestinationView: View {
+    let item: VodItem
+    @State private var directPortrait: Bool?
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                Color.black.ignoresSafeArea()
+                if let directPortrait {
+                    if directPortrait {
+                        DirectPortraitPlayView(item: item)
+                    } else {
+                        DetailView(item: item)
+                    }
+                } else {
+                    ProgressView()
+                        .tint(.white)
+                }
+            }
+            .onAppear { decide(size: geo.size) }
+            .onChange(of: geo.size) { _, size in
+                decide(size: size)
+            }
+        }
+    }
+
+    private func decide(size: CGSize) {
+        guard directPortrait == nil,
+              size.width > 0, size.height > 0 else { return }
+        #if os(iOS)
+        directPortrait = PortraitPlayerLogic
+            .shouldDirectPortraitPlay(
+                isPad: PadLayout.isPad,
+                windowWidth: Double(size.width),
+                windowHeight: Double(size.height))
+        #else
+        directPortrait = false
+        #endif
+    }
+}
+
+/// 手机竖屏点海报的直达页：自动补详情、选续播集/
+/// 第一集进 ResolvePlayView 竖屏播放；补不到选集
+/// 就停在本页，上头图下信息选集，状态明说，
+/// 换源行照常可找其他片源，不退回纯详情。
+struct DirectPortraitPlayView: View {
+    @EnvironmentObject private var store: Store
+    @Environment(\.dismiss) private var dismiss
+    @State var item: VodItem
+    @State private var episode: Episode?
+    @State private var status = "正在准备播放…"
+    @State private var loading = true
+    @State private var showAssistant = false
+    @State private var trailerMuted = true
+    @State private var trailerPlaying = false
+
+    var body: some View {
+        Group {
+            if let episode {
+                ResolvePlayView(item: item, episode: episode)
+            } else {
+                waitingBody
+            }
+        }
+        .sheet(isPresented: $showAssistant) {
+            AIChatView().environmentObject(store)
+        }
+        .task { await loadAndStart(item) }
+    }
+
+    private var waitingBody: some View {
+        GeometryReader { geo in
+            let mediaSize = DetailHeroLayout.mediaSize(
+                width: geo.size.width,
+                height: geo.size.height,
+                isPad: false, hasBackdrop: false)
+            let trailerSize = DetailHeroLayout.trailerSize(
+                mediaSize: mediaSize)
+            ScrollView {
+                VStack(spacing: 0) {
+                    ZStack(alignment: .top) {
+                        ZStack {
+                            Color.black
+                            CachedPosterImage(
+                                url: item.pic.flatMap(
+                                    URL.init(string:)),
+                                maxPixel: PosterImageLoader
+                                    .heroMaxPixel
+                            ) { image in
+                                CineHeroImage(
+                                    image: image,
+                                    width: mediaSize.width,
+                                    height: mediaSize.height,
+                                    mode: .posterFit)
+                            } placeholder: {
+                                MusePosterPlaceholder()
+                                    .frame(
+                                        width: mediaSize.width,
+                                        height: mediaSize.height)
+                            }
+                            HeroTrailerOverlay(
+                                title: item.displayTitle,
+                                year: item.year,
+                                isActive: true,
+                                muted: trailerMuted,
+                                contentMode: .fit
+                            ) { _, playing in
+                                trailerPlaying = playing
+                            }
+                            .frame(width: trailerSize.width,
+                                   height: trailerSize.height)
+                            .clipped()
+                        }
+                        .frame(width: mediaSize.width,
+                               height: mediaSize.height)
+                        .clipped()
+                        HStack {
+                            Button { dismiss() } label: {
+                                Image(systemName: "chevron.left")
+                                    .font(.headline
+                                        .weight(.bold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 44,
+                                           height: 44)
+                                    .background(
+                                        Color.black
+                                            .opacity(0.38),
+                                        in: Circle())
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.droplet)
+                            .accessibilityLabel("返回")
+                            Spacer()
+                            if trailerPlaying {
+                                HeroTrailerMuteButton(
+                                    muted: $trailerMuted)
+                            }
+                        }
+                        .padding(.horizontal,
+                                 MuseDesign.pagePaddingPhone)
+                        .padding(.top, 54)
+                    }
+                    HStack(spacing: 10) {
+                        if loading {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(.white)
+                        }
+                        Text(status)
+                            .font(.subheadline
+                                .weight(.semibold))
+                            .foregroundStyle(.white)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 14)
+                    .background(Color(red: 0.05,
+                                      green: 0.20,
+                                      blue: 0.23))
+                    PortraitPlayerInfo(
+                        item: item,
+                        currentEpisode: nil,
+                        isFavorite: store.isFavorite(item),
+                        onSelectEpisode: { selected in
+                            episode = selected
+                        },
+                        onSwitchSourceItem: {
+                            picked, pickedEpisode in
+                            switchSource(
+                                to: picked,
+                                episode: pickedEpisode)
+                        },
+                        onDownload: {
+                            status = "还没找到可播放的源，"
+                                + "换个源再试"
+                        },
+                        onToggleFavorite: {
+                            store.toggleFavorite(item)
+                        },
+                        onAssistant: {
+                            showAssistant = true
+                        })
+                }
+            }
+            .background(Color(red: 0.03, green: 0.13,
+                              blue: 0.15))
+        }
+        .ignoresSafeArea()
+        #if os(iOS)
+        .toolbar(.hidden, for: .navigationBar)
+        .navigationBarBackButtonHidden(true)
+        #endif
+    }
+
+    private func loadAndStart(_ target: VodItem) async {
+        loading = true
+        status = "正在准备播放…"
+        var full = target
+        if full.episodeGroups.isEmpty,
+           let site = store.site(forKey: full.siteKey),
+           let detail = try? await APIClient.detail(
+               site: site, vodId: full.vodId) {
+            full = detail
+        }
+        item = full
+        loading = false
+        if let next = store.resumeEpisode(for: full)
+            ?? full.episodeGroups.first?.episodes.first {
+            episode = next
+        } else {
+            status = "这个源没返回选集 · 点下面换源找其他片源"
+        }
+    }
+
+    private func switchSource(to picked: VodItem,
+                              episode pickedEpisode: Episode?) {
+        Task { @MainActor in
+            var target = picked
+            if target.episodeGroups.isEmpty,
+               let site = store.site(forKey: target.siteKey),
+               let detail = try? await APIClient.detail(
+                   site: site, vodId: target.vodId) {
+                target = detail
+            }
+            item = target
+            if let pickedEpisode,
+               target.episodeGroups.flatMap(\.episodes)
+                   .contains(where: {
+                       $0.urlString
+                           == pickedEpisode.urlString
+                   }) {
+                episode = pickedEpisode
+            } else if let next = store
+                .resumeEpisode(for: target)
+                ?? target.episodeGroups.first?
+                    .episodes.first {
+                episode = next
+            } else {
+                status = "这个源没返回选集 · 再换一个源试试"
+            }
+        }
     }
 }
 
@@ -3560,12 +3813,12 @@ struct DetailView: View {
     }
 
     private func detailHero(size: CGSize) -> some View {
-        ZStack(alignment: .bottomTrailing) {
-            detailBackground(size: CGSize(
-                width: size.width,
-                height: DetailLayoutPolicy.heroHeight(
-                    width: size.width, height: size.height,
-                    isPad: PadLayout.isPad)))
+        let heroSize = DetailLayoutPolicy.heroSize(
+            width: size.width, height: size.height,
+            isPad: PadLayout.isPad, hasBackdrop: false)
+        return ZStack(alignment: .bottomTrailing) {
+            detailBackground(size: heroSize)
+                .frame(maxWidth: .infinity)
             if let playEpisode {
                 Button {
                     selectedEpisode = playEpisode
@@ -3592,6 +3845,15 @@ struct DetailView: View {
                                     ? "立即播放" : "继续播放")
             }
         }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            // 点详情头图直接进播放（竖屏即竖屏
+            // 播放页，横屏/iPad 按播放页方向逻辑）。
+            if let playEpisode {
+                selectedEpisode = playEpisode
+            }
+        }
+        .accessibilityLabel("播放")
     }
 
     @ViewBuilder
@@ -3671,10 +3933,12 @@ struct DetailView: View {
         }
     }
 
-    /// 整屏背景：海报铺满打底，预告在上面接着播，
-    /// 和发现详情同一套，不再是旧的头图+小海报排版。
+    /// 头图背景：竖海报完整居中、模糊垫底；预告
+    /// 只在区域内的 16:9 框完整播放，不放大裁脸。
     private func detailBackground(size: CGSize) -> some View {
-        ZStack {
+        let trailerSize = DetailHeroLayout.trailerSize(
+            mediaSize: size)
+        return ZStack {
             Color.black
             CachedPosterImage(
                 url: item.pic.flatMap(URL.init(string:)),
@@ -3683,9 +3947,7 @@ struct DetailView: View {
                 CineHeroImage(
                     image: image,
                     width: size.width, height: size.height,
-                    mode: PadLayout.isPad
-                        && size.width > size.height
-                        ? .posterRight : .fill)
+                    mode: .posterFit)
             } placeholder: {
                 MusePosterPlaceholder()
                     .frame(width: size.width,
@@ -3695,11 +3957,13 @@ struct DetailView: View {
                 title: item.displayTitle,
                 year: item.year,
                 isActive: true,
-                muted: trailerMuted
+                muted: trailerMuted,
+                contentMode: .fit
             ) { _, playing in
                 trailerPlaying = playing
             }
-            .frame(width: size.width, height: size.height)
+            .frame(width: trailerSize.width,
+                   height: trailerSize.height)
             .clipped()
             LinearGradient(
                 colors: [.black.opacity(0.45), .clear],
@@ -3881,6 +4145,16 @@ struct SearchView: View {
         [String: APIClient.PlayResult] = [:]
     @State private var prewarmingPlayKeys: Set<String> = []
     @State private var showAllSheetEpisodes = false
+    /// 手机竖屏点海报直达播放的进页判定（只量一次）；
+    /// 横屏/iPad 为 false，保持原详情找源页。
+    @State private var directPortrait: Bool?
+    /// 自动起播已选中的源/集：原地切竖屏播放页，
+    /// 不再推一层、不停在纯详情等点播放。
+    @State private var autoPlayItem: VodItem?
+    @State private var autoPlayEpisode: Episode?
+    /// 搜完仍没预拉到详情时交直达页补详情起播；
+    /// 补不到停在竖屏页显示状态并可换源。
+    @State private var autoDirectItem: VodItem?
 
     /// 从发现页带片名进来且没改关键词：只认同名精确结果。
     /// 自己改了关键词就回到普通搜索，不再过滤。
@@ -3957,7 +4231,20 @@ struct SearchView: View {
 
     private var content: some View {
             Group {
-                if store.supportedSites.isEmpty {
+                if let autoPlayItem, let autoPlayEpisode {
+                    let play = prefetchedPlay[
+                        autoPlayItem.id + "|"
+                            + autoPlayEpisode.id]
+                    ResolvePlayView(
+                        item: autoPlayItem,
+                        episode: autoPlayEpisode,
+                        initialResolvedURL: play?.url,
+                        initialHeaders: play?.headers ?? [:],
+                        initialEpisodeID: play == nil
+                            ? nil : autoPlayEpisode.id)
+                } else if let autoDirectItem {
+                    DirectPortraitPlayView(item: autoDirectItem)
+                } else if store.supportedSites.isEmpty {
                     EmptyHint(
                         title: "还没有可搜索的来源",
                         message: "先在「设置」导入 TVBox 订阅。支持 JSON 接口源和 JS 插件源。"
@@ -4052,7 +4339,7 @@ struct SearchView: View {
                                       spacing: 6) {
                                 ForEach(displayResults) { item in
                                     NavigationLink {
-                                        DetailView(item: item)
+                                        PosterDestinationView(item: item)
                                     } label: {
                                         PosterCard(item: item)
                                     }
@@ -4083,12 +4370,16 @@ struct SearchView: View {
             // 影院底。喇叭键浮在右上、顶栏下面，
             // 不和底部小卡抢位置。
             .background {
-                if showsPosterBackdrop {
+                if showsPosterBackdrop,
+                   autoPlayItem == nil,
+                   autoDirectItem == nil {
                     posterTrailerBackground
                 }
             }
             .overlay(alignment: .topTrailing) {
-                if showsPosterBackdrop && trailerPlaying {
+                if showsPosterBackdrop && trailerPlaying,
+                   autoPlayItem == nil,
+                   autoDirectItem == nil {
                     HeroTrailerMuteButton(muted: $trailerMuted)
                         .padding(.trailing, 16)
                         .padding(.top, 10)
@@ -4107,7 +4398,11 @@ struct SearchView: View {
             .navigationBarBackButtonHidden(!initialKeyword.isEmpty)
             #endif
             .safeAreaInset(edge: .top) {
-                if !initialKeyword.isEmpty { pushedHeader }
+                if !initialKeyword.isEmpty,
+                   autoPlayItem == nil,
+                   autoDirectItem == nil {
+                    pushedHeader
+                }
             }
             // 返回键保留在左上（点按返回），滑动返回同时
             // 可用：全屏任意位置向右滑由 SwipeBackEnabler
@@ -4118,6 +4413,8 @@ struct SearchView: View {
                 DragGesture(minimumDistance: 24)
                     .onEnded { value in
                         guard !initialKeyword.isEmpty,
+                              autoPlayItem == nil,
+                              autoDirectItem == nil,
                               PortraitPlayerLogic.shouldSwipeBack(
                                   startX: Double(value.startLocation.x),
                                   translationWidth:
@@ -4138,6 +4435,18 @@ struct SearchView: View {
                 }
             }
             .onDisappear { searchTask?.cancel() }
+            .onChange(of: searching) { _, _ in
+                maybeAutoStart()
+            }
+            .onChange(of: results.count) { _, _ in
+                maybeAutoStart()
+            }
+            .onChange(of: prefetchedDetails.count) { _, _ in
+                maybeAutoStart()
+            }
+            .onChange(of: directPortrait) { _, _ in
+                maybeAutoStart()
+            }
             .museSearchable(enabled: initialKeyword.isEmpty,
                             text: $keyword, prompt: "片名")
             .task {
@@ -4160,60 +4469,35 @@ struct SearchView: View {
     }
 
 
-    /// 整屏背景：海报铺满打底，预告在上面接着播
-    /// （静音、循环，喇叭键开声）。只压上下两道
-    /// 淡淡的暗，中间画面不挡；查不到预告 / 没填
-    /// TMDB 密钥就安静是海报。这一层不随找源状态
-    /// 重建，展开片源列表预告也不停。
+    /// 详情头图：顶部正常尺寸区域，横版剧照 16:9
+    /// 完整显示；只有竖海报时整张居中露出、模糊垫底。
+    /// 下半部只留同图模糊暗底给标题/按钮，不再把
+    /// 海报放大到整屏只剩局部。预告只在头图内的
+    /// 16:9 框完整播放。这一层不随找源状态重建，
+    /// 展开片源列表预告也不停。
     private var posterTrailerBackground: some View {
         GeometryReader { geo in
-            ZStack {
+            let hasBackdrop = context?.backdrop != nil
+            let mediaSize = DetailHeroLayout.mediaSize(
+                width: geo.size.width,
+                height: geo.size.height,
+                isPad: PadLayout.isPad,
+                hasBackdrop: hasBackdrop)
+            ZStack(alignment: .top) {
                 Color.black
-                CachedPosterImage(
-                    url: backdropURLString
-                        .flatMap(URL.init(string:)),
-                    maxPixel: PosterImageLoader.heroMaxPixel
-                ) { image in
-                    // 共用大图层：只有竖海报时靠右渐隐，
-                    // 有横版剧照整幅铺满。
-                    CineHeroImage(
-                        image: image,
-                        width: geo.size.width,
-                        height: geo.size.height,
-                        mode: context?.backdrop == nil
-                            && PadLayout.isPad
-                            && geo.size.width > geo.size.height
-                            ? .posterRight : .fill)
-                } placeholder: {
-                    LinearGradient(
-                        colors: [
-                            Color(red: 0.03, green: 0.08,
-                                  blue: 0.14),
-                            Color.black,
-                        ],
-                        startPoint: .top, endPoint: .bottom)
+                detailBlurredBackdrop(size: geo.size)
+                VStack(spacing: 0) {
+                    detailMedia(size: mediaSize,
+                                hasBackdrop: hasBackdrop)
+                        .frame(maxWidth: .infinity)
+                    Spacer(minLength: 0)
                 }
-                HeroTrailerOverlay(
-                    title: initialKeyword,
-                    year: context?.year,
-                    isActive: trailerAllowed,
-                    muted: trailerMuted,
-                    doubanID: context?.doubanID,
-                    doubanType: context?.doubanType,
-                    posterDelayMilliseconds:
-                        AutoSourceCardLayout
-                            .trailerResumeDelayMilliseconds
-                ) { _, playing in
-                    trailerPlaying = playing
-                }
-                .frame(width: geo.size.width,
-                       height: geo.size.height)
-                .clipped()
                 LinearGradient(
-                    colors: [.black.opacity(0.45), .clear],
+                    colors: [.black.opacity(0.42), .clear],
                     startPoint: .top, endPoint: .center)
+                    .frame(height: mediaSize.height)
                 LinearGradient(
-                    colors: [.clear, .black.opacity(0.55)],
+                    colors: [.clear, .black.opacity(0.62)],
                     startPoint: .center, endPoint: .bottom)
             }
             .frame(width: geo.size.width,
@@ -4223,6 +4507,87 @@ struct SearchView: View {
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    /// 下半部暗底：同图只作模糊氛围，不露放大局部。
+    private func detailBlurredBackdrop(
+        size: CGSize) -> some View {
+        CachedPosterImage(
+            url: backdropURLString
+                .flatMap(URL.init(string:)),
+            maxPixel: PosterImageLoader.heroMaxPixel
+        ) { image in
+            CineHeroImage(
+                image: image,
+                width: size.width, height: size.height,
+                mode: .fill)
+                .blur(radius: 42)
+                .saturation(1.05)
+                .overlay(Color.black.opacity(0.68))
+        } placeholder: {
+            LinearGradient(
+                colors: [
+                    Color(red: 0.03, green: 0.08,
+                          blue: 0.14),
+                    Color.black,
+                ],
+                startPoint: .top, endPoint: .bottom)
+                .frame(width: size.width,
+                       height: size.height)
+        }
+        .frame(width: size.width, height: size.height)
+        .clipped()
+    }
+
+    /// 头图媒体框：海报/剧照与预告同框，预告
+    /// 16:9 完整显示，静音键和返回键在框外上方。
+    private func detailMedia(size: CGSize,
+                             hasBackdrop: Bool)
+        -> some View {
+        let trailerSize = DetailHeroLayout.trailerSize(
+            mediaSize: size)
+        return ZStack {
+            Color.black
+            CachedPosterImage(
+                url: backdropURLString
+                    .flatMap(URL.init(string:)),
+                maxPixel: PosterImageLoader.heroMaxPixel
+            ) { image in
+                CineHeroImage(
+                    image: image,
+                    width: size.width, height: size.height,
+                    mode: hasBackdrop ? .fill : .posterFit)
+            } placeholder: {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.03, green: 0.08,
+                              blue: 0.14),
+                        Color.black,
+                    ],
+                    startPoint: .top, endPoint: .bottom)
+                    .frame(width: size.width,
+                           height: size.height)
+            }
+            HeroTrailerOverlay(
+                title: initialKeyword,
+                year: context?.year,
+                isActive: trailerAllowed,
+                muted: trailerMuted,
+                doubanID: context?.doubanID,
+                doubanType: context?.doubanType,
+                posterDelayMilliseconds:
+                    AutoSourceCardLayout
+                        .trailerResumeDelayMilliseconds,
+                contentMode: .fit
+            ) { _, playing in
+                trailerPlaying = playing
+            }
+            .frame(width: trailerSize.width,
+                   height: trailerSize.height)
+            .clipped()
+        }
+        .frame(width: size.width, height: size.height)
+        .clipped()
     }
 
     /// 底部小透明卡外壳：卡缩小贴底，纯透明玻璃，
@@ -4250,12 +4615,11 @@ struct SearchView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// 详情页（用户定版，简单点）：整屏海报 / 预告
-    /// 做背景，左下片名、年份评分、简介，右下
-    /// 「找片源播放」一颗白胶囊。进页后台已经在
-    /// 自动搜全部源（startSearch），点按钮才出
-    /// 列表；列表按速度快、画质好排前面，一次
-    /// 显示五个，往下滑看后面。点哪行播哪行。
+    /// 详情页：顶部正常尺寸头图，下边片名、年份
+    /// 评分、简介。手机竖屏点海报直接进入竖屏
+    /// 播放状态：后台自动找源起播，等待时下边露
+    /// 找源结果，找不到停在本页可换源；横屏/iPad
+    /// 保持「找片源播放」按钮和上滑详情。
     private var detailSourceContent: some View {
         GeometryReader { geo in
             let panelHeight = geo.size.height
@@ -4268,7 +4632,8 @@ struct SearchView: View {
                             .transition(.move(edge: .bottom)
                                 .combined(with: .opacity))
                     } else {
-                        if !sheetExpanded {
+                        if !sheetExpanded,
+                           directPortrait != true {
                             Button {
                                 sheetExpanded = true
                             } label: {
@@ -4290,7 +4655,7 @@ struct SearchView: View {
                             .padding(.bottom, 14)
                             .accessibilityLabel("上滑查看详情")
                         }
-                        HStack(alignment: .bottom,
+                        VStack(alignment: .leading,
                                spacing: 14) {
                             VStack(alignment: .leading,
                                    spacing: 6) {
@@ -4319,14 +4684,36 @@ struct SearchView: View {
                                         .font(.subheadline)
                                         .foregroundStyle(
                                             .white.opacity(0.8))
-                                        .lineLimit(2)
+                                        .lineLimit(3)
+                                    .fixedSize(horizontal: false,
+                                               vertical: true)
                                 }
                             }
-                            Spacer(minLength: 0)
-                            if !sheetExpanded {
-                                findSourceButton
+                            .frame(maxWidth: .infinity,
+                                   alignment: .leading)
+                            if directPortrait == true,
+                               !sheetExpanded {
+                                HStack(spacing: 10) {
+                                    if searching {
+                                        ProgressView()
+                                            .controlSize(.small)
+                                            .tint(.white)
+                                    }
+                                    Text(directStatusText)
+                                        .font(.subheadline
+                                            .weight(.semibold))
+                                    Spacer(minLength: 0)
+                                }
+                                sourceListCard
+                            } else if !sheetExpanded {
+                                HStack {
+                                    Spacer(minLength: 0)
+                                    findSourceButton
+                                }
                             }
                         }
+                        .frame(maxWidth: .infinity,
+                               alignment: .leading)
                         .foregroundStyle(.white)
                         .shadow(color: .black.opacity(0.45),
                                 radius: 8, y: 2)
@@ -4341,7 +4728,8 @@ struct SearchView: View {
                 .frame(maxWidth: .infinity,
                        maxHeight: .infinity,
                        alignment: .bottom)
-                if !showSourceList {
+                if !showSourceList,
+                   directPortrait != true {
                     DetailSheetPanel(
                         height: panelHeight,
                         dragOffset: sheetExpanded
@@ -4365,6 +4753,10 @@ struct SearchView: View {
             }
             .frame(width: geo.size.width,
                    height: geo.size.height)
+            .onAppear { decideDirectPortrait(size: geo.size) }
+            .onChange(of: geo.size) { _, size in
+                decideDirectPortrait(size: size)
+            }
             .animation(.spring(response: 0.42,
                                dampingFraction: 0.86),
                        value: sheetExpanded)
@@ -4374,13 +4766,17 @@ struct SearchView: View {
                 DragGesture(minimumDistance: 24)
                     .onChanged { value in
                         guard !sheetExpanded,
-                              !showSourceList else { return }
+                              !showSourceList,
+                              directPortrait != true
+                        else { return }
                         sheetDrag = min(
                             0, value.translation.height)
                     }
                     .onEnded { value in
                         guard !sheetExpanded,
-                              !showSourceList else { return }
+                              !showSourceList,
+                              directPortrait != true
+                        else { return }
                         if DetailSheetPolicy.shouldExpand(
                             translationHeight:
                                 value.translation.height) {
@@ -4401,6 +4797,20 @@ struct SearchView: View {
                    value: showSourceList)
     }
 
+    private var directStatusText: String {
+        if searching {
+            return results.isEmpty
+                ? "正在自动找源起播…"
+                : "已找到 \(results.count) 个源，正在准备播放…"
+        }
+        if results.isEmpty {
+            return relatedResults.isEmpty
+                ? "没找到同名片源，可点相关结果或返回换一部"
+                : "没找到同名片源，可看相关结果换源"
+        }
+        return "正在准备播放…"
+    }
+
     private var findSourceButton: some View {
         Button {
             withAnimation(.easeInOut(duration: 0.25)) {
@@ -4418,6 +4828,8 @@ struct SearchView: View {
                 }
                 Text("找片源播放")
                     .fontWeight(.bold)
+                    .lineLimit(1)
+                    .fixedSize()
             }
             .font(.headline)
             .foregroundStyle(.black)
@@ -4638,7 +5050,7 @@ struct SearchView: View {
                     HStack(alignment: .top, spacing: 14) {
                         ForEach(related) { item in
                             NavigationLink {
-                                DetailView(item: item)
+                                PosterDestinationView(item: item)
                             } label: {
                                 VStack(alignment: .leading,
                                        spacing: 7) {
@@ -4784,6 +5196,7 @@ struct SearchView: View {
                         .foregroundStyle(.white.opacity(0.75))
                 }
                 Spacer(minLength: 0)
+                if directPortrait != true {
                 Button {
                     withAnimation(.easeInOut(duration: 0.25)) {
                         showSourceList = false
@@ -4796,6 +5209,7 @@ struct SearchView: View {
                 }
                 .buttonStyle(.droplet)
                 .accessibilityLabel("收起片源")
+                }
             }
             .padding(.horizontal, 12)
             .padding(.top, 8)
@@ -4836,6 +5250,15 @@ struct SearchView: View {
                                         onPickSourceItem(
                                             prefetchedDetails[item.id]
                                                 ?? item, nil)
+                                    } label: {
+                                        sourceRowLabel(item)
+                                    }
+                                } else if directPortrait
+                                    == true {
+                                    Button {
+                                        autoDirectItem =
+                                            prefetchedDetails[
+                                                item.id] ?? item
                                     } label: {
                                         sourceRowLabel(item)
                                     }
@@ -4962,6 +5385,64 @@ struct SearchView: View {
                 urlString: result.url, asset: asset)
             asset.loadValuesAsynchronously(
                 forKeys: ["playable", "duration", "tracks"]) {}
+        }
+    }
+
+    /// 进页量一次方向：手机竖屏才直达播放，
+    /// 横屏/iPad 不自动起播、保持详情找源。
+    private func decideDirectPortrait(size: CGSize) {
+        guard directPortrait == nil,
+              size.width > 0, size.height > 0 else { return }
+        #if os(iOS)
+        directPortrait = PortraitPlayerLogic
+            .shouldDirectPortraitPlay(
+                isPad: PadLayout.isPad,
+                windowWidth: Double(size.width),
+                windowHeight: Double(size.height))
+        #else
+        directPortrait = false
+        #endif
+    }
+
+    /// 手机竖屏自动起播：最优源详情备好且搜完/
+    /// 同名够多就原地切竖屏播放；搜完还没详情
+    /// 就交直达页补。没同名源不自动播相关结果，
+    /// 停在本页露结果/相关推荐可换源。
+    private func maybeAutoStart() {
+        guard directPortrait == true,
+              onPickSourceItem == nil,
+              isPreciseSearch, !showRelated,
+              autoPlayItem == nil,
+              autoDirectItem == nil,
+              let best = rankedSources.first
+        else { return }
+        let ready = rankedSources.prefix(3).compactMap {
+            candidate -> (VodItem, Episode)? in
+            let detail = prefetchedDetails[candidate.id]
+                ?? (candidate.episodeGroups.isEmpty
+                    ? nil : candidate)
+            guard let detail,
+                  let episode = store
+                      .resumeEpisode(for: detail)
+                      ?? detail.episodeGroups.first?
+                          .episodes.first
+            else { return nil }
+            return (detail, episode)
+        }.first
+        if PortraitPlayerLogic.shouldAutoStartSource(
+            searching: searching,
+            resultCount: results.count,
+            bestSourceReady: ready != nil),
+           let ready {
+            autoPlayItem = ready.0
+            autoPlayEpisode = ready.1
+            showSourceList = false
+            sheetExpanded = false
+        } else if !searching {
+            autoDirectItem = prefetchedDetails[best.id]
+                ?? best
+            showSourceList = false
+            sheetExpanded = false
         }
     }
 
@@ -5577,7 +6058,7 @@ struct FavoritesView: View {
                                 LazyVGrid(columns: posterColumns, spacing: 6) {
                                     ForEach(store.favorites) { item in
                                         NavigationLink {
-                                            DetailView(item: item)
+                                            PosterDestinationView(item: item)
                                         } label: {
                                             PosterCard(item: item)
                                         }

@@ -108,7 +108,7 @@ struct AIChatView: View {
                 }
             }
             .navigationDestination(item: $navItem) { item in
-                DetailView(item: item)
+                PosterDestinationView(item: item)
             }
             .navigationDestination(item: $playTarget) { target in
                 ResolvePlayView(item: target.item, episode: target.episode)

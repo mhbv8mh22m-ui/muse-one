@@ -59,6 +59,25 @@ enum PortraitPlayerLogic {
                                 height: windowHeight)
     }
 
+    /// 点海报直达竖屏播放：只手机当前竖屏时生效；
+    /// 横屏与 iPad 保持原详情逻辑。尺寸未量到不猜，
+    /// 等量到真实窗口再决定，避免横屏闪进竖屏页。
+    static func shouldDirectPortraitPlay(
+        isPad: Bool, windowWidth: Double,
+        windowHeight: Double) -> Bool {
+        !isPad && windowWidth > 0 && windowHeight > 0
+            && windowHeight >= windowWidth
+    }
+
+    /// 发现点海报自动起播时机：最优源详情已备好，
+    /// 且搜完或同名结果已够多（不等最慢的源）。
+    static func shouldAutoStartSource(
+        searching: Bool, resultCount: Int,
+        bestSourceReady: Bool) -> Bool {
+        bestSourceReady
+            && (!searching || resultCount >= 8)
+    }
+
     /// 竖屏视频框高度：正常 16:9 空间，高度只由宽度决定
     /// （宽 × 9/16），不加高、不裁切（2026-12-25 用户定版：
     /// 「16 比 9 的正常空间」）。宽银幕影片在框内上下留

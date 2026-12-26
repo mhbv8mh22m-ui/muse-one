@@ -3130,20 +3130,74 @@ extension MuseTests {
             .shouldCollapse(translationHeight: 30))
         XCTAssertEqual(DetailSheetPolicy.expandedFraction,
                        0.60, accuracy: 0.001)
-        // 详情 A 版：上大海报占四成上下，下边剧集介绍
-        // 进页可见，不再整屏海报等上滑。
+        // 详情头图正常尺寸：横版剧照严格 16:9，
+        // 竖海报限高完整露出，不再整屏放大裁脸。
+        let phoneBackdrop = DetailHeroLayout.mediaSize(
+            width: 393, height: 852, isPad: false,
+            hasBackdrop: true)
+        XCTAssertEqual(phoneBackdrop.width, 393,
+                       accuracy: 0.001)
+        XCTAssertEqual(phoneBackdrop.height, 393 * 9 / 16,
+                       accuracy: 0.001)
+        let phonePoster = DetailHeroLayout.mediaSize(
+            width: 393, height: 852, isPad: false,
+            hasBackdrop: false)
+        XCTAssertEqual(phonePoster.height, 852 * 0.42,
+                       accuracy: 0.001)
+        XCTAssertLessThan(
+            DetailHeroLayout.posterSize(
+                mediaSize: phonePoster).width, 393)
+        let padBackdrop = DetailHeroLayout.mediaSize(
+            width: 1180, height: 820, isPad: true,
+            hasBackdrop: true)
         XCTAssertEqual(
-            DetailLayoutPolicy.heroHeight(
-                width: 1180, height: 820, isPad: true),
-            820 * 0.42, accuracy: 0.001)
-        XCTAssertEqual(
-            DetailLayoutPolicy.heroHeight(
-                width: 393, height: 852, isPad: false),
-            852 * 0.38, accuracy: 0.001)
-        XCTAssertEqual(
-            DetailLayoutPolicy.heroHeight(
-                width: 820, height: 1180, isPad: true),
-            1180 * 0.38, accuracy: 0.001)
+            padBackdrop.width / padBackdrop.height,
+            16.0 / 9.0, accuracy: 0.001)
+        XCTAssertLessThan(padBackdrop.width, 1180)
+        XCTAssertLessThanOrEqual(padBackdrop.height,
+                                 820 * 0.52)
+        let trailer = DetailHeroLayout.trailerSize(
+            mediaSize: phonePoster)
+        XCTAssertEqual(trailer.width / trailer.height,
+                       16.0 / 9.0, accuracy: 0.001)
+        XCTAssertLessThanOrEqual(trailer.height,
+                                 phonePoster.height)
+        // 点海报直达竖屏播放：只手机竖屏，横屏/iPad
+        // 保持原详情；尺寸未量到不猜。
+        XCTAssertTrue(PortraitPlayerLogic
+            .shouldDirectPortraitPlay(
+                isPad: false, windowWidth: 393,
+                windowHeight: 852))
+        XCTAssertFalse(PortraitPlayerLogic
+            .shouldDirectPortraitPlay(
+                isPad: false, windowWidth: 852,
+                windowHeight: 393))
+        XCTAssertFalse(PortraitPlayerLogic
+            .shouldDirectPortraitPlay(
+                isPad: true, windowWidth: 820,
+                windowHeight: 1180))
+        XCTAssertFalse(PortraitPlayerLogic
+            .shouldDirectPortraitPlay(
+                isPad: false, windowWidth: 0,
+                windowHeight: 0))
+        // 自动起播：最优源备好且搜完/同名够多才起，
+        // 没备好不抢跑。
+        XCTAssertTrue(PortraitPlayerLogic
+            .shouldAutoStartSource(
+                searching: false, resultCount: 1,
+                bestSourceReady: true))
+        XCTAssertTrue(PortraitPlayerLogic
+            .shouldAutoStartSource(
+                searching: true, resultCount: 8,
+                bestSourceReady: true))
+        XCTAssertFalse(PortraitPlayerLogic
+            .shouldAutoStartSource(
+                searching: true, resultCount: 3,
+                bestSourceReady: true))
+        XCTAssertFalse(PortraitPlayerLogic
+            .shouldAutoStartSource(
+                searching: false, resultCount: 8,
+                bestSourceReady: false))
         // 从播放页返回：小头像同一个形象复用播放器接着播，
         // 不重建（重建会先黑屏、大图盖住现在播放页）；
         // 换形象才新建。

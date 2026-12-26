@@ -321,20 +321,30 @@ enum TrailerRevealPolicy {
     }
 }
 
+/// 预告画面比例：发现大图可铺满裁切；详情头图
+/// 必须完整显示，不放大裁脸。
+enum TrailerContentMode {
+    case fill
+    case fit
+}
+
 #if canImport(WebKit)
 /// YouTube 官方嵌入：自动播放、静音、循环、无控件，
-/// 画面铺满容器（16:9 裁切），不可点按（喇叭按钮在外层）。
+/// 不可点按（喇叭按钮在外层）。
 /// 嵌入层的标题 / 频道名 / 播放钮 / 水印不露出来：
 /// 真正播放且标题淡掉后才把画面淡入，其余时间透明，
 /// 露出底下的海报（见 TrailerRevealPolicy）。
 struct TrailerWebView: View {
     let youtubeKey: String
     var muted: Bool
+    var contentMode: TrailerContentMode = .fill
     @State private var playerState = -1
     @State private var revealed = false
 
     var body: some View {
-        TrailerWebRepresentable(youtubeKey: youtubeKey, muted: muted) {
+        TrailerWebRepresentable(
+            youtubeKey: youtubeKey, muted: muted,
+            contentMode: contentMode) {
             playerState = $0
         }
         // 保留 1% 不透明度，确保 WebKit 不把自动播放当不可见暂停；
@@ -372,6 +382,7 @@ struct TrailerWebView: View {
 private struct TrailerWebRepresentable {
     let youtubeKey: String
     var muted: Bool
+    var contentMode: TrailerContentMode = .fill
     var onStateChange: (Int) -> Void
 
     final class Coordinator: NSObject, WKScriptMessageHandler {
@@ -428,14 +439,22 @@ private struct TrailerWebRepresentable {
         let encodedOrigin = origin
             .replacingOccurrences(of: ":", with: "%3A")
             .replacingOccurrences(of: "/", with: "%2F")
+        // fill 才按视口放大裁切；fit 严格贴合父容器，
+        // 详情头图是 16:9 小区域时不再被 104vh 撑爆。
+        let iframeCSS = contentMode == .fit
+            ? "position:absolute;inset:0;width:100%;height:100%;"
+                + "border:0;pointer-events:none"
+            : "position:absolute;top:50%;left:50%;width:104vw;"
+                + "height:58.5vw;min-height:104vh;"
+                + "min-width:184.9vh;"
+                + "transform:translate(-50%,-50%);"
+                + "border:0;pointer-events:none"
         let html = """
         <!DOCTYPE html><html><head>
         <meta name="viewport" content="width=device-width,initial-scale=1">
         <meta name="referrer" content="strict-origin-when-cross-origin">
         <style>html,body{margin:0;padding:0;background:#000;height:100%;overflow:hidden}
-        iframe{position:absolute;top:50%;left:50%;width:104vw;height:58.5vw;\
-        min-height:104vh;min-width:184.9vh;transform:translate(-50%,-50%);\
-        border:0;pointer-events:none}
+        iframe{\(iframeCSS)}
         </style></head><body>
         <iframe id="player" allow="autoplay; encrypted-media" \
         referrerpolicy="strict-origin-when-cross-origin" \
@@ -558,18 +577,20 @@ extension TrailerWebRepresentable: NSViewRepresentable {
 #endif
 
 /// 豆瓣预告原生播放层：直链 mp4 用 AVPlayer 播，
-/// 铺满裁切、静音循环、无控件无字。比网页嵌入稳，
+/// 静音循环、无控件无字。比网页嵌入稳，
 /// tvOS 也能播。播不起来回调 onFailure，父层退回
 /// TMDB 预告或海报。
 struct DoubanTrailerPlayerView: View {
     let url: URL
     let muted: Bool
+    var contentMode: TrailerContentMode = .fill
     let onReady: () -> Void
     let onFailure: () -> Void
 
     var body: some View {
         DoubanTrailerRepresentable(
             url: url, muted: muted,
+            contentMode: contentMode,
             onReady: onReady, onFailure: onFailure)
             .allowsHitTesting(false)
     }
@@ -682,16 +703,23 @@ private final class DoubanTrailerLayerView: NSView {
         super.layout()
         playerLayer.frame = bounds
     }
+
+    func setContentMode(_ mode: TrailerContentMode) {
+        playerLayer.videoGravity = mode == .fit
+            ? .resizeAspect : .resizeAspectFill
+    }
 }
 
 private struct DoubanTrailerRepresentable: NSViewRepresentable {
     let url: URL
     let muted: Bool
+    var contentMode: TrailerContentMode = .fill
     let onReady: () -> Void
     let onFailure: () -> Void
 
     func makeNSView(context: Context) -> DoubanTrailerLayerView {
         let view = DoubanTrailerLayerView()
+        view.setContentMode(contentMode)
         view.core.onReady = onReady
         view.core.onFailure = onFailure
         view.core.start(url: url, muted: muted)
@@ -700,6 +728,7 @@ private struct DoubanTrailerRepresentable: NSViewRepresentable {
 
     func updateNSView(_ view: DoubanTrailerLayerView,
                       context: Context) {
+        view.setContentMode(contentMode)
         view.core.onReady = onReady
         view.core.onFailure = onFailure
         view.core.setMuted(muted)
@@ -729,16 +758,23 @@ private final class DoubanTrailerLayerView: UIView {
         super.layoutSubviews()
         playerLayer.frame = bounds
     }
+
+    func setContentMode(_ mode: TrailerContentMode) {
+        playerLayer.videoGravity = mode == .fit
+            ? .resizeAspect : .resizeAspectFill
+    }
 }
 
 private struct DoubanTrailerRepresentable: UIViewRepresentable {
     let url: URL
     let muted: Bool
+    var contentMode: TrailerContentMode = .fill
     let onReady: () -> Void
     let onFailure: () -> Void
 
     func makeUIView(context: Context) -> DoubanTrailerLayerView {
         let view = DoubanTrailerLayerView()
+        view.setContentMode(contentMode)
         view.core.onReady = onReady
         view.core.onFailure = onFailure
         view.core.start(url: url, muted: muted)
@@ -747,6 +783,7 @@ private struct DoubanTrailerRepresentable: UIViewRepresentable {
 
     func updateUIView(_ view: DoubanTrailerLayerView,
                       context: Context) {
+        view.setContentMode(contentMode)
         view.core.onReady = onReady
         view.core.onFailure = onFailure
         view.core.setMuted(muted)
@@ -795,7 +832,8 @@ struct TrailerHeroView: View {
                             year: item.year,
                             isActive: true,
                             muted: muted,
-                            posterDelayMilliseconds: 1000
+                            posterDelayMilliseconds: 1000,
+                            contentMode: .fit
                         ) { _, playing in
                             trailerPlaying = playing
                         }
@@ -867,6 +905,8 @@ struct HeroTrailerOverlay: View {
     /// 预告要接着播，只等一瞬就淡入，不重新等。
     var posterDelayMilliseconds: Int =
         HeroTrailerPolicy.posterDelayMilliseconds
+    /// 发现大图铺满裁切；详情头图完整显示。
+    var contentMode: TrailerContentMode = .fill
     /// (片名, 是否正在播)：父视图靠片名分辨是哪张在播，
     /// 旧页停播通知不会误关新页的喇叭键。
     let onPlayingChange: (String, Bool) -> Void
@@ -893,6 +933,7 @@ struct HeroTrailerOverlay: View {
             if let doubanURL {
                 DoubanTrailerPlayerView(
                     url: doubanURL, muted: muted,
+                    contentMode: contentMode,
                     onReady: {
                         withAnimation(.easeInOut(duration: 0.6)) {
                             doubanReady = true
@@ -910,15 +951,16 @@ struct HeroTrailerOverlay: View {
                 #if canImport(WebKit)
                 if isShowing, let youtubeKey {
                     TrailerWebView(
-                        youtubeKey: youtubeKey, muted: muted)
+                        youtubeKey: youtubeKey, muted: muted,
+                        contentMode: contentMode)
                         .transition(.opacity)
                 }
                 #endif
             }
         }
-        // 明确填满父视图给的区域：发现页与详情页
-        // 都给整幅，预告就整幅铺满播。尺寸不靠子
-        // 视图自报，避免播着却没画面。
+        // 明确填满父视图给的区域：发现页给大图区域，
+        // 详情页给 16:9 头图框。尺寸不靠子视图自报，
+        // 避免播着却没画面。
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
         .allowsHitTesting(false)

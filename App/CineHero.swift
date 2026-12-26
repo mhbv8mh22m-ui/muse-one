@@ -5,12 +5,12 @@ import SwiftUI
 // 以前三处各写一份：发现模糊垫底+靠右渐隐、现在播放
 // 硬铺满、详情硬铺满，效果各不一样、改一处漏两处。
 // 现在只留这一份：
-// - fill：有横版剧照或竖屏，整幅铺满、偏上裁切保脸；
+// - fill：发现大图整幅铺满、偏上裁切保脸；
 // - posterRight：横屏只有竖海报，整张靠右原比例，
 //   左缘渐隐进同图模糊底（没预告时的打底）。
-//   预告播起来整幅铺满大图区域盖住海报
-//   （2026-12-25 用户定版「把这个区域铺满」）。
-//   海报本身不放大、不硬铺满裁字裁脸。
+// - posterFit：详情头图只有竖海报时整张居中完整露出，
+//   同图模糊垫底，不整屏放大只剩局部。
+// 海报本身不放大、不硬铺满裁字裁脸。
 
 enum CineHeroLayout {
     /// 竖海报原比例（2:3）靠右占的宽度，只作
@@ -29,9 +29,66 @@ enum CineHeroLayout {
     }
 }
 
+/// 详情头图正常尺寸：横版剧照只占顶部 16:9 区域，
+/// 竖版海报限高完整露出；不再拿整屏尺寸硬铺海报，
+/// 免得只剩半张脸、海报字被截。纯逻辑，单测覆盖。
+enum DetailHeroLayout {
+    static let backdropAspect: CGFloat = 16.0 / 9.0
+    static let posterAspect: CGFloat = 2.0 / 3.0
+
+    /// 头图区域尺寸。横图严格 16:9；iPad 横屏不横贯
+    /// 整屏，居中限宽，标题和选集仍能进页看到。
+    /// 竖海报区域限高，海报在区域内 scaledToFit。
+    static func mediaSize(width: CGFloat, height: CGFloat,
+                          isPad: Bool,
+                          hasBackdrop: Bool) -> CGSize {
+        guard width > 0, height > 0 else { return .zero }
+        let isLandscape = width > height
+        if hasBackdrop {
+            let maxWidth = isPad && isLandscape
+                ? min(width * 0.76, 960) : width
+            let maxHeight = height * (isPad && isLandscape
+                ? 0.52 : 0.42)
+            let mediaWidth = min(maxWidth,
+                                 maxHeight * backdropAspect)
+            return CGSize(width: mediaWidth,
+                          height: mediaWidth / backdropAspect)
+        }
+        let fraction: CGFloat = isPad && isLandscape
+            ? 0.52 : 0.42
+        let mediaHeight = min(height * fraction,
+                              isPad ? 520 : width * 1.05)
+        return CGSize(width: width, height: mediaHeight)
+    }
+
+    /// 预告只在头图区域内的 16:9 框里播。竖海报
+    /// 头图更高时上下留模糊垫底，不把 16:9 画面
+    /// 放大到整屏高度裁脸。
+    static func trailerSize(mediaSize: CGSize) -> CGSize {
+        guard mediaSize.width > 0,
+              mediaSize.height > 0 else { return .zero }
+        let width = min(mediaSize.width,
+                        mediaSize.height * backdropAspect)
+        return CGSize(width: width,
+                      height: width / backdropAspect)
+    }
+
+    /// 竖海报完整露出时的显示尺寸（2:3 估算，
+    /// 实际图片比例不同由 scaledToFit 再收）。
+    static func posterSize(mediaSize: CGSize) -> CGSize {
+        guard mediaSize.width > 0,
+              mediaSize.height > 0 else { return .zero }
+        let height = min(mediaSize.height,
+                         mediaSize.width / posterAspect)
+        return CGSize(width: height * posterAspect,
+                      height: height)
+    }
+}
+
 enum CineHeroImageMode {
     case fill
     case posterRight
+    case posterFit
 }
 
 struct CineHeroImage: View {
@@ -54,6 +111,21 @@ struct CineHeroImage: View {
                         .offset(y: focalOffset)
                 }
                 .clipped()
+        case .posterFit:
+            ZStack {
+                image.resizable().scaledToFill()
+                    .frame(width: width, height: height)
+                    .blur(radius: 36)
+                    .saturation(1.08)
+                    .overlay(Color.black.opacity(0.46))
+                    .drawingGroup()
+                image.resizable().scaledToFit()
+                    .frame(width: width, height: height)
+                    .shadow(color: .black.opacity(0.38),
+                            radius: 18, y: 6)
+            }
+            .frame(width: width, height: height)
+            .clipped()
         case .posterRight:
             ZStack(alignment: .trailing) {
                 image.resizable().scaledToFill()
