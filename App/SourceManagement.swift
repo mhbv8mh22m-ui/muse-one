@@ -471,8 +471,18 @@ struct DetectSitesView: View {
     private var failed: [Site] {
         sites.filter { results[$0.key]?.isFailed == true }
     }
-    private var emptyCount: Int {
-        results.values.filter { $0.outcome == .empty }.count
+    private var counts: SiteProbe.Counts {
+        SiteProbe.counts(of: results.values)
+    }
+    /// 能用的放前面（快在前、置顶同组最前），
+    /// 待检测其次，无片单/失效垫底灰显保留可查。
+    /// 结果攒批刷新才重排，列表不逐个结果乱跳。
+    private var displayedSites: [Site] {
+        SiteProbe.displayOrder(
+            sites,
+            key: \.key,
+            result: { results[$0.key] },
+            pinnedKeys: store.pinnedSiteKeys)
     }
 
     var body: some View {
@@ -480,7 +490,7 @@ struct DetectSitesView: View {
             Section {
                 Button(checking
                        ? "停止检测（已测 \(done)/\(sites.count)）"
-                       : "开始检测（\(sites.count) 个可用源）") {
+                       : "开始检测（共 \(sites.count) 个源）") {
                     if checking {
                         stopDetect()
                     } else {
@@ -505,10 +515,26 @@ struct DetectSitesView: View {
                         value: Double(done),
                         total: Double(max(sites.count, 1)))
                 }
-                if !checking, !results.isEmpty {
-                    Text("可用 \(results.values.filter { $0.outcome == .ok }.count) 个 · 无片单 \(emptyCount) 个 · 失效 \(failed.count) 个")
+                // 数量检测中就显示（已测 x/总数 · 能用 n），
+                // 测完明确「能用 n / 共 m」；中途停下
+                // 按未测完报已测进度，不冒充测完。
+                if checking || !results.isEmpty {
+                    Text(SiteProbe.summaryText(
+                        counts: counts,
+                        total: sites.count,
+                        finished: !checking
+                            && done >= sites.count))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
+                    if sites.contains(where: {
+                        store.isPinned(site: $0)
+                    }) {
+                        Text(SiteProbe.pinRuleText)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if !checking, !results.isEmpty {
                     if scopedSites == nil {
                         Button("一键整理（快源靠前 · 隐藏失效）") {
                             store.organizeBySpeed(results: sites
@@ -526,7 +552,7 @@ struct DetectSitesView: View {
                     }
                 }
             }
-            ForEach(sites) { site in
+            ForEach(displayedSites) { site in
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         manageSiteRow(
@@ -571,7 +597,12 @@ struct DetectSitesView: View {
                     HideSiteButton(site: site)
                     }
                 }
-                .opacity(store.isHidden(site: site) ? 0.55 : 1)
+                // 无片单/失效垫底灰显保留可查；
+                // 已隐藏同样灰显，隐藏状态不被排序改动。
+                .opacity(store.isHidden(site: site)
+                         || SiteProbe.groupRank(
+                            results[site.key]) >= 2
+                         ? 0.55 : 1)
             }
         }
         .navigationTitle(scopeTitle ?? "检测源")

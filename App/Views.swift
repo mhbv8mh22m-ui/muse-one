@@ -6808,17 +6808,28 @@ struct SettingsView: View {
                 speedDone = 0
                 Task { await testSpeed() }
             }
-            if !testing, !speedResults.isEmpty {
-                let okCount = speedResults.filter {
-                    $0.result.outcome == .ok
-                }.count
-                let emptyCount = speedResults.filter {
-                    $0.result.outcome == .empty
-                }.count
-                let failed = speedResults.filter { $0.result.isFailed }
-                Text("可用 \(okCount) 个 · 无片单 \(emptyCount) 个 · 失效 \(failed.count) 个")
+            // 数量测速中就显示（已测 x/总数 · 能用 n），
+            // 测完明确「能用 n / 共 m」，与检测源页一致。
+            if testing || !speedResults.isEmpty {
+                Text(SiteProbe.summaryText(
+                    counts: SiteProbe.counts(
+                        of: speedResults.map(\.result)),
+                    total: store.supportedSites.count,
+                    finished: !testing
+                        && speedDone
+                            >= store.supportedSites.count))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
+                if speedResults.contains(where: {
+                    store.isPinned(site: $0.site)
+                }) {
+                    Text(SiteProbe.pinRuleText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if !testing, !speedResults.isEmpty {
+                let failed = speedResults.filter { $0.result.isFailed }
                 Button("一键整理（快源靠前 · 隐藏失效）") {
                     let done = store.organizeBySpeed(
                         results: speedResults)
@@ -6877,7 +6888,10 @@ struct SettingsView: View {
                     HideSiteButton(site: entry.site)
                     }
                 }
+                // 无片单/失效垫底灰显保留可查；
+                // 已隐藏同样灰显，隐藏状态不被排序改动。
                 .opacity(store.isHidden(site: entry.site)
+                         || SiteProbe.groupRank(entry.result) >= 2
                          ? 0.55 : 1)
                 .contentShape(Rectangle())
                 .contextMenu {
@@ -7006,6 +7020,14 @@ struct SettingsView: View {
             speedResults.append(contentsOf: pending)
             speedDone += pending.count
             pending = []
+            // 每批结果刷新时重排一次：能用的放前面
+            // （快在前、置顶同组最前），无片单/失效
+            // 垫底。不逐个结果重排，列表不乱跳。
+            speedResults = SiteProbe.displayOrder(
+                speedResults,
+                key: { $0.site.key },
+                result: { $0.result },
+                pinnedKeys: store.pinnedSiteKeys)
         }
         await SiteProbe.probeAll(sites: store.supportedSites) { site, result in
             pending.append((site: site, result: result))
@@ -7021,14 +7043,6 @@ struct SettingsView: View {
             }
         }
         flush()
-        func rank(_ result: SiteProbe.Result) -> Int {
-            switch result.outcome {
-            case .ok: return result.ms
-            case .empty: return Int.max - 1
-            case .failed: return Int.max
-            }
-        }
-        speedResults.sort { rank($0.result) < rank($1.result) }
         testing = false
     }
 

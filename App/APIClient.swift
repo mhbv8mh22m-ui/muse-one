@@ -807,6 +807,90 @@ enum SiteProbe {
         }
     }
 
+    /// 结果计数：检测中与完成后都显示数量，
+    /// 能用几个一眼看清，不用自己数列表。
+    struct Counts: Equatable {
+        var tested = 0
+        var usable = 0
+        var empty = 0
+        var failed = 0
+    }
+
+    static func counts(
+        of results: some Collection<Result>
+    ) -> Counts {
+        var counts = Counts()
+        for result in results {
+            counts.tested += 1
+            switch result.outcome {
+            case .ok: counts.usable += 1
+            case .empty: counts.empty += 1
+            case .failed: counts.failed += 1
+            }
+        }
+        return counts
+    }
+
+    /// 数量摘要：检测中报已测进度与已能用数，
+    /// 测完明确「能用 n / 共 m」。
+    static func summaryText(
+        counts: Counts, total: Int, finished: Bool
+    ) -> String {
+        if finished {
+            return "能用 \(counts.usable) / 共 \(total) 个"
+                + " · 无片单 \(counts.empty) 个"
+                + " · 失效 \(counts.failed) 个"
+        }
+        return "已测 \(counts.tested)/\(total)"
+            + " · 能用 \(counts.usable) 个"
+    }
+
+    /// 置顶规则明说：能用的整体靠前，
+    /// 手动置顶的源在自己那一组里最前。
+    static let pinRuleText = "置顶源在同组最前"
+
+    /// 展示分组：能用最前（快在前），待检测其次，
+    /// 无片单、失效垫底保留可查，不直接删。
+    static func groupRank(_ result: Result?) -> Int {
+        switch result?.outcome {
+        case .ok: return 0
+        case nil: return 1
+        case .empty: return 2
+        case .failed: return 3
+        }
+    }
+
+    /// 结果列表排序：分组 → 置顶 → 能用按测速快慢 →
+    /// 原顺序兜底（稳定不乱跳）。检测中每批结果
+    /// 刷新时重排一次即可，不逐个结果重排。
+    static func displayOrder<T>(
+        _ items: [T],
+        key: (T) -> String,
+        result: (T) -> Result?,
+        pinnedKeys: [String]
+    ) -> [T] {
+        let pinRank = Dictionary(
+            pinnedKeys.enumerated().map { ($0.element, $0.offset) },
+            uniquingKeysWith: { first, _ in first })
+        return items.enumerated().sorted { lhs, rhs in
+            let left = result(lhs.element)
+            let right = result(rhs.element)
+            let leftGroup = groupRank(left)
+            let rightGroup = groupRank(right)
+            if leftGroup != rightGroup {
+                return leftGroup < rightGroup
+            }
+            let leftPin = pinRank[key(lhs.element)] ?? Int.max
+            let rightPin = pinRank[key(rhs.element)] ?? Int.max
+            if leftPin != rightPin { return leftPin < rightPin }
+            if leftGroup == 0,
+               let left, let right, left.ms != right.ms {
+                return left.ms < right.ms
+            }
+            return lhs.offset < rhs.offset
+        }.map(\.element)
+    }
+
     /// 单源探活硬截止：CMS 流式早退后活源通常 1 秒内
     /// 出结果，5 秒截止足够、死源更快让出槽位；本地 JS
     /// 要拉脚本/起引擎给 30 秒；JAR/Python 经网关下载

@@ -3428,6 +3428,61 @@ extension MuseTests {
             current: 48, cap: 48), 48)
     }
 
+    func testSiteProbeCountsAndDisplayOrder() {
+        // 计数与数量文案：检测中已测/能用，测完能用/共。
+        let results: [SiteProbe.Result] = [
+            .init(outcome: .ok, ms: 300),
+            .init(outcome: .ok, ms: 100),
+            .init(outcome: .empty, ms: 0),
+            .init(outcome: .failed("超时"), ms: 0),
+        ]
+        let counts = SiteProbe.counts(of: results)
+        XCTAssertEqual(counts, .init(
+            tested: 4, usable: 2, empty: 1, failed: 1))
+        XCTAssertEqual(SiteProbe.summaryText(
+            counts: counts, total: 10, finished: false),
+            "已测 4/10 · 能用 2 个")
+        XCTAssertEqual(SiteProbe.summaryText(
+            counts: counts, total: 4, finished: true),
+            "能用 2 / 共 4 个 · 无片单 1 个 · 失效 1 个")
+        // 排序：能用最前（置顶同组最前、其余快在前），
+        // 待检测其次，无片单、失效垫底（置顶失效
+        // 仍在失效组最前，不越过能用的）。
+        func site(_ key: String) -> Site {
+            Site(key: key, name: key, type: 1,
+                 api: "https://example.com/\(key)")
+        }
+        let sites = ["failed", "slow", "pending", "empty",
+                     "fast", "pinnedSlow", "pinnedFailed"]
+            .map(site)
+        let byKey: [String: SiteProbe.Result] = [
+            "failed": .init(outcome: .failed("超时"), ms: 0),
+            "slow": .init(outcome: .ok, ms: 900),
+            "empty": .init(outcome: .empty, ms: 0),
+            "fast": .init(outcome: .ok, ms: 100),
+            "pinnedSlow": .init(outcome: .ok, ms: 2000),
+            "pinnedFailed": .init(
+                outcome: .failed("HTTP 403 被拦截"), ms: 0),
+        ]
+        let ordered = SiteProbe.displayOrder(
+            sites,
+            key: \.key,
+            result: { byKey[$0.key] },
+            pinnedKeys: ["pinnedSlow", "pinnedFailed"])
+        XCTAssertEqual(ordered.map(\.key), [
+            "pinnedSlow", "fast", "slow", "pending",
+            "empty", "pinnedFailed", "failed",
+        ])
+        // 无置顶时纯按分组与速度，原顺序兜底稳定。
+        let unpinned = SiteProbe.displayOrder(
+            sites, key: \.key,
+            result: { byKey[$0.key] }, pinnedKeys: [])
+        XCTAssertEqual(unpinned.map(\.key), [
+            "fast", "slow", "pinnedSlow", "pending",
+            "empty", "failed", "pinnedFailed",
+        ])
+    }
+
     func testSiteProbePrefixScan() {
         // CMS 前缀早退扫描：非空 list/class 立刻可用，
         // 两样都空才无片单，只看到一个空不能提前判。
