@@ -259,7 +259,7 @@ enum StartupLineFallback {
 /// 整段解析封顶 25 秒，到点判解析失败并自动换
 /// 下一条线路解析；已试满上限条数才停下明说。
 enum ResolveDeadline {
-    static let seconds: Double = 25
+    static let seconds: Double = 12
     static func shouldSwitchLineOnFailure(
         triedLineCount: Int) -> Bool {
         PlaybackLineLockPolicy.allowsAutoSwitch

@@ -4304,6 +4304,9 @@ struct SearchView: View {
     /// 搜完仍没预拉到详情时交直达页补详情起播；
     /// 补不到停在竖屏页显示状态并可换源。
     @State private var autoDirectItem: VodItem?
+    /// 自动起播已试过的源 id：解析失败自动换
+    /// 下一个同名源，不卡在第一个源上。
+    @State private var triedAutoSourceIDs: Set<String> = []
 
     /// 从发现页带片名进来且没改关键词：只认同名精确结果。
     /// 自己改了关键词就回到普通搜索，不再过滤。
@@ -4390,7 +4393,11 @@ struct SearchView: View {
                         initialResolvedURL: play?.url,
                         initialHeaders: play?.headers ?? [:],
                         initialEpisodeID: play == nil
-                            ? nil : autoPlayEpisode.id)
+                            ? nil : autoPlayEpisode.id,
+                        onResolveExhausted: {
+                            tryNextAutoSource()
+                        })
+                    .id(autoPlayItem.id)
                 } else if let autoDirectItem {
                     DirectPortraitPlayView(item: autoDirectItem)
                 } else if store.supportedSites.isEmpty {
@@ -5610,6 +5617,34 @@ struct SearchView: View {
     /// 同名够多就原地切竖屏播放；搜完还没详情
     /// 就交直达页补。没同名源不自动播相关结果，
     /// 停在本页露结果/相关推荐可换源。
+    /// 当前源解析全失败：换下一个没试过的同名源
+    /// 自动起播（详情没备好的交直达页补）；全试完
+    /// 返回 false 停在播放页明说。
+    private func tryNextAutoSource() -> Bool {
+        if let current = autoPlayItem {
+            triedAutoSourceIDs.insert(current.id)
+        }
+        for candidate in rankedSources
+        where !triedAutoSourceIDs.contains(candidate.id) {
+            let detail = prefetchedDetails[candidate.id]
+                ?? (candidate.episodeGroups.isEmpty
+                    ? nil : candidate)
+            if let detail,
+               let episode = store.resumeEpisode(for: detail)
+                   ?? detail.episodeGroups.first?
+                       .episodes.first {
+                autoPlayItem = detail
+                autoPlayEpisode = episode
+                return true
+            }
+            autoPlayItem = nil
+            autoPlayEpisode = nil
+            autoDirectItem = candidate
+            return true
+        }
+        return false
+    }
+
     private func maybeAutoStart() {
         guard directPortrait == true,
               onPickSourceItem == nil,
@@ -5636,6 +5671,7 @@ struct SearchView: View {
             resultCount: results.count,
             bestSourceReady: ready != nil),
            let ready {
+            triedAutoSourceIDs.insert(ready.0.id)
             autoPlayItem = ready.0
             autoPlayEpisode = ready.1
             showSourceList = false
@@ -10126,6 +10162,10 @@ struct ResolvePlayView: View {
     /// 手机/iPad 的正在播放、历史、助手续播都不传，
     /// 竖着进信息页、横着自动全屏。
     var startsFullscreen = false
+    /// 解析全试完仍失败时交回入口换下一个片源
+    /// （发现自动起播有多个同名源时用）；没给就
+    /// 停在本页明说可换源。
+    var onResolveExhausted: (() -> Bool)? = nil
 
     @State private var resolved: APIClient.PlayResult?
     /// 解析状态文案；解析失败自动换同集下一条线路
@@ -10260,6 +10300,7 @@ struct ResolvePlayView: View {
             } catch {
                 guard !Task.isCancelled else { return }
                 if autoSwitchLine() { return }
+                if onResolveExhausted?() == true { return }
                 resolveStatus =
                     "没找到能播的线路 · 点下面换源试试"
             }

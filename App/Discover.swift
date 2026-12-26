@@ -1085,29 +1085,28 @@ struct DiscoverView: View {
             // 透明慢慢沉到货架底色、边缘模糊融合，
             // 和大图底部渐变接成一片。无圆角、
             // 无描边、不用毛玻璃。
-            ZStack(alignment: .top) {
-                Rectangle()
-                    .fill(ReferenceBrowsePolicy.shelfGradient)
+            VStack(spacing: 0) {
+                // 第一排（分类+今日热门）透明露大背景，
+                // 往后再慢慢过渡到货架底色。
                 LinearGradient(
                     stops: [
                         .init(color: ReferenceBrowsePolicy
                                 .shelfTop.opacity(0),
                               location: 0),
                         .init(color: ReferenceBrowsePolicy
-                                .shelfTop.opacity(0.38),
-                              location: 0.45),
+                                .shelfTop.opacity(0),
+                              location: 0.55),
                         .init(color: ReferenceBrowsePolicy
-                                .shelfTop.opacity(0.82),
-                              location: 0.78),
+                                .shelfTop.opacity(0.6),
+                              location: 0.82),
                         .init(color: ReferenceBrowsePolicy
                                 .shelfTop,
                               location: 1)
                     ],
                     startPoint: .top, endPoint: .bottom)
-                    .frame(height: 190)
-                    .offset(y: -189)
-                    .blur(radius: 6)
-                    .allowsHitTesting(false)
+                    .frame(height: 430)
+                Rectangle()
+                    .fill(ReferenceBrowsePolicy.shelfGradient)
             }
             #if os(iOS)
             .ignoresSafeArea(.container, edges: .leading)
@@ -1181,15 +1180,9 @@ struct DiscoverView: View {
                                         posterURL: posterURL(item),
                                         backdropURL:
                                             backdropURL(item),
-                                        size: index == 0
-                                            ? (isPad
-                                                ? CGSize(width: 360,
-                                                         height: 202)
-                                                : CGSize(width: 288,
-                                                         height: 162))
-                                            : ReferenceBrowsePolicy
-                                                .landscapeCardSize(
-                                                    isPad: isPad),
+                                        size: ReferenceBrowsePolicy
+                                            .landscapeCardSize(
+                                                isPad: isPad),
                                         rank: index + 1)
                                 }
                             }
@@ -1722,7 +1715,7 @@ struct DiscoverView: View {
                                     heroHeight: heroHeight))
                     .zIndex(0)
                 shelfSurface
-                    .offset(y: -shelfOverlap)
+                    .offset(y: -(shelfOverlap * 0.35))
                     .zIndex(1)
             }
             .background {
