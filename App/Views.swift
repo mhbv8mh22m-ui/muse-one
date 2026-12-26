@@ -8941,18 +8941,18 @@ struct ResolvePlayView: View {
 
     var body: some View {
         Group {
-            if let resolved {
+            if let resolvedResult = resolved {
               VStack {
                 PlayerView(
                     title: "\(item.title) · \(episode.title)",
-                    urlString: resolved.url,
+                    urlString: resolvedResult.url,
                     vodItem: item,
                     episode: Episode(
                         sourceName: episode.sourceName,
                         title: episode.title,
-                        urlString: resolved.url
+                        urlString: resolvedResult.url
                     ),
-                    headers: resolved.headers,
+                    headers: resolvedResult.headers,
                     nextEpisodeURLString: nextEpisode?.urlString,
                     onEnded: { playNext() },
                     onPrevious: { playPrevious() },
