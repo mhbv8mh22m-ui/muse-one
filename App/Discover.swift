@@ -499,6 +499,11 @@ struct DiscoverView: View {
     /// 预告静音自动播，点喇叭开声，换片自动回静音。
     @State private var heroTrailerTitle: String?
     @State private var heroTrailerMuted = true
+    /// 当前大图主色：货架底色渐变随它走。
+    /// 翻页时先留旧色、新色取到再慢慢过渡过去，
+    /// 不闪回固定底色；取不到就一直用兜底深色。
+    @State private var heroPalette: PosterRGB?
+    @State private var heroPaletteURL: String?
     /// 纵向滚动距离（上拉为正、下拉过滚为负）：
     /// 大图视差覆盖用，跟手指走。
     @State private var heroScrollOffset: CGFloat = 0
@@ -600,6 +605,40 @@ struct DiscoverView: View {
 
     private var heroItems: [DiscoverItem] {
         Array(sortedItems.prefix(max(1, wall.heroCount)))
+    }
+
+    private var currentHeroItem: DiscoverItem? {
+        heroItems.indices.contains(heroIndex)
+            ? heroItems[heroIndex] : heroItems.first
+    }
+
+    /// 取色用大图本身那张（剧照优先、没有用海报），
+    /// 货架底色才和画面对得上。
+    private var heroPaletteSourceURL: String? {
+        currentHeroItem?.backdrop ?? currentHeroItem?.poster
+    }
+
+    /// 货架顶/底色：大图主色压暗混深底的渐变两端。
+    private var shelfColors: (top: PosterRGB, bottom: PosterRGB) {
+        ReferenceBrowsePolicy.shelfColors(palette: heroPalette)
+    }
+    private var shelfTopColor: Color { shelfColors.top.color }
+    private var shelfBottomColor: Color {
+        shelfColors.bottom.color
+    }
+
+    private func loadHeroPalette() async {
+        guard let url = heroPaletteSourceURL, !url.isEmpty
+        else { return }
+        if heroPaletteURL == url, heroPalette != nil { return }
+        guard let rgb = await PosterPalette.load(urlString: url),
+              !Task.isCancelled,
+              heroPaletteSourceURL == url else { return }
+        withAnimation(reduceMotion ? nil
+                      : .easeInOut(duration: 0.65)) {
+            heroPalette = rgb
+            heroPaletteURL = url
+        }
     }
 
     private func categoryLabel(_ id: String) -> String {
@@ -747,14 +786,11 @@ struct DiscoverView: View {
                 LinearGradient(
                     stops: [
                         .init(color: .clear, location: 0),
-                        .init(color: ReferenceBrowsePolicy
-                                .shelfTop.opacity(0.18),
+                        .init(color: shelfTopColor.opacity(0.08),
                               location: 0.62),
-                        .init(color: ReferenceBrowsePolicy
-                                .shelfTop.opacity(0.42),
+                        .init(color: shelfTopColor.opacity(0.24),
                               location: 0.86),
-                        .init(color: ReferenceBrowsePolicy
-                                .shelfTop.opacity(0.68),
+                        .init(color: shelfTopColor.opacity(0.88),
                               location: 1)
                     ],
                     startPoint: .center, endPoint: .bottom)
@@ -842,7 +878,7 @@ struct DiscoverView: View {
         .padding(.leading, heroLeadingPadding)
         .padding(.trailing, contentPadding)
         // 货架面压住大图下沿，信息上移让出那一截。
-        .padding(.bottom, shelfOverlap + (isPortraitLayout ? 104 : 30))
+        .padding(.bottom, shelfOverlap + (isPortraitLayout ? 88 : 30))
     }
 
     /// 评分行：来源标 + 真实分数 + 分类 + 年份 + 类型，
@@ -951,12 +987,14 @@ struct DiscoverView: View {
                                 selected ? .bold : .medium))
                             .foregroundStyle(selected
                                              ? .black : .white)
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 10)
+                            .padding(.horizontal, 22)
+                            .padding(.vertical, 12)
                             .background(
                                 selected ? Color.white
-                                    : Color.white.opacity(0.12),
+                                    : Color.black.opacity(0.42),
                                 in: Capsule())
+                            .shadow(color: .black.opacity(0.28),
+                                    radius: 8, y: 3)
                             .overlay {
                                 Capsule().strokeBorder(
                                     Color.white.opacity(
@@ -1056,6 +1094,10 @@ struct DiscoverView: View {
                     // 首屏就预取后两张，滑过去预告秒起。
                     prefetchHeroTrailers(after: heroIndex)
                 }
+                // 大图底部沉色随主色慢慢换，和货架同步。
+                .animation(reduceMotion ? nil
+                           : .easeInOut(duration: 0.65),
+                           value: heroPalette)
         }
     }
 
@@ -1066,6 +1108,44 @@ struct DiscoverView: View {
     /// 上拉时盖上来（大图在底下完全不动）。
     /// 面本身铺到左边缘（侧栏玻璃底下也是这张面），
     /// 货架内容留在内容区不被侧栏压住。
+    /// 货架顶部背景：当前大图海报虚化垫底，
+    /// 往下渐隐进货架底色（真透明过渡的底）。
+    @ViewBuilder
+    private var shelfBackdrop: some View {
+        if heroItems.indices.contains(heroIndex) {
+            let item = heroItems[heroIndex]
+            CachedPosterImage(
+                url: URL(string: item.backdrop
+                         ?? item.poster ?? ""),
+                maxPixel: 800) { image in
+                image.resizable().scaledToFill()
+            } placeholder: { Color.clear }
+            .frame(maxWidth: .infinity)
+            .frame(height: 620)
+            .clipped()
+            .scaleEffect(1.08)
+            .blur(radius: 26)
+            .opacity(0.85)
+            .mask {
+                LinearGradient(
+                    stops: [
+                        .init(color: .black, location: 0),
+                        .init(color: .black.opacity(0.72),
+                              location: 0.42),
+                        .init(color: .black.opacity(0.28),
+                              location: 0.72),
+                        .init(color: .clear, location: 1)
+                    ],
+                    startPoint: .top, endPoint: .bottom)
+            }
+            .allowsHitTesting(false)
+            // 翻页时虚化垫底和主色一起慢慢换，
+            // 不硬切一张图。
+            .id(item.id)
+            .transition(.opacity)
+        }
+    }
+
     private var shelfSurface: some View {
         VStack(alignment: .leading,
                spacing: ReferenceBrowsePolicy.shelfSpacing) {
@@ -1117,32 +1197,35 @@ struct DiscoverView: View {
             // 透明慢慢沉到货架底色、边缘模糊融合，
             // 和大图底部渐变接成一片。无圆角、
             // 无描边、不用毛玻璃。
-            VStack(spacing: 0) {
-                // 第一排（分类+今日热门）透明露大背景，
-                // 过渡再透明一些、拉得更长，往后才
-                // 慢慢沉到货架底色。
+            // 真透明过渡：货架排在海报墙下方，透明
+            // 处后面原本只有黑底，所以看着不透、没
+            // 过渡。现在货架顶部垫当前大图海报
+            // （虚化压暗），货架色从全透明慢慢沉到
+            // 实底，第一排海报浮在背景上往后融合。
+            ZStack(alignment: .top) {
+                // 底色渐变随大海报主色：顶部带海报
+                // 的颜色、往下沉到深底。
+                Rectangle()
+                    .fill(ReferenceBrowsePolicy
+                        .shelfGradient(palette: heroPalette))
+                shelfBackdrop
+                    .offset(y: -140)
                 LinearGradient(
                     stops: [
-                        .init(color: ReferenceBrowsePolicy
-                                .shelfTop.opacity(0),
+                        .init(color: shelfTopColor.opacity(0),
                               location: 0),
-                        .init(color: ReferenceBrowsePolicy
-                                .shelfTop.opacity(0),
-                              location: 0.68),
-                        .init(color: ReferenceBrowsePolicy
-                                .shelfTop.opacity(0.28),
-                              location: 0.86),
-                        .init(color: ReferenceBrowsePolicy
-                                .shelfTop.opacity(0.62),
-                              location: 0.95),
-                        .init(color: ReferenceBrowsePolicy
-                                .shelfTop,
+                        .init(color: shelfTopColor.opacity(0.10),
+                              location: 0.34),
+                        .init(color: shelfTopColor.opacity(0.42),
+                              location: 0.62),
+                        .init(color: shelfTopColor.opacity(0.78),
+                              location: 0.84),
+                        .init(color: shelfTopColor,
                               location: 1)
                     ],
                     startPoint: .top, endPoint: .bottom)
-                    .frame(height: 540)
-                Rectangle()
-                    .fill(ReferenceBrowsePolicy.shelfGradient)
+                    .frame(height: 760)
+                    .offset(y: -140)
             }
             #if os(iOS)
             .ignoresSafeArea(.container, edges: .leading)
@@ -1152,6 +1235,13 @@ struct DiscoverView: View {
         .animation(reduceMotion ? nil
                    : .easeInOut(duration: 0.35),
                    value: isPortraitLayout)
+        // 主色换了底色慢慢过渡，翻页虚化垫底淡入淡出。
+        .animation(reduceMotion ? nil
+                   : .easeInOut(duration: 0.65),
+                   value: heroPalette)
+        .animation(reduceMotion ? nil
+                   : .easeInOut(duration: 0.45),
+                   value: heroIndex)
     }
 
     /// 今日热播：一排 16:9 横卡，排名大数字压左下，
@@ -1688,35 +1778,12 @@ struct DiscoverView: View {
                 .accessibilityLabel(
                     "查看\(categoryLabel(currentCategoryID))全部海报")
                 .padding(.horizontal, contentPadding)
-                // 竖屏也横竖大小错落：第一名整宽大横卡
-                // 压阵，下面小竖海报网格。
-                if let first = sortedItems.first {
-                    let wideWidth = max(
-                        280, viewportSize.width
-                            - contentPadding * 2)
-                    NavigationLink(value: first.sourceContext) {
-                        ReferenceLandscapeCard(
-                            title: first.title,
-                            rating: first.rating,
-                            year: first.year,
-                            posterURL: posterURL(first),
-                            backdropURL: backdropURL(first),
-                            size: CGSize(
-                                width: wideWidth,
-                                height: min(
-                                    330, wideWidth * 9 / 16)),
-                            rank: 1)
-                    }
-                    .buttonStyle(.droplet)
-                    .accessibilityLabel(
-                        "第 1 名，\(first.title)，点开搜索片源")
-                    .padding(.horizontal, contentPadding)
-                }
+                // 第一排与下面大小一致、整齐网格，
+                // 不再第一名整宽圆角大卡压阵
+                // （与大图重复、看着像小图框）。
                 LazyVGrid(columns: gridColumns, spacing: 16) {
-                    ForEach(Array(sortedItems.dropFirst()
-                                .enumerated()),
-                            id: \.element.id) { offset, item in
-                        let index = offset + 1
+                    ForEach(Array(sortedItems.enumerated()),
+                            id: \.element.id) { index, item in
                         NavigationLink(value: item.sourceContext) {
                             ReferencePortraitCard(
                                 title: item.title,
@@ -1835,8 +1902,16 @@ struct DiscoverView: View {
         NavigationStack(path: $navPath) {
             discoverStack
                 .background {
-                    ReferenceBrowsePolicy.shelfBottom
+                    shelfBottomColor
                         .ignoresSafeArea()
+                }
+                .animation(reduceMotion ? nil
+                           : .easeInOut(duration: 0.65),
+                           value: heroPalette)
+                // 当前大图换了就取它的主色给货架底色；
+                // 只下小图取色，不抢大图/预告带宽。
+                .task(id: heroPaletteSourceURL ?? "") {
+                    await loadHeroPalette()
                 }
                 // 量窗口尺寸判横竖屏：旋转/分屏尺寸一变
                 // 就更新，货架排/竖海报网格跟着切换。
@@ -2255,6 +2330,7 @@ struct DiscoverView: View {
                 var posterPath: String?
                 var backdropPath: String?
                 var voteAverage: Double?
+                var voteCount: Int?
                 var releaseDate: String?
                 var firstAirDate: String?
                 var overview: String?
@@ -2266,6 +2342,7 @@ struct DiscoverView: View {
                     case posterPath = "poster_path"
                     case backdropPath = "backdrop_path"
                     case voteAverage = "vote_average"
+                    case voteCount = "vote_count"
                     case releaseDate = "release_date"
                     case firstAirDate = "first_air_date"
                     case genreIDs = "genre_ids"
@@ -2286,15 +2363,18 @@ struct DiscoverView: View {
                 id: "\($0.mediaType ?? "tmdb")-\($0.id)",
                 title: $0.title ?? $0.name ?? "未命名",
                 poster: $0.posterPath.map {
-                    "https://image.tmdb.org/t/p/original\($0)"
+                    "https://image.tmdb.org/t/p/w500\($0)"
                 },
-                rating: $0.voteAverage.map { String(format: "%.1f", $0) },
-                year: String(($0.releaseDate ?? $0.firstAirDate ?? "").prefix(4)),
+                rating: DiscoverFeed.sanitizedRating(
+                    average: $0.voteAverage,
+                    voteCount: $0.voteCount),
+                year: DiscoverFeed.sanitizedYear(
+                    $0.releaseDate ?? $0.firstAirDate),
                 overview: $0.overview,
                 backdrop: $0.backdropPath.map {
                     // 大图要铺满屏宽，剧照走 original 原图
                     // （横卡共用，缓存只存一份）。
-                    "https://image.tmdb.org/t/p/original\($0)"
+                    "https://image.tmdb.org/t/p/w1280\($0)"
                 },
                 genres: DiscoverFeed.genreNames(
                     ids: $0.genreIDs ?? [])
@@ -2925,6 +3005,26 @@ enum DiscoverFeed {
                 && seenKeys.insert(key).inserted
         }
     }
+    /// 评分只认真实票数：未上映/票数太少的
+    /// vote_average 是 0 或几票刷出的假分，不显示。
+    static func sanitizedRating(average: Double?,
+                                voteCount: Int?) -> String? {
+        guard let average, average > 0,
+              (voteCount ?? 0) >= 50 else { return nil }
+        return String(format: "%.1f", average)
+    }
+    static func sanitizedRatingText(_ raw: String?) -> String? {
+        guard let raw, let value = Double(raw), value > 0
+        else { return nil }
+        return raw
+    }
+    /// 年份只认日期前四位数字，没有就不显示，
+    /// 不拿当前年份充数。
+    static func sanitizedYear(_ date: String?) -> String? {
+        guard let date, date.count >= 4 else { return nil }
+        let year = String(date.prefix(4))
+        return year.allSatisfy { $0.isNumber } ? year : nil
+    }
     /// TMDB genre id → 中文类型名（详情页显示，
     /// 不认识的 id 直接略过，不编造）。
     static func genreNames(ids: [Int]) -> [String] {
@@ -3038,6 +3138,13 @@ enum DiscoverFeed {
         tmdbCategories.first { $0.id == id }?.label ?? "趋势"
     }
 
+    static var todayString: String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        return formatter.string(from: Date())
+    }
+
     static func tmdbURL(category: String, key: String,
                         page: Int) -> String {
         let base = "https://api.themoviedb.org/3"
@@ -3055,6 +3162,7 @@ enum DiscoverFeed {
                 + "&with_networks=\(network)"
                 + "&sort_by=popularity.desc"
                 + "&include_adult=false&vote_count.gte=20"
+                + "&first_air_date.lte=\(Self.todayString)"
         }
         if category.hasPrefix("cast-movie:")
             || category.hasPrefix("cast-tv:") {
@@ -3080,6 +3188,7 @@ enum DiscoverFeed {
                 + "&with_genres=\(category)"
                 + "&sort_by=popularity.desc"
                 + "&include_adult=false&vote_count.gte=50"
+                + "&primary_release_date.lte=\(Self.todayString)"
         }
     }
 
@@ -3115,7 +3224,7 @@ enum DiscoverFeed {
                 .replacingOccurrences(of: "m_ratio_poster",
                                       with: "l_ratio_poster")
             return DiscoverItem(id: $0.id, title: $0.title, poster: cover,
-                                rating: ($0.rate?.isEmpty == false) ? $0.rate : nil,
+                                rating: DiscoverFeed.sanitizedRatingText($0.rate),
                                 doubanID: $0.id, doubanType: type)
         }
     }

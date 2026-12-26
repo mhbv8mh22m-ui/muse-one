@@ -169,167 +169,98 @@ enum InterfaceTraffic {
     }
 }
 
-/// Muse One 自己的缓冲等待动画。
+/// Muse One 自己的缓冲等待动画（2026-12-27 效果图定版）。
 ///
-/// 参考的只是“点阵图案”这个想法，图案与实现均为原创：
-/// 纯黑底上只有一束光在点阵里慢慢流动（白热线芯 + 局部
-/// 变色 + 大段黑间隔），和开场那束光同一个语言，而不是
-/// 整屏均匀彩虹描边。视频准备好后整层淡出，画面透出来。
+/// 六款都是深海藏青底上的线条与光点：流光环、呼吸点、
+/// 涟漪、星轨、光带、水滴。纯 Canvas 矢量绘制，每款
+/// 元素数封顶几十个，不下图片、不开粒子、不做模糊滤镜，
+/// 缓冲时不抢播放的内存和主线程。设置预览与播放缓冲
+/// 共用同一套画法，预览什么样真机就什么样。
 enum BufferingAnimationStyle: String, CaseIterable, Identifiable {
-    case flow
-    case breathing
+    case flowRing
+    case breathingDots
     case ripple
+    case starOrbit
     case ribbon
-    case snow
-    case classic
+    case droplet
 
     static let storageKey = "bufferingAnimationStyle"
-    static let `default` = BufferingAnimationStyle.flow
+    static let `default` = BufferingAnimationStyle.flowRing
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .flow: return "流光"
-        case .breathing: return "呼吸"
+        case .flowRing: return "流光环"
+        case .breathingDots: return "呼吸点"
         case .ripple: return "涟漪"
+        case .starOrbit: return "星轨"
         case .ribbon: return "光带"
-        case .snow: return "雪花"
-        case .classic: return "经典"
+        case .droplet: return "水滴"
         }
     }
 
     var subtitle: String {
         switch self {
-        case .flow: return "一束光流过"
-        case .breathing: return "网点明暗"
-        case .ripple: return "水面波纹"
-        case .ribbon: return "斜向光带"
-        case .snow: return "星点闪烁"
-        case .classic: return "系统加载圈"
+        case .flowRing: return "细光环旋转带拖尾"
+        case .breathingDots: return "三颗光点呼吸缩放"
+        case .ripple: return "同心圆波纹扩散"
+        case .starOrbit: return "小星点沿圆轨运行"
+        case .ribbon: return "斜向光带扫过进度条"
+        case .droplet: return "玻璃水滴形变脉动"
         }
     }
 
-    static func resolved(_ rawValue: String) -> BufferingAnimationStyle {
-        BufferingAnimationStyle(rawValue: rawValue) ?? .default
-    }
-
-    /// 点阵亮度（0...1）。x/y 为归一化坐标，time 为秒。
-    /// 纯函数，方便单测锁住“局部有光、大段是黑”的感觉。
-    func intensity(x: Double, y: Double, time: Double) -> Double {
-        let value: Double
+    /// 每款一帧最多画多少个元素：封顶几十个，
+    /// 证明轻量、不吃内存（单测锁住上限）。
+    var elementCount: Int {
         switch self {
-        case .flow:
-            // 一条横贯画面的光波：中心线随 x 与时间起伏，
-            // 亮头沿 x 慢慢走，尾巴渐暗，其余地方保持黑。
-            let center = 0.52 + 0.20 * sin((x * 1.15 - time * 0.16)
-                                           * 2 * Double.pi)
-            let distance = abs(y - center)
-            let core = exp(-pow(distance / 0.055, 2))
-            let halo = exp(-pow(distance / 0.20, 2)) * 0.38
-            let head = Self.fraction(time * 0.13)
-            let headDistance = Self.circularDistance(x, head)
-            let local = 0.18 + 0.82 * exp(-pow(headDistance / 0.24, 2))
-            value = (core + halo) * local
-        case .breathing:
-            // 中心一团光慢慢呼吸，边缘几乎全黑。
-            let dx = (x - 0.5) * 1.35
-            let dy = y - 0.5
-            let distance = sqrt(dx * dx + dy * dy)
-            let breath = 0.72 + 0.28 * sin(time * 1.7)
-            value = exp(-pow(distance / (0.34 * breath), 2)) * breath
-        case .ripple:
-            // 同心波纹向外扩散，波峰之间是黑间隔。
-            let dx = (x - 0.5) * 1.35
-            let dy = y - 0.5
-            let distance = sqrt(dx * dx + dy * dy)
-            let wave = 0.5 + 0.5 * sin((distance * 3.4 - time * 0.55)
-                                       * 2 * Double.pi)
-            value = pow(wave, 5) * exp(-distance * 1.7)
-        case .ribbon:
-            // 一条斜光带逐行扫过，带外保持黑。
-            let phase = Self.fraction(x * 0.35 + y * 0.75 - time * 0.16)
-            let distance = min(phase, 1 - phase)
-            value = exp(-pow(distance / 0.10, 2))
-        case .snow:
-            // 稀疏星点各自闪烁，不连成面。
-            let seed = Self.hash(x: x, y: y)
-            let twinkle = 0.5 + 0.5 * sin(time * (1.2 + seed)
-                                          + seed * 40)
-            value = seed > 0.72 ? pow(twinkle, 6) : 0
-        case .classic:
-            value = 0
+        case .flowRing: return 29
+        case .breathingDots: return 10
+        case .ripple: return 7
+        case .starOrbit: return 24
+        case .ribbon: return 6
+        case .droplet: return 8
         }
-        return min(1, max(0, value))
     }
 
-    /// 光的颜色只在局部出现：沿 x 从橙粉慢慢变到青蓝，
-    /// 亮芯接近白色。不是整圈彩虹。
-    func color(x: Double, intensity: Double) -> Color {
-        if intensity > 0.78 {
-            return Color.white.opacity(0.35 + 0.65 * intensity)
+    /// 旧版点阵六款的存档迁移到新六款，不丢用户选择：
+    /// 流光→流光环、呼吸→呼吸点、雪花→星轨、经典→水滴。
+    static func resolved(_ rawValue: String)
+        -> BufferingAnimationStyle {
+        switch rawValue {
+        case "flow": return .flowRing
+        case "breathing": return .breathingDots
+        case "snow": return .starOrbit
+        case "classic": return .droplet
+        default:
+            return BufferingAnimationStyle(rawValue: rawValue)
+                ?? .default
         }
-        let stops: [(Double, Double, Double)] = [
-            (1.00, 0.55, 0.38), // 橙粉
-            (0.98, 0.45, 0.72), // 粉紫
-            (0.45, 0.55, 1.00), // 蓝
-            (0.35, 0.90, 0.95), // 青
-        ]
-        let scaled = min(0.999, max(0, x)) * Double(stops.count - 1)
-        let index = Int(scaled)
-        let fraction = scaled - Double(index)
-        let a = stops[index]
-        let b = stops[min(index + 1, stops.count - 1)]
-        return Color(
-            red: a.0 + (b.0 - a.0) * fraction,
-            green: a.1 + (b.1 - a.1) * fraction,
-            blue: a.2 + (b.2 - a.2) * fraction
-        ).opacity(0.16 + 0.84 * intensity)
     }
 
-    private static func fraction(_ value: Double) -> Double {
-        value - floor(value)
-    }
-
-    private static func circularDistance(_ a: Double,
-                                         _ b: Double) -> Double {
-        let distance = abs(a - b)
-        return min(distance, 1 - distance)
-    }
-
-    private static func hash(x: Double, y: Double) -> Double {
-        let value = sin(x * 127.1 + y * 311.7) * 43758.5453
-        return fraction(value)
+    /// 周期相位 0...1（纯函数，单测覆盖）。
+    static func cyclePhase(time: Double, period: Double) -> Double {
+        guard period > 0 else { return 0 }
+        let value = time / period
+        return value - floor(value)
     }
 }
 
-/// 点阵网格上限：iPad 全屏按 15pt 间距有六千多点，
-/// 30fps 逐点算光晕会抢主线程，缓冲时越画越卡。
-/// 大屏自动放大间距封顶，样子不变、点数可控。
-enum BufferingDotGrid {
-    /// 总点数上限：手机全屏约 1456 点不变，
-    /// iPad 全屏六千多点按比例缩到上限内。
-    static let maxDots = 2400
-
-    static func size(width: Double, height: Double,
-                     compact: Bool) -> (columns: Int, rows: Int) {
-        let spacing = compact ? 7.0 : 15.0
-        var columns = max(8, Int(width / spacing))
-        var rows = max(5, Int(height / spacing))
-        if columns * rows > maxDots {
-            let scale = (Double(maxDots)
-                / Double(columns * rows)).squareRoot()
-            columns = max(8, Int(Double(columns) * scale))
-            rows = max(5, Int(Double(rows) * scale))
-        }
-        return (columns, rows)
-    }
+/// 六款共用的深海青配色：白热芯 + 青蓝光，不整屏彩虹。
+enum BufferingPalette {
+    static let core = Color.white
+    static let cyan = Color(red: 0.38, green: 0.86, blue: 1.0)
+    static let blue = Color(red: 0.16, green: 0.46, blue: 1.0)
+    static let deep = Color(red: 0.015, green: 0.05, blue: 0.11)
 }
 
-/// 点阵画布：设置预览与播放缓冲共用同一套绘制。
-struct BufferingDotMatrix: View {
+/// 缓冲动画画布：设置预览与播放缓冲共用。
+/// 30fps、每款几十个矢量元素；减动效时停在静态一帧。
+struct BufferingAnimationCanvas: View {
     var style: BufferingAnimationStyle
-    /// 预览小图点更密一点；全屏则疏一点，留黑。
+    /// 竖屏视频框/设置预览里图形收小、中心略上提，
+    /// 不压下方文案。
     var compact: Bool = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -349,52 +280,295 @@ struct BufferingDotMatrix: View {
 
     private func draw(in canvas: inout GraphicsContext,
                       size: CGSize, time: Double) {
-        guard size.width > 1, size.height > 1 else { return }
-        let grid = BufferingDotGrid.size(
-            width: Double(size.width),
-            height: Double(size.height), compact: compact)
-        let columns = grid.columns
-        let rows = grid.rows
-        let stepX = size.width / CGFloat(columns)
-        let stepY = size.height / CGFloat(rows)
-        let baseRadius = min(stepX, stepY) * (compact ? 0.16 : 0.13)
-
-        for row in 0..<rows {
-            let y = (Double(row) + 0.5) / Double(rows)
-            for column in 0..<columns {
-                let x = (Double(column) + 0.5) / Double(columns)
-                let intensity = style.intensity(x: x, y: y, time: time)
-                // 没光的点只留极淡的底点，黑仍然是主角。
-                let alpha = 0.045 + intensity * 0.955
-                let radius = baseRadius * (0.72 + intensity * 1.55)
-                let center = CGPoint(x: (CGFloat(column) + 0.5) * stepX,
-                                     y: (CGFloat(row) + 0.5) * stepY)
-                let rect = CGRect(x: center.x - radius,
-                                  y: center.y - radius,
-                                  width: radius * 2,
-                                  height: radius * 2)
-                let color = intensity > 0.03
-                    ? style.color(x: x, intensity: intensity)
-                    : Color.white.opacity(alpha)
-                if intensity > 0.55 {
-                    // 白热线芯外的大光晕：先画一层柔光。
-                    let glowRadius = radius * 3.4
-                    let glowRect = CGRect(
-                        x: center.x - glowRadius,
-                        y: center.y - glowRadius,
-                        width: glowRadius * 2,
-                        height: glowRadius * 2)
-                    canvas.fill(
-                        Path(ellipseIn: glowRect),
-                        with: .color(color.opacity(0.10 * intensity)))
-                }
-                canvas.fill(Path(ellipseIn: rect), with: .color(color))
-            }
+        guard size.width > 8, size.height > 8 else { return }
+        let unit = min(size.width, size.height)
+        let center = CGPoint(
+            x: size.width / 2,
+            y: size.height * (compact ? 0.46 : 0.44))
+        switch style {
+        case .flowRing:
+            drawFlowRing(in: &canvas, center: center,
+                         radius: unit * 0.20, time: time)
+        case .breathingDots:
+            drawBreathingDots(in: &canvas, center: center,
+                              unit: unit, time: time)
+        case .ripple:
+            drawRipple(in: &canvas, center: center,
+                       maxRadius: unit * 0.26, time: time)
+        case .starOrbit:
+            drawStarOrbit(in: &canvas, center: center,
+                          radius: unit * 0.23, time: time)
+        case .ribbon:
+            drawRibbon(in: &canvas, center: center,
+                       size: size, unit: unit, time: time)
+        case .droplet:
+            drawDroplet(in: &canvas, center: center,
+                        unit: unit, time: time)
         }
+    }
+
+    /// 光点：外晕 + 中晕 + 白芯三层同心圆代替模糊滤镜。
+    private func glowDot(in canvas: inout GraphicsContext,
+                         center: CGPoint, radius: CGFloat,
+                         opacity: Double) {
+        for (scale, alpha) in [(3.2, 0.10), (1.9, 0.22), (1.0, 0.95)] {
+            let r = radius * CGFloat(scale)
+            canvas.fill(
+                Path(ellipseIn: CGRect(x: center.x - r,
+                                       y: center.y - r,
+                                       width: r * 2, height: r * 2)),
+                with: .color((scale == 1.0
+                              ? BufferingPalette.core
+                              : BufferingPalette.cyan)
+                    .opacity(alpha * opacity)))
+        }
+    }
+
+    /// 01 流光环：细环打底，亮弧带拖尾旋转，头上白热点。
+    private func drawFlowRing(in canvas: inout GraphicsContext,
+                              center: CGPoint, radius: CGFloat,
+                              time: Double) {
+        let ring = Path(ellipseIn: CGRect(
+            x: center.x - radius, y: center.y - radius,
+            width: radius * 2, height: radius * 2))
+        canvas.stroke(ring,
+                      with: .color(BufferingPalette.blue.opacity(0.35)),
+                      lineWidth: max(1, radius * 0.02))
+        // 拖尾：24 小段弧，越靠头越亮越粗。
+        let head = time * 1.9
+        let segments = 24
+        for index in 0..<segments {
+            let t = Double(index) / Double(segments)
+            let start = head - t * 1.9
+            var arc = Path()
+            arc.addArc(center: center, radius: radius,
+                       startAngle: .radians(start - 0.09),
+                       endAngle: .radians(start), clockwise: false)
+            canvas.stroke(
+                arc,
+                with: .color(BufferingPalette.cyan
+                    .opacity(0.85 * pow(1 - t, 1.6))),
+                style: StrokeStyle(
+                    lineWidth: max(1, radius * 0.045 * (1 - t * 0.7)),
+                    lineCap: .round))
+        }
+        let headPoint = CGPoint(
+            x: center.x + radius * CGFloat(cos(head)),
+            y: center.y + radius * CGFloat(sin(head)))
+        glowDot(in: &canvas, center: headPoint,
+                radius: radius * 0.045, opacity: 1)
+    }
+
+    /// 02 呼吸点：三颗光点依次呼吸缩放，脚下淡淡光影。
+    private func drawBreathingDots(in canvas: inout GraphicsContext,
+                                   center: CGPoint, unit: CGFloat,
+                                   time: Double) {
+        let shadow = CGRect(x: center.x - unit * 0.26,
+                            y: center.y + unit * 0.13,
+                            width: unit * 0.52, height: unit * 0.045)
+        canvas.fill(Path(ellipseIn: shadow),
+                    with: .color(BufferingPalette.blue.opacity(0.16)))
+        for index in 0..<3 {
+            let wave = 0.5 + 0.5 * sin(time * 2.4
+                                       - Double(index) * 0.9)
+            let x = center.x + CGFloat(index - 1) * unit * 0.17
+            glowDot(in: &canvas,
+                    center: CGPoint(x: x, y: center.y),
+                    radius: unit * (0.016 + 0.020 * CGFloat(wave)),
+                    opacity: 0.35 + 0.65 * wave)
+        }
+    }
+
+    /// 03 涟漪：同心圆一圈圈扩散变淡，中心白热点。
+    private func drawRipple(in canvas: inout GraphicsContext,
+                            center: CGPoint, maxRadius: CGFloat,
+                            time: Double) {
+        for index in 0..<4 {
+            let phase = BufferingAnimationStyle.cyclePhase(
+                time: time + Double(index) * 0.65, period: 2.6)
+            let radius = maxRadius * CGFloat(0.18 + 0.82 * phase)
+            let ring = Path(ellipseIn: CGRect(
+                x: center.x - radius, y: center.y - radius,
+                width: radius * 2, height: radius * 2))
+            canvas.stroke(
+                ring,
+                with: .color(BufferingPalette.cyan
+                    .opacity(0.75 * (1 - phase))),
+                lineWidth: max(1, maxRadius * 0.012))
+        }
+        glowDot(in: &canvas, center: center,
+                radius: maxRadius * 0.055, opacity: 1)
+    }
+
+    /// 04 星轨：细圆轨 + 小星点拖尾沿轨运行，头上星芒。
+    private func drawStarOrbit(in canvas: inout GraphicsContext,
+                               center: CGPoint, radius: CGFloat,
+                               time: Double) {
+        let orbit = Path(ellipseIn: CGRect(
+            x: center.x - radius, y: center.y - radius,
+            width: radius * 2, height: radius * 2))
+        canvas.stroke(orbit,
+                      with: .color(BufferingPalette.blue.opacity(0.4)),
+                      lineWidth: max(1, radius * 0.012))
+        let head = -time * 1.35
+        for index in 0..<18 {
+            let t = Double(index) / 18
+            let angle = head + t * 1.7
+            let point = CGPoint(
+                x: center.x + radius * CGFloat(cos(angle)),
+                y: center.y + radius * CGFloat(sin(angle)))
+            let r = radius * CGFloat(0.028 * (1 - t) + 0.006)
+            canvas.fill(
+                Path(ellipseIn: CGRect(x: point.x - r,
+                                       y: point.y - r,
+                                       width: r * 2, height: r * 2)),
+                with: .color(BufferingPalette.cyan
+                    .opacity(0.9 * (1 - t))))
+        }
+        let headPoint = CGPoint(
+            x: center.x + radius * CGFloat(cos(head)),
+            y: center.y + radius * CGFloat(sin(head)))
+        glowDot(in: &canvas, center: headPoint,
+                radius: radius * 0.035, opacity: 1)
+        // 星芒十字线。
+        let spark = radius * 0.16
+        var cross = Path()
+        cross.move(to: CGPoint(x: headPoint.x - spark,
+                               y: headPoint.y))
+        cross.addLine(to: CGPoint(x: headPoint.x + spark,
+                                  y: headPoint.y))
+        cross.move(to: CGPoint(x: headPoint.x,
+                               y: headPoint.y - spark))
+        cross.addLine(to: CGPoint(x: headPoint.x,
+                                  y: headPoint.y + spark))
+        canvas.stroke(cross,
+                      with: .color(BufferingPalette.core.opacity(0.8)),
+                      lineWidth: max(1, radius * 0.01))
+        glowDot(in: &canvas, center: center,
+                radius: radius * 0.03, opacity: 0.8)
+    }
+
+    /// 05 光带：玻璃进度条里斜向光带来回扫过。
+    /// 条内填充只是呼吸明暗，不冒充真实缓冲百分比。
+    private func drawRibbon(in canvas: inout GraphicsContext,
+                            center: CGPoint, size: CGSize,
+                            unit: CGFloat, time: Double) {
+        let width = min(size.width * 0.72, unit * 2.1)
+        let height = max(14, unit * 0.13)
+        let rect = CGRect(x: center.x - width / 2,
+                          y: center.y - height / 2,
+                          width: width, height: height)
+        let track = Path(roundedRect: rect,
+                         cornerRadius: height / 2)
+        canvas.fill(track,
+                    with: .color(BufferingPalette.deep.opacity(0.75)))
+        canvas.stroke(track,
+                      with: .color(BufferingPalette.cyan.opacity(0.45)),
+                      lineWidth: 1)
+        let inner = rect.insetBy(dx: height * 0.18,
+                                 dy: height * 0.18)
+        let innerPath = Path(roundedRect: inner,
+                             cornerRadius: inner.height / 2)
+        let breath = 0.55 + 0.45 * sin(time * 1.8)
+        canvas.fill(
+            innerPath,
+            with: .linearGradient(
+                Gradient(colors: [
+                    BufferingPalette.cyan.opacity(0.25 + 0.35 * breath),
+                    BufferingPalette.blue.opacity(0.55),
+                ]),
+                startPoint: CGPoint(x: inner.minX, y: inner.midY),
+                endPoint: CGPoint(x: inner.maxX, y: inner.midY)))
+        // 斜光带：裁进条内，左右往返扫。
+        var clipped = canvas
+        clipped.clip(to: innerPath)
+        let phase = BufferingAnimationStyle.cyclePhase(
+            time: time, period: 2.2)
+        let sweepX = inner.minX - inner.width * 0.25
+            + inner.width * 1.5 * CGFloat(phase)
+        let band = inner.width * 0.16
+        var beam = Path()
+        beam.move(to: CGPoint(x: sweepX, y: inner.maxY + height))
+        beam.addLine(to: CGPoint(x: sweepX + band,
+                                 y: inner.maxY + height))
+        beam.addLine(to: CGPoint(x: sweepX + band + height * 1.6,
+                                 y: inner.minY - height))
+        beam.addLine(to: CGPoint(x: sweepX + height * 1.6,
+                                 y: inner.minY - height))
+        beam.closeSubpath()
+        clipped.fill(beam,
+                     with: .color(BufferingPalette.core.opacity(0.5)))
+    }
+
+    /// 06 水滴：玻璃水滴形变脉动，脚下涟漪椭圆。
+    private func drawDroplet(in canvas: inout GraphicsContext,
+                             center: CGPoint, unit: CGFloat,
+                             time: Double) {
+        let pulse = 1 + 0.045 * sin(time * 2.2)
+        let height = unit * 0.44 * CGFloat(pulse)
+        let width = height * 0.68
+        let top = CGPoint(x: center.x,
+                          y: center.y - height * 0.58)
+        let bottomY = center.y + height * 0.42
+        // 脚下涟漪。
+        for index in 0..<3 {
+            let phase = BufferingAnimationStyle.cyclePhase(
+                time: time + Double(index) * 0.8, period: 2.4)
+            let rx = width * CGFloat(0.55 + 0.85 * phase)
+            let ry = rx * 0.22
+            let ring = Path(ellipseIn: CGRect(
+                x: center.x - rx, y: bottomY - ry,
+                width: rx * 2, height: ry * 2))
+            canvas.stroke(
+                ring,
+                with: .color(BufferingPalette.cyan
+                    .opacity(0.55 * (1 - phase))),
+                lineWidth: max(1, unit * 0.006))
+        }
+        // 水滴轮廓：尖顶 + 圆肚，两段贝塞尔。
+        var drop = Path()
+        drop.move(to: top)
+        drop.addCurve(
+            to: CGPoint(x: center.x, y: bottomY),
+            control1: CGPoint(x: center.x + width * 0.52,
+                              y: center.y - height * 0.05),
+            control2: CGPoint(x: center.x + width * 0.5,
+                              y: bottomY - height * 0.08))
+        drop.addCurve(
+            to: top,
+            control1: CGPoint(x: center.x - width * 0.5,
+                              y: bottomY - height * 0.08),
+            control2: CGPoint(x: center.x - width * 0.52,
+                              y: center.y - height * 0.05))
+        canvas.fill(
+            drop,
+            with: .linearGradient(
+                Gradient(colors: [
+                    BufferingPalette.cyan.opacity(0.10),
+                    BufferingPalette.blue.opacity(0.38),
+                    BufferingPalette.cyan.opacity(0.55),
+                ]),
+                startPoint: top,
+                endPoint: CGPoint(x: center.x, y: bottomY)))
+        canvas.stroke(
+            drop,
+            with: .color(BufferingPalette.cyan.opacity(0.85)),
+            lineWidth: max(1, unit * 0.008))
+        // 左上高光 + 肚里小光点，玻璃感。
+        let highlight = CGRect(
+            x: center.x - width * 0.30,
+            y: center.y - height * 0.02,
+            width: width * 0.13, height: height * 0.30)
+        canvas.fill(Path(ellipseIn: highlight),
+                    with: .color(BufferingPalette.core.opacity(0.35)))
+        glowDot(in: &canvas,
+                center: CGPoint(x: center.x + width * 0.14,
+                                y: bottomY - height * 0.20),
+                radius: unit * 0.014, opacity: 0.9)
     }
 }
 
-/// 播放页缓冲层：刚进入（initial）整屏黑底点阵；
+/// 播放页缓冲层：刚进入（initial）整屏深海底 + 动画；
 /// 播到一半卡住（rebuffer）半透明压在画面上，不遮死视频。
 struct PlaybackBufferingOverlay: View {
     var style: BufferingAnimationStyle
@@ -439,55 +613,49 @@ struct PlaybackBufferingOverlay: View {
 
     var body: some View {
         ZStack {
-            Color.black.opacity(isInitial ? 1 : 0.62)
-                .ignoresSafeArea(isCompact ? [] : .all)
-            if style == .classic {
-                VStack(spacing: isCompact ? 8 : 16) {
-                    ProgressView()
-                        .controlSize(isCompact ? .regular : .large)
-                        .tint(.white)
-                    Text(label)
-                        .font((isCompact
-                               ? Font.caption : Font.subheadline)
-                            .weight(.medium))
-                        .foregroundStyle(.white.opacity(0.82))
-                    statsLines(opacity: 0.65)
-                }
-                .padding(.bottom, isCompact ? 44 : 0)
-            } else {
-                BufferingDotMatrix(style: style,
-                                   compact: isCompact)
+            if isInitial {
+                LinearGradient(
+                    colors: [BufferingPalette.deep,
+                             Color(red: 0.01, green: 0.03,
+                                   blue: 0.07)],
+                    startPoint: .top, endPoint: .bottom)
                     .ignoresSafeArea(isCompact ? [] : .all)
-                VStack(spacing: isCompact ? 4 : 8) {
-                    Spacer()
-                    if !isCompact {
-                        Text("Muse One")
-                            .font(.headline.weight(.semibold))
-                            .tracking(3)
-                            .foregroundStyle(.white.opacity(0.92))
-                    }
-                    Text(label)
-                        .font(isCompact
-                              ? Font.caption : Font.subheadline)
-                        .foregroundStyle(.white.opacity(0.68))
-                    statsLines(opacity: 0.72)
-                    if !isCompact, !title.isEmpty {
-                        Text(title)
-                            .font(.caption)
-                            .foregroundStyle(.white.opacity(0.45))
-                            .lineLimit(1)
-                            .padding(.horizontal, 32)
-                    }
-                }
-                // 全屏底部控制条占约 110pt：文案抬到控制条
-                // 上方，网速/已加载/片名不被圆形键盖住
-                // （2026-12-25 真机截图里只露半行）。竖屏
-                // 视频框矮，只留进度条一行高度。
-                .padding(.bottom,
-                         PlaybackBufferingLogic
-                            .overlayBottomPadding(
-                                isCompact: isCompact))
+            } else {
+                Color.black.opacity(0.62)
+                    .ignoresSafeArea(isCompact ? [] : .all)
             }
+            BufferingAnimationCanvas(style: style,
+                                     compact: isCompact)
+                .ignoresSafeArea(isCompact ? [] : .all)
+            VStack(spacing: isCompact ? 4 : 8) {
+                Spacer()
+                if !isCompact {
+                    Text("Muse One")
+                        .font(.headline.weight(.semibold))
+                        .tracking(3)
+                        .foregroundStyle(.white.opacity(0.92))
+                }
+                Text(label)
+                    .font(isCompact
+                          ? Font.caption : Font.subheadline)
+                    .foregroundStyle(.white.opacity(0.68))
+                statsLines(opacity: 0.72)
+                if !isCompact, !title.isEmpty {
+                    Text(title)
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.45))
+                        .lineLimit(1)
+                        .padding(.horizontal, 32)
+                }
+            }
+            // 全屏底部控制条占约 110pt：文案抬到控制条
+            // 上方，网速/已加载/片名不被圆形键盖住
+            // （2026-12-25 真机截图里只露半行）。竖屏
+            // 视频框矮，只留进度条一行高度。
+            .padding(.bottom,
+                     PlaybackBufferingLogic
+                        .overlayBottomPadding(
+                            isCompact: isCompact))
         }
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
@@ -495,20 +663,17 @@ struct PlaybackBufferingOverlay: View {
     }
 }
 
-/// 设置页里的小预览（16:9 黑底点阵，和真机缓冲同一画法）。
+/// 设置页里的小预览（深海底 + 同款动画，和真机缓冲同一画法）。
 struct BufferingAnimationPreview: View {
     var style: BufferingAnimationStyle
 
     var body: some View {
         ZStack {
-            Color.black
-            if style == .classic {
-                ProgressView()
-                    .controlSize(.small)
-                    .tint(.white)
-            } else {
-                BufferingDotMatrix(style: style, compact: true)
-            }
+            LinearGradient(
+                colors: [BufferingPalette.deep,
+                         Color(red: 0.01, green: 0.03, blue: 0.07)],
+                startPoint: .top, endPoint: .bottom)
+            BufferingAnimationCanvas(style: style, compact: true)
         }
         .aspectRatio(16 / 9, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: 12))

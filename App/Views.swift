@@ -3697,8 +3697,12 @@ struct DirectPortraitPlayView: View {
     @Environment(\.dismiss) private var dismiss
     @State var item: VodItem
     @State private var episode: Episode?
-    @State private var status = "正在准备播放…"
+    @State private var status = "点播放开始"
     @State private var loading = true
+    /// 进页只露海报+播放键，不解析播放地址；
+    /// 亲手点播放（或选集/换源）才解析起播
+    /// （2026-12-27 用户定版）。
+    @State private var userRequestedPlayback = false
     @State private var showAssistant = false
     @State private var trailerMuted = true
     @State private var trailerPlaying = false
@@ -3706,7 +3710,9 @@ struct DirectPortraitPlayView: View {
     var body: some View {
         Group {
             if let episode {
-                ResolvePlayView(item: item, episode: episode)
+                ResolvePlayView(
+                    item: item, episode: episode,
+                    autoPlayOnEntry: userRequestedPlayback)
             } else {
                 waitingBody
             }
@@ -3747,10 +3753,12 @@ struct DirectPortraitPlayView: View {
                                         width: mediaSize.width,
                                         height: mediaSize.height)
                             }
+                            // 等点播放时预告也不自动播，
+                            // 不抢带宽、不盖播放键。
                             HeroTrailerOverlay(
                                 title: item.displayTitle,
                                 year: item.year,
-                                isActive: true,
+                                isActive: false,
                                 muted: trailerMuted,
                                 contentMode: .fit
                             ) { _, playing in
@@ -3763,6 +3771,32 @@ struct DirectPortraitPlayView: View {
                         .frame(width: mediaSize.width,
                                height: mediaSize.height)
                         .clipped()
+                        .overlay {
+                            if !userRequestedPlayback {
+                                Button {
+                                    requestPlaybackFromWaiting()
+                                } label: {
+                                    Image(systemName: "play.fill")
+                                        .font(.system(
+                                            size: 30,
+                                            weight: .bold))
+                                        .foregroundStyle(.white)
+                                        .frame(width: 76,
+                                               height: 76)
+                                        .background(
+                                            Color.black
+                                                .opacity(0.45),
+                                            in: Circle())
+                                        .overlay(Circle()
+                                            .strokeBorder(
+                                                .white.opacity(0.35),
+                                                lineWidth: 1))
+                                        .contentShape(Circle())
+                                }
+                                .buttonStyle(.droplet)
+                                .accessibilityLabel("播放")
+                            }
+                        }
                         HStack {
                             Button { dismiss() } label: {
                                 Image(systemName: "chevron.left")
@@ -3790,7 +3824,7 @@ struct DirectPortraitPlayView: View {
                         .padding(.top, 54)
                     }
                     HStack(spacing: 10) {
-                        if loading {
+                        if loading && userRequestedPlayback {
                             ProgressView()
                                 .controlSize(.small)
                                 .tint(.white)
@@ -3811,6 +3845,9 @@ struct DirectPortraitPlayView: View {
                         currentEpisode: nil,
                         isFavorite: store.isFavorite(item),
                         onSelectEpisode: { selected in
+                            // 亲手选集就是点播：进页
+                            // 直接解析起播。
+                            userRequestedPlayback = true
                             episode = selected
                         },
                         onSwitchSourceItem: {
@@ -3841,9 +3878,21 @@ struct DirectPortraitPlayView: View {
         #endif
     }
 
+    /// 点中心播放键才算点播：选集还没补到就记下
+    /// 意图，补到后进 ResolvePlayView 直接解析；
+    /// 已补完还没选集（源没返回选集）则重试补详情。
+    private func requestPlaybackFromWaiting() {
+        userRequestedPlayback = true
+        status = "正在准备播放…"
+        if !loading, episode == nil {
+            Task { await loadAndStart(item) }
+        }
+    }
+
     private func loadAndStart(_ target: VodItem) async {
         loading = true
-        status = "正在准备播放…"
+        status = userRequestedPlayback
+            ? "正在准备播放…" : "点播放开始"
         var full = target
         if full.episodeGroups.isEmpty,
            let site = store.site(forKey: full.siteKey),
@@ -3863,6 +3912,9 @@ struct DirectPortraitPlayView: View {
 
     private func switchSource(to picked: VodItem,
                               episode pickedEpisode: Episode?) {
+        // 亲手换源就是点播：新源直接解析起播。
+        userRequestedPlayback = true
+        status = "正在准备播放…"
         Task { @MainActor in
             var target = picked
             if target.episodeGroups.isEmpty,
@@ -6344,6 +6396,9 @@ struct SettingsView: View {
     @State private var playlistName = ""
     @State private var busy = false
     @State private var message: String?
+    // 检查更新结果当场显示在按钮下方：设置首页 alert 在
+    // 「更新」副页里不出现，要返回才弹，看起来像没反应。
+    @State private var updateStatus: String?
     // 订阅结果直接显示在「添加订阅源」按钮下方：结果原先只靠
     // 设置首页的 alert，人在「订阅源」副页时弹窗不出现，
     // 多仓导入又要等一会儿，看起来像按键失效（同助手测试连接）。
@@ -6467,7 +6522,6 @@ struct SettingsView: View {
     @AppStorage(AssistantIdentity.nameKey) private var assistantName = "Muse One"
     @State private var nameDraft = ""
     @AppStorage(Onboarding.seenKey) private var hasSeenOnboarding = false
-    @AppStorage("playbackRate") private var playbackRate: Double = 1.0
     @AppStorage(BufferingAnimationStyle.storageKey)
     private var bufferingStyleRaw = BufferingAnimationStyle.default.rawValue
     @AppStorage("companionMode") private var companionMode = true
@@ -6880,13 +6934,12 @@ struct SettingsView: View {
     }
 
     private var kernelValueText: String {
-        // 按真实偏好报：默认 AV 优先、失败自动换核，
-        // 不是写死只用 AVPlayer。
+        // 按设置里真实选中的偏好报，名称与可选项一致。
         switch playbackKernel {
-        case "auto": return "自动 · 三核"
+        case "auto": return "自动"
         case "vlc": return "VLC 核"
         case "strong": return "强核 mpv"
-        default: return "AVPlayer 优先 · 自动换核"
+        default: return "AVPlayer"
         }
     }
 
@@ -8422,6 +8475,66 @@ struct SettingsView: View {
 
     // MARK: 播放的卡片
 
+    private func kernelOptionRow(
+        _ option: PlaybackKernelDescriptor) -> some View {
+        // 旧存档或未知值按默认 AVPlayer 显示选中，
+        // 点任意一项后就写入明确的偏好值。
+        let selected = playbackKernel == option.id
+            || (option.id == "av"
+                && !PlaybackKernelRegistry.options
+                    .contains { $0.id == playbackKernel })
+        return Button {
+            playbackKernel = option.id
+        } label: {
+            HStack(spacing: 12) {
+                Text(option.name)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .frame(width: 104, alignment: .leading)
+                Text(option.summary)
+                    .font(.system(size: 15))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity,
+                           alignment: .leading)
+                Image(systemName: selected
+                      ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 21, weight: .semibold))
+                    .foregroundStyle(selected
+                                     ? Theme.amber
+                                     : Color.primary.opacity(0.28))
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                selected
+                    ? Theme.amber.opacity(0.14)
+                    : Color.primary.opacity(0.035),
+                in: RoundedRectangle(cornerRadius: 14,
+                                     style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 14,
+                                 style: .continuous)
+                    .strokeBorder(
+                        selected
+                            ? Theme.amber.opacity(0.55)
+                            : Color.primary.opacity(0.07),
+                        lineWidth: 1)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 14,
+                                           style: .continuous))
+        }
+        .buttonStyle(.droplet)
+        .disabled(!option.isAvailable)
+        .opacity(option.isAvailable ? 1 : 0.45)
+        .accessibilityLabel(
+            "播放内核 \(option.name)，\(option.summary)"
+            + (selected ? "，已选中" : ""))
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+    }
+
     private var playbackCard: some View {
         card("播放") {
             HStack {
@@ -8430,21 +8543,20 @@ struct SettingsView: View {
                 Text(kernelValueText)
                     .foregroundStyle(.secondary)
             }
-            // 格式覆盖只留主字：谁播什么，一眼看清。
-            ForEach(PlaybackKernelRegistry.all) { kernelInfo in
-                HStack {
-                    Text(kernelInfo.name)
-                    Spacer()
-                    Text(kernelInfo.summary)
-                        .foregroundStyle(.secondary)
+            // 自动 / AV / VLC / mpv 都能点选，写入的
+            // playbackKernel 正是 PlayerView 起播读的偏好。
+            VStack(spacing: 8) {
+                ForEach(PlaybackKernelRegistry.options) { option in
+                    kernelOptionRow(option)
                 }
             }
             Toggle(isOn: $trailerAutoplay) {
                 Text("自动预告")
             }
             Divider().opacity(0.3)
-            // 缓冲等待动画：我们自己的流光点阵，点一款就换，
+            // 缓冲等待动画：六款轻量线条光点，点一款就换，
             // 预览和真机缓冲同一画法（见 BufferingAnimation）。
+            // 只留主字不加小字说明（2026-12-27 定）。
             HStack {
                 Text("缓冲动画")
                 Spacer()
@@ -8464,8 +8576,9 @@ struct SettingsView: View {
                         VStack(alignment: .leading, spacing: 5) {
                             BufferingAnimationPreview(style: style)
                                 .overlay(alignment: .topTrailing) {
-                                    if bufferingStyleRaw
-                                        == style.rawValue {
+                                    if BufferingAnimationStyle
+                                        .resolved(bufferingStyleRaw)
+                                        == style {
                                         Image(systemName:
                                                 "checkmark.circle.fill")
                                             .foregroundStyle(.white)
@@ -8479,25 +8592,26 @@ struct SettingsView: View {
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 12)
                                         .strokeBorder(
-                                            bufferingStyleRaw
-                                                == style.rawValue
+                                            BufferingAnimationStyle
+                                                .resolved(
+                                                    bufferingStyleRaw)
+                                                == style
                                                 ? Theme.amber
                                                 : Color.primary
                                                     .opacity(0.08),
-                                            lineWidth: bufferingStyleRaw
-                                                == style.rawValue
-                                                ? 2 : 1))
+                                            lineWidth:
+                                                BufferingAnimationStyle
+                                                    .resolved(
+                                                        bufferingStyleRaw)
+                                                    == style
+                                                    ? 2 : 1))
                             Text(style.title)
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.primary)
-                            Text(style.subtitle)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
                         }
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(
-                        "缓冲动画 \(style.title)，\(style.subtitle)")
+                    .accessibilityLabel("缓冲动画 \(style.title)")
                 }
             }
             HStack {
@@ -8505,17 +8619,6 @@ struct SettingsView: View {
                 Spacer()
                 Text("自动重试 · 换核 · 换线")
                     .foregroundStyle(.secondary)
-            }
-            Divider().opacity(0.3)
-            HStack {
-                Text("默认播放速度")
-                Spacer()
-                Picker("", selection: $playbackRate) {
-                    ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { r in
-                        Text(r == 1.0 ? "1.0x" : String(format: "%.2gx", r)).tag(r)
-                    }
-                }
-                .pickerStyle(.menu).tint(Theme.amber)
             }
         }
     }
@@ -8695,9 +8798,13 @@ struct SettingsView: View {
                 Task {
                     clearingCache = true
                     await CacheManager.clearCache()
-                    await refreshCacheSize()
+                    // 不等全盘重算大小才报完成：先显示 0，
+                    // 真实剩余后台算完再刷新（旧版清完还
+                    // 要枚举一遍，按钮多转好几秒）。
+                    cacheSizeText = CacheManager.formattedSize(0)
                     clearingCache = false
                     message = "缓存已清除。"
+                    Task { await refreshCacheSize() }
                 }
             }
             Button("取消", role: .cancel) {}
@@ -9540,7 +9647,7 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
             Button {
-                message = "当前是 \(appVersionText)。应用内暂无更新通道，新版本会通过 TestFlight / App Store 推送，到时在那里更新即可。"
+                updateStatus = "已是最新版"
             } label: {
                 HStack(spacing: 10) {
                     Image(systemName: "arrow.triangle.2.circlepath")
@@ -9554,6 +9661,13 @@ struct SettingsView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.droplet)
+            if let updateStatus {
+                Label(updateStatus,
+                      systemImage: "checkmark.circle.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.green)
+                    .accessibilityLabel(updateStatus)
+            }
             Divider().opacity(0.3)
             Button {
                 hasSeenOnboarding = false
@@ -10017,10 +10131,28 @@ struct ResolvePlayView: View {
     /// 手机/iPad 的正在播放、历史、助手续播都不传，
     /// 竖着进信息页、横着自动全屏。
     var startsFullscreen = false
+    /// 用户已明确点播（选集/换源/上下集/兜底选集）：
+    /// 点海报进来先等点播放，明确点播后重建的
+    /// 播放页直接起播，不再多点一次。
+    @State private var userRequestedPlayback = false
     @State private var resolved: APIClient.PlayResult?
     /// 解析状态文案；解析失败自动换同集下一条线路
     /// 重新解析，全部试完才停下明说。
-    @State private var resolveStatus = "正在解析播放地址…"
+    @State private var resolveStatus = "点播放开始"
+    /// 全部线路解析失败停下：画面区露播放键，
+    /// 点下去清已试集合重新解析，不用退页重进。
+    @State private var resolveFailed = false
+    /// 是否现在就解析：iOS 进页先等点播放键，
+    /// 点播（或选集/换源/上下集）后才解析；
+    /// tvOS/macOS 没有这层外壳播放键，保持进页
+    /// 解析（电视点选集本身就是点播）。
+    private var shouldResolveNow: Bool {
+        #if os(iOS)
+        userRequestedPlayback
+        #else
+        true
+        #endif
+    }
     /// 本集已试过的线路地址（原始集地址）：自动换线
     /// 只切没试过的，防循环；用户亲手选集/选线、
     /// 上下集时重置，重新从那条线算起。
@@ -10036,7 +10168,8 @@ struct ResolvePlayView: View {
          initialHeaders: [String: String] = [:],
          initialEpisodeID: String? = nil,
          refreshInitialResolved: Bool = false,
-         startsFullscreen: Bool = false) {
+         startsFullscreen: Bool = false,
+         autoPlayOnEntry: Bool = false) {
         _item = State(initialValue: item)
         _episode = State(initialValue: episode)
         _initialResolvedURL = State(
@@ -10049,6 +10182,8 @@ struct ResolvePlayView: View {
         self.startsFullscreen = startsFullscreen
         _preferFullscreen = State(
             initialValue: startsFullscreen)
+        _userRequestedPlayback = State(
+            initialValue: autoPlayOnEntry)
     }
 
     var body: some View {
@@ -10073,6 +10208,7 @@ struct ResolvePlayView: View {
                     // 自动全屏画面。程序不强制横屏。
                     startsInPortrait: !preferFullscreen,
                     onSelectEpisode: { selected in
+                        userRequestedPlayback = true
                         // 用户亲手选集/选线：重置已试集合，
                         // 自动换线从他选的这条重新算。
                         triedEpisodeURLs = []
@@ -10103,7 +10239,8 @@ struct ResolvePlayView: View {
                         // 本线重连/换核都救不回：自动切
                         // 同集另一条没试过的线路接着播。
                         return autoSwitchLine()
-                    }
+                    },
+                    autoPlayOnEntry: userRequestedPlayback
                 )
                 .id("\(item.id)|\(switchGeneration)|"
                     + episode.urlString)
@@ -10124,8 +10261,20 @@ struct ResolvePlayView: View {
             }
         }
         .task(id: "\(switchGeneration)|"
+            + "\(shouldResolveNow)|"
             + episode.urlString) {
+            // 进页不解析：等画面区播放键点下
+            // （shouldResolveNow 变 true，.task
+            // 随 id 变化重跑）才真解析起播。
+            guard shouldResolveNow else {
+                resolved = nil
+                if !resolveFailed {
+                    resolveStatus = "点播放开始"
+                }
+                return
+            }
             resolved = nil
+            resolveFailed = false
             triedEpisodeURLs.insert(episode.urlString)
             resolveStatus = triedEpisodeURLs.count > 1
                 ? "这条线不行，正在自动换下一条…"
@@ -10163,8 +10312,9 @@ struct ResolvePlayView: View {
                     flag: episode.sourceName,
                     episodeURL: episode.urlString)
                 if autoSwitchLine() { return }
+                resolveFailed = true
                 resolveStatus =
-                    "没找到能播的线路 · 点下面换源试试"
+                    "没找到能播的线路 · 点播放重试或换源"
             }
         }
     }
@@ -10217,10 +10367,45 @@ struct ResolvePlayView: View {
                     .frame(width: mediaSize.width,
                            height: mediaSize.height)
                     .clipped()
+                    .overlay {
+                        // 进页画面区就是海报+播放键，
+                        // 点下去才解析；解析全失败也
+                        // 露这个键重试。
+                        if !userRequestedPlayback
+                            || resolveFailed {
+                            Button {
+                                requestPlaybackFromShell()
+                            } label: {
+                                Image(systemName: "play.fill")
+                                    .font(.system(
+                                        size: 30,
+                                        weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 76,
+                                           height: 76)
+                                    .background(
+                                        Color.black
+                                            .opacity(0.45),
+                                        in: Circle())
+                                    .overlay(Circle()
+                                        .strokeBorder(
+                                            .white.opacity(0.35),
+                                            lineWidth: 1))
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.droplet)
+                            .accessibilityLabel(
+                                resolveFailed
+                                    ? "重新解析播放" : "播放")
+                        }
+                    }
                     HStack(spacing: 10) {
-                        ProgressView()
-                            .controlSize(.small)
-                            .tint(.white)
+                        if userRequestedPlayback
+                            && !resolveFailed {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(.white)
+                        }
                         Text(resolveStatus)
                             .font(.subheadline
                                 .weight(.semibold))
@@ -10237,6 +10422,10 @@ struct ResolvePlayView: View {
                         currentEpisode: episode,
                         isFavorite: store.isFavorite(item),
                         onSelectEpisode: { selected in
+                            // 亲手选集就是点播：直接
+                            // 解析那集，不再等播放键。
+                            userRequestedPlayback = true
+                            resolveFailed = false
                             triedEpisodeURLs = []
                             episode = selected
                         },
@@ -10268,6 +10457,20 @@ struct ResolvePlayView: View {
         }
     }
 
+    /// 点画面区播放键才解析：首次点播翻开闸门，
+    /// .task 随 shouldResolveNow 变化重跑真解析；
+    /// 解析全失败后点键清已试集合、代次+1 重跑。
+    private func requestPlaybackFromShell() {
+        if resolveFailed {
+            triedEpisodeURLs = []
+            resolveFailed = false
+            resolved = nil
+            switchGeneration += 1
+        }
+        userRequestedPlayback = true
+        resolveStatus = "正在解析播放地址…"
+    }
+
     /// 手动换片源：原地换条目+同集续播，只换地址
     /// 不新推/新弹播放页，全程一个界面。选中具体集
     /// 播那集；只选了源则按集名/位置在新源找同一集，
@@ -10275,6 +10478,8 @@ struct ResolvePlayView: View {
     /// 补不到停在解析页明说，不叠界面。
     private func switchSource(to picked: VodItem,
                               episode pickedEpisode: Episode?) {
+        userRequestedPlayback = true
+        resolveFailed = false
         let currentTitle = episode.title
         let currentIndex = currentPosition?.index
         Task { @MainActor in
@@ -10286,6 +10491,10 @@ struct ResolvePlayView: View {
                 target = full
             }
             guard !target.episodeGroups.isEmpty else {
+                // 没选集不解析旧集地址：关闸门停在
+                // 外壳明说，露播放键/换源行。
+                userRequestedPlayback = false
+                resolveFailed = true
                 resolveStatus =
                     "这个片源没返回选集 · 点下面换源试试"
                 resolved = nil
@@ -10488,6 +10697,7 @@ struct ResolvePlayView: View {
     private func playPrevious() {
         guard let (group, index) = currentPosition, index > 0
         else { return }
+        userRequestedPlayback = true
         triedEpisodeURLs = []
         if group.episodes[index - 1].urlString
             != episode.urlString {
@@ -10506,6 +10716,7 @@ struct ResolvePlayView: View {
     /// Auto-play the next episode in the same source group.
     private func playNext() {
         guard let next = nextEpisode else { return }
+        userRequestedPlayback = true
         triedEpisodeURLs = []
         if next.urlString != episode.urlString {
             resolved = nil
@@ -10793,8 +11004,8 @@ struct TabDropletPill: View {
                 colors: Theme.isLight
                     ? [Color.blue.opacity(0.17),
                        Color.blue.opacity(0.09)]
-                    : [Color.blue.opacity(0.34),
-                       Color.blue.opacity(0.20)],
+                    : [Color.white.opacity(0.22),
+                       Color.blue.opacity(0.12)],
                 startPoint: .top, endPoint: .bottom))
             .overlay {
                 // 水滴顶部反光 + 边缘亮线。

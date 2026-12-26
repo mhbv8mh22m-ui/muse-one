@@ -187,7 +187,7 @@ enum CacheManager {
     /// Total cache size in bytes (Caches + temporary directory).
     /// URLCache's disk store lives inside Caches, so it is included.
     static func cacheSize() async -> Int64 {
-        await Task.detached(priority: .utility) {
+        await Task.detached(priority: .userInitiated) {
             var total: Int64 = 0
             for dir in cacheDirectories() {
                 total += directorySize(dir)
@@ -201,31 +201,110 @@ enum CacheManager {
     }
 
     /// One-tap clear: HTTP/image cache, Caches + tmp contents, web-view
-    /// data and in-memory plugin script/session caches.
+    /// cache and in-memory plugin script/session caches.
+    ///
+    /// 提速（2026-12-27 真机 233MB 清半天）：旧版三段串行且
+    /// 文件删除跑 .utility 低优先级、逐个删；网页数据还清
+    /// 全部类型（含 Cookie/本地存储）且回调不回来就永远
+    /// 「清除中…」。现在：网页缓存与文件删除并行、只清
+    /// 缓存类数据、文件摊平后并发删、网页清不完 5 秒
+    /// 先放行（后台继续清），界面不再干等。
     static func clearCache() async {
-        SharedHTTP.cache.removeAllCachedResponses()
-        PosterImageLoader.clearMemoryCache()
-        PluginEngine.clearCaches()
-        await Task.detached(priority: .utility) {
-            let fm = FileManager.default
-            for dir in cacheDirectories() {
-                guard let items = try? fm.contentsOfDirectory(
-                    at: dir, includingPropertiesForKeys: nil) else { continue }
-                for item in items {
-                    try? fm.removeItem(at: item)
-                }
-            }
+        async let web: Void = clearWebCache()
+        await Task.detached(priority: .userInitiated) {
+            SharedHTTP.cache.removeAllCachedResponses()
+            PosterImageLoader.clearMemoryCache()
+            PluginEngine.clearCaches()
+            deleteCacheFiles()
         }.value
-        #if os(iOS) || os(macOS)
-        await withCheckedContinuation { continuation in
-            WKWebsiteDataStore.default().removeData(
-                ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
-                modifiedSince: .distantPast
-            ) {
-                continuation.resume()
+        await web
+    }
+
+    /// 并发删 Caches + tmp 内容：先把目录摊平两层拿到
+    /// 足够多的工作项，再多路同时删；单个大目录
+    /// （URLCache 的 muse-http-cache）不再一条道删到底。
+    private static func deleteCacheFiles() {
+        let fm = FileManager.default
+        var topLevel: [URL] = []
+        for dir in cacheDirectories() {
+            if let items = try? fm.contentsOfDirectory(
+                at: dir, includingPropertiesForKeys: nil) {
+                topLevel.append(contentsOf: items)
             }
         }
+        var work = topLevel
+        for _ in 0..<2 where work.count < 256 {
+            var expanded: [URL] = []
+            var didExpand = false
+            for item in work {
+                let values = try? item.resourceValues(
+                    forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                if values?.isDirectory == true,
+                   values?.isSymbolicLink != true,
+                   let children = try? fm.contentsOfDirectory(
+                       at: item, includingPropertiesForKeys: nil),
+                   !children.isEmpty {
+                    expanded.append(contentsOf: children)
+                    didExpand = true
+                } else {
+                    expanded.append(item)
+                }
+            }
+            work = expanded
+            if !didExpand { break }
+        }
+        let workItems = work
+        DispatchQueue.concurrentPerform(
+            iterations: workItems.count) { index in
+            try? FileManager().removeItem(at: workItems[index])
+        }
+        // 摊平后剩下的空目录壳再扫一遍（已空，删得快）。
+        for item in topLevel {
+            try? fm.removeItem(at: item)
+        }
+    }
+
+    /// 只清网页缓存类数据，不动 Cookie / 本地存储
+    /// （清那些又慢又会把网页登录态清掉）。
+    /// 回调 5 秒不回来先放行，系统后台继续清。
+    private static func clearWebCache() async {
+        #if os(iOS) || os(macOS)
+        let types: Set<String> = [
+            WKWebsiteDataTypeDiskCache,
+            WKWebsiteDataTypeMemoryCache,
+            WKWebsiteDataTypeOfflineWebApplicationCache,
+            WKWebsiteDataTypeFetchCache,
+        ]
+        await withCheckedContinuation { continuation in
+            let gate = ResumeOnce(continuation)
+            WKWebsiteDataStore.default().removeData(
+                ofTypes: types,
+                modifiedSince: .distantPast
+            ) {
+                gate.resume()
+            }
+            DispatchQueue.global(qos: .userInitiated)
+                .asyncAfter(deadline: .now() + 5) {
+                    gate.resume()
+                }
+        }
         #endif
+    }
+
+    /// continuation 只恢复一次（清完回调与超时竞速）。
+    private final class ResumeOnce: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<Void, Never>?
+        init(_ continuation: CheckedContinuation<Void, Never>) {
+            self.continuation = continuation
+        }
+        func resume() {
+            lock.lock()
+            let pending = continuation
+            continuation = nil
+            lock.unlock()
+            pending?.resume()
+        }
     }
 
     private static func cacheDirectories() -> [URL] {

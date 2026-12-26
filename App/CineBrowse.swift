@@ -55,8 +55,8 @@ struct CineHeroActions: View {
         }
         .font(.headline)
         .foregroundStyle(.black)
-        .padding(.horizontal, 22)
-        .padding(.vertical, 11)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 14)
         .background(.white, in: Capsule())
         .shadow(color: .black.opacity(0.35), radius: 10, y: 3)
         .contentShape(Capsule())
@@ -69,14 +69,14 @@ struct CineHeroActions: View {
         }
         .font(.headline)
         .foregroundStyle(.white)
-        .padding(.horizontal, 20)
-        .padding(.vertical, 11)
-        .liquidGlassCapsule(onDark: true)
+        .padding(.horizontal, 22)
+        .padding(.vertical, 14)
+        .liquidGlassCapsule(onDark: true, clear: true)
         .contentShape(Capsule())
     }
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             if let onPrimary {
                 Button(action: onPrimary) { primaryLabel }
                     .buttonStyle(.droplet)

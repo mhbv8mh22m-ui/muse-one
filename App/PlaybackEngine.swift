@@ -51,15 +51,23 @@ enum PlaybackKernelRegistry {
     /// ASS 特效字幕 / 杜比视界 / 怪格式。
     static let all: [PlaybackKernelDescriptor] = [
         .init(id: "av", name: "AVPlayer", isAvailable: true,
-              summary: "优先用，HLS / MP4 / MOV",
+              summary: "优先系统核，播不了自动换核",
               strengths: ["画中画", "AirPlay", "自适应清晰度", "HDR"]),
         .init(id: "vlc", name: "VLC 核", isAvailable: true,
-              summary: "MKV / TS / RTSP 等兼容兜底",
+              summary: "手动用 VLC，MKV / TS / RTSP 兼容广",
               strengths: ["格式广", "直播协议", "内嵌字幕/音轨"]),
         .init(id: "strong", name: "强核 mpv", isAvailable: true,
-              summary: "ASS 特效字幕 / 杜比视界 / 终极兜底",
+              summary: "手动用 mpv，ASS / 杜比视界 / 兜底",
               strengths: ["特效字幕", "色调映射", "多音轨", "超分"]),
     ]
+
+    /// 设置页可选偏好：自动 + 三核。id 直接写入
+    /// playbackKernel，PlayerView 起播时按同一值选核。
+    static let options: [PlaybackKernelDescriptor] = [
+        .init(id: "auto", name: "自动", isAvailable: true,
+              summary: "按格式在三核里选，失败自动换核",
+              strengths: ["格式路由", "失败换核", "失败换线"]),
+    ] + all
 
     static func descriptor(id: String) -> PlaybackKernelDescriptor? {
         all.first { $0.id == id }

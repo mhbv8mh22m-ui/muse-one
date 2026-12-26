@@ -1182,6 +1182,21 @@ extension MuseTests {
                 maxPixel: PosterImageLoader.wallMaxPixel)
                 .absoluteString,
             "https://image.tmdb.org/t/p/original/a.jpg")
+        // 豆瓣小卡不升 l 大图，慢网整墙不超时占位。
+        XCTAssertTrue(PosterImageLoader.sizedURL(
+            URL(string: "https://img1.doubanio.com/view/photo/l_ratio_poster/public/a.jpg")!,
+            maxPixel: 500).absoluteString.contains("m_ratio_poster"))
+        // 未上映假评分/年份不显示。
+        XCTAssertNil(DiscoverFeed.sanitizedRating(
+            average: 7.4, voteCount: 3))
+        XCTAssertNil(DiscoverFeed.sanitizedRating(
+            average: 0, voteCount: 999))
+        XCTAssertEqual(DiscoverFeed.sanitizedRating(
+            average: 7.4, voteCount: 500), "7.4")
+        XCTAssertNil(DiscoverFeed.sanitizedYear(""))
+        XCTAssertNil(DiscoverFeed.sanitizedYear(nil))
+        XCTAssertEqual(DiscoverFeed.sanitizedYear("2024-01-01"),
+                       "2024")
     }
 }
 
@@ -2000,6 +2015,19 @@ extension MuseTests {
             isLiveHint: true).isLive, true)
         XCTAssertEqual(PlaybackKernelRegistry.all.map(\.id),
                        ["av", "vlc", "strong"])
+        // 设置页四项写入的正是选核偏好值：自动按格式，
+        // AV 先系统核，VLC / 强核手动指定照常生效。
+        XCTAssertEqual(PlaybackKernelRegistry.options.map(\.id),
+                       ["auto", "av", "vlc", "strong"])
+        XCTAssertEqual(SmartKernel.decide(
+            urlString: "https://x.test/a.mkv",
+            preference: "auto").choice, .vlc)
+        XCTAssertEqual(SmartKernel.decide(
+            urlString: "https://x.test/a.mp4",
+            preference: "av").choice, .system)
+        XCTAssertEqual(SmartKernel.decide(
+            urlString: "https://x.test/a.mp4",
+            preference: "vlc").choice, .vlc)
         XCTAssertNotNil(PlaybackKernelRegistry
             .descriptor(id: "strong"))
         XCTAssertNotNil(PlaybackKernelRegistry
@@ -4994,36 +5022,42 @@ extension MuseTests {
     }
 
     func testBufferingAnimationStylesAndLogic() {
-        // 六款齐全，默认流光；存了未知值回落默认，不崩。
+        // 六款与效果图一致，默认流光环；未知值回落默认。
         XCTAssertEqual(BufferingAnimationStyle.allCases.map(\.title),
-                       ["流光", "呼吸", "涟漪", "光带", "雪花", "经典"])
-        XCTAssertEqual(BufferingAnimationStyle.default, .flow)
-        XCTAssertEqual(BufferingAnimationStyle.resolved("flow"), .flow)
-        XCTAssertEqual(BufferingAnimationStyle.resolved("不存在"), .flow)
-        // 流光：同一时刻只有局部亮，大段保持黑（不是整屏彩虹）。
-        var bright = 0
-        var total = 0
-        for row in 0..<20 {
-            for column in 0..<40 {
-                let value = BufferingAnimationStyle.flow.intensity(
-                    x: Double(column) / 40,
-                    y: Double(row) / 20, time: 3.0)
-                XCTAssertTrue((0...1).contains(value))
-                if value > 0.55 { bright += 1 }
-                total += 1
-            }
-        }
-        XCTAssertGreaterThan(bright, 0)
-        XCTAssertLessThan(Double(bright) / Double(total), 0.12)
-        // 其余点阵款亮度都在合法范围，经典款不画点阵。
+                       ["流光环", "呼吸点", "涟漪",
+                        "星轨", "光带", "水滴"])
+        XCTAssertEqual(BufferingAnimationStyle.default, .flowRing)
+        XCTAssertEqual(BufferingAnimationStyle.resolved("flowRing"),
+                       .flowRing)
+        XCTAssertEqual(BufferingAnimationStyle.resolved("不存在"),
+                       .flowRing)
+        // 旧版点阵存档迁移，不丢用户已选的那款。
+        XCTAssertEqual(BufferingAnimationStyle.resolved("flow"),
+                       .flowRing)
+        XCTAssertEqual(BufferingAnimationStyle.resolved("breathing"),
+                       .breathingDots)
+        XCTAssertEqual(BufferingAnimationStyle.resolved("snow"),
+                       .starOrbit)
+        XCTAssertEqual(BufferingAnimationStyle.resolved("classic"),
+                       .droplet)
+        XCTAssertEqual(BufferingAnimationStyle.resolved("ripple"),
+                       .ripple)
+        XCTAssertEqual(BufferingAnimationStyle.resolved("ribbon"),
+                       .ribbon)
+        // 轻量封顶：每款一帧几十个元素，不吃内存。
         for style in BufferingAnimationStyle.allCases {
-            for time in [0.0, 1.7, 5.3] {
-                let value = style.intensity(x: 0.5, y: 0.5, time: time)
-                XCTAssertTrue((0...1).contains(value), "\(style)")
-            }
+            XCTAssertLessThanOrEqual(style.elementCount, 32,
+                                     "\(style)")
+            XCTAssertGreaterThan(style.elementCount, 0, "\(style)")
         }
-        XCTAssertEqual(BufferingAnimationStyle.classic.intensity(
-            x: 0.5, y: 0.5, time: 1), 0)
+        // 周期相位始终落在 0...1，周期非法不崩。
+        for time in [0.0, 1.7, 5.3, 100.25] {
+            let phase = BufferingAnimationStyle.cyclePhase(
+                time: time, period: 2.6)
+            XCTAssertTrue((0...1).contains(phase))
+        }
+        XCTAssertEqual(BufferingAnimationStyle.cyclePhase(
+            time: 3, period: 0), 0)
         // 显示判定：缓冲才显示，自己暂停不挡画面。
         XCTAssertTrue(PlaybackBufferingLogic.shouldShow(
             isBuffering: true, userPaused: false))
@@ -5765,6 +5799,24 @@ extension MuseTests {
             viewport: CGSize(width: 1180, height: 820), isPad: true)
         XCTAssertLessThan(hero, 820)
         XCTAssertGreaterThan(hero, 500)
+        // 货架底色随大海报主色：没取到色用兜底深色，
+        // 暖海报顶部偏红、冷海报偏蓝，底部比顶部沉，
+        // 且压暗到白字可读的范围。
+        let fallback = ReferenceBrowsePolicy.shelfColors(
+            palette: nil)
+        XCTAssertEqual(fallback.top,
+                       ReferenceBrowsePolicy.shelfTopRGB)
+        XCTAssertEqual(fallback.bottom,
+                       ReferenceBrowsePolicy.shelfBottomRGB)
+        let warm = ReferenceBrowsePolicy.shelfColors(
+            palette: PosterRGB(red: 0.9, green: 0.35, blue: 0.15))
+        XCTAssertGreaterThan(warm.top.red, warm.top.blue)
+        XCTAssertLessThan(warm.bottom.red, warm.top.red)
+        XCTAssertLessThan(warm.top.red, 0.45)
+        let cool = ReferenceBrowsePolicy.shelfColors(
+            palette: PosterRGB(red: 0.1, green: 0.3, blue: 0.9))
+        XCTAssertGreaterThan(cool.top.blue, cool.top.red)
+        XCTAssertLessThan(cool.bottom.blue, cool.top.blue)
     }
 
     func testPlaybackChecklistLogic() {
@@ -5802,14 +5854,6 @@ extension MuseTests {
         }
         XCTAssertEqual(DanmakuWindow.active(
             items: dense, now: 100).count, 60)
-        // iPad 全屏点阵封顶，手机尺寸不变。
-        let pad = BufferingDotGrid.size(
-            width: 1366, height: 1024, compact: false)
-        XCTAssertLessThanOrEqual(pad.columns * pad.rows, 2400)
-        let phone = BufferingDotGrid.size(
-            width: 390, height: 844, compact: false)
-        XCTAssertEqual(phone.columns, 26)
-        XCTAssertEqual(phone.rows, 56)
     }
 
     func testCineHeroTrailerRegion() {

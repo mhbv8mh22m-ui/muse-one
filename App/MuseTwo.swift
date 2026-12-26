@@ -71,9 +71,22 @@ enum PosterPalette {
         guard let urlString, let url = URL(string: urlString),
               url.scheme?.hasPrefix("http") == true else { return nil }
         if let cached = await Cache.shared.get(urlString) { return cached }
-        var request = URLRequest(url: url)
+        // 取色只下小图：TMDB/豆瓣按 342px 选尺寸，
+        // 不为一个颜色把大海报整张再下一遍抢带宽；
+        // 豆瓣图床要带 Referer，不然 418 取不到色。
+        let host = url.host?.lowercased() ?? ""
+        let fetchURL = (host == "image.tmdb.org"
+                        || host == "doubanio.com"
+                        || host.hasSuffix(".doubanio.com"))
+            ? PosterImageLoader.sizedURL(url, maxPixel: 342)
+            : url
+        var request = URLRequest(url: fetchURL)
         request.timeoutInterval = 8
         request.cachePolicy = .returnCacheDataElseLoad
+        if let referer = PosterImageLoader.referer(for: fetchURL) {
+            request.setValue(referer,
+                             forHTTPHeaderField: "Referer")
+        }
         guard let (data, _) = try? await SharedHTTP.session.data(for: request),
               let rgb = dominantColor(in: data) else { return nil }
         await Cache.shared.set(urlString, rgb)

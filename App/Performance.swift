@@ -100,7 +100,7 @@ enum PosterImageLoader {
     /// 各处实际用到的解码尺寸。同一张海报在头图/海报墙/
     /// 小卡之间跨尺寸复用：返回上一页时先拿已有尺寸顶上，
     /// 不再因为尺寸不同重解码闪占位。
-    private static let knownSizes = [48, 300, 400, 600, 700,
+    private static let knownSizes = [48, 300, 342, 400, 500, 600, 700,
                                      720, 800, 900, 1600,
                                      1800, 2400]
 
@@ -143,7 +143,7 @@ enum PosterImageLoader {
     /// 5 分钟后才再试，避免海报墙被死链拖住、流量白耗。
     private static let failureLock = NSLock()
     private static var failures: [String: Date] = [:]
-    static let failureTTL: TimeInterval = 300
+    static let failureTTL: TimeInterval = 45
 
     static func isRecentlyFailed(_ cacheKey: String,
                                  now: Date = Date()) -> Bool {
@@ -162,12 +162,15 @@ enum PosterImageLoader {
         failures[cacheKey] = Date()
     }
 
-    static func load(url: URL, maxPixel: Int) async -> CGImage? {
+    static func load(url: URL, maxPixel: Int,
+                     ignoreFailureCache: Bool = false) async -> CGImage? {
         let cacheKey = cacheKey(url, maxPixel)
         if let hit = cachedAtLeast(url: url, maxPixel: maxPixel) {
             return hit
         }
-        if isRecentlyFailed(cacheKey) { return nil }
+        if !ignoreFailureCache, isRecentlyFailed(cacheKey) {
+            return nil
+        }
         // 同一张海报多处同时出现（首页/收藏/搜索）只下一次。
         let task = await Inflight.shared.task(for: cacheKey) {
             Task.detached(priority: .userInitiated) {
@@ -227,6 +230,22 @@ enum PosterImageLoader {
     /// 带宽。其它图床沿用最高清升级。
     static func sizedURL(_ url: URL, maxPixel: Int) -> URL {
         let host = url.host?.lowercased() ?? ""
+        if host == "doubanio.com" || host.hasSuffix(".doubanio.com") {
+            // 豆瓣小卡只下 s/m 图，不一律升 l 大图：
+            // 慢网下整墙 l 图超时后全是占位格。
+            var text = url.absoluteString
+            let target = maxPixel <= 400 ? "s" : (maxPixel <= 800 ? "m" : "l")
+            for known in ["s", "m", "l"] {
+                text = text
+                    .replacingOccurrences(
+                        of: "\(known)_ratio_poster",
+                        with: "\(target)_ratio_poster")
+                    .replacingOccurrences(
+                        of: "/view/photo/\(known)/public/",
+                        with: "/view/photo/\(target)/public/")
+            }
+            return URL(string: text) ?? url
+        }
         guard host == "image.tmdb.org" else {
             return highestQualityURL(url)
         }
@@ -424,6 +443,17 @@ struct CachedPosterImage<Content: View, Placeholder: View>: View {
             }
             loaded = await PosterImageLoader.load(url: url,
                                                   maxPixel: maxPixel)
+            // 慢网一次超时不该整墙占位到底：
+            // 隔几秒绕过失败负缓存再试一次。
+            if loaded == nil, !Task.isCancelled {
+                try? await Task.sleep(
+                    nanoseconds: 2_500_000_000)
+                guard !Task.isCancelled,
+                      loadedKey == taskKey else { return }
+                loaded = await PosterImageLoader.load(
+                    url: url, maxPixel: maxPixel,
+                    ignoreFailureCache: true)
+            }
         }
     }
 }

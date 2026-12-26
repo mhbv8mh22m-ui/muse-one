@@ -30,7 +30,9 @@ enum ReferenceBrowsePolicy {
     static func heroHeight(viewport: CGSize, isPad: Bool) -> CGFloat {
         guard viewport.height > 0 else { return isPad ? 620 : 560 }
         if viewport.height > viewport.width {
-            return min(isPad ? 720 : 600, viewport.height * 0.60)
+            // 竖屏大图占近七成屏高、整幅铺满，
+            // 不缩成一张圆角小卡浮在黑底上。
+            return min(isPad ? 820 : 660, viewport.height * 0.68)
         }
         return min(isPad ? 640 : 340, viewport.height * 0.76)
     }
@@ -65,12 +67,62 @@ enum ReferenceBrowsePolicy {
     static func listColumns(viewport: CGSize, isPad: Bool) -> Int {
         isPad && viewport.width > viewport.height ? 2 : 1
     }
-    /// 货架面底色：深炭带一点紫，与大图氛围衔接。
-    static let shelfTop = Color(red: 0.13, green: 0.11, blue: 0.16)
-    static let shelfBottom = Color(red: 0.07, green: 0.06, blue: 0.09)
+    /// 货架面底色兜底：深炭带一点紫。主色还没
+    /// 取到（或取色失败）时用它，不闪白不跳色。
+    static let shelfTopRGB = PosterRGB(
+        red: 0.13, green: 0.11, blue: 0.16)
+    static let shelfBottomRGB = PosterRGB(
+        red: 0.07, green: 0.06, blue: 0.09)
+    static var shelfTop: Color { shelfTopRGB.color }
+    static var shelfBottom: Color { shelfBottomRGB.color }
     static var shelfGradient: LinearGradient {
-        LinearGradient(colors: [shelfTop, shelfBottom],
-                       startPoint: .top, endPoint: .bottom)
+        shelfGradient(palette: nil)
+    }
+
+    /// 货架底色随大海报主色走：顶部带海报的
+    /// 颜色、往下慢慢沉到深底，和大图底部渐变
+    /// 接成一片（效果图那种过渡）。主色先压暗
+    /// 提饱和再混深底，白字压在上面仍清楚；
+    /// 顶部最浓、底部只留一点余色。
+    static func shelfColors(
+        palette: PosterRGB?
+    ) -> (top: PosterRGB, bottom: PosterRGB) {
+        guard let palette else {
+            return (shelfTopRGB, shelfBottomRGB)
+        }
+        let ambience = palette.ambience
+        let top = mix(ambience.scaled(0.55),
+                      with: shelfTopRGB, baseWeight: 0.35)
+        let bottom = mix(ambience.scaled(0.30),
+                         with: shelfBottomRGB, baseWeight: 0.45)
+        return (top, bottom)
+    }
+
+    static func shelfGradient(
+        palette: PosterRGB?
+    ) -> LinearGradient {
+        let colors = shelfColors(palette: palette)
+        let middle = mix(colors.top, with: colors.bottom,
+                         baseWeight: 0.5)
+        return LinearGradient(
+            stops: [
+                .init(color: colors.top.color, location: 0),
+                .init(color: middle.color, location: 0.32),
+                .init(color: colors.bottom.color, location: 1)
+            ],
+            startPoint: .top, endPoint: .bottom)
+    }
+
+    private static func mix(_ color: PosterRGB,
+                            with base: PosterRGB,
+                            baseWeight: Double) -> PosterRGB {
+        let weight = min(1, max(0, baseWeight))
+        return PosterRGB(
+            red: color.red * (1 - weight) + base.red * weight,
+            green: color.green * (1 - weight)
+                + base.green * weight,
+            blue: color.blue * (1 - weight)
+                + base.blue * weight)
     }
 }
 
@@ -114,9 +166,24 @@ struct ReferenceMetaLine: View {
     var genres: [String] = []
     var compact = false
 
+    /// 评分 0 / 非数字不显示（未上映片 TMDB 给 0，
+    /// 显示出来像假评分）；年份只认四位数字。
+    private var cleanRating: String? {
+        guard let rating,
+              let value = Double(rating), value > 0
+        else { return nil }
+        return rating
+    }
+    private var cleanYear: String? {
+        guard let year, year.count == 4,
+              year.allSatisfy({ $0.isNumber })
+        else { return nil }
+        return year
+    }
+
     var body: some View {
         HStack(spacing: 6) {
-            if let rating, !rating.isEmpty {
+            if let rating = cleanRating {
                 HStack(spacing: 2) {
                     Image(systemName: "star.fill")
                         .font(.system(size: 9, weight: .bold))
@@ -126,7 +193,7 @@ struct ReferenceMetaLine: View {
                 }
                 .foregroundStyle(Color(red: 1, green: 0.78, blue: 0.25))
             }
-            if let year, !year.isEmpty {
+            if let year = cleanYear {
                 Text(year)
                     .font(.system(size: compact ? 11 : 12))
                     .foregroundStyle(.white.opacity(0.75))
@@ -147,7 +214,7 @@ struct ReferenceArtwork: View {
     let posterURL: URL?
     let backdropURL: URL?
     let size: CGSize
-    var maxPixel = 900
+    var maxPixel = 780
 
     var body: some View {
         CachedPosterImage(url: backdropURL ?? posterURL,
@@ -253,7 +320,7 @@ struct ReferencePortraitCard: View {
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            CachedPosterImage(url: posterURL, maxPixel: 900) { image in
+            CachedPosterImage(url: posterURL, maxPixel: 500) { image in
                 image.resizable().scaledToFill()
             } placeholder: { MusePosterPlaceholder() }
             .frame(width: size.width, height: size.height)
@@ -310,7 +377,7 @@ struct ReferenceCategoryCard: View {
             HStack(spacing: 0) {
                 ForEach(Array(posterURLs.prefix(3).enumerated()),
                         id: \.offset) { _, url in
-                    CachedPosterImage(url: url, maxPixel: 600) { image in
+                    CachedPosterImage(url: url, maxPixel: 342) { image in
                         image.resizable().scaledToFill()
                     } placeholder: { MusePosterPlaceholder() }
                     .frame(width: size.width / 3, height: size.height)

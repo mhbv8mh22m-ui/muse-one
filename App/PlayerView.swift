@@ -20,7 +20,8 @@ private struct EpisodeFallbackPresentation: ViewModifier {
         content.fullScreenCover(item: $episode) { selected in
             if let item {
                 ResolvePlayView(item: item, episode: selected,
-                                startsFullscreen: true)
+                                startsFullscreen: true,
+                                autoPlayOnEntry: true)
                     .environmentObject(store)
             }
         }
@@ -28,7 +29,8 @@ private struct EpisodeFallbackPresentation: ViewModifier {
         content.sheet(item: $episode) { selected in
             if let item {
                 ResolvePlayView(item: item, episode: selected,
-                                startsFullscreen: true)
+                                startsFullscreen: true,
+                                autoPlayOnEntry: true)
                     .environmentObject(store)
             }
         }
@@ -73,6 +75,11 @@ struct PlayerView: View {
     /// 点播接 ResolvePlayView 同集换线，直播接
     /// LivePlaybackController 换线。
     var onRecoveryExhausted: (() -> Bool)?
+    /// 进页是否自动起播。点播点海报进来传 false：
+    /// 先露海报和信息、等用户点播放键，不一进来就
+    /// 解析起播抢带宽卡住（2026-12-27 用户定版）；
+    /// 选集/换源/下一集/直播等明确点播传 true。
+    var autoPlayOnEntry: Bool = true
 
     /// 实际请求头：插件头 + 默认浏览器 UA（见
     /// PlaybackHeaders），三核共用同一套。
@@ -228,15 +235,15 @@ struct PlayerView: View {
     @State private var whisperText = ""
     @State private var lastWhisperAt = Date.distantPast
     @State private var whisperedEmotions: Set<String> = []
-    @State private var vlcPlaying = true
+    @State private var vlcPlaying = false
     /// 缓冲等待动画（流光点阵，样式在设置 → 播放里选）：
     /// 刚进入还没出画面整屏黑底，播到一半卡住半透明压画面，
     /// 用户自己暂停时不显示。
     @AppStorage(BufferingAnimationStyle.storageKey)
     private var bufferingStyleRaw = BufferingAnimationStyle.default.rawValue
-    @State private var isBuffering = true
+    @State private var isBuffering = false
     @State private var hasStartedPlayback = false
-    @State private var userPaused = false
+    @State private var userPaused = true
     @State private var bufferingSince = Date()
     @State private var bufferingElapsed: Double = 0
     /// 缓冲层数据：网速（三核网卡实测）+ 已加载量。
@@ -301,6 +308,17 @@ struct PlayerView: View {
     /// 首次进页已把续播位置喂给外核/锚点：onAppear
     /// 重入（弹窗回来等）不再重置，免得锚点倒退。
     @State private var didInitialResumeSetup = false
+    /// 用户已亲手点播放：点播进页等待手动起播的
+    /// 闸门，点过一次后换线/换核照常自动续播。
+    @State private var manualPlayStarted = false
+    /// 进页那一刻的自动起播口径锁存：换源时父级
+    /// 先把标记翻成明确点播，旧播放页不能跟着
+    /// 突然起播旧源，等新页重建才认新口径。
+    @State private var entryAutoPlay: Bool?
+    private var awaitingManualPlay: Bool {
+        !(entryAutoPlay ?? autoPlayOnEntry)
+            && !manualPlayStarted
+    }
     /// 起播代次：续播 seek 完成/兜底定时谁先到谁起播，
     /// 只起一次；换集/重连代次变了旧回调作废。
     @State private var startupBeginToken = 0
@@ -1011,7 +1029,7 @@ struct PlayerView: View {
                     }
                 }
                 hasStartedPlayback = false
-                userPaused = false
+                userPaused = awaitingManualPlay
                 // 换集/换线/直播换台：上一条的自救状态
                 // （已处理标记/终态/试过的核）全部清零，
                 // 否则新地址卡住时看门狗被旧状态堵死。
@@ -1026,12 +1044,13 @@ struct PlayerView: View {
                 warnedSingle4KURL = nil
                 warnedCellular4KURL = nil
                 resetWatchdogTimers()
-                setBuffering(true)
+                setBuffering(!awaitingManualPlay)
                 pinchScale = 1
                 pinchBaseScale = nil
                 // 换核判定若同时变化会走下面的 onChange；
                 // 同核换地址靠这里把新地址真正起起来。
-                if !useExternalKernel, player == nil {
+                if !awaitingManualPlay,
+                   !useExternalKernel, player == nil {
                     start()
                 }
             }
@@ -1042,6 +1061,7 @@ struct PlayerView: View {
                     oldURL: urlString, newURL: urlString,
                     oldHeaders: oldHeaders,
                     newHeaders: newHeaders),
+                      !awaitingManualPlay,
                       !useExternalKernel, player != nil
                 else { return }
                 resumePosition = isLive ? 0 : nowSeconds
@@ -1072,12 +1092,12 @@ struct PlayerView: View {
                 isScrubbing = false
                 externalBufferStats = BufferingStats()
                 resetWatchdogTimers()
-                setBuffering(true)
+                setBuffering(!awaitingManualPlay)
                 vlcAudioTracks = []
                 vlcSubtitleTracks = []
                 if choice != .system {
                     teardownSystemPlayer()
-                } else {
+                } else if !awaitingManualPlay {
                     start()
                 }
                 syncPresence()
@@ -1169,9 +1189,23 @@ struct PlayerView: View {
                     }
                     startupAnchorSeconds = resumePosition
                 }
+                if entryAutoPlay == nil {
+                    entryAutoPlay = autoPlayOnEntry
+                }
                 resetWatchdogTimers()
-                setBuffering(true)
-                start()
+                if awaitingManualPlay {
+                    // 等点播放：不建系统核、不渲染外核、
+                    // 不报缓冲，画面停海报+播放键。
+                    userPaused = true
+                    vlcPlaying = false
+                    isPlaying = false
+                    setBuffering(false)
+                } else {
+                    userPaused = false
+                    vlcPlaying = true
+                    setBuffering(true)
+                    start()
+                }
                 syncPresence()
                 maybeWhisper(companionEmotion, force: true)
             }
@@ -1204,13 +1238,36 @@ struct PlayerView: View {
 
     @ViewBuilder
     private var content: some View {
-        if useExternalKernel {
+        if awaitingManualPlay {
+            manualPlayPoster
+        } else if useExternalKernel {
             externalContent
         } else if let player {
             avContent(player)
         } else {
             loadingView
         }
+    }
+
+    /// 等点播放的画面：本片海报打底压暗，中间
+    /// 播放键在控件层；不建任何播放器、不下流。
+    private var manualPlayPoster: some View {
+        ZStack {
+            Color.black
+            if let pic = vodItem?.pic, !pic.isEmpty,
+               let url = URL(string: pic) {
+                CachedPosterImage(url: url, maxPixel: 900) {
+                    image in
+                    image.resizable().scaledToFill()
+                } placeholder: { Color.black }
+                .frame(maxWidth: .infinity,
+                       maxHeight: .infinity)
+                .clipped()
+                .opacity(0.55)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
     }
 
     @ViewBuilder
@@ -1947,6 +2004,11 @@ struct PlayerView: View {
             isPlaying = false
             userPaused = true
         case .resume:
+            if awaitingManualPlay {
+                beginManualPlay()
+                syncPresence()
+                return
+            }
             player?.play()
             player?.rate = Float(rate)
             vlcPlaying = true
@@ -2376,6 +2438,16 @@ struct PlayerView: View {
     /// 首帧不来/进度冻住超时自动自救，不无限缓冲。
     private func refreshBufferingState() {
         let now = Date()
+        if awaitingManualPlay {
+            // 没点播放不算缓冲/卡死：看门狗停表，
+            // 只让信息区次要加载在几秒后放行。
+            lastWatchdogTick = now
+            lastProgressAdvanceAt = now
+            if bufferingElapsed < 7 {
+                bufferingElapsed += 0.25
+            }
+            return
+        }
         // 定时器长时间没跑（切后台/页面被盖住）不算卡死，
         // 回来重新计时，避免一回前台就误判超时换核。
         if now.timeIntervalSince(lastWatchdogTick) > 2 {
@@ -3666,6 +3738,11 @@ struct PlayerView: View {
     }
 
     private func togglePlayPauseTV() {
+        if awaitingManualPlay {
+            beginManualPlay()
+            pokeTVControls()
+            return
+        }
         if useExternalKernel {
             commandCenter.send(vlcPlaying ? .pause : .resume)
             vlcPlaying.toggle()
@@ -4861,6 +4938,16 @@ extension PlayerView {
         }
     }
 
+    /// 中心键图标看真实播放意图：已经出画面且用户
+    /// 没暂停就是暂停标，哪怕此刻在缓冲/外核状态
+    /// 回报慢一拍，也不能在播放时露三角播放标
+    /// （2026-12-27 真机反馈）。
+    private var showsPauseIcon: Bool {
+        isPlaying
+            || (hasStartedPlayback && !userPaused
+                && !awaitingManualPlay)
+    }
+
     private var centerControls: some View {
         HStack(spacing: controlsLayout.centerSpacing) {
             Button { seekRelative(-10); pokeControls() } label: {
@@ -4879,7 +4966,7 @@ extension PlayerView {
             .buttonStyle(.droplet)
             .accessibilityLabel("快退 10 秒")
             Button { togglePlayPause() } label: {
-                Image(systemName: isPlaying
+                Image(systemName: showsPauseIcon
                       ? "pause.fill" : "play.fill")
                     .font(.system(size: controlsLayout.centerPlayIconSize,
                                   weight: .bold))
@@ -4893,7 +4980,7 @@ extension PlayerView {
                     .contentShape(Circle())
             }
             .buttonStyle(.droplet)
-            .accessibilityLabel(isPlaying ? "暂停" : "播放")
+            .accessibilityLabel(showsPauseIcon ? "暂停" : "播放")
             Button { seekRelative(10); pokeControls() } label: {
                 Image(systemName: "goforward.10")
                     .font(.system(size: controlsLayout.centerSideIconSize,
@@ -4964,17 +5051,18 @@ extension PlayerView {
             .fixedSize(horizontal: true, vertical: false)
     }
 
-    /// 竖屏页底部：横屏键 + 当前时间 + 进度条
-    /// + 总时长（最后边，与全屏同排布）。
+    /// 竖屏页底部：当前时间 + 进度条 + 总时长
+    /// + 放大（横屏）键在进度条右边最后
+    /// （2026-12-27 用户定版，不放左边）。
     @ViewBuilder
     private var portraitProgressRow: some View {
         if !isLive && durationSeconds > 0 {
             HStack(spacing: 10) {
-                portraitFullscreenButton
                 progressTimeLabel(
                     timeText(scrubValue ?? nowSeconds))
                 progressSlider
                 progressTimeLabel(timeText(durationSeconds))
+                portraitFullscreenButton
             }
             .font(.subheadline.monospacedDigit().weight(.semibold))
             .foregroundStyle(.white)
@@ -5299,7 +5387,7 @@ extension PlayerView {
             for: item, isLive: isLive,
             isFullscreen: isFullscreen,
             isFavorite: progressFavoriteOn,
-            isPlaying: isPlaying)
+            isPlaying: showsPauseIcon)
         return Button {
             performProgressControl(item)
             if item != .lock { pokeControls() }
@@ -5308,7 +5396,7 @@ extension PlayerView {
                 icon: PlayerProgressControlLogic.icon(
                     for: item, isFullscreen: isFullscreen,
                     isFavorite: progressFavoriteOn,
-                    isPlaying: isPlaying),
+                    isPlaying: showsPauseIcon),
                 diameter: diameter,
                 solid: item == .playPause)
         }
@@ -6143,7 +6231,29 @@ extension PlayerView {
         }
     }
 
+    /// 亲手点播放才真起播：开闸后系统核现建、
+    /// 外核现渲染（渲染即起播），看门狗从此刻计时。
+    func beginManualPlay() {
+        guard awaitingManualPlay else { return }
+        manualPlayStarted = true
+        userPaused = false
+        vlcPlaying = true
+        isPlaying = true
+        resetRecoveryState()
+        resetWatchdogTimers()
+        setBuffering(true)
+        if !useExternalKernel {
+            start()
+        }
+        pokeControls()
+        syncPresence()
+    }
+
     func togglePlayPause() {
+        if awaitingManualPlay {
+            beginManualPlay()
+            return
+        }
         // 缓冲/没出画面时点中心键是重试，不是暂停。
         if isPlaying, !PlaybackResumeLogic.tapIsRetry(
             hasStartedPlayback: hasStartedPlayback,

@@ -512,13 +512,12 @@ struct GlassTabBar: View {
         .padding(.horizontal, 6)
         .padding(.top, 4)
         .padding(.bottom, 4)
-        .clipShape(RoundedRectangle(cornerRadius: 28,
-                                    style: .continuous))
+        .clipShape(Capsule())
         // 液态玻璃底栏：strong 档底色更实，标签清楚可读，
         // 边缘聚光+通透层次跟 iOS 26/27 系统底栏一致。
-        .liquidGlass(cornerRadius: 28, interactive: true, strong: true)
+        .liquidGlass(in: Capsule(), interactive: true, clear: true)
         .padding(.horizontal, 14)
-        .padding(.bottom, 4)
+        .padding(.bottom, 6)
         // tvOS：底栏是一个焦点区，遥控下键稳定落到这里。
         #if os(tvOS)
         .focusSection()
