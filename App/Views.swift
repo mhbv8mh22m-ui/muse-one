@@ -476,10 +476,13 @@ struct PosterWallSkeleton: View {
     var label: String? = nil
     var compact = false
     var onDark = false
-    /// 解析页专用：所播放影片的海报。给了就让晃动
-    /// 卡片里放本片海报、背景同海报虚化压暗垫底；
-    /// 没给（海报墙加载等）保持原来的空卡片。
-    var posterURL: URL? = nil
+    /// 解析页专用：互不相同的海报组，第一张是所
+    /// 播放影片的海报。给了就让晃动卡片各放一张
+    /// 不同海报（用户明确不要一样的）、背景用第一
+    /// 张虚化压暗垫底；空数组（海报墙加载等）
+    /// 保持原来的空卡片。不够 6 张的格子退回占位，
+    /// 不拿同一张重复充数。
+    var posterURLs: [URL] = []
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pulse = false
 
@@ -500,16 +503,17 @@ struct PosterWallSkeleton: View {
             if let label {
                 Text(label)
                     .font(.headline)
-                    .foregroundStyle(onDark || posterURL != nil ? .white : .primary)
+                    .foregroundStyle(onDark || !posterURLs.isEmpty ? .white : .primary)
                     .multilineTextAlignment(.center)
             }
         }
         .padding(.horizontal, 6)
         .frame(maxWidth: .infinity)
         .background {
-            // 背景同海报虚化压暗垫底，晃动卡片仍是
-            // 主体；海报没加载出来就保持原底色。
-            if let posterURL {
+            // 背景用要播放影片海报（第一张）虚化压暗
+            // 垫底，晃动卡片仍是主体；海报没加载
+            // 出来就保持原底色。
+            if let posterURL = posterURLs.first {
                 CachedPosterImage(url: posterURL) { image in
                     image.resizable().scaledToFill()
                         .frame(maxWidth: .infinity,
@@ -529,16 +533,14 @@ struct PosterWallSkeleton: View {
     }
 
     private func tile(_ index: Int) -> some View {
-        // 有本片海报就放海报：6 张同一海报不同
-        // 裁切/放大错开晃动，不编造别的片子；
-        // 海报还没到/没有海报才退回胶片图标占位。
+        // 每张卡放一张不同的海报（第一张本片，
+        // 其余历史/收藏去重补齐）；海报不够的
+        // 格子或还没加载出来才退回胶片图标占位，
+        // 不重复同一张、不编造海报。
         Group {
-            if let posterURL {
-                CachedPosterImage(url: posterURL) { image in
+            if index < posterURLs.count {
+                CachedPosterImage(url: posterURLs[index]) { image in
                     image.resizable().scaledToFill()
-                        .scaleEffect(1.05 + Double(index % 3) * 0.12)
-                        .offset(x: CGFloat(index % 3 - 1) * 10,
-                                y: CGFloat(index / 3) * -8)
                 } placeholder: {
                     placeholderTile
                 }
@@ -9033,7 +9035,7 @@ struct ResolvePlayView: View {
             } else {
                 PosterWallSkeleton(
                     label: resolveStatus,
-                    posterURL: resolvePosterURL)
+                    posterURLs: resolvePosterURLs)
                     .frame(maxWidth: .infinity,
                            maxHeight: .infinity)
             }
@@ -9079,23 +9081,43 @@ struct ResolvePlayView: View {
         }
     }
 
-    /// 解析页晃动卡片里放的本片海报：先用入口
-    /// 传的 item.pic，没有就按片名从历史/收藏找，
-    /// 都没有才退回胶片图标占位，不编造别的片子。
-    private var resolvePosterURL: URL? {
-        if let pic = item.pic, !pic.isEmpty,
-           let url = URL(string: pic) {
-            return url
+    /// 解析页晃动卡片的海报组（互不相同、最多
+    /// 6 张）：第一张是要播放影片的海报（入口
+    /// item.pic，没有就按片名从历史/收藏找），
+    /// 其余从历史、收藏的海报里按 URL 去重补
+    /// （跳过当前片），不够的格子退回胶片占位，
+    /// 不重复同一张、不编造海报。背景虚化垫底
+    /// 用第一张。
+    private var resolvePosterURLs: [URL] {
+        var urls: [URL] = []
+        var seen: Set<String> = []
+        func append(_ pic: String?) {
+            guard urls.count < 6, let pic, !pic.isEmpty,
+                  !seen.contains(pic),
+                  let url = URL(string: pic) else { return }
+            seen.insert(pic)
+            urls.append(url)
         }
-        let historyPic = store.history.first {
-            $0.item.title == item.title
-        }?.item.pic
-        let favoritePic = store.favorites.first {
-            $0.title == item.title
-        }?.pic
-        guard let pic = historyPic ?? favoritePic,
-              !pic.isEmpty else { return nil }
-        return URL(string: pic)
+        append(item.pic)
+        if urls.isEmpty {
+            append(store.history.first {
+                $0.item.title == item.title
+            }?.item.pic)
+            if urls.isEmpty {
+                append(store.favorites.first {
+                    $0.title == item.title
+                }?.pic)
+            }
+        }
+        for entry in store.history
+        where entry.item.title != item.title {
+            append(entry.item.pic)
+        }
+        for favorite in store.favorites
+        where favorite.title != item.title {
+            append(favorite.pic)
+        }
+        return urls
     }
 
     /// 解析当前集（插件 play() + 需要时嗅探），
