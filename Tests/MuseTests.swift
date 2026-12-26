@@ -4522,16 +4522,18 @@ extension MuseTests {
                         "720P", "480P", "360P"])
         XCTAssertEqual(PlaybackResolution.resolved("p720"), .p720)
         XCTAssertEqual(PlaybackResolution.resolved("不存在"), .auto)
-        // 尺寸上限：横屏长×短，竖屏片宽高互换，
+        // 尺寸上限：短边定档、长边按 2.4:1 宽银幕
+        // 给（1728×720 不被误杀），竖屏片宽高互换，
         // 自动不限（zero）。
         XCTAssertEqual(PlaybackResolution.p1080
             .maximumResolution(videoWidth: 1920,
                                videoHeight: 1080),
-            CGSize(width: 1920, height: 1080))
+            CGSize(width: 2592, height: 1080))
         XCTAssertEqual(PlaybackResolution.p1080
             .maximumResolution(videoWidth: 1080,
                                videoHeight: 1920),
-            CGSize(width: 1080, height: 1920))
+            CGSize(width: 1080, height: 2592))
+        XCTAssertEqual(PlaybackResolution.p720.longSide, 1728)
         XCTAssertEqual(PlaybackResolution.auto
             .maximumResolution(videoWidth: 1920,
                                videoHeight: 1080), .zero)
@@ -4589,6 +4591,63 @@ extension MuseTests {
                        "max")
         XCTAssertEqual(PlaybackResolution.p720.mpvHLSBitrate,
                        "5000000")
+        // 实际档位标签按短边：1728×720 是 720P
+        // 不是 2K；尺寸未知不编档位（胶囊显示自动）。
+        XCTAssertEqual(PlaybackResolution.actualLabel(
+            width: 1728, height: 720), "720P")
+        XCTAssertEqual(PlaybackResolution.actualLabel(
+            width: 3840, height: 2160), "4K")
+        XCTAssertEqual(PlaybackResolution.actualLabel(
+            width: 720, height: 1280), "720P")
+        XCTAssertNil(PlaybackResolution.actualLabel(
+            width: nil, height: nil))
+        XCTAssertNil(PlaybackResolution.actualLabel(
+            width: 0, height: 0))
+        // master playlist 只解析真变体：音频与
+        // I-FRAME 不算档，同尺寸留最高码率，按
+        // 短边降序；CODECS 引号逗号不干扰。
+        let master = """
+        #EXTM3U
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="中文"
+        #EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=854x480,CODECS="avc1.4d401f,mp4a.40.2"
+        480.m3u8
+        #EXT-X-STREAM-INF:CODECS="avc1.640028,mp4a.40.2",RESOLUTION=1728x720,BANDWIDTH=2500000
+        720.m3u8
+        #EXT-X-STREAM-INF:BANDWIDTH=1800000,RESOLUTION=1728x720
+        720-low.m3u8
+        #EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1920x1080
+        1080.m3u8
+        #EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=200000,RESOLUTION=1920x1080,URI="iframes.m3u8"
+        #EXT-X-STREAM-INF:BANDWIDTH=128000
+        audio-only.m3u8
+        """
+        let variants = HLSVariantParser.parse(master)
+        XCTAssertEqual(variants.map(\.label),
+                       ["1080P", "720P", "480P"])
+        XCTAssertEqual(variants[1].width, 1728)
+        XCTAssertEqual(variants[1].bandwidth, 2_500_000)
+        XCTAssertEqual(variants[1].tier, .p720)
+        // 单档媒体 playlist 没有变体，菜单只给
+        // 自动 + 当前实际一档，不列假 2K/4K。
+        let media = """
+        #EXTM3U
+        #EXT-X-TARGETDURATION:6
+        #EXTINF:6.0,
+        seg1.ts
+        """
+        XCTAssertTrue(HLSVariantParser.parse(media).isEmpty)
+        XCTAssertEqual(ResolutionMenuLogic.options(
+            variants: variants, currentWidth: 1728,
+            currentHeight: 720).map(\.label),
+            ["自动", variants[0].menuLabel,
+             variants[1].menuLabel, variants[2].menuLabel])
+        XCTAssertEqual(ResolutionMenuLogic.options(
+            variants: [], currentWidth: 1728,
+            currentHeight: 720).map(\.label),
+            ["自动", "720P（1728×720）"])
+        XCTAssertEqual(ResolutionMenuLogic.options(
+            variants: [], currentWidth: nil,
+            currentHeight: nil).map(\.label), ["自动"])
         // 线路信息：有什么显示什么，线路带第几条，
         // 服务器只露域名由调用方保证，这里锁组装。
         let rows = PlaybackLineInfoLogic.rows(

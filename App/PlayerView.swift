@@ -144,6 +144,23 @@ struct PlayerView: View {
     private var resolution: PlaybackResolution {
         PlaybackResolution.resolved(resolutionRaw)
     }
+    /// 当前流真包含的 HLS 变体（异步解析 master
+    /// playlist，失败为空）；菜单只列这些真档位。
+    @State private var hlsVariants: [HLSVariant] = []
+    /// 用户在菜单里选中的真变体：系统核按它的
+    /// 真实尺寸/码率封顶，不按档位名猜上限。
+    @State private var selectedVariant: HLSVariant?
+
+    /// 胶囊/设置行显示的分辨率：当前实际播放
+    /// 档位（如 720P），不是用户选的上限；实际
+    /// 尺寸未知显示「自动」，绝不默认 2K/4K。
+    private var currentResolutionLabel: String {
+        let size = currentVideoSize
+        return PlaybackResolution.actualLabel(
+            width: size.map { Double($0.width) },
+            height: size.map { Double($0.height) })
+            ?? "自动"
+    }
     /// 实际生效的画面模式：竖屏信息页是正常 16:9 空间，
     /// 不强制放大铺满、不裁切；四分类都按用户
     /// 选的走，竖横屏一致（2026-12-25 用户定版）。
@@ -994,6 +1011,11 @@ struct PlayerView: View {
                 resetWatchdogTimers()
                 setBuffering(true)
                 start()
+            }
+            // 分辨率菜单的真档位：异步解析 master
+            // playlist，换地址自动重拉，不阻塞播放。
+            .task(id: urlString) {
+                await loadHLSVariants()
             }
             .onChange(of: kernelDecision.choice) { _, choice in
                 // 换核（手动/自动/卡顿自救）：停旧核、起新核，
@@ -3057,28 +3079,91 @@ struct PlayerView: View {
     }
 
     /// 分辨率菜单内容（三处共用：底部胶囊、设置
-    /// 「片源与画质」、旧圆形键）：顶部明说当前真实
-    /// 分辨率，档位带对勾，单码率源保持原画说明。
+    /// 「片源与画质」、旧圆形键）：只列视频真包含
+    /// 的档位（HLS 变体解析结果）+ 自动；解析不到
+    /// 或单档流只列当前实际一档，不编假菜单。
     @ViewBuilder
     private var resolutionMenuItems: some View {
         Section(resolutionMenuHeader) {
-            ForEach(PlaybackResolution.allCases) { value in
+            ForEach(ResolutionMenuLogic.options(
+                variants: hlsVariants,
+                currentWidth: currentVideoSize.map {
+                    Double($0.width)
+                },
+                currentHeight: currentVideoSize.map {
+                    Double($0.height)
+                })) { option in
                 Button {
-                    setResolution(value)
+                    selectResolutionOption(option)
                     pokeControls()
                 } label: {
-                    if value == resolution {
-                        Label(value.label,
+                    if isResolutionOptionSelected(option) {
+                        Label(option.label,
                               systemImage: "checkmark")
                     } else {
-                        Text(value.label)
+                        Text(option.label)
                     }
                 }
             }
         }
-        Section {
-            Text("自适应源按档位切换，单码率源保持原画")
+        if hlsVariants.count <= 1 {
+            Section {
+                Text("这条流只有这一档清晰度")
+            }
         }
+    }
+
+    private func isResolutionOptionSelected(
+        _ option: ResolutionMenuOption) -> Bool {
+        switch option {
+        case .auto:
+            return resolution == .auto
+        case .variant(let variant):
+            if let selectedVariant {
+                return selectedVariant == variant
+            }
+            return resolution == variant.tier
+        case .current(let width, let height):
+            return resolution != .auto
+                && resolution == PlaybackResolution.tier(
+                    width: width, height: height)
+        }
+    }
+
+    private func selectResolutionOption(
+        _ option: ResolutionMenuOption) {
+        switch option {
+        case .auto:
+            setResolution(.auto)
+        case .variant(let variant):
+            setResolutionVariant(variant)
+        case .current(let width, let height):
+            setResolutionVariant(HLSVariant(
+                width: width, height: height, bandwidth: 0))
+        }
+    }
+
+    /// 异步解析 master playlist 的真变体：带请求头、
+    /// 不阻塞播放；失败/单档流留空，菜单退回
+    /// 自动 + 当前实际一档。换地址自动重拉并清旧档。
+    private func loadHLSVariants() async {
+        hlsVariants = []
+        selectedVariant = nil
+        let target = urlString
+        guard target.lowercased().contains(".m3u8"),
+              let url = URL(string: target) else { return }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 8
+        for (key, value) in effectiveHeaders {
+            request.setValue(value, forHTTPHeaderField: key)
+        }
+        guard let (data, _) = try? await URLSession.shared
+            .data(for: request),
+              !Task.isCancelled,
+              urlString == target,
+              let text = String(data: data, encoding: .utf8)
+        else { return }
+        hlsVariants = HLSVariantParser.parse(text)
     }
 
     /// 系统核前方已缓冲秒数；拿不到返回 nil，
@@ -3103,16 +3188,31 @@ struct PlayerView: View {
         _ item: AVPlayerItem?) {
         guard let item else { return }
         let size = currentVideoSize
-        item.preferredMaximumResolution =
-            resolution.maximumResolution(
-                videoWidth: Double(size?.width ?? 0),
-                videoHeight: Double(size?.height ?? 0))
+        // 选了真变体就按它的真实尺寸/码率封顶
+        // （1728×720 不被 1280×720 档位上限误杀，
+        // 高码率档也不被档位码率上限排除）；
+        // 没选变体才按档位上限。自动不限。
+        let userCap: Double
+        if resolution != .auto, let selectedVariant {
+            item.preferredMaximumResolution = CGSize(
+                width: selectedVariant.width,
+                height: selectedVariant.height)
+            userCap = selectedVariant.bandwidth > 0
+                ? selectedVariant.bandwidth * 1.05
+                : resolution.peakBitRate
+        } else {
+            item.preferredMaximumResolution =
+                resolution.maximumResolution(
+                    videoWidth: Double(size?.width ?? 0),
+                    videoHeight: Double(size?.height ?? 0))
+            userCap = resolution.peakBitRate
+        }
         item.preferredPeakBitRate = startupBitrateCapActive
             ? PlaybackResolution.startupPeakBitRate(
-                userCap: resolution.peakBitRate,
+                userCap: userCap,
                 stallCap: stallBitrateCap, isLive: isLive)
             : PlaybackResolution.effectivePeakBitRate(
-                userCap: resolution.peakBitRate,
+                userCap: userCap,
                 stallCap: stallBitrateCap)
     }
 
@@ -3122,8 +3222,27 @@ struct PlayerView: View {
     /// 续播（直播回直播边缘），缓冲层如实露出、
     /// 看门狗重新计时，不装作没中断。
     private func setResolution(_ value: PlaybackResolution) {
-        guard value != resolution else { return }
+        selectedVariant = nil
+        guard value != resolution else {
+            applyResolutionToSystemItem(player?.currentItem)
+            return
+        }
         resolutionRaw = value.rawValue
+        applyResolutionSelection(toastLabel: value.label)
+    }
+
+    /// 选真变体：档位记住（外核按档位上限），
+    /// 系统核另按变体真实尺寸/码率封顶。
+    private func setResolutionVariant(_ variant: HLSVariant) {
+        let changed = selectedVariant != variant
+            || resolution != variant.tier
+        selectedVariant = variant
+        resolutionRaw = variant.tier.rawValue
+        guard changed else { return }
+        applyResolutionSelection(toastLabel: variant.label)
+    }
+
+    private func applyResolutionSelection(toastLabel: String) {
         if useExternalKernel {
             resumePosition = isLive ? 0 : nowSeconds
             hasStartedPlayback = false
@@ -3135,8 +3254,7 @@ struct PlayerView: View {
         } else {
             applyResolutionToSystemItem(player?.currentItem)
         }
-        showPlayerToast(value == .auto
-            ? "分辨率 自动" : "分辨率 \(value.label)")
+        showPlayerToast("分辨率 \(toastLabel)")
     }
 
     /// TV 控制条点按循环：放大 → 拉伸 → 自适应 → 原画。
@@ -3856,7 +3974,7 @@ struct PlayerView: View {
             } label: {
                 settingsRowLabel("片源与画质", icon: "4k.tv.fill",
                                  color: .purple,
-                                 value: resolution.label)
+                                 value: currentResolutionLabel)
             }
             .buttonStyle(.plain)
             settingsDivider
@@ -4908,20 +5026,20 @@ extension PlayerView {
                 }
             }
             // 分辨率胶囊：底部直接切换，不用进设置；
-            // 胶囊上露当前所选档（自动/1080P…），
-            // 点开菜单顶部明说当前真实分辨率。
+            // 胶囊上露当前实际播放档位（如 720P），
+            // 不是所选上限；未知显示自动，不编 2K。
             Menu {
                 resolutionMenuItems
             } label: {
                 bottomCapsule {
                     Image(systemName: "rectangle")
                         .font(.caption.weight(.bold))
-                    Text(resolution.label)
+                    Text(currentResolutionLabel)
                         .monospacedDigit()
                 }
             }
             .accessibilityLabel(
-                "分辨率，当前 \(resolution.label)，点按切换")
+                "分辨率，当前 \(currentResolutionLabel)，点按切换")
             // 倍速胶囊：点开选档，当前档带对勾。
             Menu {
                 ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0],
@@ -5178,7 +5296,7 @@ extension PlayerView {
                     isFavorite: progressFavoriteOn),
                 diameter: diameter)
         }
-        .accessibilityLabel("分辨率，当前 \(resolution.label)")
+        .accessibilityLabel("分辨率，当前 \(currentResolutionLabel)")
     }
 
     /// 线路信息行：当前线路/片源/集数/服务器/

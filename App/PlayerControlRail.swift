@@ -261,17 +261,35 @@ enum PlaybackResolution: String, CaseIterable, Identifiable {
         }
     }
 
-    /// 16:9 长边上限；自动为 0 不限。
+    /// 长边上限按 2.4:1 宽银幕给（短边定档）：
+    /// 1728×720 这类宽幅 720P 不能被 1280 长边
+    /// 上限误杀排除；自动为 0 不限。
     var longSide: Int {
-        switch self {
-        case .auto: return 0
-        case .p2160: return 3840
-        case .p1440: return 2560
-        case .p1080: return 1920
-        case .p720: return 1280
-        case .p480: return 854
-        case .p360: return 640
+        shortSide == 0 ? 0 : shortSide * 24 / 10
+    }
+
+    /// 真实尺寸对应的档位（短边定档，与清晰度
+    /// 标签同一认法）：1728×720 是 720P，不是 2K。
+    static func tier(width: Int, height: Int)
+        -> PlaybackResolution {
+        switch min(width, height) {
+        case 2000...: return .p2160
+        case 1400...: return .p1440
+        case 1000...: return .p1080
+        case 700...: return .p720
+        case 460...: return .p480
+        default: return .p360
         }
+    }
+
+    /// 真实尺寸的档位标签；尺寸未知返回 nil，
+    /// 调用方显示「自动」，不许编档位。
+    static func actualLabel(width: Double?,
+                            height: Double?) -> String? {
+        guard let width, let height,
+              width >= 16, height >= 16 else { return nil }
+        return tier(width: Int(width.rounded()),
+                    height: Int(height.rounded())).label
     }
 
     /// 码率上限（bps）：和尺寸上限一起给，
@@ -357,6 +375,139 @@ enum PlaybackResolution: String, CaseIterable, Identifiable {
     /// 选了档位按码率上限选 HLS 变体。
     var mpvHLSBitrate: String {
         peakBitRate > 0 ? String(Int(peakBitRate)) : "max"
+    }
+}
+
+/// HLS master playlist 里真包含的一档变体。
+/// 分辨率菜单只列这些，不列视频没有的假档位。
+struct HLSVariant: Equatable, Identifiable {
+    var width: Int
+    var height: Int
+    var bandwidth: Double
+
+    var id: String { "\(width)x\(height)-\(Int(bandwidth))" }
+    var tier: PlaybackResolution {
+        PlaybackResolution.tier(width: width, height: height)
+    }
+    var label: String { tier.label }
+    var menuLabel: String {
+        var text = "\(label)（\(width)×\(height)）"
+        if bandwidth > 0 {
+            text += String(format: " · %.1f Mbps",
+                           bandwidth / 1_000_000)
+        }
+        return text
+    }
+}
+
+/// master playlist 变体解析（纯逻辑，单测覆盖）：
+/// 只认 #EXT-X-STREAM-INF 的 RESOLUTION/BANDWIDTH，
+/// 音频 rendition 与 I-FRAME 不算播放档位；同尺寸
+/// 多码率只留最高码率一档；媒体 playlist（单档流）
+/// 返回空，菜单退回自动 + 当前实际一档。
+enum HLSVariantParser {
+    static func parse(_ text: String) -> [HLSVariant] {
+        var bySize: [String: HLSVariant] = [:]
+        for rawLine in text.split(separator: "\n") {
+            let line = rawLine.trimmingCharacters(
+                in: .whitespacesAndNewlines)
+            guard line.hasPrefix("#EXT-X-STREAM-INF:") else {
+                continue
+            }
+            let attrs = String(line.dropFirst(
+                "#EXT-X-STREAM-INF:".count))
+            guard let resolution = attribute(
+                "RESOLUTION", in: attrs) else { continue }
+            let parts = resolution.lowercased()
+                .split(separator: "x")
+            guard parts.count == 2,
+                  let width = Int(parts[0]),
+                  let height = Int(parts[1]),
+                  width >= 16, height >= 16 else { continue }
+            let bandwidth = attribute("BANDWIDTH", in: attrs)
+                .flatMap(Double.init)
+                ?? attribute("AVERAGE-BANDWIDTH", in: attrs)
+                    .flatMap(Double.init)
+                ?? 0
+            let variant = HLSVariant(
+                width: width, height: height,
+                bandwidth: max(0, bandwidth))
+            let key = "\(width)x\(height)"
+            if let old = bySize[key],
+               old.bandwidth >= variant.bandwidth {
+                continue
+            }
+            bySize[key] = variant
+        }
+        return bySize.values.sorted {
+            let lhs = min($0.width, $0.height)
+            let rhs = min($1.width, $1.height)
+            if lhs != rhs { return lhs > rhs }
+            return $0.bandwidth > $1.bandwidth
+        }
+    }
+
+    /// 取属性值：值到逗号或行尾为止；CODECS 这类
+    /// 带引号逗号的属性在 RESOLUTION 之前出现时，
+    /// 按键名定位不受影响。
+    private static func attribute(_ name: String,
+                                  in attrs: String)
+        -> String? {
+        guard let range = attrs.range(of: name + "=") else {
+            return nil
+        }
+        let rest = attrs[range.upperBound...]
+        let value = rest.prefix { $0 != "," && $0 != "\"" }
+        let trimmed = value.trimmingCharacters(
+            in: .whitespaces)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+}
+
+/// 分辨率菜单的一项：自动 / 真变体 / 当前实际
+/// （没解析到变体时唯一一档）。不编假档位。
+enum ResolutionMenuOption: Equatable, Identifiable {
+    case auto
+    case variant(HLSVariant)
+    case current(width: Int, height: Int)
+
+    var id: String {
+        switch self {
+        case .auto: return "auto"
+        case .variant(let v): return "variant-\(v.id)"
+        case .current(let w, let h): return "current-\(w)x\(h)"
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .auto: return "自动"
+        case .variant(let v): return v.menuLabel
+        case .current(let w, let h):
+            return HLSVariant(width: w, height: h,
+                              bandwidth: 0).menuLabel
+        }
+    }
+}
+
+enum ResolutionMenuLogic {
+    /// 菜单组装：自动永远在；有真变体只列变体；
+    /// 没有变体但知道实际尺寸，只列实际一档；
+    /// 都不知道就只有自动。
+    static func options(variants: [HLSVariant],
+                        currentWidth: Double?,
+                        currentHeight: Double?)
+        -> [ResolutionMenuOption] {
+        if !variants.isEmpty {
+            return [.auto] + variants.map { .variant($0) }
+        }
+        if let currentWidth, let currentHeight,
+           currentWidth >= 16, currentHeight >= 16 {
+            return [.auto, .current(
+                width: Int(currentWidth.rounded()),
+                height: Int(currentHeight.rounded()))]
+        }
+        return [.auto]
     }
 }
 
