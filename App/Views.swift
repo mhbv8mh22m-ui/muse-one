@@ -476,6 +476,10 @@ struct PosterWallSkeleton: View {
     var label: String? = nil
     var compact = false
     var onDark = false
+    /// 解析页专用：所播放影片的海报。给了就让晃动
+    /// 卡片里放本片海报、背景同海报虚化压暗垫底；
+    /// 没给（海报墙加载等）保持原来的空卡片。
+    var posterURL: URL? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pulse = false
 
@@ -496,26 +500,60 @@ struct PosterWallSkeleton: View {
             if let label {
                 Text(label)
                     .font(.headline)
-                    .foregroundStyle(onDark ? .white : .primary)
+                    .foregroundStyle(onDark || posterURL != nil ? .white : .primary)
                     .multilineTextAlignment(.center)
             }
         }
         .padding(.horizontal, 6)
         .frame(maxWidth: .infinity)
+        .background {
+            // 背景同海报虚化压暗垫底，晃动卡片仍是
+            // 主体；海报没加载出来就保持原底色。
+            if let posterURL {
+                CachedPosterImage(url: posterURL) { image in
+                    image.resizable().scaledToFill()
+                        .frame(maxWidth: .infinity,
+                               maxHeight: .infinity)
+                        .blur(radius: 36)
+                        .overlay(Color.black.opacity(0.58))
+                        .clipped()
+                } placeholder: {
+                    Color.clear
+                }
+                .ignoresSafeArea()
+            }
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label ?? "加载中")
         .onAppear { if !reduceMotion { pulse = true } }
     }
 
     private func tile(_ index: Int) -> some View {
-        RoundedRectangle(cornerRadius: 10)
-            .fill(MuseDesign.placeholderGradient)
-            .aspectRatio(2 / 3, contentMode: .fit)
-            .overlay {
-                Image(systemName: "film")
-                    .font(.title3)
-                    .foregroundStyle(.white.opacity(0.28))
+        // 有本片海报就放海报：6 张同一海报不同
+        // 裁切/放大错开晃动，不编造别的片子；
+        // 海报还没到/没有海报才退回胶片图标占位。
+        Group {
+            if let posterURL {
+                CachedPosterImage(url: posterURL) { image in
+                    image.resizable().scaledToFill()
+                        .scaleEffect(1.05 + Double(index % 3) * 0.12)
+                        .offset(x: CGFloat(index % 3 - 1) * 10,
+                                y: CGFloat(index / 3) * -8)
+                } placeholder: {
+                    placeholderTile
+                }
+            } else {
+                placeholderTile
             }
+        }
+        .aspectRatio(2 / 3, contentMode: .fit)
+        .clipShape(RoundedRectangle(
+            cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10,
+                             style: .continuous)
+                .strokeBorder(.white.opacity(0.14),
+                              lineWidth: 1))
             .opacity(pulse || reduceMotion ? 1 : 0.35)
             .offset(y: pulse || reduceMotion ? 0 : 18)
             .animation(reduceMotion ? nil
@@ -523,6 +561,16 @@ struct PosterWallSkeleton: View {
                            .repeatForever(autoreverses: true)
                            .delay(Double(index) * 0.12),
                        value: pulse)
+    }
+
+    private var placeholderTile: some View {
+        RoundedRectangle(cornerRadius: 10)
+            .fill(MuseDesign.placeholderGradient)
+            .overlay {
+                Image(systemName: "film")
+                    .font(.title3)
+                    .foregroundStyle(.white.opacity(0.28))
+            }
     }
 }
 
@@ -8983,8 +9031,11 @@ struct ResolvePlayView: View {
                 .id(episode.urlString)
               }
             } else {
-                PosterWallSkeleton(label: resolveStatus)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                PosterWallSkeleton(
+                    label: resolveStatus,
+                    posterURL: resolvePosterURL)
+                    .frame(maxWidth: .infinity,
+                           maxHeight: .infinity)
             }
         }
         .task(id: episode.urlString) {
@@ -9026,6 +9077,25 @@ struct ResolvePlayView: View {
                     "这条线解析失败 · 其它线路也试过了，请返回换个源"
             }
         }
+    }
+
+    /// 解析页晃动卡片里放的本片海报：先用入口
+    /// 传的 item.pic，没有就按片名从历史/收藏找，
+    /// 都没有才退回胶片图标占位，不编造别的片子。
+    private var resolvePosterURL: URL? {
+        if let pic = item.pic, !pic.isEmpty,
+           let url = URL(string: pic) {
+            return url
+        }
+        let historyPic = store.history.first {
+            $0.item.title == item.title
+        }?.item.pic
+        let favoritePic = store.favorites.first {
+            $0.title == item.title
+        }?.pic
+        guard let pic = historyPic ?? favoritePic,
+              !pic.isEmpty else { return nil }
+        return URL(string: pic)
     }
 
     /// 解析当前集（插件 play() + 需要时嗅探），
