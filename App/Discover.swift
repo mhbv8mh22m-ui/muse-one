@@ -765,13 +765,15 @@ struct DiscoverView: View {
     /// 预告画面上，右半边画面不挡。
     private func heroInfo(index: Int, item: DiscoverItem) -> some View {
         VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 5) {
-                Image(systemName: "flame.fill")
-                    .foregroundStyle(Theme.amber)
-                Text(DiscoverHeroLayout.rankLabel(index: index))
-                    .foregroundStyle(.white.opacity(0.92))
+            // 高级感：小字眉题 + 细线，不堆徽章。
+            HStack(spacing: 10) {
+                Text(categoryLabel(currentCategoryID))
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.85))
+                Rectangle()
+                    .fill(.white.opacity(0.45))
+                    .frame(width: 44, height: 1)
             }
-            .font(.subheadline.weight(.semibold))
             .shadow(color: .black.opacity(0.55), radius: 6, y: 2)
 
             Text(item.title)
@@ -791,27 +793,29 @@ struct DiscoverView: View {
                 Text(overview.strippedHTML)
                     .font(.subheadline)
                     .foregroundStyle(.white.opacity(0.9))
-                    .lineLimit(1)
+                    .lineLimit(2)
+                    .frame(maxWidth: isPad ? 520 : 300, alignment: .leading)
                     .shadow(color: .black.opacity(0.55),
                             radius: 6, y: 2)
             }
 
             CineHeroActions(
                 primaryTitle: openingHeroTitle == item.title
-                    ? "找源中…" : "找片源",
-                secondaryTitle: "更多",
+                    ? "找源中…" : "找片源播放",
+                secondaryTitle: isHeroFavorite(item)
+                    ? "已收藏" : "收藏",
+                secondaryIcon: isHeroFavorite(item)
+                    ? "checkmark" : "plus",
                 onPrimary: { openHero(item) },
-                onSecondary: { openHero(item) })
+                onSecondary: { toggleHeroFavorite(item) })
                 .padding(.top, 3)
 
-            heroDots(current: index)
-                .padding(.top, 2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.leading, heroLeadingPadding)
         .padding(.trailing, contentPadding)
         // 货架面压住大图下沿，信息上移让出那一截。
-        .padding(.bottom, shelfOverlap + 26)
+        .padding(.bottom, shelfOverlap + (isPortraitLayout ? 104 : 30))
     }
 
     /// 评分行：来源标 + 真实分数 + 分类 + 年份 + 类型，
@@ -819,6 +823,8 @@ struct DiscoverView: View {
     private func heroRatingLine(item: DiscoverItem) -> some View {
         HStack(spacing: 7) {
             if let rating = item.rating, !rating.isEmpty {
+                Image(systemName: "star.fill")
+                    .foregroundStyle(Theme.amber)
                 Text(source == "douban" ? "豆" : "TMDB")
                     .font(.caption.weight(.black))
                     .foregroundStyle(.white)
@@ -849,6 +855,96 @@ struct DiscoverView: View {
         }
         .font(.subheadline)
         .shadow(color: .black.opacity(0.55), radius: 6, y: 2)
+    }
+
+    private func heroFavoriteItem(_ item: DiscoverItem) -> VodItem {
+        VodItem(siteKey: "discover", siteName: "发现",
+                vodId: item.id, title: item.title,
+                pic: item.poster, remarks: nil,
+                year: item.year, area: nil,
+                typeName: item.genres.first, actor: nil,
+                director: nil, content: item.overview,
+                playFrom: nil, playURL: nil,
+                score: item.rating)
+    }
+    private func isHeroFavorite(_ item: DiscoverItem) -> Bool {
+        store.isFavorite(heroFavoriteItem(item))
+    }
+    private func toggleHeroFavorite(_ item: DiscoverItem) {
+        store.toggleFavorite(heroFavoriteItem(item))
+    }
+
+    /// 右下轮播缩略图：点哪张跳哪张，当前张白描边，
+    /// 替代圆点，干净高级（效果图定版）。
+    private var heroThumbnails: some View {
+        HStack(spacing: 8) {
+            ForEach(Array(heroItems.prefix(5).enumerated()),
+                    id: \.offset) { index, item in
+                Button {
+                    withAnimation(.easeInOut(duration: 0.35)) {
+                        heroIndex = index
+                        heroScrollID = index
+                    }
+                } label: {
+                    CachedPosterImage(
+                        url: posterURL(item),
+                        maxPixel: 300) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: { MusePosterPlaceholder() }
+                    .frame(width: isPad ? 64 : 46,
+                           height: isPad ? 88 : 64)
+                    .clipShape(RoundedRectangle(
+                        cornerRadius: 8, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(
+                            cornerRadius: 8, style: .continuous)
+                            .strokeBorder(
+                                index == heroIndex
+                                    ? Color.white : .clear,
+                                lineWidth: 2.5)
+                    }
+                    .opacity(index == heroIndex ? 1 : 0.75)
+                }
+                .buttonStyle(.droplet)
+                .accessibilityLabel("第 \(index + 1) 张，\(item.title)")
+            }
+        }
+    }
+
+    /// 分类胶囊：选中白底黑字，其余毛玻璃，点按真切换。
+    private var categoryChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                ForEach(wall.categories(source: source),
+                        id: \.id) { category in
+                    let selected = category.id == currentCategoryID
+                    Button { selectCategory(category.id) } label: {
+                        Text(category.label)
+                            .font(.headline.weight(
+                                selected ? .bold : .medium))
+                            .foregroundStyle(selected
+                                             ? .black : .white)
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 10)
+                            .background(
+                                selected ? Color.white
+                                    : Color.white.opacity(0.12),
+                                in: Capsule())
+                            .overlay {
+                                Capsule().strokeBorder(
+                                    Color.white.opacity(
+                                        selected ? 0 : 0.18),
+                                    lineWidth: 1)
+                            }
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.droplet)
+                    .accessibilityLabel(category.label)
+                }
+            }
+            .padding(.horizontal, contentPadding)
+            .padding(.vertical, 2)
+        }
     }
 
     /// 翻页圆点在左下，当前张拉长成小胶囊。
@@ -961,11 +1057,16 @@ struct DiscoverView: View {
                 #endif
                 // 预告喇叭键浮在右下，点一下开声。
                 .overlay(alignment: .bottomTrailing) {
+                    heroThumbnails
+                        .padding(.trailing, contentPadding)
+                        .padding(.bottom, shelfOverlap + 18)
+                }
+                .overlay(alignment: .topTrailing) {
                     if heroTrailerTitle != nil {
                         HeroTrailerMuteButton(
                             muted: $heroTrailerMuted)
                             .padding(.trailing, 16)
-                            .padding(.bottom, shelfOverlap + 16)
+                            .padding(.top, 64)
                             // 上拉时和大图一起钉在原位，
                             // 由货架面盖住，不浮在面上。
                     }
@@ -990,6 +1091,7 @@ struct DiscoverView: View {
     private var shelfSurface: some View {
         VStack(alignment: .leading,
                spacing: ReferenceBrowsePolicy.shelfSpacing) {
+            categoryChips
             if isPortraitLayout {
                 portraitPosterGrid
                 editorPicksShelf
@@ -1051,7 +1153,7 @@ struct DiscoverView: View {
                     id: currentCategoryID,
                     label: categoryLabel(currentCategoryID))) {
                     ReferenceShelfHeader(
-                        title: "今日热播",
+                        title: "今日热门",
                         subtitle: categoryLabel(currentCategoryID),
                         chevron: true)
                 }
@@ -1572,7 +1674,7 @@ struct DiscoverView: View {
                     id: currentCategoryID,
                     label: categoryLabel(currentCategoryID))) {
                     ReferenceShelfHeader(
-                        title: "今日热播",
+                        title: "今日热门",
                         subtitle: categoryLabel(currentCategoryID),
                         chevron: true)
                 }

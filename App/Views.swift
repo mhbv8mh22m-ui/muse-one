@@ -485,19 +485,31 @@ struct PosterWallSkeleton: View {
     var posterURLs: [URL] = []
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pulse = false
-    /// 实测可用宽度：骨架列数按宽度算。旧版写死 3 列，
-    /// iPad 横屏每格被撑到约 390pt 宽、两行占满整屏，
-    /// 标签被挤出屏外，看起来像整页卡死（2026-12-26
-    /// iPad 真机「点播卡死」截图正是这个骨架）。
-    @State private var measuredWidth: CGFloat = 0
+    /// 列数不再靠 @State 测宽：1701 真机 iPad 仍整屏
+    /// 3 列巨格——测宽状态没更新时兜底 390 恒算出
+    /// 3 列，解析页更是写死 3 列，iPad 横屏每格约
+    /// 390×585pt、两行超屏高，标签被挤出屏外，
+    /// 看起来像卡死。改自适应列宽（与真实海报墙
+    /// posterColumns 同口径），系统按实际宽度排列，
+    /// 首帧即正确、无测宽时序问题。
+    private var skeletonColumns: [GridItem] {
+        #if os(tvOS)
+        [GridItem(.adaptive(minimum: 230, maximum: 280),
+                  spacing: 18)]
+        #else
+        PadLayout.isPad
+            ? [GridItem(.adaptive(minimum: 172, maximum: 220),
+                        spacing: 14)]
+            : [GridItem(.adaptive(minimum: 150, maximum: 200),
+                        spacing: 6)]
+        #endif
+    }
 
-    /// 解析页（给了海报组）保持 3 列晃动卡设计；
-    /// 海报墙骨架按真实海报墙卡宽（约 190pt）排列，
-    /// 手机 3 列不变，iPad 横屏约 6 列、竖屏约 4 列。
-    private var columnCount: Int {
-        guard posterURLs.isEmpty else { return 3 }
-        let width = measuredWidth > 0 ? measuredWidth : 390
-        return min(8, max(3, Int((width + 6) / 196)))
+    /// 骨架格数：解析页固定 6 张晃动卡；海报墙给
+    /// 足两三行（自适应列数下多给，超出屏外无妨，
+    /// LazyVGrid 只建可见格）。
+    private var tileCount: Int {
+        posterURLs.isEmpty ? 18 : 6
     }
 
     var body: some View {
@@ -518,29 +530,23 @@ struct PosterWallSkeleton: View {
                 HStack(spacing: 6) {
                     ForEach(0..<3, id: \.self) { tile($0) }
                 }
+                .frame(maxWidth: 360)
                 .frame(height: 92)
             } else {
-                LazyVGrid(columns: Array(
-                    repeating: GridItem(.flexible(), spacing: 6),
-                    count: columnCount),
-                    spacing: 6) {
-                    ForEach(0..<(columnCount * 2), id: \.self) {
+                LazyVGrid(columns: skeletonColumns,
+                          spacing: 6) {
+                    ForEach(0..<tileCount, id: \.self) {
                         tile($0)
                     }
                 }
+                // 解析页 6 张卡限宽居中：不限宽时
+                // iPad 上卡片撑满整屏、标签出屏。
+                .frame(maxWidth: posterURLs.isEmpty
+                       ? .infinity : 720)
             }
         }
         .padding(.horizontal, 6)
         .frame(maxWidth: .infinity)
-        .background {
-            GeometryReader { proxy in
-                Color.clear
-                    .onAppear { measuredWidth = proxy.size.width }
-                    .onChange(of: proxy.size.width) { _, width in
-                        measuredWidth = width
-                    }
-            }
-        }
         .background {
             // 背景用要播放影片海报（第一张）虚化压暗
             // 垫底，晃动卡片仍是主体；海报没加载
@@ -3245,7 +3251,8 @@ struct CatalogView: View {
                         retryButton
                     }
                 } else if items.isEmpty && loading {
-                    PosterWallSkeleton(label: "海报加载中…")
+                    // 慢提示放骨架上方：骨架两三行高，
+                    // 放下方会被挤出屏外看不见。
                     if slowLoading {
                         VStack(spacing: 10) {
                             Text("这个源响应慢，还在等它回话…")
@@ -3255,6 +3262,7 @@ struct CatalogView: View {
                         }
                         .frame(maxWidth: .infinity)
                     }
+                    PosterWallSkeleton(label: "海报加载中…")
                 } else if items.isEmpty {
                     EmptyHint(title: "这里还没有内容", message: "换个分类试试。")
                 } else {
