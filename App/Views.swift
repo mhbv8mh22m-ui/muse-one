@@ -11638,6 +11638,9 @@ struct ResolvePlayView: View {
                         item: item,
                         currentEpisode: episode,
                         isFavorite: store.isFavorite(item),
+                        // 解析中评分/剧照不拉：不抢网速，
+                        // 也不让信息区任务更新占主线程。
+                        secondaryLoadsDeferred: true,
                         onSelectEpisode: { selected in
                             // 亲手选集就是点播：直接
                             // 解析那集，不再等播放键；
@@ -11859,7 +11862,8 @@ struct ResolvePlayView: View {
                         race.finish(.failure(error))
                     }
                 }
-                let deadline = Task {
+                let deadline = Task.detached(
+                    priority: .utility) {
                     try? await Task.sleep(for: .seconds(
                         ResolveDeadline.seconds))
                     guard !Task.isCancelled else { return }

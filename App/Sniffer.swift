@@ -10,7 +10,7 @@ import WebKit
 final class Sniffer: NSObject {
     private var webView: WKWebView?
     private var continuation: CheckedContinuation<String, Error>?
-    private var timer: Timer?
+    private var timerTask: Task<Void, Never>?
 
     static func sniff(pageURL: String, headers: [String: String]) async throws -> String {
         guard let url = URL(string: pageURL) else { throw PlayerError.emptyResponse }
@@ -65,8 +65,12 @@ final class Sniffer: NSObject {
                 request.setValue(value, forHTTPHeaderField: key)
             }
             wv.load(request)
-            timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: false) { [weak self] _ in
-                Task { @MainActor in self?.finish(.failure(PlayerError.sniffTimeout)) }
+            // 睡眠任务代替主 runloop Timer：主线程
+            // 忙时 Timer 不响、嗅探超时失效。
+            timerTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(20))
+                guard !Task.isCancelled else { return }
+                self?.finish(.failure(PlayerError.sniffTimeout))
             }
         }
     }
@@ -74,8 +78,8 @@ final class Sniffer: NSObject {
     private func finish(_ result: Result<String, Error>) {
         guard let cont = continuation else { return }
         continuation = nil
-        timer?.invalidate()
-        timer = nil
+        timerTask?.cancel()
+        timerTask = nil
         webView?.stopLoading()
         webView?.configuration.userContentController.removeScriptMessageHandler(forName: "museSniff")
         webView = nil

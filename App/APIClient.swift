@@ -27,34 +27,44 @@ enum PlayerError: LocalizedError {
 /// 插件解析直链 3 分钟，二次点开跳过串行等待秒起。
 /// 只存成功且有选集/直链的结果，失败不存；过期自动
 /// 重拉，签名直链不会被久存播错。容量封顶防涨。
-@MainActor
-final class StartupCache {
+final class StartupCache: @unchecked Sendable {
     static let shared = StartupCache()
+    // 锁保护、不绑 MainActor：解析在 detached
+    // 后台跑，旧版 @MainActor 让每次缓存读写都
+    // 回主线程排队，主线程忙时解析跟着等。
+    private let lock = NSLock()
     private var details: [String: (Date, VodItem)] = [:]
     private var plays: [String: (Date, APIClient.PlayResult)] = [:]
-    func detail(_ key: String) -> VodItem? {
+    func detail(_ key: String) async -> VodItem? {
+        lock.lock(); defer { lock.unlock() }
         guard let hit = details[key],
               Date().timeIntervalSince(hit.0) < 300 else {
             details[key] = nil; return nil
         }
         return hit.1
     }
-    func storeDetail(_ key: String, _ item: VodItem) {
+    func storeDetail(_ key: String, _ item: VodItem) async {
+        lock.lock(); defer { lock.unlock() }
         if details.count > 64 { details.removeAll() }
         details[key] = (Date(), item)
     }
-    func play(_ key: String) -> APIClient.PlayResult? {
+    func play(_ key: String) async -> APIClient.PlayResult? {
+        lock.lock(); defer { lock.unlock() }
         guard let hit = plays[key],
               Date().timeIntervalSince(hit.0) < 180 else {
             plays[key] = nil; return nil
         }
         return hit.1
     }
-    func storePlay(_ key: String, _ result: APIClient.PlayResult) {
+    func storePlay(_ key: String, _ result: APIClient.PlayResult) async {
+        lock.lock(); defer { lock.unlock() }
         if plays.count > 64 { plays.removeAll() }
         plays[key] = (Date(), result)
     }
-    func dropPlay(_ key: String) { plays[key] = nil }
+    func dropPlay(_ key: String) async {
+        lock.lock(); defer { lock.unlock() }
+        plays[key] = nil
+    }
 }
 
 enum APIClient {
@@ -746,12 +756,14 @@ enum APIClient {
     ) async -> VodItem? {
         await withCheckedContinuation { continuation in
             let box = DetailRaceBox(continuation)
-            Task {
+            // detached：不继承调用方 actor，详情
+            // 补拉的插件/解析同步段不占主线程。
+            Task.detached(priority: .userInitiated) {
                 let result = try? await detail(
                     site: site, vodId: vodId)
                 box.finish(result)
             }
-            Task {
+            Task.detached(priority: .utility) {
                 try? await Task.sleep(for: .seconds(8))
                 box.finish(nil)
             }

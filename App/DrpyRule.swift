@@ -65,7 +65,7 @@ struct DrpyRule {
         case "play":
             let flag = args.first.map { String(describing: $0) } ?? ""
             let id = args.dropFirst().first.map { String(describing: $0) } ?? ""
-            return json(try play(flag: flag, id: id))
+            return json(try await play(flag: flag, id: id))
         default:
             throw PluginError.missingFunction(site.name, function)
         }
@@ -88,7 +88,7 @@ struct DrpyRule {
         let homeURL = absolute(string("homeUrl").isEmpty ? host : string("homeUrl"))
         if !spec.isEmpty, spec != "*" {
             let html = try await fetch(homeURL)
-            return try parseList(html: html, spec: spec, baseURL: homeURL)
+            return try await parseList(html: html, spec: spec, baseURL: homeURL)
         }
         if let first = categoryList().first {
             return try await catalog(site: site, categoryId: first.id, page: 1)
@@ -107,7 +107,7 @@ struct DrpyRule {
             .replacingOccurrences(of: "fypage", with: String(page))
             .replacingOccurrences(of: "fyfilter", with: ""))
         let html = try await fetch(url)
-        return try parseList(html: html, spec: string("一级"), baseURL: url)
+        return try await parseList(html: html, spec: string("一级"), baseURL: url)
     }
 
     private func search(
@@ -125,7 +125,7 @@ struct DrpyRule {
         let html = try await fetch(url)
         let spec = string("搜索").isEmpty || string("搜索") == "*"
             ? string("一级") : string("搜索")
-        return try parseList(html: html, spec: spec, baseURL: url)
+        return try await parseList(html: html, spec: spec, baseURL: url)
     }
 
     /// drpy list spec: "listSelector;title;pic;remarks;link"
@@ -133,10 +133,10 @@ struct DrpyRule {
     /// evaluated as a snippet that fills VODS/d.
     private func parseList(
         html: String, spec: String, baseURL: String
-    ) throws -> [[String: Any]] {
+    ) async throws -> [[String: Any]] {
         guard !spec.isEmpty else { return [] }
         if spec.hasPrefix("js:") {
-            return try evaluateListSnippet(
+            return try await evaluateListSnippet(
                 String(spec.dropFirst(3)), html: html
             )
         }
@@ -166,9 +166,9 @@ struct DrpyRule {
 
     private func evaluateListSnippet(
         _ code: String, html: String
-    ) throws -> [[String: Any]] {
+    ) async throws -> [[String: Any]] {
         guard let session else { return [] }
-        let (_, vodsJSON) = try session.evaluateSnippet(code, input: html)
+        let (_, vodsJSON) = try await session.evaluateSnippet(code, input: html)
         guard let data = vodsJSON.data(using: .utf8),
               let list = try? JSONSerialization.jsonObject(with: data)
                 as? [[String: Any]] else {
@@ -195,12 +195,23 @@ struct DrpyRule {
         let secondary = rule["二级"]
 
         if let spec = secondary as? [String: Any] {
+            // js: 字段先异步求值备好，同步 field
+            // 闭包里不再 queue.sync 等蜘蛛队列。
+            var jsFields: [String: String] = [:]
+            for key in ["title", "img", "content", "desc"] {
+                if let ruleText = spec[key] as? String,
+                   ruleText.hasPrefix("js:"), let session {
+                    jsFields[key] = (try? await session
+                        .evaluateSnippet(
+                            String(ruleText.dropFirst(3)),
+                            input: html).input) ?? ""
+                }
+            }
             func field(_ key: String, resolve: Bool = false) -> String {
                 guard let ruleText = spec[key] as? String, !ruleText.isEmpty
                 else { return "" }
                 if ruleText.hasPrefix("js:") {
-                    let code = String(ruleText.dropFirst(3))
-                    return (try? session?.evaluateSnippet(code, input: html).input) ?? ""
+                    return jsFields[key] ?? ""
                 }
                 return resolve
                     ? HTMLSelector.pd(html: html, rule: ruleText, baseURL: url)
@@ -256,12 +267,12 @@ struct DrpyRule {
         return item
     }
 
-    private func play(flag: String, id: String) throws -> [String: Any] {
+    private func play(flag: String, id: String) async throws -> [String: Any] {
         var resolved = id
         let lazy = string("lazy")
         if lazy.hasPrefix("js:"), let session {
             let code = String(lazy.dropFirst(3))
-            resolved = try session.evaluateSnippet(code, input: id).input
+            resolved = try await session.evaluateSnippet(code, input: id).input
         }
         let direct = [".m3u8", ".mp4", ".flv", ".mkv", ".mpd"]
             .contains { resolved.lowercased().contains($0) }

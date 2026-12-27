@@ -77,6 +77,38 @@ enum PluginEngine {
         site: Site, function: String, args: [Any],
         allowGatewayFallback: Bool = true
     ) async throws -> String {
+        // 入口强制离开调用方 actor：搜源/详情常从
+        // MainActor 任务进来，prepare 里的脚本变换
+        // 正则、JSContext 创建、prelude 求值都是
+        // 同步重活，留在主线程会把秒数/返回一起
+        // 冻住（1921 真机停 1 秒）。detached 后
+        // 全程在后台，取消由外层竞速兜底。
+        let siteBox = SiteBox(site)
+        let argsBox = ArgsBox(args)
+        return try await Task.detached(
+            priority: .userInitiated
+        ) {
+            try await callOffMain(
+                site: siteBox.site, function: function,
+                args: argsBox.args,
+                allowGatewayFallback: allowGatewayFallback)
+        }.value
+    }
+
+    private final class SiteBox: @unchecked Sendable {
+        let site: Site
+        init(_ site: Site) { self.site = site }
+    }
+
+    private final class ArgsBox: @unchecked Sendable {
+        let args: [Any]
+        init(_ args: [Any]) { self.args = args }
+    }
+
+    private static func callOffMain(
+        site: Site, function: String, args: [Any],
+        allowGatewayFallback: Bool
+    ) async throws -> String {
         if site.isJarPlugin {
             return try await JarPluginEngine.call(
                 site: site, function: function, args: args)
@@ -256,8 +288,15 @@ final class SpiderSession {
     }
 
     private func evaluateAndInit(script: String) async throws {
-        let ctx = makeContext()
-        context = ctx
+        // JSContext 只在蜘蛛串行队列上创建/求值：
+        // JSContext 非线程安全，旧版在调用方线程
+        // 创建+跑 prelude，调用方是主线程就冻 UI，
+        // 跨线程用同一 context 还可能崩。
+        let ctx: JSContext = try await runOnQueue {
+            let created = self.makeContext()
+            self.context = created
+            return created
+        }
 
         let moduleValue: JSValue? = try await runOnQueue {
             self.lastException = nil
@@ -311,9 +350,12 @@ final class SpiderSession {
         let script = try await ModuleTransform.transform(
             ruleText, baseURL: baseURL, depth: 0
         )
-        let ctx = makeContext()
-        context = ctx
-        spider = nil
+        let ctx: JSContext = try await runOnQueue {
+            let created = self.makeContext()
+            self.context = created
+            self.spider = nil
+            return created
+        }
         let moduleValue: JSValue? = try await runOnQueue {
             self.lastException = nil
             ctx.evaluateScript(script)
@@ -555,9 +597,12 @@ final class SpiderSession {
     /// (possibly reassigned) input, plus VODS/d globals as JSON.
     func evaluateSnippet(
         _ code: String, input: String
-    ) throws -> (input: String, vodsJSON: String) {
+    ) async throws -> (input: String, vodsJSON: String) {
+        // 异步等蜘蛛队列，不 queue.sync 堵调用方：
+        // 调用方若在主线程，蜘蛛队列被同步 req
+        // 占着时主线程跟着冻（秒数停、返回无反应）。
         guard let context else { return (input, "") }
-        return try runOnQueueSync {
+        return try await runOnQueue {
             context.setObject(input, forKeyedSubscript: "input" as NSString)
             context.evaluateScript("var VODS = []; var d = [];")
             self.lastException = nil
