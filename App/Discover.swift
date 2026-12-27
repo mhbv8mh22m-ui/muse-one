@@ -1120,6 +1120,28 @@ struct DiscoverView: View {
         // 选不了，2026-12-27 iPad 截图）。
         .padding(.leading, shelfLeadingInset)
         .frame(maxWidth: .infinity, alignment: .leading)
+        // 货架垫实底：上沿淡入、往下纯深色，
+        // 海报和字不再压在整屏大图上糊成一片
+        // （2026-12-27 真机一塌糊涂后改）。
+        .background {
+            LinearGradient(
+                stops: [
+                    .init(color: .black.opacity(0),
+                          location: 0),
+                    .init(color: .black.opacity(0.88),
+                          location: 0.06),
+                    .init(color: Color(
+                        red: 0.04, green: 0.05,
+                        blue: 0.08),
+                          location: 0.14),
+                    .init(color: Color(
+                        red: 0.04, green: 0.05,
+                        blue: 0.08),
+                          location: 1),
+                ],
+                startPoint: .top, endPoint: .bottom)
+                .padding(.leading, -shelfLeadingInset)
+        }
         .environment(\.colorScheme, .dark)
         .animation(reduceMotion ? nil
                    : .easeInOut(duration: 0.35),
@@ -1256,7 +1278,8 @@ struct DiscoverView: View {
             .frame(width: width)
         }
         .frame(width: width)
-        .background(Color.white.opacity(0.08))
+        .background(Color(red: 0.10, green: 0.11,
+                          blue: 0.15))
         .clipShape(RoundedRectangle(
             cornerRadius: 22, style: .continuous))
         .overlay {
@@ -1919,6 +1942,14 @@ struct DiscoverView: View {
                        height: geo.size.height,
                        alignment: .top)
                 .clipped()
+                .overlay {
+                    LinearGradient(
+                        colors: [.clear,
+                                 .black.opacity(0.55),
+                                 .black],
+                        startPoint: .center,
+                        endPoint: .bottom)
+                }
                 .id(item.id)
                 .transition(.opacity)
             } else {
