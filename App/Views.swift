@@ -4093,6 +4093,8 @@ struct DirectPortraitPlayView: View {
         .onDisappear {
             discoverSearchTask?.cancel()
             lineProbeTask?.cancel()
+            discoverPrefetchTasks.forEach { $0.cancel() }
+            discoverPrefetchTasks = []
         }
     }
 
@@ -4230,8 +4232,22 @@ struct DirectPortraitPlayView: View {
                         currentEpisode: nil,
                         isFavorite: store.isFavorite(item),
                         onSelectEpisode: { selected in
-                            // 亲手选集就是点播：进页
-                            // 直接解析起播。
+                            // 亲手选集就是点播，但不能绕过
+                            // 线路探测：测不通的线不硬播，
+                            // 选定后其他后台全停独占网速。
+                            if discoverContext != nil,
+                               discoverPicked,
+                               lineStates[lineKey(
+                                   selected.sourceName,
+                                   selected)] == .unavailable {
+                                status = "这条线路测不通 · 选一条能播的"
+                                return
+                            }
+                            lineProbeTask?.cancel()
+                            discoverSearchTask?.cancel()
+                            discoverPrefetchTasks
+                                .forEach { $0.cancel() }
+                            discoverPrefetchTasks = []
                             userRequestedPlayback = true
                             episode = selected
                         },
@@ -4820,6 +4836,10 @@ struct DirectPortraitPlayView: View {
                 guard let first = group.episodes.first
                 else { continue }
                 let key = lineKey(group.source, first)
+                // 已测出结果的线不重复探（回线路
+                // 列表换线时不白占网速）。
+                if let known = lineStates[key],
+                   known != .probing { continue }
                 if let site, site.isPlugin,
                    !APIClient.isDirectMediaURL(
                        first.urlString) {
@@ -4911,7 +4931,13 @@ struct DirectPortraitPlayView: View {
 
     private func switchSource(to picked: VodItem,
                               episode pickedEpisode: Episode?) {
-        // 亲手换源就是点播：新源直接解析起播。
+        // 亲手换源就是点播：新源直接解析起播；
+        // 搜源/探测/预热全停，网速给新源。
+        lineProbeTask?.cancel()
+        discoverSearchTask?.cancel()
+        discoverPrefetchTasks.forEach { $0.cancel() }
+        discoverPrefetchTasks = []
+        discoverSearching = false
         userRequestedPlayback = true
         status = "正在准备播放…"
         Task { @MainActor in
@@ -11317,8 +11343,13 @@ struct ResolvePlayView: View {
                     onSelectEpisode: { selected in
                         userRequestedPlayback = true
                         // 用户亲手选集/选线：重置已试集合，
-                        // 自动换线从他选的这条重新算。
+                        // 自动换线从他选的这条重新算；
+                        // 16 秒预算从这次点播重记。
                         triedEpisodeURLs = []
+                        if selected.urlString
+                            != episode.urlString {
+                            switchGeneration += 1
+                        }
                         // 地址没变时 .task 不重跑，不能先清
                         // resolved，否则骨架屏永远等不到解析。
                         if selected.urlString != episode.urlString {
@@ -11609,10 +11640,12 @@ struct ResolvePlayView: View {
                         isFavorite: store.isFavorite(item),
                         onSelectEpisode: { selected in
                             // 亲手选集就是点播：直接
-                            // 解析那集，不再等播放键。
+                            // 解析那集，不再等播放键；
+                            // 16 秒预算从这次点播重记。
                             userRequestedPlayback = true
                             resolveFailed = false
                             triedEpisodeURLs = []
+                            switchGeneration += 1
                             episode = selected
                         },
                         onSwitchSourceItem: {
@@ -11898,6 +11931,7 @@ struct ResolvePlayView: View {
         else { return }
         userRequestedPlayback = true
         triedEpisodeURLs = []
+        switchGeneration += 1
         if group.episodes[index - 1].urlString
             != episode.urlString {
             resolved = nil
@@ -11917,6 +11951,7 @@ struct ResolvePlayView: View {
         guard let next = nextEpisode else { return }
         userRequestedPlayback = true
         triedEpisodeURLs = []
+        switchGeneration += 1
         if next.urlString != episode.urlString {
             resolved = nil
         }

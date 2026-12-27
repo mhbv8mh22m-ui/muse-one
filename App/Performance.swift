@@ -1268,7 +1268,7 @@ enum SearchEngine {
                 enqueueReady()
             }
         }
-        onProgress(totalCount, totalCount, exact.count)
+        onProgress(searchedCount, totalCount, exact.count)
         return (exact, ranked(related, keyword: title),
                 elapsedBySiteKey)
     }

@@ -487,6 +487,9 @@ struct DiscoverView: View {
     @State private var loading = false
     /// 加载代次：快速切数据源/分类时旧请求回来不许覆盖新结果。
     @State private var loadGeneration = 0
+    /// 货架其余分类还没补完（推入播放页时暂停
+    /// 后台拉取，网速全给当前片；回发现页再补）。
+    @State private var rowsIncomplete = false
     @State private var error: String?
     @State private var heroIndex = 0
     /// 大图翻页滚动位置（手指横滑停在哪张就是哪张）。
@@ -2083,7 +2086,17 @@ struct DiscoverView: View {
                         .environmentObject(store)
                 }
                 .onChange(of: navPath.count) { _, count in
-                    if count == 0 { openingHeroTitle = nil }
+                    if count == 0 {
+                        openingHeroTitle = nil
+                        if rowsIncomplete, !loading {
+                            loadGeneration += 1
+                            let generation = loadGeneration
+                            Task {
+                                await loadRows(
+                                    generation: generation)
+                            }
+                        }
+                    }
                 }
                 .task(id: loadTaskID) { await load() }
         }
@@ -2260,11 +2273,34 @@ struct DiscoverView: View {
         hasMore = !items.isEmpty
             && items.count >= wall.itemsPerRow
         if categories.count > firstCount {
-            let rest = await fetchBatch(
-                indexed[firstCount...])
-            guard generation == loadGeneration,
-                  !Task.isCancelled else { return }
-            fetched += rest
+            if navPath.isEmpty {
+                // 其余分类分小批补：中途推入播放页
+                // 下一批立刻停，不整批后台抢网速。
+                var cursor = firstCount
+                while cursor < indexed.count {
+                    if !navPath.isEmpty {
+                        rowsIncomplete = true
+                        break
+                    }
+                    let end = min(cursor + 4,
+                                  indexed.count)
+                    let chunk = await fetchBatch(
+                        indexed[cursor..<end])
+                    guard generation == loadGeneration,
+                          !Task.isCancelled else { return }
+                    fetched += chunk
+                    cursor = end
+                    if cursor >= indexed.count {
+                        rowsIncomplete = false
+                    }
+                }
+            } else {
+                // 已推入现在播放：其余分类不后台
+                // 抢网速，回发现页再补全。
+                rowsIncomplete = true
+            }
+        } else {
+            rowsIncomplete = false
         }
         // 期间切了数据源/分类或任务被取消，旧结果直接丢弃。
         guard generation == loadGeneration,
@@ -2286,7 +2322,8 @@ struct DiscoverView: View {
             if rows.isEmpty {
                 error = "分类海报没加载出来，点右上刷新再试。"
             }
-        } else if let data = try? JSONEncoder()
+        } else if !rowsIncomplete,
+                  let data = try? JSONEncoder()
             .encode(rows) {
             UserDefaults.standard.set(
                 data,
