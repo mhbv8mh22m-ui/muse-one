@@ -20,7 +20,14 @@ final class Sniffer: NSObject {
             return pageURL
         }
         let sniffer = Sniffer()
-        return try await sniffer.run(url: url, headers: headers)
+        return try await withTaskCancellationHandler {
+            try await sniffer.run(url: url, headers: headers)
+        } onCancel: {
+            Task { @MainActor in
+                sniffer.finish(
+                    .failure(CancellationError()))
+            }
+        }
     }
 
     private func run(url: URL, headers: [String: String]) async throws -> String {

@@ -412,6 +412,7 @@ struct PlayerView: View {
     @StateObject private var scrubThumbnails =
         ScrubThumbnailProvider()
     @State private var isScrubbing = false
+    @State private var lastScrubTouchAt = Date.distantPast
     @State private var lastTapAt = Date.distantPast
     @State private var controlsBeforeTap = true
     #if os(tvOS)
@@ -2394,6 +2395,17 @@ struct PlayerView: View {
                     isLive: isLive))
     }
 
+    /// 定时器长时间没跑只挪时间戳，不清首帧死线：
+    /// 主线程负载大时整表清零会让冻结计时永远到不了
+    /// 阈值，越卡越不救。
+    private func reanchorWatchdogTimers() {
+        let now = Date()
+        bufferingSince = now
+        lastProgressPosition = nowSeconds
+        lastProgressAdvanceAt = now
+        lastWatchdogTick = now
+    }
+
     /// 看门狗超时：没出画面先救回/换核，播到一半
     /// 冻住先原地自救，还不行走统一失败入口重连、
     /// 换核、自动换线。
@@ -2543,8 +2555,8 @@ struct PlayerView: View {
         }
         // 定时器长时间没跑（切后台/页面被盖住）不算卡死，
         // 回来重新计时，避免一回前台就误判超时换核。
-        if now.timeIntervalSince(lastWatchdogTick) > 2 {
-            resetWatchdogTimers()
+        if now.timeIntervalSince(lastWatchdogTick) > 5 {
+            reanchorWatchdogTimers()
         }
         lastWatchdogTick = now
         sampleTraffic(now: now)
@@ -2752,6 +2764,20 @@ struct PlayerView: View {
                 false
             player.playImmediately(atRate: Float(rate))
         }
+        // 拖进度手势被打断收不到 onEnded 时 isScrubbing
+        // 会永久卡 true、看门狗全失效：2 秒无新触摸
+        // 按松手处理，落 seek 不丢拖到的位置。
+        #if os(iOS)
+        if isScrubbing,
+           now.timeIntervalSince(lastScrubTouchAt) >= 2 {
+            let pending = scrubValue
+            isScrubbing = false
+            scrubValue = nil
+            scrubThumbnails.cancelPending()
+            pokeControls()
+            if let pending { seekAbsolute(pending) }
+        }
+        #endif
         // 用户暂停/拖进度时不判超时，计时跟着顺延，
         // 恢复播放后重新给足等待时间。
         guard !userPaused, !isScrubbing else {
@@ -2765,6 +2791,18 @@ struct PlayerView: View {
                             isLive: isLive))
             }
             return
+        }
+        // failureHandled 自清三分支统一：换核/重连回调
+        // 丢了不能永久堵死看门狗。播中给 20 秒（最长
+        // 退避 15 秒），未出画 8 秒。
+        let staleHandleLimit: Double =
+            hasStartedPlayback ? 20 : 8
+        if failureHandled, !recoveryExhausted,
+           let handledAt = failureHandledAt,
+           now.timeIntervalSince(handledAt)
+               >= staleHandleLimit {
+            failureHandled = false
+            failureHandledAt = nil
         }
         if !hasStartedPlayback {
             // 首帧硬超时不看 isBuffering：内核误报
@@ -2785,15 +2823,6 @@ struct PlayerView: View {
                     isLive: isLive,
                     speedBytesPerSecond: trafficSpeed,
                     loadedBytes: sessionDownloadedBytes) {
-                // failureHandled 挂满 20 秒还没出画面：
-                // 换核/重连回调多半丢了，自清标记重新
-                // 自救，不让它永久堵死看门狗。
-                if failureHandled, !recoveryExhausted,
-                   let handledAt = failureHandledAt,
-                   now.timeIntervalSince(handledAt) >= 8 {
-                    failureHandled = false
-                    failureHandledAt = nil
-                }
                 if PlaybackWatchdog.shouldAct(
                     failureHandled: failureHandled,
                     recoveryExhausted: recoveryExhausted,
@@ -5238,6 +5267,7 @@ extension PlayerView {
                                 trackWidth: geo.size.width,
                                 duration: durationSeconds)
                         isScrubbing = true
+                        lastScrubTouchAt = Date()
                         scrubValue = target
                         scrubThumbnails.request(
                             urlString: urlString,

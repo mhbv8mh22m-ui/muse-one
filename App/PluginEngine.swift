@@ -1378,7 +1378,9 @@ enum SynchronousHTTP {
             return ["content": "", "code": 0, "headers": [:]]
         }
         var request = URLRequest(url: target)
-        request.timeoutInterval = 20
+        // 默认 12 秒：同步 req 堵串行队列，
+        // 死线不能占道太久；插件显式 timeout 照旧。
+        request.timeoutInterval = 12
         request.setValue(
             "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
             forHTTPHeaderField: "User-Agent"
