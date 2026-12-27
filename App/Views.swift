@@ -10806,8 +10806,11 @@ struct ResolvePlayView: View {
                 height: geo.size.height,
                 isPad: PadLayout.isPad,
                 hasBackdrop: false)
+            ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 0) {
+                    Color.clear.frame(height: 1)
+                        .id("shellTop")
                     ZStack(alignment: .topLeading) {
                         Color.black
                         CachedPosterImage(
@@ -10927,6 +10930,16 @@ struct ResolvePlayView: View {
             }
             .background(Color(red: 0.03, green: 0.13,
                               blue: 0.15))
+            .onChange(of: userRequestedPlayback) {
+                _, requested in
+                if requested {
+                    withAnimation {
+                        proxy.scrollTo("shellTop",
+                                       anchor: .top)
+                    }
+                }
+            }
+            }
         }
         .task(id: episode.urlString) {
             // 解析计时露出来：等多久一目了然，

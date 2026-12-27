@@ -1150,7 +1150,9 @@ struct PortraitPlayerInfo: View {
                 fallbackPoster: item.pic,
                 isCurrent: current, watchState: watchState)
         }
-        .buttonStyle(.droplet)
+        // 选集卡不用水滴涟漪：点下去冒个偏圆圈
+        // 像出错，播放键自己动就够了。
+        .buttonStyle(.plain)
         .disabled(onSelectEpisode == nil)
         .accessibilityLabel(episode.title
                             + (current ? "，播放中"
