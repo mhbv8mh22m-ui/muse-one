@@ -1004,6 +1004,7 @@ private struct HistorySwipeDeleteRow<Content: View>: View {
             .accessibilityLabel("删除这条历史")
             content
                 .offset(x: offset)
+                #if !os(tvOS)
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 18)
                         .onChanged { value in
@@ -1027,6 +1028,7 @@ private struct HistorySwipeDeleteRow<Content: View>: View {
                                 baseOffset = offset
                             }
                         })
+                #endif
         }
         .clipped()
         .onChange(of: enabled) { _, nowEnabled in

@@ -4954,6 +4954,25 @@ extension PlayerView {
         #endif
     }
 
+    #if os(tvOS)
+    /// tvOS 版亲手起播（iOS 版在下方条件块里）：
+    /// 开闸后系统核现建、外核现渲染，看门狗计时。
+    func beginManualPlay() {
+        guard awaitingManualPlay else { return }
+        manualPlayStarted = true
+        userPaused = false
+        vlcPlaying = true
+        isPlaying = true
+        resetRecoveryState()
+        resetWatchdogTimers()
+        setBuffering(true)
+        if !useExternalKernel {
+            start()
+        }
+        syncPresence()
+    }
+    #endif
+
     #if os(iOS)
     /// 中间一排（照参考视频）：左锁定圆钮，中间
     /// -10/大播放暂停/+10 深色圆钮，右「跳过片头」
