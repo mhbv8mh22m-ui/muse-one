@@ -4022,6 +4022,8 @@ struct DirectPortraitPlayView: View {
     @State private var discoverSearched = 0
     @State private var discoverTotal = 0
     @State private var discoverPrefetched = Set<String>()
+    @State private var discoverPrefetchTasks:
+        [Task<Void, Never>] = []
     @State private var discoverShowRelated = false
     @State private var discoverSearchTask: Task<Void, Never>?
 
@@ -4394,8 +4396,12 @@ struct DirectPortraitPlayView: View {
         where discoverPrefetched.insert(source.id).inserted {
             guard let site = store.site(
                 forKey: source.siteKey) else { continue }
-            Task.detached(priority: .utility) {
-                // 详情先行：有选集直接用，没有补详情。
+            let task = Task.detached(priority: .utility) {
+                // 详情+第一集地址一起预热：点源点
+                // 播放命中缓存直接播，不再串行等
+                // 解析。不同源并行，同一源只预热
+                // 一次（discoverPrefetched 去重），
+                // 不堵正式解析的插件队列。
                 var full = source
                 if full.episodeGroups.isEmpty,
                    let detail = await APIClient
@@ -4403,14 +4409,26 @@ struct DirectPortraitPlayView: View {
                            site: site, vodId: source.vodId) {
                     full = detail
                 }
+                guard !Task.isCancelled,
+                      let first = full.episodeGroups
+                          .first?.episodes.first
+                else { return }
+                _ = try? await APIClient.resolvePlay(
+                    site: site, flag: first.sourceName,
+                    episodeURL: first.urlString)
             }
+            discoverPrefetchTasks.append(task)
         }
     }
 
     /// 点源立刻停搜，进手动点播闸门：
     /// 只补详情选集，点播放键才解析。
     private func pickDiscoverSource(_ source: VodItem) {
+        // 进播放全停后台：搜源、预热都停，
+        // 网速全给当前片。
         discoverSearchTask?.cancel()
+        discoverPrefetchTasks.forEach { $0.cancel() }
+        discoverPrefetchTasks = []
         discoverSearching = false
         discoverPicked = true
         userRequestedPlayback = false
@@ -10816,6 +10834,12 @@ struct ResolvePlayView: View {
     /// 换源代次：新源集地址恰好与旧集相同时也强制
     /// 重新解析/重建播放器，不沿用旧源画面。
     @State private var switchGeneration = 0
+    /// 解析开始时刻+预算令牌：秒数靠 TimelineView
+    /// 自己走、16 秒预算靠独立任务，不绑在外壳
+    /// .task 上（外壳重建/取消曾让秒数和预算
+    /// 一起失效，停同一句像卡死）。
+    @State private var resolveStartedAt: Date?
+    @State private var resolveBudgetToken = UUID()
 
     init(item: VodItem, episode: Episode,
          initialResolvedURL: String? = nil,
@@ -10974,6 +10998,30 @@ struct ResolvePlayView: View {
                     "没找到能播的线路 · 点播放重试或换源"
             }
         }
+        // id 不含集地址：自动换线不重置 16 秒
+        // 总预算，换几条线都到点停。
+        .task(id: "budget|\(switchGeneration)|"
+            + "\(shouldResolveNow)") {
+            guard shouldResolveNow else { return }
+            let token = UUID()
+            resolveBudgetToken = token
+            resolveStartedAt = Date()
+            // 独立任务睡满 16 秒再回主线程判停，
+            // 不受外壳重建和解析任务取消影响。
+            let sleeper = Task.detached(priority: .utility) {
+                try? await Task.sleep(for: .seconds(16))
+            }
+            await sleeper.value
+            guard !Task.isCancelled,
+                  resolveBudgetToken == token,
+                  resolved == nil, !resolveFailed,
+                  userRequestedPlayback else { return }
+            resolveFailed = true
+            userRequestedPlayback = false
+            resolveStartedAt = nil
+            resolveStatus =
+                "这条线找太久了 · 点换源选其他片源"
+        }
     }
 
     /// 未出画时的播放页外壳：16:9 画面区放海报+
@@ -11069,10 +11117,24 @@ struct ResolvePlayView: View {
                                 .controlSize(.small)
                                 .tint(.white)
                         }
-                        Text(resolveStatus)
-                            .font(.subheadline
-                                .weight(.semibold))
-                            .foregroundStyle(.white)
+                        if userRequestedPlayback,
+                           !resolveFailed,
+                           let resolveStartedAt {
+                            TimelineView(.periodic(
+                                from: resolveStartedAt,
+                                by: 1)) { context in
+                                Text("正在找能播的地址… "
+                                    + "\(max(1, Int(context.date.timeIntervalSince(resolveStartedAt)))) 秒")
+                                    .font(.subheadline
+                                        .weight(.semibold))
+                                    .foregroundStyle(.white)
+                            }
+                        } else {
+                            Text(resolveStatus)
+                                .font(.subheadline
+                                    .weight(.semibold))
+                                .foregroundStyle(.white)
+                        }
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 18)
@@ -11118,33 +11180,6 @@ struct ResolvePlayView: View {
                     }
                 }
             }
-            }
-        }
-        .task(id: "\(userRequestedPlayback)|"
-            + episode.urlString) {
-            // 解析计时露出来：等多久一目了然，
-            // 不停在同一句话看着卡死。
-            guard userRequestedPlayback, !resolveFailed
-            else { return }
-            let start = Date()
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-                guard !Task.isCancelled, resolved == nil,
-                      userRequestedPlayback,
-                      !resolveFailed else { return }
-                let elapsed = Int(
-                    Date().timeIntervalSince(start))
-                resolveStatus =
-                    "正在找能播的地址… \(elapsed) 秒"
-                if elapsed >= 16 {
-                    // 总预算到点停下明说，不无限
-                    // 换线停在同一句像卡死。
-                    resolveFailed = true
-                    userRequestedPlayback = false
-                    resolveStatus =
-                        "这条线找太久了 · 点换源选其他片源"
-                    return
-                }
             }
         }
         .ignoresSafeArea()
@@ -11305,7 +11340,10 @@ struct ResolvePlayView: View {
                 // 的解析排在输家后面，截止叠排队，
                 // 解析页停几十秒像卡死。直接解析，
                 // 8 秒截止到点换线。
-                let work = Task {
+                // detached：不继承主线程，插件/嗅探
+                // 同步等待不堵 UI 秒数和预算。
+                let work = Task.detached(
+                    priority: .userInitiated) {
                     guard !race.isFinished else { return }
                     do {
                         var result = try await APIClient
