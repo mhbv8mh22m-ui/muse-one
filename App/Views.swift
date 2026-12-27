@@ -4025,6 +4025,10 @@ struct DirectPortraitPlayView: View {
     @State private var discoverPrefetchTasks:
         [Task<Void, Never>] = []
     @State private var discoverShowRelated = false
+    /// 前 30 个源先搜（按测速/可用排序），
+    /// 剩余源留着，用户点继续搜索才搜，
+    /// 不一上来全冲抢带宽。
+    @State private var discoverRemaining: [Site] = []
     @State private var discoverSearchTask: Task<Void, Never>?
     /// 线路探测状态（点源后列全部线路，能播的
     /// 播、不能播的不硬播，2026-12-27 用户定）。
@@ -4062,6 +4066,11 @@ struct DirectPortraitPlayView: View {
                 ResolvePlayView(
                     item: item, episode: episode,
                     autoPlayOnEntry: userRequestedPlayback,
+                    manualLineOnly: discoverContext != nil
+                        && discoverPicked,
+                    onSwitchLine: discoverContext != nil
+                        && discoverPicked
+                        ? { backToLines() } : nil,
                     onBack: discoverContext != nil
                         && discoverPicked
                         ? { backToDiscoverSources() }
@@ -4336,6 +4345,18 @@ struct DirectPortraitPlayView: View {
                 }
             }
             if !discoverSearching,
+               !discoverRemaining.isEmpty {
+                Button("继续搜索剩余 \(discoverRemaining.count) 个源") {
+                    startDiscoverSearch(
+                        preserveResults: true,
+                        continueRemaining: true)
+                }
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.9))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+            }
+            if !discoverSearching,
                !discoverRelated.isEmpty {
                 Button(discoverShowRelated
                        ? "同名结果" : "相关结果") {
@@ -4353,26 +4374,61 @@ struct DirectPortraitPlayView: View {
     }
 
     private func startDiscoverSearch(
-        preserveResults: Bool = false
+        preserveResults: Bool = false,
+        continueRemaining: Bool = false
     ) {
         guard let context = discoverContext else { return }
+        // 返回源列表时前 30 已搜完、剩余还没搜：
+        // 不自动冲剩余，等用户点继续搜索。
+        if preserveResults, !continueRemaining,
+           !discoverRemaining.isEmpty,
+           !discoverResults.isEmpty {
+            discoverSearching = false
+            return
+        }
         discoverSearchTask?.cancel()
+        let priorityKeys = store.pinnedSiteKeys
+            + (store.customSearchOrder
+               ? store.searchOrderKeys : [])
+        let sites: [Site]
+        if continueRemaining {
+            sites = discoverRemaining
+            discoverRemaining = []
+        } else {
+            // 先搜前 30 个：置顶优先，其次上次
+            // 真搜到同名且快的源（测速/可用排序）。
+            let waves = SourceSearchPolicy.waves(
+                store.supportedSites.filter {
+                    $0.searchable != 0
+                },
+                priorityKeys: priorityKeys,
+                records: SourceSearchMemory.load())
+            sites = waves.first
+            discoverRemaining = waves.rest
+        }
+        guard !sites.isEmpty else {
+            discoverSearching = false
+            return
+        }
         discoverSearching = true
         if !preserveResults {
             discoverResults = []
             discoverRelated = []
             discoverPrefetched = []
-            discoverSearched = 0
-            discoverTotal = 0
         }
+        discoverSearched = 0
+        discoverTotal = sites.count
         discoverShowRelated = false
+        let mergeExisting = preserveResults
         discoverSearchTask = Task { @MainActor in
-            let priorityKeys = store.pinnedSiteKeys
-                + (store.customSearchOrder
-                   ? store.searchOrderKeys : [])
             let found = await SearchEngine.searchPrecise(
-                sites: store.supportedSites,
+                sites: sites,
                 title: context.title,
+                deadlineSeconds: continueRemaining
+                    ? 20 : 12,
+                earlyExactCount: continueRemaining
+                    ? Int.max : 20,
+                skipRestWhenEnough: !continueRemaining,
                 prioritySiteKeys: priorityKeys,
                 onProgress: { searched, total, _ in
                     if !Task.isCancelled {
@@ -4382,26 +4438,53 @@ struct DirectPortraitPlayView: View {
                 }
             ) { exact, related, elapsed in
                 if !Task.isCancelled {
-                    let kept = preserveResults
-                        ? discoverResults.filter { old in
-                            !exact.contains { $0.id == old.id }
-                        } : []
-                    discoverResults = exact + kept
-                    discoverRelated = related
-                    discoverElapsed = elapsed
-                    prefetchTopDetails(exact)
+                    if mergeExisting {
+                        discoverResults = exact
+                            + discoverResults.filter { old in
+                                !exact.contains {
+                                    $0.id == old.id
+                                }
+                            }
+                        discoverRelated = related
+                            + discoverRelated.filter { old in
+                                !related.contains {
+                                    $0.id == old.id
+                                }
+                            }
+                        discoverElapsed.merge(elapsed) {
+                            _, new in new
+                        }
+                    } else {
+                        discoverResults = exact
+                        discoverRelated = related
+                        discoverElapsed = elapsed
+                    }
+                    prefetchTopDetails(discoverResults)
                 }
             }
             if !Task.isCancelled {
-                let kept = preserveResults
-                    ? discoverResults.filter { old in
-                        !found.exact.contains {
-                            $0.id == old.id
+                if mergeExisting {
+                    discoverResults = found.exact
+                        + discoverResults.filter { old in
+                            !found.exact.contains {
+                                $0.id == old.id
+                            }
                         }
-                    } : []
-                discoverResults = found.exact + kept
-                discoverRelated = found.related
-                discoverElapsed = found.elapsedBySiteKey
+                    discoverRelated = found.related
+                        + discoverRelated.filter { old in
+                            !found.related.contains {
+                                $0.id == old.id
+                            }
+                        }
+                    discoverElapsed.merge(
+                        found.elapsedBySiteKey) { _, new in
+                        new
+                    }
+                } else {
+                    discoverResults = found.exact
+                    discoverRelated = found.related
+                    discoverElapsed = found.elapsedBySiteKey
+                }
                 discoverSearching = false
             }
         }
@@ -4470,6 +4553,15 @@ struct DirectPortraitPlayView: View {
         }
         status = "选一个源播放"
         startDiscoverSearch(preserveResults: true)
+    }
+
+    /// 播不了回线路列表亲手换一条，不自动
+    /// 硬播其他线（2026-12-27 用户定）。
+    private func backToLines() {
+        episode = nil
+        userRequestedPlayback = false
+        status = "选一条线路播放"
+        startLineProbes(item)
     }
 
     /// 点中心播放键才算点播：选集还没补到就记下
@@ -4613,6 +4705,22 @@ struct DirectPortraitPlayView: View {
                                 .foregroundStyle(
                                     .white.opacity(0.65))
                             Spacer(minLength: 0)
+                            if let resolution = AutoSourcePicker
+                                .lineResolutionLabel(
+                                    [group.source,
+                                     first.urlString,
+                                     item.remarks ?? ""]) {
+                                Text(resolution)
+                                    .font(.footnote
+                                        .weight(.semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(
+                                        Color.white
+                                            .opacity(0.16),
+                                        in: Capsule())
+                            }
                             Text(lineStateLabel(state))
                                 .font(.footnote
                                     .weight(.semibold))
@@ -4675,7 +4783,12 @@ struct DirectPortraitPlayView: View {
             status = "这条线路测不通 · 选一条能播的"
             return
         }
+        // 选定这条线给全部网速：停探测、停
+        // 预热、停搜源，其他线路不给网速。
         lineProbeTask?.cancel()
+        discoverSearchTask?.cancel()
+        discoverPrefetchTasks.forEach { $0.cancel() }
+        discoverPrefetchTasks = []
         userRequestedPlayback = true
         status = "正在准备播放…"
         if let resume = store.resumeEpisode(for: item),
@@ -11109,6 +11222,10 @@ struct ResolvePlayView: View {
     var startsFullscreen = false
     /// 返回动作（手动选源进来回选源页继续搜源）。
     var onBack: (() -> Void)? = nil
+    /// 亲手选定的线路：只播这条，播不了提醒
+    /// 换线路，不自动硬播其他线。
+    var manualLineOnly = false
+    var onSwitchLine: (() -> Void)? = nil
     /// 用户已明确点播（选集/换源/上下集/兜底选集）：
     /// 点海报进来先等点播放，明确点播后重建的
     /// 播放页直接起播，不再多点一次。
@@ -11154,7 +11271,11 @@ struct ResolvePlayView: View {
          refreshInitialResolved: Bool = false,
          startsFullscreen: Bool = false,
          autoPlayOnEntry: Bool = false,
+         manualLineOnly: Bool = false,
+         onSwitchLine: (() -> Void)? = nil,
          onBack: (() -> Void)? = nil) {
+        self.manualLineOnly = manualLineOnly
+        self.onSwitchLine = onSwitchLine
         self.onBack = onBack
         _item = State(initialValue: item)
         _episode = State(initialValue: episode)
@@ -11222,8 +11343,17 @@ struct ResolvePlayView: View {
                                 flag: episode.sourceName,
                                 episodeURL: episode.urlString)
                         }
-                        // 本线重连/换核都救不回：自动切
-                        // 同集另一条没试过的线路接着播。
+                        // 亲手选的线播不了不自动硬播
+                        // 其他线，停下提醒换线路；
+                        // 其他入口本线救不回自动切线。
+                        if manualLineOnly {
+                            resolveFailed = true
+                            resolved = nil
+                            userRequestedPlayback = false
+                            resolveStatus =
+                                "这条线路播不了 · 重试或换一条线路"
+                            return true
+                        }
                         return autoSwitchLine()
                     },
                     autoPlayOnEntry: userRequestedPlayback,
@@ -11298,10 +11428,13 @@ struct ResolvePlayView: View {
                     site: store.site(forKey: item.siteKey),
                     flag: episode.sourceName,
                     episodeURL: episode.urlString)
-                if autoSwitchLine() { return }
+                if !manualLineOnly, autoSwitchLine() {
+                    return
+                }
                 resolveFailed = true
-                resolveStatus =
-                    "没找到能播的线路 · 点播放重试或换源"
+                resolveStatus = manualLineOnly
+                    ? "这条线路播不了 · 重试或换一条线路"
+                    : "没找到能播的线路 · 点播放重试或换源"
             }
         }
         // id 不含集地址：自动换线不重置 16 秒
@@ -11325,8 +11458,9 @@ struct ResolvePlayView: View {
             resolveFailed = true
             userRequestedPlayback = false
             resolveStartedAt = nil
-            resolveStatus =
-                "这条线找太久了 · 点换源选其他片源"
+            resolveStatus = manualLineOnly
+                ? "这条线路播不了 · 重试或换一条线路"
+                : "这条线找太久了 · 点换源选其他片源"
         }
     }
 
@@ -11448,6 +11582,27 @@ struct ResolvePlayView: View {
                     .background(Color(red: 0.05,
                                       green: 0.20,
                                       blue: 0.23))
+                    if resolveFailed {
+                        HStack(spacing: 12) {
+                            Button("重试") {
+                                requestPlaybackFromShell()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            if let onSwitchLine {
+                                Button("换一条线路") {
+                                    onSwitchLine()
+                                }
+                                .buttonStyle(.bordered)
+                                .tint(.white)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 12)
+                        .background(Color(red: 0.05,
+                                          green: 0.20,
+                                          blue: 0.23))
+                    }
                     PortraitPlayerInfo(
                         item: item,
                         currentEpisode: episode,

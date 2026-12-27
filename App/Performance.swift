@@ -720,6 +720,40 @@ enum AutoSourcePicker {
         return nil
     }
 
+    /// 线路分辨率标：只认线路名/地址/备注里
+    /// 真写了的档位（4K/2K/1080P/720P/480P/
+    /// 360P），按传入顺序优先线路自身信息，
+    /// 没有返回 nil 不编造。数字档要求带 p 或
+    /// 分隔符，免得地址里的随机数字误判。
+    static func lineResolutionLabel(
+        _ texts: [String]) -> String? {
+        for raw in texts {
+            let text = raw.lowercased()
+            if text.contains("4k") || text.contains("2160") {
+                return "4K"
+            }
+            if text.contains("2k") || text.contains("1440") {
+                return "2K"
+            }
+            for (token, label) in [("1080", "1080P"),
+                                   ("720", "720P"),
+                                   ("576", "576P"),
+                                   ("480", "480P"),
+                                   ("360", "360P")] {
+                if text.contains(token + "p")
+                    || text.contains(token + "_")
+                    || text.contains(token + "-")
+                    || text.contains(token + "/")
+                    || text.contains("/" + token)
+                    || text.contains(" " + token)
+                    || text == token {
+                    return label
+                }
+            }
+        }
+        return nil
+    }
+
     static func speedLabel(_ elapsed: Double?) -> String? {
         guard let elapsed else { return nil }
         if elapsed < 1 {
@@ -1096,6 +1130,7 @@ enum SearchEngine {
         sites: [Site], title: String,
         deadlineSeconds: Double = 12,
         earlyExactCount: Int = 20,
+        skipRestWhenEnough: Bool = true,
         prioritySiteKeys: [String] = [],
         expensiveNetwork: Bool? = nil,
         learnedRecords: [String: SourceSearchMemory.Record]? = nil,
@@ -1219,7 +1254,8 @@ enum SearchEngine {
                 // 不再搜其余几十个源抢带宽；不够才放行第二波。
                 if pending.isEmpty, inFlightCMS == 0,
                    inFlightPlugin == 0, !rest.isEmpty {
-                    if exact.count
+                    if skipRestWhenEnough,
+                       exact.count
                         >= SourceSearchPolicy
                             .enoughExactToSkipRest {
                         group.cancelAll()
