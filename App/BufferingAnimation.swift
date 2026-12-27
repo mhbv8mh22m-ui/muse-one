@@ -586,7 +586,7 @@ struct PlaybackBufferingOverlay: View {
         if elapsedSeconds >= 12 {
             return "网络有点慢，正在继续连接…"
         }
-        return isInitial ? "正在准备画面…" : "正在缓冲…"
+        return isInitial ? "正在加载画面…" : "正在缓冲…"
     }
 
     /// 网速一行、已加载一行，字号比状态文案小一档，
