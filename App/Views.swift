@@ -4765,9 +4765,9 @@ struct SearchView: View {
 
     @ViewBuilder
     private var searchMainContent: some View {
-                if let pickedItem {
+                if let picked = pickedItem {
                     DirectPortraitPlayView(
-                        item: pickedItem,
+                        item: picked,
                         autoPlayOnEntry: true,
                         onBack: {
                             // 播放页返回：回选源页，
@@ -10733,27 +10733,6 @@ struct ResolvePlayView: View {
                 #endif
             }
         }
-        .task(id: "tick|\(userRequestedPlayback)|"
-            + "\(resolveFailed)|\(resolved == nil)|"
-            + episode.urlString) {
-            // 解析计时露出来：等多久一目了然，
-            // 不停在同一句话看着卡死。
-            guard userRequestedPlayback, !resolveFailed,
-                  resolved == nil else { return }
-            let start = Date()
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-                guard !Task.isCancelled, resolved == nil,
-                      userRequestedPlayback,
-                      !resolveFailed else { return }
-                let elapsed = Int(
-                    Date().timeIntervalSince(start))
-                if elapsed >= 2 {
-                    resolveStatus =
-                        "正在解析播放地址… \(elapsed) 秒"
-                }
-            }
-        }
         .task(id: "\(switchGeneration)|"
             + "\(shouldResolveNow)|"
             + episode.urlString) {
@@ -10943,6 +10922,25 @@ struct ResolvePlayView: View {
             }
             .background(Color(red: 0.03, green: 0.13,
                               blue: 0.15))
+        }
+        .task(id: episode.urlString) {
+            // 解析计时露出来：等多久一目了然，
+            // 不停在同一句话看着卡死。
+            guard userRequestedPlayback, !resolveFailed
+            else { return }
+            let start = Date()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, resolved == nil,
+                      userRequestedPlayback,
+                      !resolveFailed else { return }
+                let elapsed = Int(
+                    Date().timeIntervalSince(start))
+                if elapsed >= 2 {
+                    resolveStatus =
+                        "正在解析播放地址… \(elapsed) 秒"
+                }
+            }
         }
         .ignoresSafeArea()
         #if os(iOS)
