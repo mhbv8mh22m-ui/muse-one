@@ -1,1 +1,1 @@
-adhoc
+testflight
