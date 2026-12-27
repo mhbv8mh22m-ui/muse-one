@@ -270,7 +270,7 @@ enum ResolveDeadline {
     /// 单线解析截止：15 秒没出地址就换下一条，
     /// 不让解析页停几十秒看着卡死（手动选源后
     /// 用户就在播放页等画面）。
-    static let seconds: Double = 15
+    static let seconds: Double = 8
     static func shouldSwitchLineOnFailure(
         triedLineCount: Int) -> Bool {
         PlaybackLineLockPolicy.allowsAutoSwitch
