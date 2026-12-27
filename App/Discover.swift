@@ -1089,6 +1089,12 @@ struct DiscoverView: View {
             // 小海报在卡内也能左右滑
             // （2026-12-27 用户定）。
             popularCardsShelf
+            // 大卡下面恢复每类一排海报墙：
+            // 全部题材/平台类都露出来下滑看，
+            // 不再只藏在大卡横滑里显得分类少
+            // （2026-12-27 真机反馈）。
+            todayShelf
+            categoryPosterShelves
             actorShelf
             categoryShelf
             rankShelf
