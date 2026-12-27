@@ -3971,15 +3971,17 @@ struct PosterDestinationView: View {
         if store.site(forKey: item.siteKey) != nil {
             DirectPortraitPlayView(item: item)
         } else {
-            SearchView(
-                initialKeyword: item.displayTitle,
-                context: SourceSearchContext(
+            // 未知源也直达现在播放：后台搜源，
+            // 本页底部纯文字选源，不再进搜源页
+            // （2026-12-27 用户定）。
+            DirectPortraitPlayView(
+                item: item,
+                discoverContext: SourceSearchContext(
                     title: item.displayTitle,
                     poster: item.pic,
                     year: item.year,
                     rating: item.score,
-                    overview: item.content),
-                seedItem: nil)
+                    overview: item.content))
         }
         #else
         DetailView(item: item)
@@ -4007,15 +4009,33 @@ struct DirectPortraitPlayView: View {
 
     /// 返回动作（手动选源进来回选源页继续搜源）。
     var onBack: (() -> Void)? = nil
+    /// 发现页直达：带片目信息进来，后台搜源，
+    /// 本页底部纯文字行手动选源（无缩略图，
+    /// 不抢线路，2026-12-27 用户定）。
+    var discoverContext: SourceSearchContext? = nil
+    @State private var discoverPlaceholder: VodItem?
+    @State private var discoverPicked = false
+    @State private var discoverResults: [VodItem] = []
+    @State private var discoverRelated: [VodItem] = []
+    @State private var discoverElapsed: [String: Double] = [:]
+    @State private var discoverSearching = false
+    @State private var discoverShowRelated = false
+    @State private var discoverSearchTask: Task<Void, Never>?
 
     init(item: VodItem, autoPlayOnEntry: Bool = false,
-         onBack: (() -> Void)? = nil) {
+         onBack: (() -> Void)? = nil,
+         discoverContext: SourceSearchContext? = nil) {
         self.onBack = onBack
+        self.discoverContext = discoverContext
         _item = State(initialValue: item)
+        _discoverPlaceholder = State(
+            initialValue: discoverContext == nil
+                ? nil : item)
         _userRequestedPlayback = State(
             initialValue: autoPlayOnEntry)
-        _status = State(initialValue: autoPlayOnEntry
-            ? "正在准备选中源…" : "点播放开始")
+        _status = State(initialValue: discoverContext != nil
+            ? "选一个源播放" : (autoPlayOnEntry
+            ? "正在准备选中源…" : "点播放开始"))
     }
     @State private var showAssistant = false
     @State private var trailerMuted = true
@@ -4027,7 +4047,10 @@ struct DirectPortraitPlayView: View {
                 ResolvePlayView(
                     item: item, episode: episode,
                     autoPlayOnEntry: userRequestedPlayback,
-                    onBack: onBack)
+                    onBack: discoverContext != nil
+                        && discoverPicked
+                        ? { backToDiscoverSources() }
+                        : onBack)
             } else {
                 waitingBody
             }
@@ -4035,7 +4058,15 @@ struct DirectPortraitPlayView: View {
         .sheet(isPresented: $showAssistant) {
             AIChatView().environmentObject(store)
         }
-        .task { await loadAndStart(item) }
+        .task {
+            if discoverContext != nil, !discoverPicked {
+                loading = false
+                startDiscoverSearch()
+            } else {
+                await loadAndStart(item)
+            }
+        }
+        .onDisappear { discoverSearchTask?.cancel() }
     }
 
     private var waitingBody: some View {
@@ -4184,6 +4215,10 @@ struct DirectPortraitPlayView: View {
                         onAssistant: {
                             showAssistant = true
                         })
+                    if discoverContext != nil,
+                       !discoverPicked {
+                        discoverSourceSection
+                    }
                 }
             }
             .background(Color(red: 0.03, green: 0.13,
@@ -4196,10 +4231,183 @@ struct DirectPortraitPlayView: View {
         #endif
     }
 
+    /// 发现直达的源列表：纯文字行，源名+
+    /// 分辨率/备注，无缩略图不抢线路。
+    private var discoverRanked: [VodItem] {
+        AutoSourcePicker.ranked(
+            discoverShowRelated
+                ? discoverRelated : discoverResults,
+            elapsedBySiteKey: discoverElapsed)
+    }
+
+    private var discoverSourceSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                Text("选一个源播放")
+                    .font(.headline.weight(.bold))
+                if discoverSearching {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(.white)
+                    Text(discoverRanked.isEmpty
+                         ? "正在找源…"
+                         : "已找到 \(discoverRanked.count) 个")
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.75))
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+            if discoverRanked.isEmpty {
+                Text(discoverSearching
+                     ? "找到源会列在这里，点哪个播哪个"
+                     : (!discoverShowRelated
+                        && !discoverRelated.isEmpty
+                        ? "没有同名片源" : "没有找到片源"))
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.8))
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 18)
+            } else {
+                ForEach(Array(discoverRanked.enumerated()),
+                        id: \.element.id) { index, source in
+                    Button {
+                        pickDiscoverSource(source)
+                    } label: {
+                        HStack(spacing: 10) {
+                            Text(source.siteName)
+                                .font(.subheadline
+                                    .weight(.semibold))
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
+                            if let resolution = AutoSourcePicker
+                                .resolutionLabel(source) {
+                                Text(resolution)
+                                    .font(.footnote)
+                                    .foregroundStyle(
+                                        .white.opacity(0.8))
+                            } else if let remarks = source.remarks,
+                                      !remarks.isEmpty {
+                                Text(remarks)
+                                    .font(.footnote)
+                                    .foregroundStyle(
+                                        .white.opacity(0.8))
+                                    .lineLimit(1)
+                            }
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.bold())
+                                .foregroundStyle(
+                                    .white.opacity(0.5))
+                        }
+                        .padding(.horizontal, 18)
+                        .frame(height: 48)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    if index < discoverRanked.count - 1 {
+                        Divider()
+                            .overlay(.white.opacity(0.15))
+                            .padding(.leading, 18)
+                    }
+                }
+            }
+            if !discoverSearching,
+               !discoverRelated.isEmpty {
+                Button(discoverShowRelated
+                       ? "同名结果" : "相关结果") {
+                    discoverShowRelated.toggle()
+                }
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.9))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+            }
+        }
+        .foregroundStyle(.white)
+        .background(Color(red: 0.05, green: 0.20,
+                          blue: 0.23))
+    }
+
+    private func startDiscoverSearch(
+        preserveResults: Bool = false
+    ) {
+        guard let context = discoverContext else { return }
+        discoverSearchTask?.cancel()
+        discoverSearching = true
+        if !preserveResults {
+            discoverResults = []
+            discoverRelated = []
+        }
+        discoverShowRelated = false
+        discoverSearchTask = Task { @MainActor in
+            let priorityKeys = store.pinnedSiteKeys
+                + (store.customSearchOrder
+                   ? store.searchOrderKeys : [])
+            let found = await SearchEngine.searchPrecise(
+                sites: store.supportedSites,
+                title: context.title,
+                prioritySiteKeys: priorityKeys
+            ) { exact, related, elapsed in
+                if !Task.isCancelled {
+                    let kept = preserveResults
+                        ? discoverResults.filter { old in
+                            !exact.contains { $0.id == old.id }
+                        } : []
+                    discoverResults = exact + kept
+                    discoverRelated = related
+                    discoverElapsed = elapsed
+                }
+            }
+            if !Task.isCancelled {
+                let kept = preserveResults
+                    ? discoverResults.filter { old in
+                        !found.exact.contains {
+                            $0.id == old.id
+                        }
+                    } : []
+                discoverResults = found.exact + kept
+                discoverRelated = found.related
+                discoverElapsed = found.elapsedBySiteKey
+                discoverSearching = false
+            }
+        }
+    }
+
+    /// 点源立刻停搜，进手动点播闸门：
+    /// 只补详情选集，点播放键才解析。
+    private func pickDiscoverSource(_ source: VodItem) {
+        discoverSearchTask?.cancel()
+        discoverSearching = false
+        discoverPicked = true
+        userRequestedPlayback = false
+        episode = nil
+        item = source
+        status = "点播放开始"
+        Task { await loadAndStart(source) }
+    }
+
+    /// 播放页返回回本页源列表，已找到的源
+    /// 保留，继续搜没搜完的。
+    private func backToDiscoverSources() {
+        episode = nil
+        discoverPicked = false
+        userRequestedPlayback = false
+        if let discoverPlaceholder {
+            item = discoverPlaceholder
+        }
+        status = "选一个源播放"
+        startDiscoverSearch(preserveResults: true)
+    }
+
     /// 点中心播放键才算点播：选集还没补到就记下
     /// 意图，补到后进 ResolvePlayView 直接解析；
     /// 已补完还没选集（源没返回选集）则重试补详情。
     private func requestPlaybackFromWaiting() {
+        if discoverContext != nil, !discoverPicked {
+            status = "先选下面一个源"
+            return
+        }
         userRequestedPlayback = true
         status = "正在准备播放…"
         if !loading, episode == nil {
@@ -4209,8 +4417,10 @@ struct DirectPortraitPlayView: View {
 
     private func loadAndStart(_ target: VodItem) async {
         loading = true
-        status = userRequestedPlayback
-            ? "正在准备播放…" : "点播放开始"
+        status = discoverContext != nil && !discoverPicked
+            ? "选一个源播放"
+            : (userRequestedPlayback
+               ? "正在准备播放…" : "点播放开始")
         var full = target
         if full.episodeGroups.isEmpty,
            let site = store.site(forKey: full.siteKey),
@@ -4223,7 +4433,8 @@ struct DirectPortraitPlayView: View {
         if let next = store.resumeEpisode(for: full)
             ?? full.episodeGroups.first?.episodes.first {
             episode = next
-        } else {
+        } else if discoverContext == nil
+                    || discoverPicked {
             status = "这个源没返回选集 · 点下面换源找其他片源"
         }
     }

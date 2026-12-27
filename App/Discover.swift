@@ -2051,10 +2051,27 @@ struct DiscoverView: View {
                 }
                 .navigationDestination(
                     for: SourceSearchContext.self) { context in
-                    SearchView(
-                        initialKeyword: context.title,
-                        // 从分类页点海报进来，返回只弹回
-                        // 分类页；从发现根页进来弹回根页。
+                    // 点海报直达现在播放，不再进搜源页：
+                    // 后台搜源，本页底部纯文字选源
+                    // （2026-12-27 用户定）。
+                    DirectPortraitPlayView(
+                        item: VodItem(
+                            siteKey: "",
+                            siteName: "",
+                            vodId: context.title,
+                            title: context.title,
+                            pic: context.poster,
+                            remarks: nil,
+                            year: context.year,
+                            area: nil,
+                            typeName: context.genres
+                                .joined(separator: " / "),
+                            actor: nil,
+                            director: nil,
+                            content: context.overview,
+                            playFrom: nil,
+                            playURL: nil,
+                            score: context.rating),
                         onBack: {
                             if navPath.count > 1 {
                                 navPath.removeLast()
@@ -2062,7 +2079,7 @@ struct DiscoverView: View {
                                 navPath = NavigationPath()
                             }
                         },
-                        context: context)
+                        discoverContext: context)
                         .environmentObject(store)
                 }
                 .onChange(of: navPath.count) { _, count in
