@@ -10941,7 +10941,8 @@ struct ResolvePlayView: View {
             }
             }
         }
-        .task(id: episode.urlString) {
+        .task(id: "\(userRequestedPlayback)|"
+            + episode.urlString) {
             // 解析计时露出来：等多久一目了然，
             // 不停在同一句话看着卡死。
             guard userRequestedPlayback, !resolveFailed
@@ -11114,17 +11115,11 @@ struct ResolvePlayView: View {
                 // 线立刻解析，输家后台跑完的释放幂等
                 // 不多放（旧版输家占名额几十秒，换线
                 // 排队叠截止，解析页看着卡死）。
-                let gateTokenBox = GateTokenBox()
+                // 不再排队等名额：旧版闸门让换线后
+                // 的解析排在输家后面，截止叠排队，
+                // 解析页停几十秒像卡死。直接解析，
+                // 8 秒截止到点换线。
                 let work = Task {
-                    let token = await ResolveConcurrencyGate
-                        .shared.acquire()
-                    gateTokenBox.set(token)
-                    defer {
-                        ResolveConcurrencyGate.shared
-                            .release(token)
-                    }
-                    // 排队期间已判截止/取消：不再真跑，
-                    // 输家不叠加占用。
                     guard !race.isFinished else { return }
                     do {
                         var result = try await APIClient
@@ -11150,10 +11145,6 @@ struct ResolvePlayView: View {
                     try? await Task.sleep(for: .seconds(
                         ResolveDeadline.seconds))
                     guard !Task.isCancelled else { return }
-                    if let token = gateTokenBox.token {
-                        ResolveConcurrencyGate.shared
-                            .release(token)
-                    }
                     race.finish(.failure(PlayerError.message(
                         "这条线解析太久 · 正在换下一条试试")))
                 }
