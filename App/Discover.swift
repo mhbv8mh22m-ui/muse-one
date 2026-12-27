@@ -701,7 +701,11 @@ struct DiscoverView: View {
             HeroTrailerOverlay(
                 title: item.title,
                 year: item.year,
-                isActive: index == heroIndex,
+                // 推入找片源/播放页后预告暂停，
+                // 后台不抢带宽，优先当前片
+                // （2026-12-27 用户定）。
+                isActive: index == heroIndex
+                    && navPath.isEmpty,
                 muted: heroTrailerMuted,
                 doubanID: item.doubanID,
                 doubanType: item.doubanType
@@ -723,6 +727,7 @@ struct DiscoverView: View {
     /// 预取后面两张大图的预告直链并暖连接，
     /// 滑过去不用现查豆瓣等起播。
     private func prefetchHeroTrailers(after index: Int) {
+        guard navPath.isEmpty else { return }
         for next in [index + 1, index + 2]
         where heroItems.indices.contains(next) {
             let item = heroItems[next]
@@ -2186,25 +2191,63 @@ struct DiscoverView: View {
             categories = categories.filter {
                 $0.isCustom || rowIDs.contains($0.id) }
         }
-        let fetched = await withTaskGroup(
-            of: (Int, DiscoverRow?).self
-        ) { group in
-            for (index, category) in categories.enumerated() {
-                group.addTask {
-                    let list = (try? await self.fetchCategory(
-                        category.id,
-                        limit: self.wall.itemsPerRow)) ?? []
-                    guard !list.isEmpty else { return (index, nil) }
-                    return (index, DiscoverRow(
-                        id: category.id, label: category.label,
-                        items: Array(list.prefix(self.wall.itemsPerRow))))
+        // 翻到哪个界面加载哪个：先拉当前类和
+        // 前几类出首屏，其余类后台慢慢补，
+        // 不一次拉满二十类占带宽。
+        let firstCount = min(4, categories.count)
+        func fetchBatch(
+            _ batch: ArraySlice<(offset: Int, element: PosterWallCategoryEntry)>
+        ) async -> [DiscoverRow] {
+            await withTaskGroup(
+                of: (Int, DiscoverRow?).self
+            ) { group in
+                for (index, category) in batch.map({ ($0.offset, $0.element) }) {
+                    group.addTask {
+                        let list = (try? await self
+                            .fetchCategory(
+                                category.id,
+                                limit: self.wall
+                                    .itemsPerRow)) ?? []
+                        guard !list.isEmpty else {
+                            return (index, nil)
+                        }
+                        return (index, DiscoverRow(
+                            id: category.id,
+                            label: category.label,
+                            items: Array(list.prefix(
+                                self.wall.itemsPerRow))))
+                    }
                 }
+                var collected: [(Int, DiscoverRow)] = []
+                for await (index, row) in group {
+                    if let row {
+                        collected.append((index, row))
+                    }
+                }
+                return collected.sorted { $0.0 < $1.0 }
+                    .map { $0.1 }
             }
-            var collected: [(Int, DiscoverRow)] = []
-            for await (index, row) in group {
-                if let row { collected.append((index, row)) }
-            }
-            return collected.sorted { $0.0 < $1.0 }.map { $0.1 }
+        }
+        let indexed = Array(categories.enumerated())
+        var fetched = await fetchBatch(
+            indexed[..<firstCount])
+        guard generation == loadGeneration,
+              !Task.isCancelled else { return }
+        rows = fetched.map { row in
+            DiscoverRow(id: row.id, label: row.label,
+                        items: DiscoverFeed.deduped(row.items))
+        }
+        items = DiscoverFeed.deduped(
+            rows.first { $0.id == currentCategoryID }?.items
+                ?? rows.first?.items ?? [])
+        hasMore = !items.isEmpty
+            && items.count >= wall.itemsPerRow
+        if categories.count > firstCount {
+            let rest = await fetchBatch(
+                indexed[firstCount...])
+            guard generation == loadGeneration,
+                  !Task.isCancelled else { return }
+            fetched += rest
         }
         // 期间切了数据源/分类或任务被取消，旧结果直接丢弃。
         guard generation == loadGeneration,
