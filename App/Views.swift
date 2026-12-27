@@ -4139,7 +4139,7 @@ struct DirectPortraitPlayView: View {
                                                 lineWidth: 1))
                                         .contentShape(Circle())
                                 }
-                                .buttonStyle(.droplet)
+                                .buttonStyle(.plain)
                                 .accessibilityLabel("播放")
                             }
                         }
@@ -4160,7 +4160,7 @@ struct DirectPortraitPlayView: View {
                                         in: Circle())
                                     .contentShape(Circle())
                             }
-                            .buttonStyle(.droplet)
+                            .buttonStyle(.plain)
                             .accessibilityLabel("返回")
                             Spacer()
                             if trailerPlaying {
@@ -4189,6 +4189,10 @@ struct DirectPortraitPlayView: View {
                     .background(Color(red: 0.05,
                                       green: 0.20,
                                       blue: 0.23))
+                    if discoverContext != nil,
+                       !discoverPicked {
+                        discoverSourceSection
+                    }
                     PortraitPlayerInfo(
                         item: item,
                         currentEpisode: nil,
@@ -4215,10 +4219,6 @@ struct DirectPortraitPlayView: View {
                         onAssistant: {
                             showAssistant = true
                         })
-                    if discoverContext != nil,
-                       !discoverPicked {
-                        discoverSourceSection
-                    }
                 }
             }
             .background(Color(red: 0.03, green: 0.13,
