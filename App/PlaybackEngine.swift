@@ -624,7 +624,7 @@ enum PlaybackWatchdog {
     /// 网速续命刷新掉。直播略短。
     static func firstFrameDeadlineSeconds(
         isLive: Bool) -> Double {
-        isLive ? 8 : 10
+        isLive ? 6 : 6
     }
 
     static func firstFrameDeadlineExceeded(
