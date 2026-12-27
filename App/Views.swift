@@ -4026,6 +4026,16 @@ struct DirectPortraitPlayView: View {
         [Task<Void, Never>] = []
     @State private var discoverShowRelated = false
     @State private var discoverSearchTask: Task<Void, Never>?
+    /// 线路探测状态（点源后列全部线路，能播的
+    /// 播、不能播的不硬播，2026-12-27 用户定）。
+    enum LineProbeState: Equatable {
+        case probing
+        case available(Int)
+        case unavailable
+        case needsResolve
+    }
+    @State private var lineStates: [String: LineProbeState] = [:]
+    @State private var lineProbeTask: Task<Void, Never>?
 
     init(item: VodItem, autoPlayOnEntry: Bool = false,
          onBack: (() -> Void)? = nil,
@@ -4071,7 +4081,10 @@ struct DirectPortraitPlayView: View {
                 await loadAndStart(item)
             }
         }
-        .onDisappear { discoverSearchTask?.cancel() }
+        .onDisappear {
+            discoverSearchTask?.cancel()
+            lineProbeTask?.cancel()
+        }
     }
 
     private var waitingBody: some View {
@@ -4197,6 +4210,11 @@ struct DirectPortraitPlayView: View {
                     if discoverContext != nil,
                        !discoverPicked {
                         discoverSourceSection
+                    }
+                    if discoverContext != nil,
+                       discoverPicked,
+                       !item.episodeGroups.isEmpty {
+                        lineSection
                     }
                     PortraitPlayerInfo(
                         item: item,
@@ -4434,7 +4452,8 @@ struct DirectPortraitPlayView: View {
         userRequestedPlayback = false
         episode = nil
         item = source
-        status = "点播放开始"
+        lineStates = [:]
+        status = "正在列线路…"
         Task { await loadAndStart(source) }
     }
 
@@ -4442,6 +4461,8 @@ struct DirectPortraitPlayView: View {
     /// 保留，继续搜没搜完的。
     private func backToDiscoverSources() {
         episode = nil
+        lineProbeTask?.cancel()
+        lineStates = [:]
         discoverPicked = false
         userRequestedPlayback = false
         if let discoverPlaceholder {
@@ -4471,7 +4492,9 @@ struct DirectPortraitPlayView: View {
         status = discoverContext != nil && !discoverPicked
             ? "选一个源播放"
             : (userRequestedPlayback
-               ? "正在准备播放…" : "点播放开始")
+               ? "正在准备播放…"
+               : (discoverPicked
+                  ? "正在列线路…" : "点播放开始"))
         var full = target
         if full.episodeGroups.isEmpty,
            let site = store.site(forKey: full.siteKey),
@@ -4481,13 +4504,296 @@ struct DirectPortraitPlayView: View {
         }
         item = full
         loading = false
-        if let next = store.resumeEpisode(for: full)
-            ?? full.episodeGroups.first?.episodes.first {
+        if discoverContext != nil, discoverPicked,
+           !userRequestedPlayback {
+            // 点源先列全部线路轻探测，选线才播：
+            // 能播的播，不能播的不硬播。
+            if full.episodeGroups.isEmpty {
+                status = "这个源没返回选集 · 点下面换源找其他片源"
+            } else {
+                status = "选一条线路播放"
+                startLineProbes(full)
+            }
+            return
+        }
+        if let next = bestLineEpisode(full) {
             episode = next
-        } else if discoverContext == nil
+        } else if full.episodeGroups.isEmpty,
+                  discoverContext == nil
                     || discoverPicked {
             status = "这个源没返回选集 · 点下面换源找其他片源"
         }
+    }
+
+    /// 中心播放键：优先已测可用的线路，其次
+    /// 待解析/测速中的，不硬播测不通的。
+    private func bestLineEpisode(_ full: VodItem) -> Episode? {
+        let groups = full.episodeGroups
+        guard !groups.isEmpty else { return nil }
+        if discoverContext == nil || !discoverPicked {
+            return store.resumeEpisode(for: full)
+                ?? groups.first?.episodes.first
+        }
+        func state(_ group: (source: String,
+                             episodes: [Episode]))
+            -> LineProbeState? {
+            // 还没探到的按测速中算：中心键在
+            // 补详情时点下也不丢意图。
+            group.episodes.first.map {
+                lineStates[lineKey(group.source, $0)]
+                    ?? .probing
+            } ?? nil
+        }
+        let order: [LineProbeState] = [.available(0),
+                                       .needsResolve,
+                                       .probing]
+        for wanted in order {
+            if let group = groups.first(where: {
+                switch (state($0), wanted) {
+                case (.available, .available): return true
+                case (.needsResolve, .needsResolve),
+                     (.probing, .probing): return true
+                default: return false
+                }
+            }), let first = group.episodes.first {
+                if let resume = store.resumeEpisode(for: full),
+                   resume.sourceName == group.source {
+                    return resume
+                }
+                return first
+            }
+        }
+        // 还没测完/全测不通：不硬播，留在线路列表。
+        status = groups.allSatisfy {
+            state($0) == .unavailable
+        } ? "这几条线路都测不通 · 返回换个源"
+          : "选一条线路播放"
+        userRequestedPlayback = false
+        return nil
+    }
+
+    private func lineKey(_ source: String,
+                         _ episode: Episode) -> String {
+        source + "|" + episode.urlString
+    }
+
+    /// 线路列表：每组一条线，名称+集数+探测
+    /// 状态，点可用线直接播那条线第一集。
+    private var lineSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                Text("选一条线路")
+                    .font(.headline.weight(.bold))
+                Text("共 \(item.episodeGroups.count) 条")
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.75))
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+            ForEach(Array(item.episodeGroups.enumerated()),
+                    id: \.offset) { index, group in
+                if let first = group.episodes.first {
+                    let state = lineStates[
+                        lineKey(group.source, first)]
+                        ?? .probing
+                    Button {
+                        pickLine(group)
+                    } label: {
+                        HStack(spacing: 10) {
+                            Circle()
+                                .fill(lineDotColor(state))
+                                .frame(width: 10, height: 10)
+                            Text(group.source)
+                                .font(.subheadline
+                                    .weight(.semibold))
+                                .lineLimit(1)
+                            Text("共\(group.episodes.count)集")
+                                .font(.footnote)
+                                .foregroundStyle(
+                                    .white.opacity(0.65))
+                            Spacer(minLength: 0)
+                            Text(lineStateLabel(state))
+                                .font(.footnote
+                                    .weight(.semibold))
+                                .foregroundStyle(
+                                    lineDotColor(state))
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.bold())
+                                .foregroundStyle(
+                                    .white.opacity(0.5))
+                        }
+                        .padding(.horizontal, 18)
+                        .frame(height: 48)
+                        .contentShape(Rectangle())
+                        .opacity(state == .unavailable
+                                 ? 0.55 : 1)
+                    }
+                    .buttonStyle(.plain)
+                    if index < item.episodeGroups.count - 1 {
+                        Divider()
+                            .overlay(.white.opacity(0.15))
+                            .padding(.leading, 18)
+                    }
+                }
+            }
+        }
+        .foregroundStyle(.white)
+        .background(Color(red: 0.05, green: 0.20,
+                          blue: 0.23))
+    }
+
+    private func lineDotColor(
+        _ state: LineProbeState) -> Color {
+        switch state {
+        case .available:
+            return Color(red: 0.36, green: 0.95,
+                         blue: 0.70)
+        case .probing: return .yellow
+        case .unavailable: return .gray
+        case .needsResolve: return .orange
+        }
+    }
+
+    private func lineStateLabel(
+        _ state: LineProbeState) -> String {
+        switch state {
+        case .available(let ms): return "可用 · \(ms)ms"
+        case .probing: return "测速中…"
+        case .unavailable: return "不可用"
+        case .needsResolve: return "待解析"
+        }
+    }
+
+    private func pickLine(
+        _ group: (source: String, episodes: [Episode])) {
+        guard let first = group.episodes.first else { return }
+        let state = lineStates[lineKey(group.source, first)]
+            ?? .probing
+        if state == .unavailable {
+            // 不能播的不硬播：明说，留在线路列表。
+            status = "这条线路测不通 · 选一条能播的"
+            return
+        }
+        lineProbeTask?.cancel()
+        userRequestedPlayback = true
+        status = "正在准备播放…"
+        if let resume = store.resumeEpisode(for: item),
+           resume.sourceName == group.source {
+            episode = resume
+        } else {
+            episode = first
+        }
+    }
+
+    /// 点源停搜后才探：直链 HEAD/Range 轻探测
+    /// （超时 4 秒、并发 4），插件线不探标待解析，
+    /// 不抢当前片带宽。
+    private func startLineProbes(_ full: VodItem) {
+        lineProbeTask?.cancel()
+        let site = store.site(forKey: full.siteKey)
+        let groups = full.episodeGroups
+        for group in groups {
+            guard let first = group.episodes.first
+            else { continue }
+            let key = lineKey(group.source, first)
+            if lineStates[key] == nil {
+                lineStates[key] = .probing
+            }
+        }
+        lineProbeTask = Task { @MainActor in
+            var pending: [(String, Episode)] = []
+            for group in groups {
+                guard let first = group.episodes.first
+                else { continue }
+                let key = lineKey(group.source, first)
+                if let site, site.isPlugin,
+                   !APIClient.isDirectMediaURL(
+                       first.urlString) {
+                    lineStates[key] = .needsResolve
+                } else if !first.urlString
+                    .hasPrefix("http") {
+                    lineStates[key] = .needsResolve
+                } else {
+                    pending.append((key, first))
+                }
+            }
+            // 并发封顶 4，一批一批探，轻量不抢线。
+            for chunkStart in stride(
+                from: 0, to: pending.count, by: 4) {
+                if Task.isCancelled { return }
+                let chunk = Array(pending[
+                    chunkStart..<min(chunkStart + 4,
+                                      pending.count)])
+                await withTaskGroup(
+                    of: (String, LineProbeState).self
+                ) { taskGroup in
+                    for (key, episode) in chunk {
+                        taskGroup.addTask {
+                            (key, await Self.probeLine(
+                                episode.urlString))
+                        }
+                    }
+                    for await (key, state) in taskGroup {
+                        if !Task.isCancelled {
+                            lineStates[key] = state
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// 直链轻探测：HEAD 先行，不支持/被拦再
+    /// Range 取 1KB；404/410 或连不上判不可用，
+    /// 其余拿不准标待解析（可点试播，不误杀）。
+    private static func probeLine(
+        _ urlString: String) async -> LineProbeState {
+        guard let url = URL(string: urlString)
+        else { return .needsResolve }
+        let start = Date()
+        func ms() -> Int {
+            max(1, Int(Date().timeIntervalSince(start)
+                       * 1000))
+        }
+        func request(_ method: String,
+                     range: Bool) async -> Int? {
+            var req = URLRequest(url: url)
+            req.httpMethod = method
+            req.timeoutInterval = 4
+            req.cachePolicy = .reloadIgnoringLocalCacheData
+            if range {
+                req.setValue("bytes=0-1023",
+                             forHTTPHeaderField: "Range")
+            }
+            do {
+                let (_, response) = try await SharedHTTP
+                    .session.data(for: req)
+                return (response as? HTTPURLResponse)?
+                    .statusCode
+            } catch {
+                return nil
+            }
+        }
+        if let code = await request("HEAD", range: false) {
+            if (200..<400).contains(code) {
+                return .available(ms())
+            }
+            if code == 404 || code == 410 {
+                return .unavailable
+            }
+        }
+        if Task.isCancelled { return .probing }
+        if let code = await request("GET", range: true) {
+            if code == 200 || code == 206 {
+                return .available(ms())
+            }
+            if code == 404 || code == 410 {
+                return .unavailable
+            }
+            return .needsResolve
+        }
+        return .unavailable
     }
 
     private func switchSource(to picked: VodItem,
