@@ -600,7 +600,7 @@ struct AIChatView: View {
     }
 
     private func openForPlay(_ item: VodItem) {
-        if let episode = item.episodeGroups.first?.episodes.first {
+        if let episode = item.defaultFirstEpisode {
             playTarget = PlayTarget(item: item, episode: episode)
         } else {
             navItem = item  // 详情页会补拉剧集

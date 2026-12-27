@@ -1912,7 +1912,7 @@ struct NowView: View {
     @ViewBuilder
     private func tonightDestination(_ item: VodItem) -> some View {
         if let episode = store.resumeEpisode(for: item)
-            ?? item.episodeGroups.first?.episodes.first {
+            ?? item.defaultFirstEpisode {
             ResolvePlayView(item: item, episode: episode)
         } else {
             PosterDestinationView(item: item)
@@ -4527,8 +4527,7 @@ struct DirectPortraitPlayView: View {
                     full = detail
                 }
                 guard !Task.isCancelled,
-                      let first = full.episodeGroups
-                          .first?.episodes.first
+                      let first = full.defaultFirstEpisode
                 else { return }
                 _ = try? await APIClient.resolvePlay(
                     site: site, flag: first.sourceName,
@@ -4640,8 +4639,17 @@ struct DirectPortraitPlayView: View {
         guard !groups.isEmpty else { return nil }
         if discoverContext == nil || !discoverPicked {
             return store.resumeEpisode(for: full)
-                ?? groups.first?.episodes.first
+                ?? full.defaultFirstEpisode
         }
+        // 只把 m3u8 默认：有 m3u8 线中心键只选 m3u8，
+        // 没有 m3u8 才退其他可用线。
+        let hasM3U8 = groups.contains {
+            $0.episodes.first?.isM3U8Line ?? false
+        }
+        let pool = hasM3U8
+            ? groups.filter {
+                $0.episodes.first?.isM3U8Line ?? false
+            } : groups
         func state(_ group: (source: String,
                              episodes: [Episode]))
             -> LineProbeState? {
@@ -4656,7 +4664,7 @@ struct DirectPortraitPlayView: View {
                                        .needsResolve,
                                        .probing]
         for wanted in order {
-            if let group = groups.first(where: {
+            if let group = pool.first(where: {
                 switch (state($0), wanted) {
                 case (.available, .available): return true
                 case (.needsResolve, .needsResolve),
@@ -4672,9 +4680,11 @@ struct DirectPortraitPlayView: View {
             }
         }
         // 还没测完/全测不通：不硬播，留在线路列表。
-        status = groups.allSatisfy {
+        status = pool.allSatisfy {
             state($0) == .unavailable
-        } ? "这几条线路都测不通 · 返回换个源"
+        } ? (hasM3U8
+             ? "m3u8 线路测不通 · 手动选其他线路或返回换源"
+             : "这几条线路都测不通 · 返回换个源")
           : "选一条线路播放"
         userRequestedPlayback = false
         return nil
@@ -4958,8 +4968,7 @@ struct DirectPortraitPlayView: View {
                 episode = pickedEpisode
             } else if let next = store
                 .resumeEpisode(for: target)
-                ?? target.episodeGroups.first?
-                    .episodes.first {
+                ?? target.defaultFirstEpisode {
                 episode = next
             } else {
                 status = "这个源没返回选集 · 再换一个源试试"
@@ -4983,7 +4992,7 @@ struct DetailView: View {
     /// 上次看到的那集（有则「继续播放」续它，不跳回第一集）。
     private var resume: Episode? { store.resumeEpisode(for: item) }
     private var playEpisode: Episode? {
-        resume ?? item.episodeGroups.first?.episodes.first
+        resume ?? item.defaultFirstEpisode
     }
 
     var body: some View {
@@ -6175,7 +6184,7 @@ struct SearchView: View {
         if let item = sheetDetailItem,
            let group = item.episodeGroups.first(
                where: { $0.source == selectedSheetSource })
-               ?? item.episodeGroups.first {
+               ?? item.defaultEpisodeGroup {
             let episodes = group.episodes
             let visible = showAllSheetEpisodes
                 ? episodes : Array(episodes.prefix(7))
@@ -6284,7 +6293,7 @@ struct SearchView: View {
         let selected = episode.id
             == (item.episodeGroups.first(
                 where: { $0.source == selectedSheetSource })
-                ?? item.episodeGroups.first)?
+                ?? item.defaultEpisodeGroup)?
             .episodes.first?.id
         return Group {
             if let onPickSourceItem {
@@ -6748,7 +6757,7 @@ struct AutoPlayBestView: View {
 
     private var episode: Episode? {
         store.resumeEpisode(for: item)
-            ?? item.episodeGroups.first?.episodes.first
+            ?? item.defaultFirstEpisode
     }
 
     var body: some View {
@@ -11742,7 +11751,7 @@ struct ResolvePlayView: View {
                    }) {
                 next = pickedEpisode
             } else {
-                next = target.episodeGroups.first.flatMap {
+                next = target.defaultEpisodeGroup.flatMap {
                     PortraitPlayerLogic.matchingEpisode(
                         in: $0.episodes,
                         currentTitle: currentTitle,
@@ -11915,13 +11924,16 @@ struct ResolvePlayView: View {
         guard ResolveDeadline.shouldSwitchLineOnFailure(
             triedLineCount: triedEpisodeURLs.count)
         else { return false }
-        let candidate = item.episodeGroups
+        let candidates = item.episodeGroups
             .flatMap(\.episodes)
-            .first {
+            .filter {
                 $0.title == episode.title
                     && $0.urlString != episode.urlString
                     && !triedEpisodeURLs.contains($0.urlString)
             }
+        // 自动换线也只先换 m3u8 线，没有才退其他线。
+        let candidate = candidates.first { $0.isM3U8Line }
+            ?? candidates.first
         guard let candidate else { return false }
         resolveStatus = "这条线不行，正在自动换下一条…"
         resolved = nil

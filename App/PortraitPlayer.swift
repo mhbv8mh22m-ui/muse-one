@@ -730,7 +730,7 @@ struct PortraitPlayerInfo: View {
            let group = groups.first(where: {
                $0.source == currentEpisode.sourceName
            }) { return group }
-        return groups.first
+        return item.defaultEpisodeGroup
     }
 
     private var currentIndex: Int? {

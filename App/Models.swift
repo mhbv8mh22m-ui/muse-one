@@ -562,6 +562,13 @@ struct VodCategory: Identifiable, Hashable {
 }
 
 struct Episode: Identifiable, Hashable {
+    /// m3u8 线的一集：线路名含 m3u8 或地址 .m3u8。
+    /// 默认选线只认它（dytt 类测可用实际播不了，
+    /// 2026-12-27 用户定只把 m3u8 默认）。
+    var isM3U8Line: Bool {
+        sourceName.lowercased().contains("m3u8")
+            || urlString.lowercased().contains(".m3u8")
+    }
     var sourceName: String
     var title: String
     var urlString: String
@@ -647,6 +654,21 @@ struct VodItem: Codable, Identifiable, Hashable {
                 }
             return episodes.isEmpty ? nil : (sourceName, episodes)
         }
+    }
+    /// 默认线路组：有 m3u8 线只默认 m3u8 线，
+    /// 没有 m3u8 才退第一条其他线。
+    var defaultEpisodeGroup:
+        (source: String, episodes: [Episode])? {
+        let groups = episodeGroups
+        return groups.first {
+            $0.source.lowercased().contains("m3u8")
+                || ($0.episodes.first?.isM3U8Line ?? false)
+        } ?? groups.first
+    }
+
+    /// 默认第一集（默认线路组的第一集）。
+    var defaultFirstEpisode: Episode? {
+        defaultEpisodeGroup?.episodes.first
     }
 }
 

@@ -561,7 +561,7 @@ struct TVPlayDestination: View {
     var body: some View {
         if let vod = media.vod,
            let episode = store.resumeEpisode(for: vod)
-               ?? vod.episodeGroups.first?.episodes.first {
+               ?? vod.defaultFirstEpisode {
             ResolvePlayView(item: vod, episode: episode)
         } else {
             TVMediaDestination(media: media)
@@ -1410,7 +1410,7 @@ struct TVDetailView: View {
     private var resume: Episode? { store.resumeEpisode(for: item) }
 
     private var playEpisode: Episode? {
-        resume ?? item.episodeGroups.first?.episodes.first
+        resume ?? item.defaultFirstEpisode
     }
 
     private var currentGroup:
@@ -1420,7 +1420,7 @@ struct TVDetailView: View {
                where: { $0.source == selectedSource }) {
             return group
         }
-        return item.episodeGroups.first
+        return item.defaultEpisodeGroup
     }
 
     private var tags: [String] {
