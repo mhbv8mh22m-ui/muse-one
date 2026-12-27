@@ -1703,6 +1703,34 @@ extension MuseTests {
             hasStartedPlayback: false, isLive: false,
             speedBytesPerSecond: 515_000,
             loadedBytes: 5_100_000))
+        // 有资源在下不换核（真机 128KB/s、已加载
+        // 1.8MB 没起播被 6 秒截止换核）：下载刚
+        // 涨过就延长等待，停滞才救，封顶到顶救。
+        XCTAssertTrue(PlaybackWatchdog
+            .shouldDeferForDownload(
+                elapsed: 20,
+                secondsSinceDownloadAdvance: 1,
+                hasStartedPlayback: false))
+        XCTAssertFalse(PlaybackWatchdog
+            .shouldDeferForDownload(
+                elapsed: 20,
+                secondsSinceDownloadAdvance: 10,
+                hasStartedPlayback: false))
+        XCTAssertFalse(PlaybackWatchdog
+            .shouldDeferForDownload(
+                elapsed: 60,
+                secondsSinceDownloadAdvance: 1,
+                hasStartedPlayback: false))
+        XCTAssertTrue(PlaybackWatchdog
+            .shouldDeferForDownload(
+                elapsed: 80,
+                secondsSinceDownloadAdvance: 2,
+                hasStartedPlayback: true))
+        XCTAssertFalse(PlaybackWatchdog
+            .shouldDeferForDownload(
+                elapsed: 90,
+                secondsSinceDownloadAdvance: 1,
+                hasStartedPlayback: true))
         // 死线判定（真机 8KB/s、已加载 155KB）：
         // 换核救不了网络，直接换线；已下够 1MB
         // 还不出画是解码问题，不判死线照常换核；

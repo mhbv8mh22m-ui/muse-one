@@ -593,6 +593,23 @@ enum PlaybackWatchdog {
                 loadedBytes: loadedBytes)
     }
 
+    /// 有资源在下就不换核/换线（真机：网速
+    /// 128KB/s、已加载 1.8MB 还没起播，6 秒硬
+    /// 截止到点就换核，已下的数据全丢从头来）。
+    /// 已加载量最近几秒还在涨 = 线在送数据，
+    /// 延长等待；只有下载停滞才自救。封顶防
+    /// 格式真不支持时数据一直下、画面永不出：
+    /// 首帧最多等 60 秒，播中缓冲最多 90 秒，
+    /// 到顶照常换核/换线。
+    static func shouldDeferForDownload(
+        elapsed: Double,
+        secondsSinceDownloadAdvance: Double,
+        hasStartedPlayback: Bool) -> Bool {
+        let cap = hasStartedPlayback ? 90.0 : 60.0
+        guard elapsed < cap else { return false }
+        return secondsSinceDownloadAdvance <= 3
+    }
+
     /// 出画前卡顿不许开 waits：慢网单档 1080P 时
     /// AVPlayer 等攒够缓冲永远 rate=0 停死
     /// （1601 真机：已加载 2.7MB、进度停续播点）。

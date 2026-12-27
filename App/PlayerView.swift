@@ -264,6 +264,11 @@ struct PlayerView: View {
     /// 进入播放页以来网卡累计下载（外核「已加载」兜底）。
     @State private var sessionDownloadedBytes: Double = 0
     @State private var lastTrafficBytes: UInt64?
+    /// 下载增长跟踪：已加载量还在涨就不换核/
+    /// 换线（有资源在下，换了全丢）；只有停滞
+    /// 才自救。mark 是上次确认增长时的累计量。
+    @State private var downloadMarkBytes: Double = 0
+    @State private var lastDownloadAdvanceAt = Date()
     /// 播放看门狗：记录进度最后一次真往前走的时刻，
     /// 首帧不来/进度冻住超时自动重连或换核（见 PlaybackWatchdog）。
     @State private var lastProgressPosition: Double = -1
@@ -2385,6 +2390,8 @@ struct PlayerView: View {
         lastProgressPosition = nowSeconds
         lastProgressAdvanceAt = now
         lastWatchdogTick = now
+        downloadMarkBytes = sessionDownloadedBytes
+        lastDownloadAdvanceAt = now
         // 首帧硬截止跟着每次起播/换核/重连重记；
         // 已出画不再需要。进度抖报不走这里，
         // 刷新不掉截止。
@@ -2404,6 +2411,8 @@ struct PlayerView: View {
         lastProgressPosition = nowSeconds
         lastProgressAdvanceAt = now
         lastWatchdogTick = now
+        downloadMarkBytes = sessionDownloadedBytes
+        lastDownloadAdvanceAt = now
     }
 
     /// 看门狗超时：没出画面先救回/换核，播到一半
@@ -2560,6 +2569,13 @@ struct PlayerView: View {
         }
         lastWatchdogTick = now
         sampleTraffic(now: now)
+        // 已加载量涨够 16KB 算下载在推进：看门狗
+        // 判定前先看它，涨着就不换核/换线。
+        if sessionDownloadedBytes
+            >= downloadMarkBytes + 16_384 {
+            downloadMarkBytes = sessionDownloadedBytes
+            lastDownloadAdvanceAt = now
+        }
         // 判定每拍做，界面数据 0.75 秒才写一次。
         let statsDue = now.timeIntervalSince(
             lastBufferStatsAt) >= 0.75
@@ -2784,6 +2800,8 @@ struct PlayerView: View {
             bufferingSince = now
             if bufferingElapsed != 0 { bufferingElapsed = 0 }
             lastProgressAdvanceAt = now
+            downloadMarkBytes = sessionDownloadedBytes
+            lastDownloadAdvanceAt = now
             if !hasStartedPlayback {
                 firstFrameDeadline = now.addingTimeInterval(
                     PlaybackWatchdog
@@ -2813,7 +2831,17 @@ struct PlayerView: View {
             // 首帧硬截止与网速伸缩超时任一到点就自救：
             // 硬截止不被进度抖报/续播落点刷新，
             // 数据在下也不无限续命。
-            if PlaybackWatchdog.firstFrameDeadlineExceeded(
+            if PlaybackWatchdog.shouldDeferForDownload(
+                   elapsed: elapsed,
+                   secondsSinceDownloadAdvance:
+                       now.timeIntervalSince(
+                           lastDownloadAdvanceAt),
+                   hasStartedPlayback: false) {
+                // 有资源在下：截止顺延，不换核不换线，
+                // 等它下够出画；停滞或等满 60 秒才救。
+                firstFrameDeadline =
+                    now.addingTimeInterval(3)
+            } else if PlaybackWatchdog.firstFrameDeadlineExceeded(
                    now: now, deadline: firstFrameDeadline,
                    hasStartedPlayback: hasStartedPlayback,
                    userPaused: userPaused)
@@ -2841,10 +2869,22 @@ struct PlayerView: View {
             if PlaybackWatchdog.bufferingTimedOut(
                 elapsed: elapsed,
                 hasStartedPlayback: hasStartedPlayback,
-                isLive: isLive) {
+                isLive: isLive),
+               !PlaybackWatchdog.shouldDeferForDownload(
+                   elapsed: elapsed,
+                   secondsSinceDownloadAdvance:
+                       now.timeIntervalSince(
+                           lastDownloadAdvanceAt),
+                   hasStartedPlayback: hasStartedPlayback) {
                 handleWatchdogTimeout()
             }
-        } else if PlaybackWatchdog.progressFrozen(
+        } else if !PlaybackWatchdog.shouldDeferForDownload(
+            elapsed: now.timeIntervalSince(
+                lastProgressAdvanceAt),
+            secondsSinceDownloadAdvance:
+                now.timeIntervalSince(lastDownloadAdvanceAt),
+            hasStartedPlayback: true),
+            PlaybackWatchdog.progressFrozen(
             secondsSinceAdvance:
                 now.timeIntervalSince(lastProgressAdvanceAt),
             hasStartedPlayback: hasStartedPlayback,
