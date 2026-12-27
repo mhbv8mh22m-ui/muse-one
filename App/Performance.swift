@@ -881,6 +881,38 @@ enum SourceSearchMemory {
     }
 }
 
+final class SearchRaceBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation:
+        CheckedContinuation<[VodItem], Never>?
+    private var tasks: [Task<Void, Never>] = []
+    init(_ continuation:
+         CheckedContinuation<[VodItem], Never>) {
+        self.continuation = continuation
+    }
+    func add(_ task: Task<Void, Never>) {
+        lock.lock()
+        if continuation == nil {
+            lock.unlock()
+            task.cancel()
+            return
+        }
+        tasks.append(task)
+        lock.unlock()
+    }
+    func finish(_ value: [VodItem]) {
+        lock.lock()
+        let cont = continuation
+        continuation = nil
+        let pending = tasks
+        tasks = []
+        lock.unlock()
+        guard let cont else { return }
+        pending.forEach { $0.cancel() }
+        cont.resume(returning: value)
+    }
+}
+
 enum SearchEngine {
     /// 分道并发：CMS 是普通 HTTP 请求，便宜，32 路一起查；
     /// 插件源要跑 JS/网关，10 路封顶别把网关和本机压爆。
@@ -893,7 +925,7 @@ enum SearchEngine {
     /// 单源搜索超时：找源是广撒网，单个源超过这个时间
     /// 直接放弃换下一个，不等它自己的 90 秒网关超时。
     static let cmsTimeoutSeconds: Double = 5
-    static let pluginTimeoutSeconds: Double = 8
+    static let pluginTimeoutSeconds: Double = 6
 
     private static func laneCap(
         _ site: Site, expensiveNetwork: Bool = false) -> Int {
@@ -926,24 +958,25 @@ enum SearchEngine {
         Task.detached { await JarPluginEngine.warmGateway() }
     }
 
-    /// 单源超时竞速：超时返回空，不等慢源拖住整排。
+    /// 单源超时竞速：非结构化，先到先走。
+    /// 旧版任务组超时后仍等输家收尾才退出，
+    /// 插件 JS/网关不响应取消，慢源占着并发道
+    /// 几十秒，快源排队——搜源看着卡的主因。
     private static func fetchWithTimeout(
         site: Site, keyword: String,
         fetcher: @escaping @Sendable (Site, String) async -> [VodItem]
     ) async -> [VodItem] {
         let limit = timeoutSeconds(site)
-        return await withTaskGroup(of: [VodItem]?.self) { group in
-            group.addTask { await fetcher(site, keyword) }
-            group.addTask {
+        return await withCheckedContinuation { continuation in
+            let box = SearchRaceBox(continuation)
+            box.add(Task {
+                box.finish(await fetcher(site, keyword))
+            })
+            box.add(Task {
                 try? await Task.sleep(
                     for: .milliseconds(Int(limit * 1000)))
-                return nil
-            }
-            for await result in group {
-                group.cancelAll()
-                return result ?? []
-            }
-            return []
+                box.finish([])
+            })
         }
     }
 
@@ -1069,6 +1102,8 @@ enum SearchEngine {
         fetcher: @escaping @Sendable (Site, String) async -> [VodItem] = {
             (try? await APIClient.search(site: $0, keyword: $1)) ?? []
         },
+        onProgress: @MainActor (Int, Int, Int) -> Void
+            = { _, _, _ in },
         onBatch: @MainActor ([VodItem], [VodItem],
                              [String: Double]) -> Void = { _, _, _ in }
     ) async -> (exact: [VodItem], related: [VodItem],
@@ -1090,6 +1125,9 @@ enum SearchEngine {
         var seen = Set<String>()
         var pending = waves.first
         var rest = waves.rest
+        var searchedCount = 0
+        let totalCount = searchable.count
+        onProgress(0, totalCount, 0)
         var inFlightCMS = 0
         var inFlightPlugin = 0
 
@@ -1151,6 +1189,9 @@ enum SearchEngine {
                         responded: elapsed
                             < timeoutSeconds(site) - 0.05)
                 }
+                searchedCount += 1
+                onProgress(searchedCount, totalCount,
+                           exact.count)
                 if Task.isCancelled { group.cancelAll(); break }
                 var changed = false
                 for item in batch where seen.insert(item.id).inserted {
@@ -1168,6 +1209,8 @@ enum SearchEngine {
                     }
                 }
                 if changed { onBatch(exact, related, elapsedBySiteKey) }
+                onProgress(searchedCount, totalCount,
+                           exact.count)
                 if exact.count >= earlyExactCount {
                     group.cancelAll()
                     break
@@ -1189,6 +1232,7 @@ enum SearchEngine {
                 enqueueReady()
             }
         }
+        onProgress(totalCount, totalCount, exact.count)
         return (exact, ranked(related, keyword: title),
                 elapsedBySiteKey)
     }

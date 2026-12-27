@@ -4019,6 +4019,9 @@ struct DirectPortraitPlayView: View {
     @State private var discoverRelated: [VodItem] = []
     @State private var discoverElapsed: [String: Double] = [:]
     @State private var discoverSearching = false
+    @State private var discoverSearched = 0
+    @State private var discoverTotal = 0
+    @State private var discoverPrefetched = Set<String>()
     @State private var discoverShowRelated = false
     @State private var discoverSearchTask: Task<Void, Never>?
 
@@ -4249,9 +4252,9 @@ struct DirectPortraitPlayView: View {
                     ProgressView()
                         .controlSize(.small)
                         .tint(.white)
-                    Text(discoverRanked.isEmpty
-                         ? "正在找源…"
-                         : "已找到 \(discoverRanked.count) 个")
+                    Text(discoverTotal > 0
+                         ? "已搜 \(discoverSearched)/\(discoverTotal) · 已找到 \(discoverRanked.count) 个"
+                         : "正在找源…")
                         .font(.caption)
                         .foregroundStyle(.white.opacity(0.75))
                 }
@@ -4347,7 +4350,13 @@ struct DirectPortraitPlayView: View {
             let found = await SearchEngine.searchPrecise(
                 sites: store.supportedSites,
                 title: context.title,
-                prioritySiteKeys: priorityKeys
+                prioritySiteKeys: priorityKeys,
+                onProgress: { searched, total, _ in
+                    if !Task.isCancelled {
+                        discoverSearched = searched
+                        discoverTotal = total
+                    }
+                }
             ) { exact, related, elapsed in
                 if !Task.isCancelled {
                     let kept = preserveResults
@@ -4357,6 +4366,7 @@ struct DirectPortraitPlayView: View {
                     discoverResults = exact + kept
                     discoverRelated = related
                     discoverElapsed = elapsed
+                    prefetchTopDetails(exact)
                 }
             }
             if !Task.isCancelled {
@@ -4370,6 +4380,37 @@ struct DirectPortraitPlayView: View {
                 discoverRelated = found.related
                 discoverElapsed = found.elapsedBySiteKey
                 discoverSearching = false
+            }
+        }
+    }
+
+    /// 源一到就后台预热前 3 个源的详情选集，
+    /// 点源时直接命中缓存，不再串行等详情。
+    private func prefetchTopDetails(_ exact: [VodItem]) {
+        for (index, source) in exact.prefix(3).enumerated()
+        where discoverPrefetched.insert(source.id).inserted {
+            guard let site = store.site(
+                forKey: source.siteKey) else { continue }
+            let preResolve = index < 2
+            Task.detached(priority: .utility) {
+                // 详情先行：有选集直接用，没有补详情。
+                var full = source
+                if full.episodeGroups.isEmpty,
+                   let detail = await APIClient
+                       .detailWithDeadline(
+                           site: site, vodId: source.vodId) {
+                    full = detail
+                }
+                // 前两个源连播放地址一起预解析，
+                // 点源点播放直接命中缓存出画，
+                // 不再详情→解析串行等两段。
+                guard preResolve,
+                      let group = full.episodeGroups.first,
+                      let episode = group.episodes.first
+                else { return }
+                _ = try? await APIClient.resolvePlay(
+                    site: site, flag: episode.sourceName,
+                    episodeURL: episode.urlString)
             }
         }
     }
