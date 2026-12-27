@@ -19,7 +19,7 @@ import SwiftUI
 // 默认自动跟随货架错落节奏）。
 
 /// 发现页片目：豆瓣热门 + TMDB 趋势（用户自己的密钥）。
-struct DiscoverItem: Identifiable {
+struct DiscoverItem: Identifiable, Codable {
     var id: String
     var title: String
     var poster: String?
@@ -108,7 +108,7 @@ enum DiscoverHeroLayout {
 }
 
 /// 一个分类的片单行：分类浏览卡与推荐排的数据来源。
-struct DiscoverRow: Identifiable {
+struct DiscoverRow: Identifiable, Codable {
     var id: String
     var label: String
     var items: [DiscoverItem]
@@ -2283,7 +2283,14 @@ struct DiscoverView: View {
         hasMore = !items.isEmpty
             && items.count >= wall.itemsPerRow
         if fetched.isEmpty {
-            error = "分类海报没加载出来，点右上刷新再试。"
+            if rows.isEmpty {
+                error = "分类海报没加载出来，点右上刷新再试。"
+            }
+        } else if let data = try? JSONEncoder()
+            .encode(rows) {
+            UserDefaults.standard.set(
+                data,
+                forKey: "discoverRowsCache|" + source)
         }
     }
 
@@ -2337,6 +2344,20 @@ struct DiscoverView: View {
     }
 
     private func load() async {
+        // 先露上次缓存的货架，进软件不用等
+        // 重新拉完才有海报；后台再刷新。
+        if rows.isEmpty,
+           let data = UserDefaults.standard.data(
+               forKey: "discoverRowsCache|" + source),
+           let cached = try? JSONDecoder().decode(
+               [DiscoverRow].self, from: data),
+           !cached.isEmpty {
+            rows = cached
+            items = DiscoverFeed.deduped(
+                cached.first {
+                    $0.id == currentCategoryID
+                }?.items ?? cached.first?.items ?? [])
+        }
         loadGeneration += 1
         let generation = loadGeneration
         loading = true
