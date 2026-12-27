@@ -1426,6 +1426,28 @@ extension MuseTests {
                     PlaybackLineLockPolicy.maxAutoTriedLines))
         XCTAssertTrue(ResolveDeadline
             .shouldRetrySameLineOnFailure())
+        // 失败干脆告知：原因翻人话，状态带下一步。
+        XCTAssertEqual(ResolveFailureNotice
+            .reason(for: PlayerError.http(404)),
+            "这条线已失效（404）")
+        XCTAssertEqual(ResolveFailureNotice
+            .reason(for: PlayerError.http(403)),
+            "源站拒绝访问（403）")
+        XCTAssertEqual(ResolveFailureNotice
+            .reason(for: PlayerError.emptyResponse),
+            "源没返回内容")
+        XCTAssertEqual(ResolveFailureNotice
+            .reason(for: URLError(.timedOut)),
+            "源响应太慢，超时了")
+        XCTAssertEqual(ResolveFailureNotice.finalStatus(
+            reason: "源没返回内容", manualLineOnly: false),
+            "播不了：源没返回内容 · 重试或换源")
+        XCTAssertEqual(ResolveFailureNotice.finalStatus(
+            reason: "找地址太久了", manualLineOnly: true),
+            "播不了：找地址太久了 · 重试或换一条线路")
+        XCTAssertTrue(ResolveFailureNotice.switchingStatus(
+            reason: "源没返回内容")
+            .contains("正在换下一条"))
         // 真出画：续播落点本身不算，真播过锚点才算。
         XCTAssertFalse(PlaybackStartedLogic.isRealStart(
             position: 824, anchorSeconds: 824))

@@ -281,6 +281,74 @@ enum ResolveDeadline {
     static func shouldRetrySameLineOnFailure() -> Bool {
         PlaybackLineLockPolicy.allowsAutoRetry
     }
+
+    /// 找地址总预算：换几条线都到点停下明说，
+    /// 不长时间转圈装死（2026-12-27 用户定 16 秒）。
+    static let totalBudgetSeconds: Double = 16
+}
+
+/// 失败干脆告知（学豆包：能播就播，不能播就
+/// 告知）：解析失败把原因翻成一句人话明说，
+/// 不吞错误只剩「没找到」装死。纯逻辑可单测。
+enum ResolveFailureNotice {
+    static func reason(for error: Error) -> String {
+        if error is CancellationError { return "已取消" }
+        if let playerError = error as? PlayerError {
+            switch playerError {
+            case .badURL:
+                return "这条线的地址无效"
+            case .http(let code):
+                return code == 403
+                    ? "源站拒绝访问（403）"
+                    : code == 404 || code == 410
+                        ? "这条线已失效（\(code)）"
+                        : "源站报错（HTTP \(code)）"
+            case .emptyResponse:
+                return "源没返回内容"
+            case .unsupportedSite:
+                return "这个源不是直链接口"
+            case .sniffTimeout:
+                return "网页里没找到能播的地址"
+            case .sniffUnsupportedOnTV:
+                return "这集要网页嗅探，电视暂不支持"
+            case .message(let text):
+                return text
+            }
+        }
+        if let urlError = error as? URLError {
+            switch urlError.code {
+            case .timedOut:
+                return "源响应太慢，超时了"
+            case .notConnectedToInternet,
+                 .networkConnectionLost:
+                return "网络断了"
+            case .cannotConnectToHost,
+                 .cannotFindHost, .dnsLookupFailed:
+                return "连不上源站"
+            case .secureConnectionFailed,
+                 .serverCertificateUntrusted:
+                return "源站证书有问题"
+            default:
+                return "网络请求失败"
+            }
+        }
+        return "源没返回能播的地址"
+    }
+
+    /// 自动换线时的状态：先说清这条为什么不行，
+    /// 再说正在换下一条，不默默转圈。
+    static func switchingStatus(reason: String) -> String {
+        "这条线不行（\(reason)）· 正在换下一条…"
+    }
+
+    /// 全部试完停下的状态：原因 + 下一步，
+    /// 配合重试/换源按钮，不卡死装死。
+    static func finalStatus(reason: String,
+                            manualLineOnly: Bool) -> String {
+        manualLineOnly
+            ? "播不了：\(reason) · 重试或换一条线路"
+            : "播不了：\(reason) · 重试或换源"
+    }
 }
 
 /// 真出画判定：续播 seek 到 13:44 后，周期回调立刻

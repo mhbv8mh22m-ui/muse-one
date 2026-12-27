@@ -1781,14 +1781,33 @@ struct PlayerView: View {
     @ViewBuilder
     private var stallBannerView: some View {
         if !stallBanner.isEmpty {
-            PlaybackNoticeBanner(
-                message: stallBanner,
-                actionTitle: nil,
-                action: nil)
-                .padding(.top, 52).padding(.horizontal)
-                .allowsHitTesting(false)
-                .transition(.move(edge: .top)
-                    .combined(with: .opacity))
+            VStack(spacing: 10) {
+                PlaybackNoticeBanner(
+                    message: stallBanner,
+                    actionTitle: nil,
+                    action: nil)
+                // 自救耗尽干脆告知后给键：重试或
+                // 返回换源，不停在常驻横幅装死。
+                // 普通自救提示仍不挡画面点按。
+                if recoveryExhausted {
+                    HStack(spacing: 12) {
+                        Button("重试") {
+                            retryAfterFailure()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        Button(onBack != nil
+                            ? "换一条线路" : "返回换源") {
+                            goBack()
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.white)
+                    }
+                }
+            }
+            .padding(.top, 52).padding(.horizontal)
+            .allowsHitTesting(recoveryExhausted)
+            .transition(.move(edge: .top)
+                .combined(with: .opacity))
         }
     }
 
@@ -1985,6 +2004,26 @@ struct PlayerView: View {
         isPlaying = false
         userPaused = false
         showBanner(message, persistent: true)
+    }
+
+    /// 终态横幅「重试」：清自救状态真重启当前核
+    /// （三平台共用，电视没有 iOS 的 togglePlayPause）。
+    private func retryAfterFailure() {
+        resetRecoveryState()
+        withAnimation { stallBanner = "" }
+        resumePosition = nowSeconds
+        resetWatchdogTimers()
+        setBuffering(true)
+        if useExternalKernel {
+            vlcRestartToken += 1
+        } else {
+            teardownSystemPlayer()
+            start()
+        }
+        PlayerCommandCenter.shared.send(.resume)
+        isPlaying = true
+        vlcPlaying = true
+        userPaused = false
     }
 
     /// VLC 进度回调：字幕/弹幕/陪看/续播与系统核同一套。

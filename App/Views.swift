@@ -11390,8 +11390,10 @@ struct ResolvePlayView: View {
                             resolveFailed = true
                             resolved = nil
                             userRequestedPlayback = false
-                            resolveStatus =
-                                "这条线路播不了 · 重试或换一条线路"
+                            resolveStatus = ResolveFailureNotice
+                                .finalStatus(
+                                    reason: "这条线路没出画面",
+                                    manualLineOnly: true)
                             return true
                         }
                         return autoSwitchLine()
@@ -11409,11 +11411,31 @@ struct ResolvePlayView: View {
                 #if os(iOS)
                 resolvingPlayerShell
                 #else
-                PosterWallSkeleton(
-                    label: resolveStatus,
-                    posterURLs: resolvePosterURLs)
-                    .frame(maxWidth: .infinity,
-                           maxHeight: .infinity)
+                VStack(spacing: 20) {
+                    PosterWallSkeleton(
+                        label: resolveStatus,
+                        posterURLs: resolvePosterURLs)
+                    // 电视/ Mac 失败也干脆告知+给键：
+                    // 不停在骨架屏转圈装死。
+                    if resolveFailed {
+                        HStack(spacing: 16) {
+                            Button("重试") {
+                                requestPlaybackFromShell()
+                            }
+                            if let onSwitchLine {
+                                Button("换一条线路") {
+                                    onSwitchLine()
+                                }
+                            }
+                            Button("返回换源") {
+                                if let onBack { onBack() }
+                                else { dismiss() }
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity,
+                       maxHeight: .infinity)
                 #endif
             }
         }
@@ -11461,20 +11483,34 @@ struct ResolvePlayView: View {
             // 线路重新解析（换线改 episode，.task 随之
             // 重跑）；全部线路试完才停下明说。
             do {
-                resolved = try await resolveCurrent()
+                let result = try await resolveCurrent()
+                // 总预算已到点告知失败后，迟到的解析
+                // 成功不偷偷起播：干脆告知后等用户
+                // 点重试/换源，不装死也不突然出画。
+                guard !resolveFailed else { return }
+                resolved = result
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, !resolveFailed
+                else { return }
                 await APIClient.dropCachedPlay(
                     site: store.site(forKey: item.siteKey),
                     flag: episode.sourceName,
                     episodeURL: episode.urlString)
-                if !manualLineOnly, autoSwitchLine() {
+                // 失败干脆告知：原因明说，换线也先
+                // 说清这条为什么不行，不吞错误转圈。
+                let reason = ResolveFailureNotice
+                    .reason(for: error)
+                if !manualLineOnly,
+                   autoSwitchLine(reason: reason) {
                     return
                 }
                 resolveFailed = true
-                resolveStatus = manualLineOnly
-                    ? "这条线路播不了 · 重试或换一条线路"
-                    : "没找到能播的线路 · 点播放重试或换源"
+                userRequestedPlayback = false
+                resolveStartedAt = nil
+                resolveStatus = ResolveFailureNotice
+                    .finalStatus(
+                        reason: reason,
+                        manualLineOnly: manualLineOnly)
             }
         }
         // id 不含集地址：自动换线不重置 16 秒
@@ -11488,19 +11524,21 @@ struct ResolvePlayView: View {
             // 独立任务睡满 16 秒再回主线程判停，
             // 不受外壳重建和解析任务取消影响。
             let sleeper = Task.detached(priority: .utility) {
-                try? await Task.sleep(for: .seconds(16))
+                try? await Task.sleep(for: .seconds(
+                    ResolveDeadline.totalBudgetSeconds))
             }
             await sleeper.value
             guard !Task.isCancelled,
                   resolveBudgetToken == token,
                   resolved == nil, !resolveFailed,
-                  userRequestedPlayback else { return }
+                  shouldResolveNow else { return }
             resolveFailed = true
             userRequestedPlayback = false
             resolveStartedAt = nil
-            resolveStatus = manualLineOnly
-                ? "这条线路播不了 · 重试或换一条线路"
-                : "这条线找太久了 · 点换源选其他片源"
+            resolveStatus = ResolveFailureNotice
+                .finalStatus(
+                    reason: "找地址太久了",
+                    manualLineOnly: manualLineOnly)
         }
     }
 
@@ -11634,6 +11672,19 @@ struct ResolvePlayView: View {
                                 }
                                 .buttonStyle(.bordered)
                                 .tint(.white)
+                            } else {
+                                // 没手动选线入口时，换源
+                                // 键滚到下方信息区换源行，
+                                // 不让用户自己找入口。
+                                Button("换源") {
+                                    withAnimation {
+                                        proxy.scrollTo(
+                                            "shellInfo",
+                                            anchor: .top)
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                                .tint(.white)
                             }
                             Spacer(minLength: 0)
                         }
@@ -11673,6 +11724,7 @@ struct ResolvePlayView: View {
                         onAssistant: {
                             showAssistant = true
                         })
+                    .id("shellInfo")
                 }
             }
             .background(Color(red: 0.03, green: 0.13,
@@ -11915,7 +11967,8 @@ struct ResolvePlayView: View {
     /// 上限。initialResolvedURL 只对首集生效
     /// （靠集 id/地址对上），换线后不会误用旧直链。
     @discardableResult
-    private func autoSwitchLine() -> Bool {
+    private func autoSwitchLine(reason: String? = nil)
+        -> Bool {
         triedEpisodeURLs.insert(episode.urlString)
         // 自动换线封顶 3 条（ResolveDeadline 口径）：
         // 线路多的源每条等满截止能串十几条、几分钟
@@ -11935,7 +11988,9 @@ struct ResolvePlayView: View {
         let candidate = candidates.first { $0.isM3U8Line }
             ?? candidates.first
         guard let candidate else { return false }
-        resolveStatus = "这条线不行，正在自动换下一条…"
+        resolveStatus = reason.map {
+            ResolveFailureNotice.switchingStatus(reason: $0)
+        } ?? "这条线不行，正在自动换下一条…"
         resolved = nil
         episode = candidate
         return true
