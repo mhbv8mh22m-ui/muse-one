@@ -10668,54 +10668,6 @@ struct PlaybackHistoryView: View {
 /// 继续跑（JS/网关/嗅探最坏几十秒），换线连试
 /// 时输家叠加抢带宽/CPU。全局最多 2 路真解析，
 /// 其余排队；排队期间已判截止的直接跳过不跑。
-final class ResolveConcurrencyGate: @unchecked Sendable {
-    static let shared = ResolveConcurrencyGate()
-    private let lock = NSLock()
-    private var active = 0
-    private var waiters: [CheckedContinuation<Void, Never>] = []
-    private var held: Set<UUID> = []
-    private let limit = 2
-
-    /// 拿名额并返回令牌；释放按令牌幂等，截止
-    /// 先释放、输家后台跑完再释放也不会多放。
-    func acquire() async -> UUID {
-        let token = UUID()
-        await withCheckedContinuation { continuation in
-            lock.lock()
-            if active < limit {
-                active += 1
-                held.insert(token)
-                lock.unlock()
-                continuation.resume()
-            } else {
-                waiters.append(continuation)
-                lock.unlock()
-            }
-        }
-        lock.lock()
-        held.insert(token)
-        lock.unlock()
-        return token
-    }
-
-    func release(_ token: UUID) {
-        lock.lock()
-        guard held.remove(token) != nil else {
-            lock.unlock()
-            return
-        }
-        if waiters.isEmpty {
-            active = max(0, active - 1)
-            lock.unlock()
-        } else {
-            // 名额直接转交队首，active 不变。
-            let next = waiters.removeFirst()
-            lock.unlock()
-            next.resume()
-        }
-    }
-}
-
 /// 解析竞速的恢复闸门：解析与截止谁先到谁恢复
 /// continuation，只恢复一次；输家任务只取消不等
 /// 待（插件/嗅探不响应取消，等它等于没截止）。
@@ -10773,23 +10725,6 @@ final class ResolveRaceBox: @unchecked Sendable {
 }
 
 /// 解析名额令牌的线程安全盒（工作/截止两任务共用）。
-final class GateTokenBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var stored: UUID?
-    var token: UUID? {
-        lock.lock()
-        defer { lock.unlock() }
-        return stored
-    }
-    func set(_ token: UUID) {
-        lock.lock()
-        stored = token
-        lock.unlock()
-    }
-}
-
-/// Resolves an episode through the spider's play() when needed, then
-/// hands the direct URL (and any required headers) to the player.
 struct ResolvePlayView: View {
     @EnvironmentObject private var store: Store
     @Environment(\.dismiss) private var dismiss

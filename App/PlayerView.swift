@@ -1156,7 +1156,9 @@ struct PlayerView: View {
             }
             // 分辨率菜单的真档位：异步解析 master
             // playlist，换地址自动重拉，不阻塞播放。
-            .task(id: urlString) {
+            .task(id: "\(urlString)|\(hasStartedPlayback)") {
+                // 出画后再拉分辨率清单，不抢首帧。
+                guard hasStartedPlayback else { return }
                 await loadHLSVariants()
             }
             .onChange(of: kernelDecision.choice) { _, choice in
