@@ -10955,9 +10955,16 @@ struct ResolvePlayView: View {
                       !resolveFailed else { return }
                 let elapsed = Int(
                     Date().timeIntervalSince(start))
-                if elapsed >= 2 {
+                resolveStatus =
+                    "正在找能播的地址… \(elapsed) 秒"
+                if elapsed >= 16 {
+                    // 总预算到点停下明说，不无限
+                    // 换线停在同一句像卡死。
+                    resolveFailed = true
+                    userRequestedPlayback = false
                     resolveStatus =
-                        "正在找能播的地址… \(elapsed) 秒"
+                        "这条线找太久了 · 点换源选其他片源"
+                    return
                 }
             }
         }
