@@ -4243,13 +4243,7 @@ struct DirectPortraitPlayView: View {
                                 status = "这条线路测不通 · 选一条能播的"
                                 return
                             }
-                            lineProbeTask?.cancel()
-                            discoverSearchTask?.cancel()
-                            discoverPrefetchTasks
-                                .forEach { $0.cancel() }
-                            discoverPrefetchTasks = []
-                            userRequestedPlayback = true
-                            episode = selected
+                            startPlaying(selected)
                         },
                         onSwitchSourceItem: {
                             picked, pickedEpisode in
@@ -4579,12 +4573,23 @@ struct DirectPortraitPlayView: View {
         startLineProbes(item)
     }
 
-    /// 点中心播放键才算点播：选集还没补到就记下
-    /// 意图，补到后进 ResolvePlayView 直接解析；
-    /// 已补完还没选集（源没返回选集）则重试补详情。
+    /// 点中心播放键才算点播。线路已列出时等同
+    /// 亲手点默认 m3u8 线：同步选集、停探测/
+    /// 搜源/预热直接进播放，不再绕 loadAndStart
+    /// 重走补详情/选线（1991 真机：点 ffm3u8
+    /// 能播、点中心键卡死，两条路径不一致）。
+    /// 选集还没补到才记下意图等补详情。
     private func requestPlaybackFromWaiting() {
         if discoverContext != nil, !discoverPicked {
             status = "先选下面一个源"
+            return
+        }
+        if episode == nil, !item.episodeGroups.isEmpty {
+            // 全测不通时 bestLineEpisode 已明说并
+            // 关闸门，留在线路列表，不再绕回去重试。
+            if let next = bestLineEpisode(item) {
+                startPlaying(next)
+            }
             return
         }
         userRequestedPlayback = true
@@ -4592,6 +4597,20 @@ struct DirectPortraitPlayView: View {
         if !loading, episode == nil {
             Task { await loadAndStart(item) }
         }
+    }
+
+    /// 选定一集直接播：停探测、停搜源、停预热，
+    /// 网速全给这一集。点线、中心键、选集共用
+    /// 同一条路，不再各走各的。
+    private func startPlaying(_ next: Episode) {
+        lineProbeTask?.cancel()
+        discoverSearchTask?.cancel()
+        discoverPrefetchTasks.forEach { $0.cancel() }
+        discoverPrefetchTasks = []
+        discoverSearching = false
+        userRequestedPlayback = true
+        status = "正在准备播放…"
+        episode = next
     }
 
     private func loadAndStart(_ target: VodItem) async {
@@ -4624,7 +4643,7 @@ struct DirectPortraitPlayView: View {
             return
         }
         if let next = bestLineEpisode(full) {
-            episode = next
+            startPlaying(next)
         } else if full.episodeGroups.isEmpty,
                   discoverContext == nil
                     || discoverPicked {
@@ -4809,19 +4828,11 @@ struct DirectPortraitPlayView: View {
             status = "这条线路测不通 · 选一条能播的"
             return
         }
-        // 选定这条线给全部网速：停探测、停
-        // 预热、停搜源，其他线路不给网速。
-        lineProbeTask?.cancel()
-        discoverSearchTask?.cancel()
-        discoverPrefetchTasks.forEach { $0.cancel() }
-        discoverPrefetchTasks = []
-        userRequestedPlayback = true
-        status = "正在准备播放…"
         if let resume = store.resumeEpisode(for: item),
            resume.sourceName == group.source {
-            episode = resume
+            startPlaying(resume)
         } else {
-            episode = first
+            startPlaying(first)
         }
     }
 
