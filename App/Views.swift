@@ -4341,6 +4341,9 @@ struct DirectPortraitPlayView: View {
         if !preserveResults {
             discoverResults = []
             discoverRelated = []
+            discoverPrefetched = []
+            discoverSearched = 0
+            discoverTotal = 0
         }
         discoverShowRelated = false
         discoverSearchTask = Task { @MainActor in
@@ -4387,11 +4390,10 @@ struct DirectPortraitPlayView: View {
     /// 源一到就后台预热前 3 个源的详情选集，
     /// 点源时直接命中缓存，不再串行等详情。
     private func prefetchTopDetails(_ exact: [VodItem]) {
-        for (index, source) in exact.prefix(3).enumerated()
+        for source in exact.prefix(3)
         where discoverPrefetched.insert(source.id).inserted {
             guard let site = store.site(
                 forKey: source.siteKey) else { continue }
-            let preResolve = index < 2
             Task.detached(priority: .utility) {
                 // 详情先行：有选集直接用，没有补详情。
                 var full = source
@@ -4401,16 +4403,6 @@ struct DirectPortraitPlayView: View {
                            site: site, vodId: source.vodId) {
                     full = detail
                 }
-                // 前两个源连播放地址一起预解析，
-                // 点源点播放直接命中缓存出画，
-                // 不再详情→解析串行等两段。
-                guard preResolve,
-                      let group = full.episodeGroups.first,
-                      let episode = group.episodes.first
-                else { return }
-                _ = try? await APIClient.resolvePlay(
-                    site: site, flag: episode.sourceName,
-                    episodeURL: episode.urlString)
             }
         }
     }
