@@ -458,17 +458,20 @@ enum HLSVariantParser {
     }
 }
 
-/// 分辨率菜单的一项：自动 / 真变体 / 当前实际
-/// （没解析到变体时唯一一档）。不编假档位。
+/// 分辨率菜单的一项：自动 / 真变体 / 标准档位
+/// 上限 / 当前实际。标准档位是封顶选择（选低档
+/// 省流量防卡），不冒充源里真有那一档。
 enum ResolutionMenuOption: Equatable, Identifiable {
     case auto
     case variant(HLSVariant)
+    case tier(PlaybackResolution)
     case current(width: Int, height: Int)
 
     var id: String {
         switch self {
         case .auto: return "auto"
         case .variant(let v): return "variant-\(v.id)"
+        case .tier(let t): return "tier-\(t.rawValue)"
         case .current(let w, let h): return "current-\(w)x\(h)"
         }
     }
@@ -477,6 +480,7 @@ enum ResolutionMenuOption: Equatable, Identifiable {
         switch self {
         case .auto: return "自动"
         case .variant(let v): return v.menuLabel
+        case .tier(let t): return t.label
         case .current(let w, let h):
             return HLSVariant(width: w, height: h,
                               bandwidth: 0).menuLabel
@@ -485,28 +489,34 @@ enum ResolutionMenuOption: Equatable, Identifiable {
 }
 
 enum ResolutionMenuLogic {
-    /// 菜单组装：自动永远在；有真变体只列变体
-    /// （同档多变体只留一档，菜单只露档位名，
-    /// 不出两行一样的 720P）；没有变体但知道
-    /// 实际尺寸，只列实际一档；都不知道只有自动。
+    /// 菜单组装：自动 + 标准档位一直都在（单档流
+    /// 旧版只剩自动，用户说选项没了）；档位封顶
+    /// 到已知最高档（真变体最高档或当前实际档），
+    /// 不列比源还高的假档；有真变体的档位用变体
+    /// 精确封顶。尺寸未知先全列，选了当上限用。
     static func options(variants: [HLSVariant],
                         currentWidth: Double?,
                         currentHeight: Double?)
         -> [ResolutionMenuOption] {
-        if !variants.isEmpty {
-            var seen: Set<PlaybackResolution> = []
-            let tiers = variants.filter {
-                seen.insert($0.tier).inserted
-            }
-            return [.auto] + tiers.map { .variant($0) }
-        }
-        if let currentWidth, let currentHeight,
-           currentWidth >= 16, currentHeight >= 16 {
-            return [.auto, .current(
+        var maxShortSide = PlaybackResolution.p2160.shortSide
+        if let top = variants.map(\.tier.shortSide).max() {
+            maxShortSide = top
+        } else if let currentWidth, let currentHeight,
+                  currentWidth >= 16, currentHeight >= 16 {
+            maxShortSide = PlaybackResolution.tier(
                 width: Int(currentWidth.rounded()),
-                height: Int(currentHeight.rounded()))]
+                height: Int(currentHeight.rounded())).shortSide
         }
-        return [.auto]
+        let tiers = PlaybackResolution.allCases.filter {
+            $0 != .auto && $0.shortSide <= maxShortSide
+        }
+        return [.auto] + tiers.map { tier in
+            if let variant = variants.first(
+                where: { $0.tier == tier }) {
+                return .variant(variant)
+            }
+            return .tier(tier)
+        }
     }
 }
 

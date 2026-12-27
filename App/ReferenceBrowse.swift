@@ -153,6 +153,7 @@ struct ReferenceShelfHeader: View {
                     .foregroundStyle(.white.opacity(0.45))
             }
         }
+        .shadow(color: .black.opacity(0.65), radius: 6, y: 2)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
@@ -431,7 +432,7 @@ struct ReferenceRankPanel<Row: View>: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.white.opacity(0.055),
+        .background(Color.black.opacity(0.38),
                     in: RoundedRectangle(
                         cornerRadius:
                             ReferenceBrowsePolicy.panelCornerRadius,

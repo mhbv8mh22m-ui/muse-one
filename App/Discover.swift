@@ -3,9 +3,9 @@ import SwiftUI
 // MARK: - 发现页（2026-12-25 定版重写）
 //
 // 放弃旧版发现逻辑，按用户参考软件的界面结构重写：
-// 全幅大图（手指横滑翻页、预告静音自动播），上拉时
-// 大图部分完全不动，下方深炭紫货架面
-// 像纸一样盖上来，货架依次是今日热播横卡排、每个
+// 全幅大图（手指横滑翻页、预告静音自动播）整屏做底，
+// 不取主色、不染色；上拉时大图不动，透明货架
+// 浮在大图上盖上来，货架依次是今日热播横卡排、每个
 // 分类一排海报（热门剧集/韩剧/美剧…全部往下排，
 // 不只露一排推荐）、分类浏览卡排（点卡进该分类
 // 海报墙页）、高分榜双面板；
@@ -499,11 +499,6 @@ struct DiscoverView: View {
     /// 预告静音自动播，点喇叭开声，换片自动回静音。
     @State private var heroTrailerTitle: String?
     @State private var heroTrailerMuted = true
-    /// 当前大图主色：货架底色渐变随它走。
-    /// 翻页时先留旧色、新色取到再慢慢过渡过去，
-    /// 不闪回固定底色；取不到就一直用兜底深色。
-    @State private var heroPalette: PosterRGB?
-    @State private var heroPaletteURL: String?
     /// 纵向滚动距离（上拉为正、下拉过滚为负）：
     /// 大图视差覆盖用，跟手指走。
     @State private var heroScrollOffset: CGFloat = 0
@@ -589,6 +584,18 @@ struct DiscoverView: View {
         #endif
     }
 
+    /// 货架左让位：iPad 横屏侧栏展开时让出整条
+    /// 侧栏宽度，顶栏/竖屏/手机不让。
+    private var shelfLeadingInset: CGFloat {
+        #if os(iOS)
+        guard isPad, padSidebarPinned,
+              !isPortraitLayout else { return 0 }
+        return ReferenceBrowsePolicy.contentLeadingInset
+        #else
+        return 0
+        #endif
+    }
+
     private var sortedItems: [DiscoverItem] {
         switch sort {
         case "rating":
@@ -610,35 +617,6 @@ struct DiscoverView: View {
     private var currentHeroItem: DiscoverItem? {
         heroItems.indices.contains(heroIndex)
             ? heroItems[heroIndex] : heroItems.first
-    }
-
-    /// 取色用大图本身那张（剧照优先、没有用海报），
-    /// 货架底色才和画面对得上。
-    private var heroPaletteSourceURL: String? {
-        currentHeroItem?.backdrop ?? currentHeroItem?.poster
-    }
-
-    /// 货架顶/底色：大图主色压暗混深底的渐变两端。
-    private var shelfColors: (top: PosterRGB, bottom: PosterRGB) {
-        ReferenceBrowsePolicy.shelfColors(palette: heroPalette)
-    }
-    private var shelfTopColor: Color { shelfColors.top.color }
-    private var shelfBottomColor: Color {
-        shelfColors.bottom.color
-    }
-
-    private func loadHeroPalette() async {
-        guard let url = heroPaletteSourceURL, !url.isEmpty
-        else { return }
-        if heroPaletteURL == url, heroPalette != nil { return }
-        guard let rgb = await PosterPalette.load(urlString: url),
-              !Task.isCancelled,
-              heroPaletteSourceURL == url else { return }
-        withAnimation(reduceMotion ? nil
-                      : .easeInOut(duration: 0.65)) {
-            heroPalette = rgb
-            heroPaletteURL = url
-        }
     }
 
     private func categoryLabel(_ id: String) -> String {
@@ -780,17 +758,15 @@ struct DiscoverView: View {
                         scroll: parallaxScroll,
                         heroHeight: heroHeight),
                     anchor: .center)
-                // 大图底部颜色慢慢沉到货架底色，
-                // 和货架面顶部过渡带接成一片，
-                // 没有硬边、也不是透明玻璃。
+                // 不染色：大图/预告原样做底。底部只留
+                // 一层很淡的黑，托住片名与缩略图白字，
+                // 不带任何海报主色（红海报不再染红整页）。
                 LinearGradient(
                     stops: [
                         .init(color: .clear, location: 0),
-                        .init(color: shelfTopColor.opacity(0.08),
-                              location: 0.62),
-                        .init(color: shelfTopColor.opacity(0.24),
-                              location: 0.86),
-                        .init(color: shelfTopColor.opacity(0.88),
+                        .init(color: .black.opacity(0.18),
+                              location: 0.78),
+                        .init(color: .black.opacity(0.38),
                               location: 1)
                     ],
                     startPoint: .center, endPoint: .bottom)
@@ -1094,77 +1070,28 @@ struct DiscoverView: View {
                     // 首屏就预取后两张，滑过去预告秒起。
                     prefetchHeroTrailers(after: heroIndex)
                 }
-                // 大图底部沉色随主色慢慢换，和货架同步。
-                .animation(reduceMotion ? nil
-                           : .easeInOut(duration: 0.65),
-                           value: heroPalette)
         }
     }
 
     // MARK: 货架面
 
-    /// 货架面：实底深色，上沿和大背景颜色
-    /// 渐变过渡、慢慢模糊融合（不是透明毛玻璃），
-    /// 上拉时盖上来（大图在底下完全不动）。
-    /// 面本身铺到左边缘（侧栏玻璃底下也是这张面），
-    /// 货架内容留在内容区不被侧栏压住。
-    /// 货架顶部背景：当前大图海报虚化垫底，
-    /// 往下渐隐进货架底色（真透明过渡的底）。
-    @ViewBuilder
-    private var shelfBackdrop: some View {
-        if heroItems.indices.contains(heroIndex) {
-            let item = heroItems[heroIndex]
-            CachedPosterImage(
-                url: URL(string: item.backdrop
-                         ?? item.poster ?? ""),
-                maxPixel: 800) { image in
-                image.resizable().scaledToFill()
-            } placeholder: { Color.clear }
-            .frame(maxWidth: .infinity)
-            .frame(height: 620)
-            .clipped()
-            .scaleEffect(1.08)
-            .blur(radius: 26)
-            .opacity(0.85)
-            .mask {
-                LinearGradient(
-                    stops: [
-                        .init(color: .black, location: 0),
-                        .init(color: .black.opacity(0.72),
-                              location: 0.42),
-                        .init(color: .black.opacity(0.28),
-                              location: 0.72),
-                        .init(color: .clear, location: 1)
-                    ],
-                    startPoint: .top, endPoint: .bottom)
-            }
-            .allowsHitTesting(false)
-            // 翻页时虚化垫底和主色一起慢慢换，
-            // 不硬切一张图。
-            .id(item.id)
-            .transition(.opacity)
-        }
-    }
-
+    /// 货架面全透明：分类胶囊与海报卡直接浮在
+    /// 整屏大图底上（见 discoverBackdrop），
+    /// 不垫实底、不取主色染色、不虚化垫图。
+    /// 上拉时货架盖上来，大图在底下完全不动；
+    /// 货架内容左让位侧栏，不被浮动侧栏压住。
     private var shelfSurface: some View {
         VStack(alignment: .leading,
                spacing: ReferenceBrowsePolicy.shelfSpacing) {
             categoryChips
-            if isPortraitLayout {
-                portraitPosterGrid
-                editorPicksShelf
-                categoryPosterShelves
-                actorShelf
-                categoryShelf
-                rankShelf
-            } else {
-                todayShelf
-                editorPicksShelf
-                categoryPosterShelves
-                actorShelf
-                categoryShelf
-                rankShelf
-            }
+            // 海报布局全改「备受欢迎」大卡：
+            // 每类一张大卡横滑，上大图下小海报，
+            // 小海报在卡内也能左右滑
+            // （2026-12-27 用户定）。
+            popularCardsShelf
+            actorShelf
+            categoryShelf
+            rankShelf
             if loadingMore {
                 PosterWallSkeleton(label: "海报加载中…",
                                    compact: true)
@@ -1184,64 +1111,173 @@ struct DiscoverView: View {
         }
         .padding(.top, 22)
         .padding(.bottom, 34 + shelfOverlap)
-        // 上滑时货架盖上来，海报左让位侧栏宽度，
-        // 不被浮动侧栏压住选不了；大背景/货架面
-        // 本身仍铺满到左边缘（background 在 padding
-        // 外层 + ignoresSafeArea leading）。
-        .padding(.leading,
-                 max(0, heroLeadingPadding - contentPadding))
+        // 上滑时透明货架盖上来，海报左让位侧栏
+        // 宽度，不被浮动侧栏压住选不了；整屏底图
+        // 本身铺满到左边缘（discoverBackdrop）。
+        // 让位只认 iPad 横屏 + 侧栏展开，不依赖
+        // viewport 测量（量到安全区内宽度时旧算法
+        // 会算成不让位，真机每排第一张被侧栏压住
+        // 选不了，2026-12-27 iPad 截图）。
+        .padding(.leading, shelfLeadingInset)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            // 实底货架 + 顶部过渡带：过渡带伸到
-            // 货架上沿之外盖在大图下部，颜色由
-            // 透明慢慢沉到货架底色、边缘模糊融合，
-            // 和大图底部渐变接成一片。无圆角、
-            // 无描边、不用毛玻璃。
-            // 真透明过渡：货架排在海报墙下方，透明
-            // 处后面原本只有黑底，所以看着不透、没
-            // 过渡。现在货架顶部垫当前大图海报
-            // （虚化压暗），货架色从全透明慢慢沉到
-            // 实底，第一排海报浮在背景上往后融合。
-            ZStack(alignment: .top) {
-                // 底色渐变随大海报主色：顶部带海报
-                // 的颜色、往下沉到深底。
-                Rectangle()
-                    .fill(ReferenceBrowsePolicy
-                        .shelfGradient(palette: heroPalette))
-                shelfBackdrop
-                    .offset(y: -140)
-                LinearGradient(
-                    stops: [
-                        .init(color: shelfTopColor.opacity(0),
-                              location: 0),
-                        .init(color: shelfTopColor.opacity(0.10),
-                              location: 0.34),
-                        .init(color: shelfTopColor.opacity(0.42),
-                              location: 0.62),
-                        .init(color: shelfTopColor.opacity(0.78),
-                              location: 0.84),
-                        .init(color: shelfTopColor,
-                              location: 1)
-                    ],
-                    startPoint: .top, endPoint: .bottom)
-                    .frame(height: 760)
-                    .offset(y: -140)
-            }
-            #if os(iOS)
-            .ignoresSafeArea(.container, edges: .leading)
-            #endif
-        }
         .environment(\.colorScheme, .dark)
         .animation(reduceMotion ? nil
                    : .easeInOut(duration: 0.35),
                    value: isPortraitLayout)
-        // 主色换了底色慢慢过渡，翻页虚化垫底淡入淡出。
-        .animation(reduceMotion ? nil
-                   : .easeInOut(duration: 0.65),
-                   value: heroPalette)
-        .animation(reduceMotion ? nil
-                   : .easeInOut(duration: 0.45),
-                   value: heroIndex)
+    }
+
+    /// 「备受欢迎」大卡排：每类一张大卡，
+    /// 横向滑动换类；卡内小海报横向滑动看该类
+    /// 更多，点小海报搜源，点大图进该类海报墙。
+    @ViewBuilder
+    private var popularCardsShelf: some View {
+        let cardRows = popularCardRows
+        if !cardRows.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 16) {
+                    ForEach(cardRows, id: \.id) { row in
+                        popularCard(row)
+                    }
+                }
+                .padding(.horizontal, contentPadding)
+                .padding(.vertical, 4)
+            }
+        }
+    }
+
+    private var popularCardRows: [DiscoverRow] {
+        var list = rows.filter { !$0.items.isEmpty }
+        if let current = list.firstIndex(where: {
+            $0.id == currentCategoryID
+        }), current > 0 {
+            let row = list.remove(at: current)
+            list.insert(row, at: 0)
+        }
+        if list.isEmpty, !sortedItems.isEmpty {
+            list = [DiscoverRow(
+                id: currentCategoryID,
+                label: categoryLabel(currentCategoryID),
+                items: sortedItems)]
+        }
+        return list
+    }
+
+    private func popularCard(_ row: DiscoverRow) -> some View {
+        let width: CGFloat = isPad
+            ? min(560, max(420, viewportSize.width * 0.46))
+            : min(360, max(300, viewportSize.width * 0.88))
+        let heroHeight = width * 0.52
+        let smallWidth: CGFloat = isPad ? 150 : 122
+        let smallSize = CGSize(
+            width: smallWidth, height: smallWidth * 9 / 16)
+        return VStack(spacing: 0) {
+            NavigationLink(value: categoryRoute(
+                id: row.id, label: row.label)) {
+                ZStack(alignment: .bottom) {
+                    if let first = row.items.first {
+                        ReferenceArtwork(
+                            posterURL: posterURL(first),
+                            backdropURL: backdropURL(first),
+                            size: CGSize(width: width,
+                                         height: heroHeight))
+                    }
+                    LinearGradient(
+                        colors: [.clear,
+                                 .black.opacity(0.72)],
+                        startPoint: .center,
+                        endPoint: .bottom)
+                    VStack(spacing: 3) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "laurel.leading")
+                            Text("备受欢迎 · \(row.label)")
+                                .font(.system(
+                                    size: isPad ? 22 : 19,
+                                    weight: .bold))
+                            Image(systemName: "laurel.trailing")
+                        }
+                        .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.6),
+                                radius: 5, y: 2)
+                        if let first = row.items.first {
+                            Text(first.title)
+                                .font(.caption)
+                                .foregroundStyle(
+                                    .white.opacity(0.85))
+                                .lineLimit(1)
+                        }
+                    }
+                    .padding(.bottom, 14)
+                }
+                .frame(width: width, height: heroHeight)
+                .clipped()
+            }
+            .buttonStyle(.droplet)
+            .accessibilityLabel(
+                "备受欢迎\(row.label)，点开看全部海报")
+            // 卡内小海报：左右滑看该类更多。
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 12) {
+                    ForEach(row.items, id: \.id) { item in
+                        NavigationLink(
+                            value: item.sourceContext) {
+                            VStack(alignment: .leading,
+                                   spacing: 5) {
+                                ReferenceArtwork(
+                                    posterURL: posterURL(item),
+                                    backdropURL:
+                                        backdropURL(item),
+                                    size: smallSize)
+                                    .clipShape(RoundedRectangle(
+                                        cornerRadius: 10,
+                                        style: .continuous))
+                                Text(item.title)
+                                    .font(.system(
+                                        size: 13,
+                                        weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+                                Text(popularMeta(item))
+                                    .font(.caption2)
+                                    .foregroundStyle(
+                                        .white.opacity(0.65))
+                                    .lineLimit(1)
+                            }
+                            .frame(width: smallWidth,
+                                   alignment: .leading)
+                        }
+                        .buttonStyle(.droplet)
+                        .accessibilityLabel(
+                            "\(row.label)，\(item.title)，点开搜索片源")
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 14)
+            }
+            .frame(width: width)
+        }
+        .frame(width: width)
+        .background(Color.white.opacity(0.08))
+        .clipShape(RoundedRectangle(
+            cornerRadius: 22, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 22,
+                             style: .continuous)
+                .strokeBorder(.white.opacity(0.12),
+                              lineWidth: 1)
+        }
+        .shadow(color: .black.opacity(0.35),
+                radius: 10, y: 5)
+    }
+
+    private func popularMeta(_ item: DiscoverItem) -> String {
+        var parts: [String] = []
+        if let year = item.year, !year.isEmpty {
+            parts.append(year)
+        }
+        if let rating = item.rating, !rating.isEmpty {
+            parts.append("★ " + rating)
+        }
+        return parts.joined(separator: " · ")
     }
 
     /// 今日热播：一排 16:9 横卡，排名大数字压左下，
@@ -1270,10 +1306,11 @@ struct DiscoverView: View {
                         ForEach(Array(today.enumerated()),
                                 id: \.element.id) { index, item in
                             NavigationLink(value: item.sourceContext) {
-                                // 当前分类定义了卡片就整排
-                                // 按定义（横竖大小统一）；
-                                // 自动时第一名大横卡、
-                                // 其余中横，大小错落。
+                                // 第一排整排尺寸一样，
+                                // 第一名不再放大压阵
+                                // （2026-12-27 用户定）；
+                                // 定义了卡片整排按定义，
+                                // 自动整排中横。
                                 if let spec = wall.cardDefinition(
                                     source: source,
                                     id: currentCategoryID)
@@ -1566,7 +1603,7 @@ struct DiscoverView: View {
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
                 .frame(height: 56)
-                .background(Color.white.opacity(0.08),
+                .background(Color.black.opacity(0.38),
                             in: RoundedRectangle(
                                 cornerRadius: 18,
                                 style: .continuous))
@@ -1809,9 +1846,9 @@ struct DiscoverView: View {
         ScrollView {
             LazyVStack(spacing: 0) {
                 // 大图不动：补偿位移全额抵消上拉滚动，
-                // 大图钉在顶部原位，货架面在上层像
-                // 一张纸盖上来；下拉过滚大图缩下、
-                // 松手跟手指回来。
+                // 大图钉在顶部原位，透明货架在上层
+                // 浮着盖上来，底下始终是整屏大图；
+                // 下拉过滚大图缩下、松手跟手指回来。
                 heroCarousel
                     .offset(y: DiscoverParallaxPolicy
                         .heroOffset(scroll: parallaxScroll,
@@ -1861,8 +1898,43 @@ struct DiscoverView: View {
         }
     }
 
+    /// 整屏底图：当前大图原样铺满整屏做底，
+    /// 延伸到货架与底栏后面；不取主色、不染色、
+    /// 不虚化。货架全透明，海报直接浮在这张图上，
+    /// 和效果图一样。翻页时淡入淡出换图；
+    /// 与大图共用同一解码尺寸，走同一缓存，
+    /// 不额外下载。没大图时黑底兜底。
+    @ViewBuilder
+    private var discoverBackdrop: some View {
+        GeometryReader { geo in
+            if let item = currentHeroItem {
+                CachedPosterImage(
+                    url: URL(string: item.backdrop
+                             ?? item.poster ?? ""),
+                    maxPixel: DiscoverHeroLayout.imageMaxPixel
+                ) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: { Color.black }
+                .frame(width: geo.size.width,
+                       height: geo.size.height,
+                       alignment: .top)
+                .clipped()
+                .id(item.id)
+                .transition(.opacity)
+            } else {
+                Color.black
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .animation(reduceMotion ? nil
+                   : .easeInOut(duration: 0.45),
+                   value: heroIndex)
+    }
+
     private var discoverStack: some View {
         ZStack(alignment: .top) {
+            discoverBackdrop
             mainContent
             headerOverlay
         }
@@ -1901,17 +1973,11 @@ struct DiscoverView: View {
         // 挂根页面只隐藏发现页自己的标题栏，推入页导航栏正常。
         NavigationStack(path: $navPath) {
             discoverStack
+                // 黑底只作大图没到时的兜底；正常时整屏
+                // 是大图本身，不再按主色染底。
                 .background {
-                    shelfBottomColor
+                    Color.black
                         .ignoresSafeArea()
-                }
-                .animation(reduceMotion ? nil
-                           : .easeInOut(duration: 0.65),
-                           value: heroPalette)
-                // 当前大图换了就取它的主色给货架底色；
-                // 只下小图取色，不抢大图/预告带宽。
-                .task(id: heroPaletteSourceURL ?? "") {
-                    await loadHeroPalette()
                 }
                 // 量窗口尺寸判横竖屏：旋转/分屏尺寸一变
                 // 就更新，货架排/竖海报网格跟着切换。
@@ -2029,21 +2095,8 @@ struct DiscoverView: View {
                     }
                 }
             }
-            Section(source == "douban" ? "豆瓣分类" : "TMDB 分类") {
-                ForEach(wall.categories(source: source),
-                        id: \.id) { category in
-                    Button {
-                        selectCategory(category.id)
-                    } label: {
-                        if currentCategoryID == category.id {
-                            Label(category.label,
-                                  systemImage: "checkmark")
-                        } else {
-                            Text(category.label)
-                        }
-                    }
-                }
-            }
+            // 分类不在菜单里重复列：主页分类胶囊
+            // 已经有了（2026-12-27 用户定）。
             Section("排序") {
                 ForEach([("hot", "热度排序"),
                          ("rating", "评分排序"),

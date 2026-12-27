@@ -970,6 +970,15 @@ final class Store: ObservableObject {
         history.removeAll { $0.episodeURL == entry.episodeURL }
     }
 
+    /// 多选删除：同片名下所有集的历史一起删。
+    func removeHistory(titles: Set<String>) {
+        if let pending = pendingProgress,
+           titles.contains(pending.item.title) {
+            pendingProgress = nil
+        }
+        history.removeAll { titles.contains($0.item.title) }
+    }
+
     func clearHistory() {
         pendingProgress = nil
         history = []

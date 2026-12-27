@@ -80,6 +80,9 @@ struct PlayerView: View {
     /// 解析起播抢带宽卡住（2026-12-27 用户定版）；
     /// 选集/换源/下一集/直播等明确点播传 true。
     var autoPlayOnEntry: Bool = true
+    /// 返回动作由父级给（手动选源进来：返回选源页
+    /// 继续搜源，不整页弹回发现）；没给才 dismiss。
+    var onBack: (() -> Void)? = nil
 
     /// 实际请求头：插件头 + 默认浏览器 UA（见
     /// PlaybackHeaders），三核共用同一套。
@@ -89,6 +92,10 @@ struct PlayerView: View {
 
     @EnvironmentObject private var store: Store
     @Environment(\.dismiss) private var dismiss
+
+    private func goBack() {
+        if let onBack { onBack() } else { dismiss() }
+    }
     /// iOS 全屏：只决定是否沉浸铺满，不决定方向。
     /// 竖着拿就竖屏全屏，横着拿就横屏全屏。
     @State private var isFullscreen = true
@@ -434,6 +441,17 @@ struct PlayerView: View {
     /// 设备转横向立刻切全屏画面，转回来再回信息页。
     private var effectivePortrait: Bool {
         #if os(iOS)
+        // 方向锁定下点横屏再回竖屏：窗口已是竖向、
+        // 用户明确要过竖屏信息页，就直接落信息页，
+        // 不等状态同步（真机曾卡在竖屏全屏大黑边、
+        // 回竖屏键还在，2026-12-27 截图）。
+        if portraitInfoRequested,
+           PortraitPlayerLogic.canReturnToPortraitInfo(
+               isLive: isLive, hasVodItem: vodItem != nil),
+           windowSize.width > 0,
+           windowSize.height > windowSize.width {
+            return true
+        }
         if portraitLayoutForced {
             return portraitMode && portraitEligible
         }
@@ -550,10 +568,34 @@ struct PlayerView: View {
     /// 方向本身跟随设备（进页已放开方向限制）。
     private func syncLayoutWithWindow(size: CGSize) {
         #if os(iOS)
-        guard portraitEligible else { return }
         let landscape = PortraitPlayerLogic.isWindowLandscape(
             width: Double(size.width),
             height: Double(size.height))
+        // 历史/继续观看直接全屏进来（portraitEligible
+        // 为假）时旧版直接 return：点横屏键强制横屏
+        // 后再回竖屏，窗口竖了布局还停在全屏大黑边
+        // （方向锁定下真机截图）。只要亲手点过横屏
+        // 或回竖屏、窗口已回竖向，就落竖屏信息页。
+        if !landscape, size.width > 0, isFullscreen,
+           requestedLandscape || portraitInfoRequested
+               || returnToPortraitPending,
+           PortraitPlayerLogic.canReturnToPortraitInfo(
+               isLive: isLive, hasVodItem: vodItem != nil) {
+            isFullscreen = false
+            portraitMode = true
+            portraitInfoRequested = true
+            requestedLandscape = false
+            returnToPortraitPending = false
+            portraitLayoutForced = false
+            returnPortraitTask?.cancel()
+            // 落回竖屏后放开方向限制恢复陀螺跟随，
+            // 不然方向被锁死竖屏、再转横屏不转
+            // （2026-12-27 真机）。
+            PlayerOrientation.followDevice()
+            pokeControls()
+            return
+        }
+        guard portraitEligible else { return }
         guard let fullscreen = PortraitPlayerLogic
             .autoLayoutFullscreen(
                 windowLandscape: landscape,
@@ -575,6 +617,8 @@ struct PlayerView: View {
             returnToPortraitPending = false
             portraitLayoutForced = false
             returnPortraitTask?.cancel()
+            // 同上：放开竖屏锁定，恢复陀螺跟随。
+            PlayerOrientation.followDevice()
         }
         pokeControls()
         #endif
@@ -594,7 +638,46 @@ struct PlayerView: View {
                                  in: .common).autoconnect()) { _ in
             refreshBufferingState()
         }
+        #if os(iOS)
+        .onReceive(NotificationCenter.default.publisher(
+            for: UIDevice.orientationDidChangeNotification)) { _ in
+            handleDeviceOrientation()
+        }
+        #endif
     }
+
+    #if os(iOS)
+    /// 跟随手机物理方向：方向锁定开着时系统不转屏，
+    /// 但陀螺方向照样报；转横就请求横屏全屏、转回
+    /// 竖就回竖屏信息页，和主流播放器一样不被锁定
+    /// 卡住（2026-12-27 真机：锁屏下横竖不跟随）。
+    private func handleDeviceOrientation() {
+        guard PortraitPlayerLogic.canReturnToPortraitInfo(
+            isLive: isLive, hasVodItem: vodItem != nil)
+        else { return }
+        switch UIDevice.current.orientation {
+        case .landscapeLeft, .landscapeRight:
+            guard !returnToPortraitPending else { return }
+            if !isFullscreen {
+                setFullscreen(true)
+            } else if windowSize.height > windowSize.width,
+                      windowSize.width > 0 {
+                // 已是全屏但窗口还竖着（直达全屏进来）：
+                // 把画面真转横。
+                requestedLandscape = true
+                PlayerOrientation.enterLandscape()
+            }
+        case .portrait:
+            if isFullscreen,
+               requestedLandscape || portraitInfoRequested
+                   || startsInPortrait {
+                setFullscreen(false)
+            }
+        default:
+            break
+        }
+    }
+    #endif
 
     private var fullscreenLayout: some View {
         content
@@ -713,7 +796,7 @@ struct PlayerView: View {
                             Double(value.translation.width),
                         translationHeight:
                             Double(value.translation.height)) {
-                        dismiss()
+                        goBack()
                     }
                 })
         .onChange(of: assistantVoice.transcript) { _, transcript in
@@ -744,7 +827,7 @@ struct PlayerView: View {
             // 片名在视频下方信息区。
             VStack {
                 HStack(alignment: .top) {
-                    Button { dismiss() } label: {
+                    Button { goBack() } label: {
                         // 返回键在视频左上、状态栏下方，半透明
                         // 圆底一眼能找到（以前裸箭头压在状态栏
                         // 时间上，2026-12-25 真机反馈）。
@@ -1148,6 +1231,8 @@ struct PlayerView: View {
                 Self.appearanceSeq += 1
                 UserDefaults.standard.set(
                     true, forKey: "musePlayerActive")
+                UIDevice.current
+                    .beginGeneratingDeviceOrientationNotifications()
                 PlayerOrientation.followDevice()
                 if portraitEligible {
                     portraitMode = true
@@ -1461,7 +1546,7 @@ struct PlayerView: View {
                 // 直播的返回由 LivePlayerView 常显在最上层，
                 // 这里不重复放，免得两个键叠在一起。
                 if !isLive {
-                    Button { dismiss() } label: {
+                    Button { goBack() } label: {
                         Image(systemName: "chevron.left")
                             .font(.system(size: controlsLayout.isLarge ? 22 : 18,
                                           weight: .bold))
@@ -1623,12 +1708,18 @@ struct PlayerView: View {
                 }
             }
             requestedLandscape = false
-            PlayerOrientation.perform(
-                PortraitPlayerLogic
-                    .fullscreenOrientationAction(
-                        entering: false,
-                        returnToPortrait: backToPortrait
-                            || !PadLayout.isPad))
+            if backToPortrait, !returnToPortraitPending {
+                // 窗口已经是竖向：直接放开跟随陀螺，
+                // 别再请求竖屏把方向锁死。
+                PlayerOrientation.followDevice()
+            } else {
+                PlayerOrientation.perform(
+                    PortraitPlayerLogic
+                        .fullscreenOrientationAction(
+                            entering: false,
+                            returnToPortrait: backToPortrait
+                                || !PadLayout.isPad))
+            }
         }
         onFullscreenChange?(fullscreen)
         pokeControls()
@@ -3267,6 +3358,9 @@ struct PlayerView: View {
                 return selectedVariant == variant
             }
             return resolution == variant.tier
+        case .tier(let tier):
+            return selectedVariant == nil
+                && resolution == tier
         case .current(let width, let height):
             return resolution != .auto
                 && resolution == PlaybackResolution.tier(
@@ -3281,6 +3375,8 @@ struct PlayerView: View {
             setResolution(.auto)
         case .variant(let variant):
             setResolutionVariant(variant)
+        case .tier(let tier):
+            setResolution(tier)
         case .current(let width, let height):
             setResolutionVariant(HLSVariant(
                 width: width, height: height, bandwidth: 0))

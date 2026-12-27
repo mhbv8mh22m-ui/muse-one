@@ -628,20 +628,29 @@ struct PosterWallSkeleton: View {
 /// 不裁掉海报上下左右。卡片外框仍是整齐的 2:3。
 struct OriginalPosterImage: View {
     let image: Image
+    var aspect: CGFloat = 2 / 3
+    /// 横海报：铺满裁切，不留空边。
+    var fill = false
     var body: some View {
         ZStack {
             // 空边垫深色渐变（不用同图模糊：海报墙
             // 每张都模糊会拖慢滚动）。
             MuseDesign.placeholderGradient
-            image.resizable().scaledToFit()
+            if fill {
+                image.resizable().scaledToFill()
+            } else {
+                image.resizable().scaledToFit()
+            }
         }
-        .aspectRatio(2 / 3, contentMode: .fit)
+        .aspectRatio(aspect, contentMode: .fit)
         .clipped()
     }
 }
 
 struct PosterCard: View {
     let item: VodItem
+    /// 横海报 16:9（置顶源用），默认竖版 2:3。
+    var landscape = false
     /// tvOS remote focus (reflects the enclosing NavigationLink/Button).
     @Environment(\.isFocused) private var focused
 
@@ -652,10 +661,14 @@ struct PosterCard: View {
             CachedPosterImage(
                 url: item.pic.flatMap(URL.init(string:)),
                 maxPixel: 800) { image in
-                OriginalPosterImage(image: image)
+                OriginalPosterImage(
+                    image: image,
+                    aspect: landscape ? 16 / 9 : 2 / 3,
+                    fill: landscape)
             } placeholder: {
                 MusePosterPlaceholder()
-                .aspectRatio(2 / 3, contentMode: .fit)
+                .aspectRatio(landscape ? 16 / 9 : 2 / 3,
+                             contentMode: .fit)
             }
             // 底部渐变托住大标题，只留主字、不再有海报下方小字行
             LinearGradient(colors: [.clear, .black.opacity(0.78)],
@@ -674,7 +687,7 @@ struct PosterCard: View {
         // 理想尺寸，iPad 上网格被顶成 3 列巨格、行高
         // 超屏，看着像卡死（1701 真机）。
         .frame(maxWidth: .infinity)
-        .aspectRatio(2 / 3, contentMode: .fit)
+        .aspectRatio(landscape ? 16 / 9 : 2 / 3, contentMode: .fit)
         .clipShape(RoundedRectangle(
             cornerRadius: MuseDesign.posterCornerRadius,
             style: .continuous))
@@ -956,6 +969,75 @@ private struct NowCarouselEntry: Identifiable {
     let line: String
 }
 
+/// 历史行左滑删除：横滑露出红色删除键，
+/// 点删除后由上层二次确认。竖滑不抢滚动。
+private struct HistorySwipeDeleteRow<Content: View>: View {
+    let enabled: Bool
+    var onDelete: () -> Void
+    @ViewBuilder var content: Content
+    @State private var offset: CGFloat = 0
+    @State private var baseOffset: CGFloat = 0
+
+    var body: some View {
+        ZStack(alignment: .trailing) {
+            Button(role: .destructive) {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    offset = 0
+                    baseOffset = 0
+                }
+                onDelete()
+            } label: {
+                VStack(spacing: 3) {
+                    Image(systemName: "trash")
+                    Text("删除")
+                        .font(.caption.weight(.semibold))
+                }
+                .foregroundStyle(.white)
+                .frame(width: 76)
+                .frame(maxHeight: .infinity)
+                .background(Color.red.opacity(0.9),
+                            in: RoundedRectangle(cornerRadius: 12,
+                                                 style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .opacity(offset < -8 ? 1 : 0)
+            .accessibilityLabel("删除这条历史")
+            content
+                .offset(x: offset)
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 18)
+                        .onChanged { value in
+                            guard enabled else { return }
+                            let dx = value.translation.width
+                            let dy = value.translation.height
+                            guard abs(dx) > abs(dy) * 1.4 else {
+                                return
+                            }
+                            offset = min(0, max(-84,
+                                                baseOffset + dx))
+                        }
+                        .onEnded { value in
+                            guard enabled else { return }
+                            let open = offset < -42
+                                || value.predictedEndTranslation
+                                    .width < -90
+                            withAnimation(
+                                .easeInOut(duration: 0.2)) {
+                                offset = open ? -84 : 0
+                                baseOffset = offset
+                            }
+                        })
+        }
+        .clipped()
+        .onChange(of: enabled) { _, nowEnabled in
+            if !nowEnabled {
+                offset = 0
+                baseOffset = 0
+            }
+        }
+    }
+}
+
 struct NowView: View {
     @EnvironmentObject private var store: Store
     @AppStorage("aiMemory") private var aiMemory = ""
@@ -968,6 +1050,13 @@ struct NowView: View {
     @State private var catalogExhausted = false
     @State private var resumeEntry: HistoryEntry?
     @State private var tonightItem: VodItem?
+    /// 历史收纳：默认只露 3 部，点开显示全部；
+    /// 多选删除在展开/收纳状态都能用。
+    @State private var historyExpanded = false
+    @State private var historySelecting = false
+    @State private var selectedHistoryTitles: Set<String> = []
+    @State private var confirmingHistoryDelete = false
+    @State private var swipeDeleteTitle: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isPad: Bool { PadLayout.isPad }
@@ -1369,22 +1458,53 @@ struct NowView: View {
     private func historySection(viewport: CGSize) -> some View {
         let columns = ReferenceBrowsePolicy.listColumns(
             viewport: viewport, isPad: isPad)
+        let all = dedupedHistory
+        let shown = historyExpanded || historySelecting
+            ? all : Array(all.prefix(3))
         return VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 ReferenceShelfHeader(
                     title: "播放历史",
                     subtitle: "\(historyTitleCount) 部")
-                NavigationLink {
-                    PlaybackHistoryView().environmentObject(store)
+                Spacer(minLength: 0)
+                Button {
+                    historySelecting.toggle()
+                    if !historySelecting {
+                        selectedHistoryTitles = []
+                    }
                 } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.headline.bold())
-                        .foregroundStyle(.white.opacity(0.6))
-                        .padding(8)
-                        .contentShape(Rectangle())
+                    Text(historySelecting ? "完成" : "多选")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(.white.opacity(0.14),
+                                    in: Capsule())
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(.droplet)
-                .accessibilityLabel("全部播放历史")
+                .accessibilityLabel(historySelecting
+                                    ? "完成多选" : "多选删除历史")
+                Button {
+                    withAnimation(.easeInOut(duration: 0.25)) {
+                        historyExpanded.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Text(historyExpanded ? "收起" : "全部")
+                            .font(.subheadline.weight(.semibold))
+                        Image(systemName: historyExpanded
+                              ? "chevron.up" : "chevron.down")
+                            .font(.caption.bold())
+                    }
+                    .foregroundStyle(.white.opacity(0.85))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.droplet)
+                .accessibilityLabel(historyExpanded
+                                    ? "收起播放历史" : "显示全部播放历史")
             }
             .padding(.horizontal, pagePadding)
             LazyVGrid(
@@ -1393,20 +1513,139 @@ struct NowView: View {
                                         alignment: .top),
                     count: columns),
                 alignment: .leading, spacing: 0) {
-                ForEach(Array(dedupedHistory.prefix(12))) { entry in
+                ForEach(shown) { entry in
                     historyRow(entry)
                 }
             }
             .padding(.horizontal, pagePadding)
+            if historySelecting {
+                HStack(spacing: 12) {
+                    Button {
+                        selectedHistoryTitles =
+                            selectedHistoryTitles.count == all.count
+                            ? [] : Set(all.map(\.item.title))
+                    } label: {
+                        Text(selectedHistoryTitles.count == all.count
+                             ? "取消全选" : "全选")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .background(.white.opacity(0.14),
+                                        in: Capsule())
+                    }
+                    .buttonStyle(.droplet)
+                    Spacer(minLength: 0)
+                    Button(role: .destructive) {
+                        confirmingHistoryDelete = true
+                    } label: {
+                        Label("删除 \(selectedHistoryTitles.count) 部",
+                              systemImage: "trash")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .background(selectedHistoryTitles.isEmpty
+                                        ? Color.gray.opacity(0.5)
+                                        : Color.red.opacity(0.85),
+                                        in: Capsule())
+                    }
+                    .buttonStyle(.droplet)
+                    .disabled(selectedHistoryTitles.isEmpty)
+                }
+                .padding(.horizontal, pagePadding)
+                .padding(.top, 8)
+            } else if all.count > 3 {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.25)) {
+                        historyExpanded.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(historyExpanded
+                             ? "收起" : "显示全部 \(all.count) 部")
+                        Image(systemName: historyExpanded
+                              ? "chevron.up" : "chevron.down")
+                            .font(.caption.bold())
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 11)
+                    .background(.white.opacity(0.10),
+                                in: RoundedRectangle(cornerRadius: 14,
+                                                     style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.droplet)
+                .padding(.horizontal, pagePadding)
+                .padding(.top, 6)
+            }
+        }
+        .confirmationDialog(
+            "删除选中的 \(selectedHistoryTitles.count) 部历史？",
+            isPresented: $confirmingHistoryDelete,
+            titleVisibility: .visible) {
+            Button("删除", role: .destructive) {
+                store.removeHistory(titles: selectedHistoryTitles)
+                selectedHistoryTitles = []
+                historySelecting = false
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("删掉后无法恢复，收藏不受影响。")
+        }
+        .confirmationDialog(
+            "删除《\(swipeDeleteTitle ?? "")》的播放历史？",
+            isPresented: Binding(
+                get: { swipeDeleteTitle != nil },
+                set: { if !$0 { swipeDeleteTitle = nil } }),
+            titleVisibility: .visible) {
+            Button("删除", role: .destructive) {
+                if let title = swipeDeleteTitle {
+                    store.removeHistory(titles: [title])
+                }
+                swipeDeleteTitle = nil
+            }
+            Button("取消", role: .cancel) {
+                swipeDeleteTitle = nil
+            }
+        } message: {
+            Text("删掉后无法恢复，收藏不受影响。")
         }
     }
 
     private func historyRow(_ entry: HistoryEntry) -> some View {
+        HistorySwipeDeleteRow(enabled: !historySelecting) {
+            swipeDeleteTitle = entry.item.title
+        } content: {
+            historyRowContent(entry)
+        }
+    }
+
+    private func historyRowContent(_ entry: HistoryEntry) -> some View {
         Button {
-            resumeEntry = entry
+            if historySelecting {
+                if selectedHistoryTitles.contains(entry.item.title) {
+                    selectedHistoryTitles.remove(entry.item.title)
+                } else {
+                    selectedHistoryTitles.insert(entry.item.title)
+                }
+            } else {
+                resumeEntry = entry
+            }
         } label: {
             VStack(spacing: 0) {
                 HStack(alignment: .center, spacing: 12) {
+                    if historySelecting {
+                        Image(systemName: selectedHistoryTitles
+                                .contains(entry.item.title)
+                              ? "checkmark.circle.fill" : "circle")
+                            .font(.title3)
+                            .foregroundStyle(selectedHistoryTitles
+                                    .contains(entry.item.title)
+                                ? Color.red : .white.opacity(0.55))
+                    }
                     ReferenceArtwork(
                         posterURL: entry.item.pic
                             .flatMap(URL.init(string:)),
@@ -1459,9 +1698,11 @@ struct NowView: View {
                         }
                     }
                     Spacer(minLength: 0)
-                    Image(systemName: "play.circle.fill")
-                        .font(.title3)
-                        .foregroundStyle(.white.opacity(0.75))
+                    if !historySelecting {
+                        Image(systemName: "play.circle.fill")
+                            .font(.title3)
+                            .foregroundStyle(.white.opacity(0.75))
+                    }
                 }
                 .padding(.vertical, 10)
                 Rectangle()
@@ -1494,16 +1735,41 @@ struct NowView: View {
 
     /// 置顶源：观看历史下面直接露出来并展开
     /// 海报墙，不用先去点播源页找；没置顶源
-    /// 时整段不占位。
+    /// 时整段不占位。只露前 3 个，右上「更多」
+    /// 进二级页看全部。
     @ViewBuilder
     private var pinnedSection: some View {
         if !store.pinnedSites.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
-                ReferenceShelfHeader(
-                    title: "置顶源",
-                    subtitle: "\(store.pinnedSites.count) 个")
-                    .padding(.horizontal, pagePadding)
-                ForEach(store.pinnedSites) { site in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    ReferenceShelfHeader(
+                        title: "置顶源",
+                        subtitle: "\(store.pinnedSites.count) 个")
+                    if store.pinnedSites.count > 3 {
+                        NavigationLink {
+                            PinnedSourcesAllView()
+                                .environmentObject(store)
+                        } label: {
+                            HStack(spacing: 3) {
+                                Text("更多")
+                                    .font(.subheadline
+                                        .weight(.semibold))
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.bold())
+                            }
+                            .foregroundStyle(.white.opacity(0.85))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(.white.opacity(0.12),
+                                        in: Capsule())
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.droplet)
+                        .accessibilityLabel("查看全部置顶源")
+                    }
+                }
+                .padding(.horizontal, pagePadding)
+                ForEach(Array(store.pinnedSites.prefix(3))) { site in
                     PinnedSitePosterWall(
                         site: site,
                         warehouseName: store
@@ -2376,6 +2642,36 @@ private final class PinnedPosterCache {
 /// 置顶源卡片：源名 + 横滑海报墙，让人一眼知道这个源里
 /// 都有什么视频。海报点开进详情，点源名/「全部」进完整
 /// 海报墙（分类 + 续载），图钉取消置顶后卡片收起。
+/// 置顶源二级页：全部置顶源海报墙。
+struct PinnedSourcesAllView: View {
+    @EnvironmentObject private var store: Store
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 14) {
+                ForEach(store.pinnedSites) { site in
+                    PinnedSitePosterWall(
+                        site: site,
+                        warehouseName: store
+                            .warehouseName(forSiteKey: site.key))
+                }
+                if store.pinnedSites.isEmpty {
+                    EmptyHint(title: "还没有置顶源",
+                              message: "在订阅源里长按一个源置顶后，会出现在这里。")
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+        }
+        .background {
+            AmbienceSpillBackground(
+                ambience: PosterRGB.fallback(
+                    forTitle: "置顶源").ambience)
+        }
+        .navigationTitle("置顶源 \(store.pinnedSites.count) 个")
+    }
+}
+
 struct PinnedSitePosterWall: View {
     @EnvironmentObject private var store: Store
     let site: Site
@@ -2391,11 +2687,12 @@ struct PinnedSitePosterWall: View {
     @State private var refreshing = false
     @State private var status: String?
 
+    /// 横海报 16:9 宽。
     private var posterWidth: CGFloat {
         #if os(tvOS)
-        190
+        300
         #else
-        118
+        190
         #endif
     }
 
@@ -2555,9 +2852,9 @@ struct PinnedSitePosterWall: View {
                         NavigationLink {
                             PosterDestinationView(item: item)
                         } label: {
-                            PosterCard(item: item)
+                            PosterCard(item: item, landscape: true)
                                 .frame(width: posterWidth,
-                                       height: posterWidth * 1.5)
+                                       height: posterWidth * 9 / 16)
                         }
                         .buttonStyle(.droplet)
                     }
@@ -2574,7 +2871,7 @@ struct PinnedSitePosterWall: View {
                                 .foregroundStyle(.secondary)
                         }
                         .frame(width: posterWidth,
-                               height: posterWidth * 1.5)
+                               height: posterWidth * 9 / 16)
                 }
                 Spacer(minLength: 0)
             }
@@ -3697,12 +3994,27 @@ struct DirectPortraitPlayView: View {
     @Environment(\.dismiss) private var dismiss
     @State var item: VodItem
     @State private var episode: Episode?
-    @State private var status = "点播放开始"
+    @State private var status: String
     @State private var loading = true
     /// 进页只露海报+播放键，不解析播放地址；
     /// 亲手点播放（或选集/换源）才解析起播
-    /// （2026-12-27 用户定版）。
-    @State private var userRequestedPlayback = false
+    /// （2026-12-27 用户定版）。手动选源点进来的
+    /// 例外：点源本身就是点播，进页直接准备
+    /// 选中源的画面，不再多点一次播放键。
+    @State private var userRequestedPlayback: Bool
+
+    /// 返回动作（手动选源进来回选源页继续搜源）。
+    var onBack: (() -> Void)? = nil
+
+    init(item: VodItem, autoPlayOnEntry: Bool = false,
+         onBack: (() -> Void)? = nil) {
+        self.onBack = onBack
+        _item = State(initialValue: item)
+        _userRequestedPlayback = State(
+            initialValue: autoPlayOnEntry)
+        _status = State(initialValue: autoPlayOnEntry
+            ? "正在准备选中源…" : "点播放开始")
+    }
     @State private var showAssistant = false
     @State private var trailerMuted = true
     @State private var trailerPlaying = false
@@ -3712,7 +4024,8 @@ struct DirectPortraitPlayView: View {
             if let episode {
                 ResolvePlayView(
                     item: item, episode: episode,
-                    autoPlayOnEntry: userRequestedPlayback)
+                    autoPlayOnEntry: userRequestedPlayback,
+                    onBack: onBack)
             } else {
                 waitingBody
             }
@@ -3798,7 +4111,10 @@ struct DirectPortraitPlayView: View {
                             }
                         }
                         HStack {
-                            Button { dismiss() } label: {
+                            Button {
+                                if let onBack { onBack() }
+                                else { dismiss() }
+                            } label: {
                                 Image(systemName: "chevron.left")
                                     .font(.headline
                                         .weight(.bold))
@@ -4450,7 +4766,16 @@ struct SearchView: View {
     @ViewBuilder
     private var searchMainContent: some View {
                 if let pickedItem {
-                    DirectPortraitPlayView(item: pickedItem)
+                    DirectPortraitPlayView(
+                        item: pickedItem,
+                        autoPlayOnEntry: true,
+                        onBack: {
+                            // 播放页返回：回选源页，
+                            // 已找到的源保留，继续搜
+                            // 没搜完的源。
+                            pickedItem = nil
+                            resumeSearch()
+                        })
                 } else if store.supportedSites.isEmpty {
                     EmptyHint(
                         title: "还没有可搜索的来源",
@@ -5482,22 +5807,20 @@ struct SearchView: View {
                                 if let onPickSourceItem {
                                     Button {
                                         searchTask?.cancel()
+                                        searching = false
                                         onPickSourceItem(item, nil)
                                     } label: {
                                         sourceRowLabel(item)
                                     }
-                                } else if directPortrait
-                                    == true {
+                                } else {
+                                    // 手动选源：搜索中点源
+                                    // 立刻停搜、跳播放页
+                                    // 准备选中源，不等搜完、
+                                    // 不自动选别的源。
                                     Button {
                                         searchTask?.cancel()
+                                        searching = false
                                         pickedItem = item
-                                    } label: {
-                                        sourceRowLabel(item)
-                                    }
-                                } else {
-                                    NavigationLink {
-                                        AutoPlayBestView(
-                                            item: item)
                                     } label: {
                                         sourceRowLabel(item)
                                     }
@@ -5630,13 +5953,26 @@ struct SearchView: View {
         searchTask = Task { await search() }
     }
 
-    private func search() async {
+    /// 播放页返回继续搜：保留已找到的源，
+    /// 新结果合并进来不清空重来。
+    private func resumeSearch() {
+        searchTask?.cancel()
+        searchTask = Task {
+            await search(preserveResults: true)
+        }
+    }
+
+    private func search(
+        preserveResults: Bool = false
+    ) async {
         let query = keyword.trimmingCharacters(in: .whitespaces)
         guard !query.isEmpty else { return }
         searching = true
         searched = true
-        results = []
-        relatedResults = []
+        if !preserveResults {
+            results = []
+            relatedResults = []
+        }
         showRelated = false
         elapsedBySiteKey = [:]
         sheetDetailItem = nil
@@ -5654,13 +5990,27 @@ struct SearchView: View {
                 prioritySiteKeys: priorityKeys
             ) { exact, related, elapsed in
                 if !Task.isCancelled {
-                    results = exact
+                    // 继续搜时合并已找到的源，
+                    // 不清空、不重复。
+                    let kept = preserveResults
+                        ? results.filter { old in
+                            !exact.contains {
+                                $0.id == old.id
+                            }
+                        } : []
+                    results = exact + kept
                     relatedResults = related
                     elapsedBySiteKey = elapsed
                 }
             }
             if !Task.isCancelled {
-                results = found.exact
+                let kept = preserveResults
+                    ? results.filter { old in
+                        !found.exact.contains {
+                            $0.id == old.id
+                        }
+                    } : []
+                results = found.exact + kept
                 relatedResults = found.related
                 elapsedBySiteKey = found.elapsedBySiteKey
             }
@@ -9752,6 +10102,9 @@ struct PlaybackHistoryView: View {
     @State private var sort = "recent"
     @State private var palette: PosterRGB?
     @State private var resumeEntry: HistoryEntry?
+    @State private var selecting = false
+    @State private var selectedTitles: Set<String> = []
+    @State private var confirmingDeleteSelected = false
 
     /// 同片只留最新一条。
     private var deduped: [HistoryEntry] {
@@ -9816,9 +10169,70 @@ struct PlaybackHistoryView: View {
                             LazyVGrid(columns: columns, spacing: 14) {
                                 ForEach(visible) { entry in
                                     HistoryGridCard(entry: entry) {
-                                        resumeEntry = entry
+                                        if selecting {
+                                            if selectedTitles.contains(
+                                                entry.item.title) {
+                                                selectedTitles.remove(
+                                                    entry.item.title)
+                                            } else {
+                                                selectedTitles.insert(
+                                                    entry.item.title)
+                                            }
+                                        } else {
+                                            resumeEntry = entry
+                                        }
+                                    }
+                                    .overlay(alignment: .topTrailing) {
+                                        if selecting {
+                                            Image(systemName: selectedTitles
+                                                    .contains(entry.item.title)
+                                                  ? "checkmark.circle.fill"
+                                                  : "circle")
+                                                .font(.title3)
+                                                .foregroundStyle(selectedTitles
+                                                        .contains(entry.item.title)
+                                                    ? Color.red
+                                                    : .white.opacity(0.8))
+                                                .padding(6)
+                                        }
                                     }
                                 }
+                            }
+                            if selecting {
+                                HStack(spacing: 12) {
+                                    Button {
+                                        selectedTitles =
+                                            selectedTitles.count == visible.count
+                                            ? [] : Set(visible.map(\.item.title))
+                                    } label: {
+                                        Text(selectedTitles.count == visible.count
+                                             ? "取消全选" : "全选")
+                                            .font(.subheadline.weight(.semibold))
+                                            .padding(.horizontal, 16)
+                                            .padding(.vertical, 10)
+                                            .background(.white.opacity(0.14),
+                                                        in: Capsule())
+                                    }
+                                    .buttonStyle(.droplet)
+                                    Spacer(minLength: 0)
+                                    Button(role: .destructive) {
+                                        confirmingDeleteSelected = true
+                                    } label: {
+                                        Label("删除 \(selectedTitles.count) 部",
+                                              systemImage: "trash")
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(.white)
+                                            .padding(.horizontal, 16)
+                                            .padding(.vertical, 10)
+                                            .background(selectedTitles.isEmpty
+                                                        ? Color.gray.opacity(0.5)
+                                                        : Color.red.opacity(0.85),
+                                                        in: Capsule())
+                                    }
+                                    .buttonStyle(.droplet)
+                                    .disabled(selectedTitles.isEmpty)
+                                }
+                                .padding(.top, 4)
                             }
                         }
                     }
@@ -9879,6 +10293,19 @@ struct PlaybackHistoryView: View {
         } message: {
             Text("共 \(store.history.count) 条记录，清空后无法恢复。")
         }
+        .confirmationDialog(
+            "删除选中的 \(selectedTitles.count) 部历史？",
+            isPresented: $confirmingDeleteSelected,
+            titleVisibility: .visible) {
+            Button("删除", role: .destructive) {
+                store.removeHistory(titles: selectedTitles)
+                selectedTitles = []
+                selecting = false
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("删掉后无法恢复，收藏不受影响。")
+        }
     }
 
     private var columns: [GridItem] {
@@ -9906,6 +10333,18 @@ struct PlaybackHistoryView: View {
                 .font(.system(size: 34, weight: .black, design: .rounded))
             Spacer()
             HStack(spacing: 4) {
+                Button {
+                    selecting.toggle()
+                    if !selecting { selectedTitles = [] }
+                } label: {
+                    Text(selecting ? "完成" : "多选")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .frame(minWidth: 52, minHeight: 38)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.droplet)
+                .accessibilityLabel(selecting ? "完成多选" : "多选删除历史")
                 Menu {
                     Button("最近观看") { sort = "recent" }
                     Button("进度最高") { sort = "progress" }
@@ -10018,13 +10457,18 @@ final class ResolveConcurrencyGate: @unchecked Sendable {
     private let lock = NSLock()
     private var active = 0
     private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var held: Set<UUID> = []
     private let limit = 2
 
-    func acquire() async {
+    /// 拿名额并返回令牌；释放按令牌幂等，截止
+    /// 先释放、输家后台跑完再释放也不会多放。
+    func acquire() async -> UUID {
+        let token = UUID()
         await withCheckedContinuation { continuation in
             lock.lock()
             if active < limit {
                 active += 1
+                held.insert(token)
                 lock.unlock()
                 continuation.resume()
             } else {
@@ -10032,10 +10476,18 @@ final class ResolveConcurrencyGate: @unchecked Sendable {
                 lock.unlock()
             }
         }
+        lock.lock()
+        held.insert(token)
+        lock.unlock()
+        return token
     }
 
-    func release() {
+    func release(_ token: UUID) {
         lock.lock()
+        guard held.remove(token) != nil else {
+            lock.unlock()
+            return
+        }
         if waiters.isEmpty {
             active = max(0, active - 1)
             lock.unlock()
@@ -10104,6 +10556,22 @@ final class ResolveRaceBox: @unchecked Sendable {
     }
 }
 
+/// 解析名额令牌的线程安全盒（工作/截止两任务共用）。
+final class GateTokenBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: UUID?
+    var token: UUID? {
+        lock.lock()
+        defer { lock.unlock() }
+        return stored
+    }
+    func set(_ token: UUID) {
+        lock.lock()
+        stored = token
+        lock.unlock()
+    }
+}
+
 /// Resolves an episode through the spider's play() when needed, then
 /// hands the direct URL (and any required headers) to the player.
 struct ResolvePlayView: View {
@@ -10131,6 +10599,8 @@ struct ResolvePlayView: View {
     /// 手机/iPad 的正在播放、历史、助手续播都不传，
     /// 竖着进信息页、横着自动全屏。
     var startsFullscreen = false
+    /// 返回动作（手动选源进来回选源页继续搜源）。
+    var onBack: (() -> Void)? = nil
     /// 用户已明确点播（选集/换源/上下集/兜底选集）：
     /// 点海报进来先等点播放，明确点播后重建的
     /// 播放页直接起播，不再多点一次。
@@ -10169,7 +10639,9 @@ struct ResolvePlayView: View {
          initialEpisodeID: String? = nil,
          refreshInitialResolved: Bool = false,
          startsFullscreen: Bool = false,
-         autoPlayOnEntry: Bool = false) {
+         autoPlayOnEntry: Bool = false,
+         onBack: (() -> Void)? = nil) {
+        self.onBack = onBack
         _item = State(initialValue: item)
         _episode = State(initialValue: episode)
         _initialResolvedURL = State(
@@ -10240,7 +10712,8 @@ struct ResolvePlayView: View {
                         // 同集另一条没试过的线路接着播。
                         return autoSwitchLine()
                     },
-                    autoPlayOnEntry: userRequestedPlayback
+                    autoPlayOnEntry: userRequestedPlayback,
+                    onBack: onBack
                 )
                 .id("\(item.id)|\(switchGeneration)|"
                     + episode.urlString)
@@ -10258,6 +10731,27 @@ struct ResolvePlayView: View {
                     .frame(maxWidth: .infinity,
                            maxHeight: .infinity)
                 #endif
+            }
+        }
+        .task(id: "tick|\(userRequestedPlayback)|"
+            + "\(resolveFailed)|\(resolved == nil)|"
+            + episode.urlString) {
+            // 解析计时露出来：等多久一目了然，
+            // 不停在同一句话看着卡死。
+            guard userRequestedPlayback, !resolveFailed,
+                  resolved == nil else { return }
+            let start = Date()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, resolved == nil,
+                      userRequestedPlayback,
+                      !resolveFailed else { return }
+                let elapsed = Int(
+                    Date().timeIntervalSince(start))
+                if elapsed >= 2 {
+                    resolveStatus =
+                        "正在解析播放地址… \(elapsed) 秒"
+                }
             }
         }
         .task(id: "\(switchGeneration)|"
@@ -10349,7 +10843,10 @@ struct ResolvePlayView: View {
                                     width: mediaSize.width,
                                     height: mediaSize.height)
                         }
-                        Button { dismiss() } label: {
+                        Button {
+                            if let onBack { onBack() }
+                            else { dismiss() }
+                        } label: {
                             Image(systemName: "chevron.left")
                                 .font(.headline.weight(.bold))
                                 .foregroundStyle(.white)
@@ -10597,12 +11094,18 @@ struct ResolvePlayView: View {
                 (continuation: CheckedContinuation<
                     APIClient.PlayResult, Error>) in
                 race.setContinuation(continuation)
+                // 名额令牌：截止到点先释放名额让下一条
+                // 线立刻解析，输家后台跑完的释放幂等
+                // 不多放（旧版输家占名额几十秒，换线
+                // 排队叠截止，解析页看着卡死）。
+                let gateTokenBox = GateTokenBox()
                 let work = Task {
-                    await ResolveConcurrencyGate.shared
-                        .acquire()
+                    let token = await ResolveConcurrencyGate
+                        .shared.acquire()
+                    gateTokenBox.set(token)
                     defer {
                         ResolveConcurrencyGate.shared
-                            .release()
+                            .release(token)
                     }
                     // 排队期间已判截止/取消：不再真跑，
                     // 输家不叠加占用。
@@ -10631,6 +11134,10 @@ struct ResolvePlayView: View {
                     try? await Task.sleep(for: .seconds(
                         ResolveDeadline.seconds))
                     guard !Task.isCancelled else { return }
+                    if let token = gateTokenBox.token {
+                        ResolveConcurrencyGate.shared
+                            .release(token)
+                    }
                     race.finish(.failure(PlayerError.message(
                         "这条线解析太久 · 正在换下一条试试")))
                 }

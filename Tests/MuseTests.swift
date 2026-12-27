@@ -4979,17 +4979,22 @@ extension MuseTests {
         """
         XCTAssertTrue(HLSVariantParser.parse(media).isEmpty)
         // 菜单只露档位名，不带尺寸/码率说明字。
+        // 标准档位一直都在、封顶到已知最高档：
+        // 变体最高 1080P 就列到 360P，不列假 2K/4K；
+        // 单档 720P 列 720P 以下各档封顶可选。
         XCTAssertEqual(ResolutionMenuLogic.options(
             variants: variants, currentWidth: 1728,
             currentHeight: 720).map(\.label),
-            ["自动", "1080P", "720P", "480P"])
+            ["自动", "1080P", "720P", "480P", "360P"])
         XCTAssertEqual(ResolutionMenuLogic.options(
             variants: [], currentWidth: 1728,
             currentHeight: 720).map(\.label),
-            ["自动", "720P"])
+            ["自动", "720P", "480P", "360P"])
         XCTAssertEqual(ResolutionMenuLogic.options(
             variants: [], currentWidth: nil,
-            currentHeight: nil).map(\.label), ["自动"])
+            currentHeight: nil).map(\.label),
+            ["自动", "4K", "2K", "1080P", "720P",
+             "480P", "360P"])
         // 线路信息：有什么显示什么，线路带第几条，
         // 服务器只露域名由调用方保证，这里锁组装。
         let rows = PlaybackLineInfoLogic.rows(
