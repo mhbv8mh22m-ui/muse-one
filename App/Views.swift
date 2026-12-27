@@ -4214,7 +4214,7 @@ struct DirectPortraitPlayView: View {
         var full = target
         if full.episodeGroups.isEmpty,
            let site = store.site(forKey: full.siteKey),
-           let detail = try? await APIClient.detail(
+           let detail = await APIClient.detailWithDeadline(
                site: site, vodId: full.vodId) {
             full = detail
         }
@@ -4237,7 +4237,7 @@ struct DirectPortraitPlayView: View {
             var target = picked
             if target.episodeGroups.isEmpty,
                let site = store.site(forKey: target.siteKey),
-               let detail = try? await APIClient.detail(
+               let detail = await APIClient.detailWithDeadline(
                    site: site, vodId: target.vodId) {
                 target = detail
             }

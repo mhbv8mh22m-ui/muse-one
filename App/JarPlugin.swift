@@ -310,7 +310,7 @@ enum JarPluginEngine {
         var request = URLRequest(url: gateway)
         request.httpMethod = "POST"
         // 免费网关闲置会休眠，首次唤醒可能几十秒，别 30 秒就放弃。
-        request.timeoutInterval = 90
+        request.timeoutInterval = 15
         request.setValue("application/json",
                          forHTTPHeaderField: "Content-Type")
         let token = (UserDefaults.standard.string(

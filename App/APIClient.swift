@@ -738,6 +738,26 @@ enum APIClient {
         return response.list.map { $0.toVodItem(site: site) }
     }
 
+    /// 详情补拉总截止：插件 detail 无截止时
+    /// 可停几十秒，8 秒到点判失败换源，
+    /// 输家后台自生自灭不堵 UI。
+    static func detailWithDeadline(
+        site: Site, vodId: String
+    ) async -> VodItem? {
+        await withCheckedContinuation { continuation in
+            let box = DetailRaceBox(continuation)
+            Task {
+                let result = try? await detail(
+                    site: site, vodId: vodId)
+                box.finish(result)
+            }
+            Task {
+                try? await Task.sleep(for: .seconds(8))
+                box.finish(nil)
+            }
+        }
+    }
+
     static func detail(site: Site, vodId: String) async throws -> VodItem? {
         let cacheKey = site.key + "|" + vodId
         if let hit = await StartupCache.shared.detail(cacheKey) {
@@ -1748,5 +1768,22 @@ enum XMLCMSParser {
             }
             _ = inVideo
         }
+    }
+}
+
+final class DetailRaceBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation:
+        CheckedContinuation<VodItem?, Never>?
+    init(_ continuation:
+         CheckedContinuation<VodItem?, Never>) {
+        self.continuation = continuation
+    }
+    func finish(_ value: VodItem?) {
+        lock.lock()
+        let cont = continuation
+        continuation = nil
+        lock.unlock()
+        cont?.resume(returning: value)
     }
 }

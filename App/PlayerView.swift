@@ -2788,7 +2788,7 @@ struct PlayerView: View {
                 // 自救，不让它永久堵死看门狗。
                 if failureHandled, !recoveryExhausted,
                    let handledAt = failureHandledAt,
-                   now.timeIntervalSince(handledAt) >= 20 {
+                   now.timeIntervalSince(handledAt) >= 8 {
                     failureHandled = false
                     failureHandledAt = nil
                 }
