@@ -52,8 +52,18 @@ RELEASE_MODE=$(printf %s "${RELEASE_MODE_RAW:-testflight}" | tr '[:upper:]' '[:l
 case "$RELEASE_MODE" in
   adhoc) ;;
   testflight|tf) RELEASE_MODE="testflight" ;;
-  *) echo "::error::RELEASE_MODE='$RELEASE_MODE_RAW' invalid; use adhoc or testflight (env var or ci/release-mode.txt)"; exit 1 ;;
+  tf-external) ;;
+  *) echo "::error::RELEASE_MODE='$RELEASE_MODE_RAW' invalid; use adhoc, testflight or tf-external (env var or ci/release-mode.txt)"; exit 1 ;;
 esac
+# tf-external: no compile/upload. Submit an existing build (default tvOS
+# 1761) to external TestFlight beta review via ASC API and exit. The ASC
+# web UI fails this with a generic error; the API prints the real reason.
+if [ "$RELEASE_MODE" = "tf-external" ]; then
+  echo "::notice::RELEASE mode=tf-external: ASC API external beta submission only"
+  python3 ci/tf-external.py
+  echo "DONE - tf-external submission step finished (see TF-EXTERNAL notices above)"
+  exit 0
+fi
 # Ad Hoc direct install is iOS-only. A tvOS-only run keeps the exact old
 # TestFlight behaviour instead of silently producing nothing installable.
 if [ "$RELEASE_MODE" = "adhoc" ] && [ "$RELEASE_PLATFORMS_RESOLVED" = "tvos" ]; then
