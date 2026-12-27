@@ -4770,7 +4770,10 @@ struct SearchView: View {
                 if let picked = pickedItem {
                     DirectPortraitPlayView(
                         item: picked,
-                        autoPlayOnEntry: true,
+                        // 手动选源也手动点播：进页只露
+                        // 播放键，亲手点才解析起播
+                        // （2026-12-27 用户强调手动）。
+                        autoPlayOnEntry: false,
                         onBack: {
                             // 播放页返回：回选源页，
                             // 已找到的源保留，继续搜
