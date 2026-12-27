@@ -10756,7 +10756,7 @@ struct ResolvePlayView: View {
             triedEpisodeURLs.insert(episode.urlString)
             resolveStatus = triedEpisodeURLs.count > 1
                 ? "这条线不行，正在自动换下一条…"
-                : "正在解析播放地址…"
+                : "正在找能播的地址…"
             if let initialResolvedURL,
                episode.urlString == initialResolvedURL
                 || episode.id == initialEpisodeID {
@@ -10956,7 +10956,7 @@ struct ResolvePlayView: View {
                     Date().timeIntervalSince(start))
                 if elapsed >= 2 {
                     resolveStatus =
-                        "正在解析播放地址… \(elapsed) 秒"
+                        "正在找能播的地址… \(elapsed) 秒"
                 }
             }
         }
@@ -10981,7 +10981,7 @@ struct ResolvePlayView: View {
             switchGeneration += 1
         }
         userRequestedPlayback = true
-        resolveStatus = "正在解析播放地址…"
+        resolveStatus = "正在找能播的地址…"
     }
 
     /// 手动换片源：原地换条目+同集续播，只换地址
