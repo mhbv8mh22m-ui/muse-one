@@ -218,7 +218,7 @@ public class WorkerMain {
                 if (!hasList(result)) {
                     try {
                         String videos = invokeString(spider, cls, "homeVideoContent",
-                                new Class<?>{});
+                                new Class<?>[]{});
                         if (hasList(videos)) result = merge(result, videos);
                     } catch (Throwable ignored) {
                     }
