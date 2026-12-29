@@ -14,9 +14,11 @@ COPY . /app
 # worker 数从 8 降到 2：0.1 核上开 3 个只会互相抢 CPU，
 # 每个都变慢；开 2 个让请求快进快出，比多开更准更快。
 # 这几行是对 gateway.py 的构建期补丁，后续把改动并回源码后可删除。
+# 版本 7：加了安卓语义的 org.json，/health 上能一眼看出部署有没有生效。
 RUN sed -i \
-      -e 's/GATEWAY_VERSION = 4/GATEWAY_VERSION = 6/' \
-      -e 's/GATEWAY_VERSION = 5/GATEWAY_VERSION = 6/' \
+      -e 's/GATEWAY_VERSION = 4/GATEWAY_VERSION = 7/' \
+      -e 's/GATEWAY_VERSION = 5/GATEWAY_VERSION = 7/' \
+      -e 's/GATEWAY_VERSION = 6/GATEWAY_VERSION = 7/' \
       -e 's/MAX_WORKERS", "8"/MAX_WORKERS", "2"/' \
       -e 's/MAX_WORKERS", "3"/MAX_WORKERS", "2"/' \
       -e 's/"-Xmx512m", "-cp"/"-Xmx192m", "-XX:MaxMetaspaceSize=96m", "-cp"/' \
@@ -24,7 +26,7 @@ RUN sed -i \
       gateway.py \
     && grep -q 'Xmx192m' gateway.py \
     && grep -q 'Xverify:none' gateway.py \
-    && grep -q 'GATEWAY_VERSION = 6' gateway.py \
+    && grep -q 'GATEWAY_VERSION = 7' gateway.py \
     && grep -q 'MAX_WORKERS", "2"' gateway.py
 
 RUN sh build.sh && mkdir -p /app/.cache
