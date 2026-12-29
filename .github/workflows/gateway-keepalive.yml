@@ -1,0 +1,25 @@
+name: gateway-keepalive
+
+# 免费档 15 分钟不请求就休眠，醒来第一次调用要 30~60 秒，
+# 而且休眠/重启后镜像里预热好的 jar 缓存也没了（又要现转几分钟）。
+# 每 10 分钟敲一下 /health 把实例嗊着，全程 $0。
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping /health
+        run: |
+          for i in 1 2 3; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 \
+              https://muse-one-gateway.onrender.com/health || true)
+            echo "attempt $i -> $code"
+            if [ "$code" = "200" ]; then exit 0; fi
+            sleep 20
+          done
+          echo "唤醒失败，下次再试（不让 workflow 标红）"
+          exit 0
