@@ -39,14 +39,33 @@ fi
 # `JSONObject["vodId"] is not a string (Integer : 148825)`，
 # 安卓版会转成字符串再返回，大量插件就吃这一口。
 # 打成 gateway.jar 后排在 classpath 最前，盖掉 lib 里的标准 json。
+#
+# 拉取失败**不阻断构建**（2026-12-30 改）：原来一行拉不到就
+# exit 1，Google 源码站一抖整个部署就失败、面板上还看不出原因。
+# 现在退一步用标准 org.json 照常出镜像，只是少数插件会回到
+# “vodId is not a string”，日志里大字写明。
 OJ_REV=6b815ed6cde82df78ed12a60e4b9acfcc3fe9412
+OJ_FILES="JSON JSONObject JSONArray JSONTokener JSONStringer JSONException"
 mkdir -p java/src/org/json
-for f in JSON JSONObject JSONArray JSONTokener JSONStringer JSONException; do
-  curl -fsSL "https://android.googlesource.com/platform/libcore/+/$OJ_REV/json/src/main/java/org/json/$f.java?format=TEXT" \
-    | base64 -d > "java/src/org/json/$f.java"
-  grep -q "package org.json;" "java/src/org/json/$f.java" || { echo "org.json 拉取失败: $f"; exit 1; }
+OJ_OK=1
+for f in $OJ_FILES; do
+  if curl -fsSL "https://android.googlesource.com/platform/libcore/+/$OJ_REV/json/src/main/java/org/json/$f.java?format=TEXT" \
+       | base64 -d > "java/src/org/json/$f.java" \
+     && grep -q "package org.json;" "java/src/org/json/$f.java"; then
+    continue
+  fi
+  OJ_OK=0
+  break
 done
-echo "org.json（安卓语义）已就位"
+if [ "$OJ_OK" = "1" ]; then
+  echo "org.json（安卓语义）已就位"
+else
+  echo "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
+  echo "警告：安卓版 org.json 拉取失败，本次用标准 org.json 构建。"
+  echo "影响：少数插件会报 vodId is not a string，其余照常，不影响启动。"
+  echo "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
+  rm -rf java/src/org/json
+fi
 
 CP=$(ls lib/*.jar | tr '\n' ':')
 find java/src -name '*.java' > .build/sources.txt
