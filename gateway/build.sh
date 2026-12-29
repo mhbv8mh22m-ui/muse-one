@@ -34,6 +34,20 @@ if [ ! -f lib/dex-tools-v2.4.jar ]; then
   cp .build/dex-tools-v2.4/lib/*.jar lib/
 fi
 
+# Android 版 org.json（AOSP libcore，Apache-2.0）：
+# 标准 org.json 的 getString 碰到数字会抛
+# `JSONObject["vodId"] is not a string (Integer : 148825)`，
+# 安卓版会转成字符串再返回，大量插件就吃这一口。
+# 打成 gateway.jar 后排在 classpath 最前，盖掉 lib 里的标准 json。
+OJ_REV=6b815ed6cde82df78ed12a60e4b9acfcc3fe9412
+mkdir -p java/src/org/json
+for f in JSON JSONObject JSONArray JSONTokener JSONStringer JSONException; do
+  curl -fsSL "https://android.googlesource.com/platform/libcore/+/$OJ_REV/json/src/main/java/org/json/$f.java?format=TEXT" \
+    | base64 -d > "java/src/org/json/$f.java"
+  grep -q "package org.json;" "java/src/org/json/$f.java" || { echo "org.json 拉取失败: $f"; exit 1; }
+done
+echo "org.json（安卓语义）已就位"
+
 CP=$(ls lib/*.jar | tr '\n' ':')
 find java/src -name '*.java' > .build/sources.txt
 javac -encoding UTF-8 -cp "$CP" -d .build/classes @.build/sources.txt
