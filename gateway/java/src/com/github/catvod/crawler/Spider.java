@@ -19,5 +19,6 @@ public class Spider {
   public Object[] proxyLocal(Map<String,String> params) throws Exception { return null; }
   public void destroy() {}
   public String getSiteKey(){ return siteKey; }
+  public static okhttp3.Dns safeDns(){ return okhttp3.Dns.SYSTEM; }
+  public static okhttp3.OkHttpClient client(){ return com.github.catvod.net.OkHttp.get().client(); }
 }
-

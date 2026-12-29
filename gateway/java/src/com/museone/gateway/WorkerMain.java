@@ -36,6 +36,9 @@ public class WorkerMain {
     private static volatile boolean hostInitialized;
 
     public static void main(String[] args) throws Exception {
+        // Android 的 PKCS7Padding 在标准 JVM 上不存在，插件用到就整站报错，
+        // 必须先把兼容 Provider 装上。
+        com.museone.gateway.crypto.AndroidCryptoProvider.install();
         WorkerMain worker = new WorkerMain();
         ExecutorService pool = Executors.newFixedThreadPool(8, r -> {
             Thread t = new Thread(r, "jar-spider");
@@ -147,7 +150,10 @@ public class WorkerMain {
         File sandbox = new File(payload.has("sandbox")
                 ? payload.get("sandbox").getAsString()
                 : System.getProperty("user.dir"));
-        Context context = new Context(sandbox);
+        // 用 Application 当宿主 context：CatVod 系插件普遍会把
+        // Init.context 强转成 android.app.Application，给裸 Context 会抛
+        // ClassCastException，整站初始化失败。
+        Context context = new android.app.Application(sandbox);
 
         // JAR 的 Init.init(Context)：普通 JAR 做初始化，
         // 加固 JAR 靠它解密；一个 JVM 只做一次，失败不阻断。
@@ -212,7 +218,7 @@ public class WorkerMain {
                 if (!hasList(result)) {
                     try {
                         String videos = invokeString(spider, cls, "homeVideoContent",
-                                new Class<?>[]{});
+                                new Class<?>{});
                         if (hasList(videos)) result = merge(result, videos);
                     } catch (Throwable ignored) {
                     }

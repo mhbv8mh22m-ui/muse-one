@@ -21,7 +21,30 @@ public class Context {
   public PackageManager getPackageManager(){return new PackageManager();}
   public ApplicationInfo getApplicationInfo(){return new ApplicationInfo();}
   public ContentResolver getContentResolver(){return new ContentResolver();}
-  public Object getSystemService(String n){return null;}
+  public Object getSystemService(String n){
+    if (n == null) return null;
+    switch (n) {
+      case "connectivity": return new android.net.ConnectivityManager();
+      case "wifi": return new android.net.wifi.WifiManager();
+      case "phone": return new android.telephony.TelephonyManager();
+      default: return null;
+    }
+  }
+  public static final int PERMISSION_GRANTED=0;
+  public static final int PERMISSION_DENIED=-1;
+  public int checkCallingOrSelfPermission(String p){return PERMISSION_GRANTED;}
+  public int checkPermission(String p,int pid,int uid){return PERMISSION_GRANTED;}
+  public int checkSelfPermission(String p){return PERMISSION_GRANTED;}
+  public android.os.Looper getMainLooper(){return null;}
+  public android.os.Looper getLooper(){return null;}
+  public ClassLoader getClassLoader(){return Context.class.getClassLoader();}
+  public android.content.res.Resources.Theme getTheme(){return new android.content.res.Resources().newTheme();}
+  public void sendBroadcast(Intent i){}
+  public android.content.Intent registerReceiver(Object r, android.content.IntentFilter f){return null;}
+  public void unregisterReceiver(Object r){}
+  public String getPackageCodePath(){return "";}
+  public String getPackageResourcePath(){return "";}
+  public Context createPackageContext(String n,int f){return this;}
   public void startActivity(Intent i){}
   public String getString(int id){return "";}
   static class Prefs implements SharedPreferences {
@@ -48,4 +71,3 @@ public class Context {
       public boolean commit(){save();return true;} public void apply(){save();}};}
   }
 }
-
