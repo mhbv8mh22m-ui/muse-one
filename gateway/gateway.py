@@ -48,7 +48,12 @@ TIMEOUT = float(os.environ.get("WORKER_TIMEOUT", "40"))
 # v4 = 原生加固包（Guard，assets/*.guard + ARM .so）识别后
 # 快速说人话，不再起 JVM 撞 ExceptionInInitializerError；
 # 补 dalvik.system 垫片，JAR 错误透传 cause 链。
-GATEWAY_VERSION = 4
+# v8 = DEX 转换缓存按 JAR 内容哈希失效 + 校验转换产物完整性。
+# 此前缓存按 URL 命名且 .done 永不失效，dex2jar 中途被杀留下的
+# 半截 converted.jar 也被当成功缓存（不查退出码），厂长源因此
+# 报 NoClassDefFoundError: merge/FM/K/h——类在原 JAR 里有，
+# 是转换缓存缺了它，且永远不会自愈。
+GATEWAY_VERSION = 8
 ALLOW_PRIVATE = os.environ.get("ALLOW_PRIVATE", "") == "1"
 ALLOW_NO_AUTH = os.environ.get("ALLOW_NO_AUTH", "") == "1"
 JAVA = os.environ.get("JAVA_BIN", "java")
@@ -204,14 +209,46 @@ def download(url: str, max_bytes: int) -> Path:
 
 # ---------------------------------------------------------------- JAR 准备
 
+def _content_hash(raw: Path) -> str:
+    digest = hashlib.sha256()
+    with open(raw, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 16), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def prepare_jar(jar_url: str) -> list[str]:
     """下载 JAR，DEX 转 JVM 字节码，返回 classpath 路径列表。
 
     同一 JAR 并发只转换一次，其余等转换结果（dex2jar 在免费
-    机器上要几十秒，重复转换是插件整排超时的主因之一）。"""
+    机器上要几十秒，重复转换是插件整排超时的主因之一）。
+    转换缓存按 JAR 内容哈希命名：同 URL 的 JAR 更新后自动
+    换新缓存，不再拿旧版转换结果顶替（旧版按 URL 命名、
+    .done 永不失效，源仓更新 JAR 后缺类报错永远自愈不了）。"""
     raw = download(jar_url, 64 << 20)
-    with _key_lock("prepare|" + raw.name):
-        return _prepare_jar_locked(raw)
+    content = _content_hash(raw)
+    with _key_lock("prepare|" + content):
+        return _prepare_jar_locked(raw, content)
+
+
+def _valid_converted(paths: list[str]) -> bool:
+    """转换产物完整性：每个 jar 都能打开、CRC 对、含 .class。
+
+    dex2jar 中途被杀（免费档内存/CPU 紧）会留下半截 jar，
+    文件存在且非空，但缺后面没转到的类。只查存在性会把
+    半截产物当成功缓存，之后整站 NoClassDefFoundError。"""
+    if not paths:
+        return False
+    for path in paths:
+        try:
+            with zipfile.ZipFile(path) as zf:
+                if zf.testzip() is not None:
+                    return False
+                if not any(n.endswith(".class") for n in zf.namelist()):
+                    return False
+        except Exception:
+            return False
+    return True
 
 
 def _native_guard_reason(names: list[str]) -> str | None:
@@ -232,11 +269,18 @@ def _native_guard_reason(names: list[str]) -> str | None:
     return None
 
 
-def _prepare_jar_locked(raw: Path) -> list[str]:
-    out_dir = CACHE / ("jar-" + raw.name)
+def _prepare_jar_locked(raw: Path, content: str) -> list[str]:
+    out_dir = CACHE / ("jar-" + content)
     marker = out_dir / ".done"
     if marker.exists():
-        return sorted(str(p) for p in out_dir.glob("*.jar"))
+        cached = sorted(str(p) for p in out_dir.glob("*.jar"))
+        if _valid_converted(cached):
+            return cached
+        # 缓存产物损坏/半截：清掉重转，不要带着缺类一直报错。
+        log("converted cache invalid, reconverting:", out_dir.name)
+        marker.unlink(missing_ok=True)
+        for stale in out_dir.glob("*.jar"):
+            stale.unlink(missing_ok=True)
     out_dir.mkdir(parents=True, exist_ok=True)
     paths: list[str] = []
     with zipfile.ZipFile(raw) as zf:
@@ -260,7 +304,13 @@ def _prepare_jar_locked(raw: Path) -> list[str]:
                 proc = subprocess.run(cmd, capture_output=True, text=True,
                                       timeout=120)
                 dex_path.unlink(missing_ok=True)
-                if not out_jar.exists() or out_jar.stat().st_size == 0:
+                # 必须查退出码 + 产物完整性：dex2jar 被杀时
+                # out_jar 可能已写一半，只查存在会缓存半截产物。
+                if (proc.returncode != 0
+                        or not out_jar.exists()
+                        or out_jar.stat().st_size == 0
+                        or not _valid_converted([str(out_jar)])):
+                    out_jar.unlink(missing_ok=True)
                     raise ValueError(
                         "DEX 转换失败: " + (proc.stderr or proc.stdout)[-400:])
                 paths.append(str(out_jar))
@@ -270,7 +320,7 @@ def _prepare_jar_locked(raw: Path) -> list[str]:
             paths.append(str(plain))
     if not paths:
         raise ValueError("JAR 里没有 classes.dex 或 .class")
-    marker.write_text("ok")
+    marker.write_text(content)
     return paths
 
 
@@ -519,12 +569,16 @@ def invoke(payload: dict) -> str:
         # 同 JAR 共用一个 JVM：站的区分（类/ext/siteKey）
         # 每次调用随请求带过去，JVM 内按站缓存实例并行跑。
         # 旧版一站一 JVM，探活同仓几十个站就起几十个 JVM。
-        key = hashlib.sha256(f"jar|{jar_url}".encode()).hexdigest()
+        # 先备好转换产物再定 worker 键：键里带内容哈希目录，
+        # JAR 更新后起新 JVM 用新产物，不再让旧 worker 抱着
+        # 旧 classpath 一直跑（缺类报错同样自愈不了）。
+        jars = prepare_jar(jar_url)
+        key = hashlib.sha256(
+            f"jar|{jar_url}|{'|'.join(jars)}".encode()).hexdigest()
         site_payload = {"className": class_name, "ext": ext,
                         "siteKey": site_key}
 
         def factory():
-            jars = prepare_jar(jar_url)
             lib = ROOT / "lib"
             cp = os.pathsep.join(
                 [str(ROOT / "gateway.jar")]
